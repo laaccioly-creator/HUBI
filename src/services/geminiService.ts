@@ -12,6 +12,7 @@ import {
   extrairTermoEnxutoBusca,
   extrairRamoCurtoLoja,
   montarQueryEnriquecidaComRamo,
+  montarQueryFotoServico,
   extrairPrecoNumericoBr,
   normalizarNomeLojaBr,
   desembrulharUrlGoogle,
@@ -1721,10 +1722,13 @@ export const pesquisarFotosProdutoNaInternet = async (
   codigoBarras?: string,
   fotoReferencia?: string,
   segmentoLoja?: string,
-  loja?: any
+  loja?: any,
+  tipoItem: 'produto' | 'servico' = 'produto'
 ): Promise<FotoResultadoInternet[]> => {
   const fotos: FotoResultadoInternet[] = [];
   const urlsVistas = new Set<string>();
+  const ehServico = tipoItem === 'servico';
+  const especialidadeLoja = obterEspecialidadeLoja(loja);
 
   const registrarFoto = (
     url: string,
@@ -1817,8 +1821,10 @@ export const pesquisarFotosProdutoNaInternet = async (
     );
   }
 
-  // O termo prioritário para Serper.dev combina termo limpo + ramo de atividade da loja
-  const termoPrincipal = termosParaPesquisar[0] || montarQueryEnriquecidaComRamo(termoLimpo, ramoEfetivo) || termoLimpo;
+  // O termo prioritário para Serper.dev combina termo limpo + ramo de atividade da loja (ou query semântica de procedimento para serviços)
+  const termoPrincipal = ehServico
+    ? montarQueryFotoServico(termoLimpo, ramoEfetivo, especialidadeLoja)
+    : (termosParaPesquisar[0] || montarQueryEnriquecidaComRamo(termoLimpo, ramoEfetivo) || termoLimpo);
 
   console.log(
     '%c[HUBI IMAGENS]%c Buscando fotos no Google Images via Serper.dev...',
@@ -1828,6 +1834,7 @@ export const pesquisarFotosProdutoNaInternet = async (
       temChave: Boolean(serpApiKey),
       lojaId: loja?.id,
       lojaNome: loja?.nome_fantasia,
+      tipoItem,
       ramoAtividade: ramoCurto || ramoEfetivo || 'N/A',
       termoPrincipal
     }
@@ -1836,9 +1843,15 @@ export const pesquisarFotosProdutoNaInternet = async (
   if (serpApiKey) {
     try {
       const resultadosSerpApi = await buscarFotosGoogleImagesSerpApi(
-        termoPrincipal,
+        ehServico ? (termoLimpo || termo.trim()) : termoPrincipal,
         serpApiKey,
-        { lojaId: loja?.id, numResultados: 30, ramoAtividade: ramoEfetivo }
+        {
+          lojaId: loja?.id,
+          numResultados: 30,
+          ramoAtividade: ramoEfetivo,
+          tipoItem,
+          especialidadeLoja
+        }
       );
       console.log(
         `%c[HUBI IMAGENS]%c SerpApi retornou ${resultadosSerpApi.length} fotos para "${termoPrincipal}"`,
@@ -1846,13 +1859,14 @@ export const pesquisarFotosProdutoNaInternet = async (
         'color: #16a34a; font-weight: bold;'
       );
 
-      // Validação semântica e filtro de versão/modelo com HUBI JEV (garantia mínima de 12-20 fotos)
+      // Validação semântica e filtro com HUBI JEV (garantia mínima de 12-20 fotos)
       let fotosParaRegistrar = resultadosSerpApi;
       try {
         fotosParaRegistrar = await catalogJevService.filtrarFotosCompativeisComJev(
           termoLimpo || termo.trim(),
           ramoEfetivo,
-          resultadosSerpApi
+          resultadosSerpApi,
+          tipoItem
         );
       } catch (errJev) {
         console.warn('[HUBI JEV] Degradação graciosa ao filtrar fotos:', errJev);
@@ -1870,20 +1884,29 @@ export const pesquisarFotosProdutoNaInternet = async (
         );
       }
 
-      // Se ainda restarem menos de 12 fotos válidas e houver um termo alternativo diferente, busca complemento focado em fundo branco/produto
+      // Se ainda restarem menos de 12 fotos válidas e houver um termo alternativo diferente, busca complemento adequado ao tipo do item
       if (fotos.length < 12 && termoLimpo) {
-        const termoAlternativo = montarQueryEnriquecidaComRamo(`${termoLimpo} produto fundo branco`, ramoEfetivo);
+        const termoAlternativoBase = ehServico
+          ? `${termoLimpo} resultado atendimento`
+          : montarQueryEnriquecidaComRamo(`${termoLimpo} produto fundo branco`, ramoEfetivo);
         const resultadosComplementares = await buscarFotosGoogleImagesSerpApi(
-          termoAlternativo,
+          termoAlternativoBase,
           serpApiKey,
-          { lojaId: loja?.id, numResultados: 20, ramoAtividade: ramoEfetivo }
+          {
+            lojaId: loja?.id,
+            numResultados: 20,
+            ramoAtividade: ramoEfetivo,
+            tipoItem,
+            especialidadeLoja
+          }
         ).catch(() => []);
         if (resultadosComplementares.length > 0) {
           const filtradosComp = await catalogJevService
             .filtrarFotosCompativeisComJev(
               termoLimpo || termo.trim(),
               ramoEfetivo,
-              resultadosComplementares
+              resultadosComplementares,
+              tipoItem
             )
             .catch(() => resultadosComplementares);
           for (const item of filtradosComp) {

@@ -135,6 +135,57 @@ export const montarQueryEnriquecidaComRamo = (termo: string, ramoAtividade?: str
 };
 
 /**
+ * Monta query semântica focada em procedimentos/atendimentos profissionais em execução
+ * quando `tipoItem === 'servico'`, bloqueando anúncios e embalagens/potes de e-commerce.
+ */
+export const montarQueryFotoServico = (
+  termo: string,
+  ramoAtividade?: string,
+  especialidadeLoja?: string
+): string => {
+  const termoLimpo = limparTermoParaBuscaGoogle(termo) || String(termo || '').trim();
+  if (!termoLimpo) return '';
+
+  const contextoCombinado = normalizarSemAcentos(
+    `${ramoAtividade || ''} ${especialidadeLoja || ''} ${termoLimpo}`
+  );
+
+  let contextoServico = `procedimento servico atendimento profissional ${extrairRamoCurtoLoja(ramoAtividade)}`.trim();
+
+  if (
+    /\b(salao|cabeleireir|cabelo|capilar|hidratacao|escova|mechas|progressiva|selagem|botox|luzes|penteado|coloracao|tintura|corte feminino)\b/.test(
+      contextoCombinado
+    )
+  ) {
+    contextoServico = 'procedimento salao de beleza tratamento capilar atendimento';
+  } else if (
+    /\b(barbearia|barber|barba|bigode|corte masculino|degrade|navalhado|sobrancelha masculina)\b/.test(
+      contextoCombinado
+    )
+  ) {
+    contextoServico = 'procedimento barbearia atendimento profissional';
+  } else if (
+    /\b(estetica|manicure|pedicure|sobrancelha|cilios|depilacao|maquiagem|limpeza de pele|unhas|unha|design de sobrancelha|podologia|massagem|spa)\b/.test(
+      contextoCombinado
+    )
+  ) {
+    contextoServico = 'procedimento estetica atendimento profissional';
+  } else if (
+    /\b(pet shop|petshop|banho e tosa|tosa|veterinari|pet)\b/.test(contextoCombinado)
+  ) {
+    contextoServico = 'banho e tosa pet shop atendimento profissional';
+  } else if (
+    /\b(oficina|mecanica|assistencia tecnica|celular|informatica|refrigeracao|eletrica|conserto|manutencao|instalacao)\b/.test(
+      contextoCombinado
+    )
+  ) {
+    contextoServico = 'servico tecnico atendimento oficina profissional';
+  }
+
+  return `"${termoLimpo}" ${contextoServico} -comprar -kit -frasco -pote -ml -g -"frete gratis"`.trim();
+};
+
+/**
  * Sanitiza o termo de busca para o Google Imagens:
  * - Remove códigos internos ou numerações de início (ex: "005V - ", "7633 - ")
  * - Remove medidas e dimensões entre parênteses/colchetes (ex: "(15×3cm)", "(15x3cm)", "(200ml)")
@@ -733,11 +784,14 @@ export const buscarFotosGoogleImagesSerpApi = async (
     lojaId?: string;
     numResultados?: number;
     ramoAtividade?: string;
+    tipoItem?: 'produto' | 'servico';
+    especialidadeLoja?: string;
   }
 ): Promise<FotoResultadoSerpApi[]> => {
   let chaveLimpa = (apiKey || '').trim();
   const lojaId = opcoes?.lojaId;
   const ramoAtividade = opcoes?.ramoAtividade;
+  const tipoItem = opcoes?.tipoItem === 'servico' ? 'servico' : 'produto';
 
   // Se não foi passada diretamente, consulta exclusivamente lojas.serper_api_key
   if (!chaveLimpa && lojaId) {
@@ -748,10 +802,14 @@ export const buscarFotosGoogleImagesSerpApi = async (
     ? `${chaveLimpa.slice(0, 4)}...${chaveLimpa.slice(-4)}`
     : chaveLimpa ? '***' : '(ausente)';
 
-  const queryFinal = montarQueryEnriquecidaComRamo(termo, ramoAtividade);
+  const queryFinal =
+    tipoItem === 'servico'
+      ? montarQueryFotoServico(termo, ramoAtividade, opcoes?.especialidadeLoja)
+      : montarQueryEnriquecidaComRamo(termo, ramoAtividade);
   const ramoCurto = extrairRamoCurtoLoja(ramoAtividade);
   const safeOff = ehRamoAtividadeAdulto(ramoAtividade, queryFinal);
-  const chaveCache = safeOff ? `${queryFinal}|safe_off` : queryFinal;
+  const prefixoTipoCache = tipoItem === 'servico' ? '|servico' : '';
+  const chaveCache = `${queryFinal}${safeOff ? '|safe_off' : ''}${prefixoTipoCache}`;
   const num = Math.min(opcoes?.numResultados || 30, 30);
 
   if (!chaveLimpa) {

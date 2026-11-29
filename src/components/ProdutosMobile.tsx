@@ -6504,6 +6504,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           fotoReferenciaBase64={obterPayloadVisaoIAParaUrl(formData.fotos[0])}
           segmentoLoja={segmentoLoja}
           loja={loja}
+          tipoItem={formData.tipoItem}
           onAbrirConfiguracaoChave={() => setModalOnboardingSerpApiAberto(true)}
           onAdicionarFotos={async (novasFotos) => {
             const urlsValidas: string[] = [];

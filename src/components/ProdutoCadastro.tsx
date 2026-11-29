@@ -4552,6 +4552,7 @@ export const ProdutoCadastro: React.FC = () => {
         fotoReferenciaBase64={obterPayloadVisaoIAParaUrl(fotoPrincipal || fotosUrls[0])}
         segmentoLoja={segmentoLoja}
         loja={loja}
+        tipoItem={tipoItem}
         onAbrirConfiguracaoChave={() => setModalOnboardingSerpApiAberto(true)}
         onAdicionarFotos={async (novas) => {
           const urlsValidas: string[] = [];

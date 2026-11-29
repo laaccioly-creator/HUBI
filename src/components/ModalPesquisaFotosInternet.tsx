@@ -4,11 +4,17 @@ import {
   pesquisarFotosProdutoNaInternet,
   identificarTermoBuscaPorFotoIA,
   obterNomeSegmentoLoja,
+  obterEspecialidadeLoja,
   FotoResultadoInternet,
   SerpApiQuotaError,
   SerpApiAuthError
 } from '../services/geminiService';
-import { limparTermoParaBuscaGoogle, extrairRamoCurtoLoja, montarQueryEnriquecidaComRamo } from '../services/serpApiService';
+import {
+  limparTermoParaBuscaGoogle,
+  extrairRamoCurtoLoja,
+  montarQueryEnriquecidaComRamo,
+  montarQueryFotoServico
+} from '../services/serpApiService';
 import { SpinnerPesquisandoIA } from './SpinnerPesquisandoIA';
 import { ModalQuotaExcedidaSerpApi } from './ModalQuotaExcedidaSerpApi';
 import type { PayloadBase64IA } from '../utils/imageCompressor';
@@ -62,6 +68,7 @@ interface ModalPesquisaFotosInternetProps {
   fotoReferenciaBase64?: PayloadBase64IA | null;
   segmentoLoja?: string;
   loja?: any;
+  tipoItem?: 'produto' | 'servico';
   onAbrirConfiguracaoChave?: () => void;
 }
 
@@ -77,6 +84,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   fotoReferenciaBase64,
   segmentoLoja,
   loja,
+  tipoItem = 'produto',
   onAbrirConfiguracaoChave
 }) => {
   const fotoReferenciaBase64Ref = useRef<PayloadBase64IA | null>(fotoReferenciaBase64 ?? null);
@@ -105,7 +113,12 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   const vagasDisponiveis = Math.max(0, maxFotos - fotosAtuaisCount);
   const segmentoEfetivo = segmentoLoja || obterNomeSegmentoLoja(loja);
   const ramoCurtoLoja = extrairRamoCurtoLoja(segmentoEfetivo);
-  const consultaEnriquecidaPreview = montarQueryEnriquecidaComRamo(termoBusca, segmentoEfetivo) || termoBusca;
+  const ehServico = tipoItem === 'servico';
+  const especialidadeLoja = obterEspecialidadeLoja(loja);
+  const consultaEnriquecidaPreview =
+    (ehServico
+      ? montarQueryFotoServico(termoBusca, segmentoEfetivo, especialidadeLoja)
+      : montarQueryEnriquecidaComRamo(termoBusca, segmentoEfetivo)) || termoBusca;
 
   // Captura direta via Ctrl+V (Colar Imagem da área de transferência)
   useEffect(() => {
@@ -184,7 +197,8 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
             codigoBarrasInicial,
             fotoReferencia,
             segmentoEfetivo,
-            loja
+            loja,
+            tipoItem
           )
         ).filter((f) => !ehFotoDominioBloqueado(f));
 
@@ -204,7 +218,8 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
                 codigoBarrasInicial,
                 fotoReferencia,
                 segmentoEfetivo,
-                loja
+                loja,
+                tipoItem
               )
             ).filter((f) => !ehFotoDominioBloqueado(f));
           }
@@ -244,7 +259,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
         setCarregando(false);
       }
     },
-    [codigoBarrasInicial, fotoReferencia, loja, segmentoEfetivo]
+    [codigoBarrasInicial, fotoReferencia, loja, segmentoEfetivo, tipoItem]
   );
 
   useEffect(() => {
@@ -380,7 +395,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
     } else {
       setFotosEncontradas([]);
     }
-  }, [isOpen, nomeInicial, codigoBarrasInicial, fotoReferencia, segmentoEfetivo, loja, realizarBusca]);
+  }, [isOpen, nomeInicial, codigoBarrasInicial, fotoReferencia, segmentoEfetivo, loja, tipoItem, realizarBusca]);
 
   const toggleSelecao = (foto: FotoResultadoInternet) => {
     if (salvandoGaleria) return;
@@ -516,12 +531,21 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
               <Globe className="w-5 h-5" />
             </div>
             <div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-slate-100">
                   Pesquisar Fotos na Internet
                 </h3>
                 <span className="text-[10px] bg-teal-50 dark:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-500/30 px-2 py-0.5 rounded-full font-bold">
                   Galeria Online
+                </span>
+                <span
+                  className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
+                    ehServico
+                      ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
+                      : 'bg-sky-50 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-500/30'
+                  }`}
+                >
+                  {ehServico ? 'Serviço' : 'Produto'}
                 </span>
                 {ramoCurtoLoja && (
                   <span className="text-[10px] bg-indigo-50 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30 px-2 py-0.5 rounded-full font-bold truncate max-w-[130px] sm:max-w-xs" title={`Segmento Ativo: ${segmentoEfetivo}`}>
@@ -581,7 +605,11 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
                   termoSimplificadoIARef.current = '';
                   setTermoBusca(e.target.value);
                 }}
-                placeholder="Ex: Coca Cola Lata 350ml, Camiseta Preta..."
+                placeholder={
+                  ehServico
+                    ? 'Ex: Hidratação Capilar, Corte Feminino, Escova Progressiva...'
+                    : 'Ex: Coca Cola Lata 350ml, Camiseta Preta...'
+                }
                 className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 focus:border-teal-500 rounded-xl pl-10 pr-4 py-2.5 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none transition shadow-2xs"
               />
             </div>

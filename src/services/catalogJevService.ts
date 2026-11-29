@@ -542,6 +542,130 @@ export function salvarCacheHibridoSessao<T>(
 
 const cacheContextoUnificadoMemoria = new Map<string, EntradaCacheSessao<ContextoUnificadoProdutoJev>>();
 
+const DOMINIOS_ECOMMERCE_DESCARTAR_SERVICO = [
+  'belezanaweb.com.br',
+  'epocacosmeticos',
+  'mercadolivre',
+  'mlstatic',
+  'amazon',
+  'shopee',
+  'magazineluiza',
+  'magalu',
+  'americanas',
+  'casasbahia',
+  'submarino',
+  'lojasrenner',
+  'sephora',
+  'boticario',
+  'natura',
+  'drogaraia',
+  'drogasil',
+  'pacheco',
+  'panvel',
+  'carrefour',
+  'shoptime',
+  'aliexpress',
+  'shein',
+  'elo7',
+  'kabum',
+  'netshoes'
+];
+
+const TERMOS_EMBALAGEM_SERVICO = [
+  'kit',
+  'mascara',
+  'shampoo',
+  'condicionador',
+  'frasco',
+  'pote',
+  'ampola',
+  'spray',
+  'serum',
+  'comprar',
+  'compre'
+];
+
+const SINAIS_EXECUCAO_SERVICO = [
+  'procedimento',
+  'atendimento',
+  'salao',
+  'barbearia',
+  'estetica',
+  'cabelo',
+  'capilar',
+  'lavatorio',
+  'aplicacao',
+  'resultado',
+  'antes e depois',
+  'profissional',
+  'tratamento',
+  'cabeleireiro',
+  'studio',
+  'estudio',
+  'clinica',
+  'spa',
+  'manicure',
+  'sobrancelha',
+  'servico',
+  'tecnica'
+];
+
+const normalizarSemAcentosJev = (texto: string): string =>
+  String(texto || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+function avaliarFotoServicoDeterministico(
+  termo: string,
+  foto: FotoResultadoSerpApi
+): { score: number; bloqueadoServico: boolean } {
+  const origemCombinada = normalizarSemAcentosJev(
+    `${foto.urlOriginal || ''} ${foto.urlThumbnail || ''} ${foto.fonte || ''}`
+  );
+  if (DOMINIOS_ECOMMERCE_DESCARTAR_SERVICO.some((dom) => origemCombinada.includes(dom))) {
+    return { score: 0.05, bloqueadoServico: true };
+  }
+
+  const termoNorm = normalizarSemAcentosJev(termo);
+  const tituloNorm = normalizarSemAcentosJev(foto.titulo || '');
+
+  if (/\b\d+(?:[.,]\d+)?\s*(?:ml|g|kg|l|oz)\b/i.test(tituloNorm)) {
+    return { score: 0.05, bloqueadoServico: true };
+  }
+
+  if (/\bfrete\s*gratis\b/.test(tituloNorm)) {
+    return { score: 0.05, bloqueadoServico: true };
+  }
+
+  for (const termoEmb of TERMOS_EMBALAGEM_SERVICO) {
+    const regexTermo = new RegExp(`\\b${termoEmb}\\b`, 'i');
+    if (regexTermo.test(tituloNorm) && !regexTermo.test(termoNorm)) {
+      return { score: 0.05, bloqueadoServico: true };
+    }
+  }
+
+  const tokensTermo = termoNorm
+    .split(/\s+/)
+    .filter((t) => t.length >= 3 && !['para', 'com', 'sem', 'dos', 'das'].includes(t));
+  const encontrados = tokensTermo.filter((t) => tituloNorm.includes(t)).length;
+  const proporcao = tokensTermo.length > 0 ? encontrados / tokensTermo.length : 0.5;
+  let score = 0.45 + proporcao * 0.30;
+
+  const textoSinal = `${tituloNorm} ${origemCombinada}`;
+  for (const sinal of SINAIS_EXECUCAO_SERVICO) {
+    if (textoSinal.includes(sinal)) {
+      score += 0.10;
+    }
+  }
+
+  return {
+    score: Number(Math.min(0.98, Math.max(0.45, score)).toFixed(2)),
+    bloqueadoServico: false
+  };
+}
+
 export const catalogJevService = {
   /**
    * Extrai o termo canônico de busca pelo HUBI JEV (System One).
@@ -889,25 +1013,44 @@ export const catalogJevService = {
   /**
    * Avalia a compatibilidade das fotos encontradas na web utilizando o modelo Jev (System One)
    * combinado com o filtro equilibrado de versão/modelo (limiar >= 50%).
-   * Garante entre 6 e 10 fotos na interface, ordenadas por probabilidade.
+   * Para serviços (`tipoItem === 'servico'`), descarta embalagens/e-commerces e prioriza o procedimento sendo realizado.
    */
   async filtrarFotosCompativeisComJev(
     termo: string,
     segmentoLoja: string | undefined,
-    fotos: FotoResultadoSerpApi[]
+    fotos: FotoResultadoSerpApi[],
+    tipoItem: 'produto' | 'servico' = 'produto'
   ): Promise<FotoResultadoSerpApi[]> {
     if (!fotos || fotos.length === 0) return [];
 
-    // 1. Pré-pontuação determinística equilibrada (filtra variantes divergentes como Plus, Pro, Combo, CFS ou peças)
-    const preAvaliadas = fotos.map((foto, idx) => ({
-      foto,
-      idx,
-      scoreDeterministico: calcularScoreEstritoModeloJev(termo, `${foto.titulo} ${foto.fonte || ''}`).score
-    }));
+    const ehServico = tipoItem === 'servico';
 
-    // Seleciona as candidatas viáveis para o JEV (não penalizadas por variantes/peças)
-    const candidatas = preAvaliadas.filter(item => item.scoreDeterministico >= LIMIAR_APROVACAO_JEV).slice(0, 20);
-    const descartadasPorSufixo = preAvaliadas.filter(item => item.scoreDeterministico < 0.30).length;
+    // 1. Pré-pontuação determinística equilibrada
+    const preAvaliadas = fotos.map((foto, idx) => {
+      if (ehServico) {
+        const res = avaliarFotoServicoDeterministico(termo, foto);
+        return {
+          foto,
+          idx,
+          scoreDeterministico: res.score,
+          bloqueadoServico: res.bloqueadoServico
+        };
+      }
+      return {
+        foto,
+        idx,
+        scoreDeterministico: calcularScoreEstritoModeloJev(termo, `${foto.titulo} ${foto.fonte || ''}`).score,
+        bloqueadoServico: false
+      };
+    });
+
+    // Seleciona as candidatas viáveis para o JEV
+    const candidatas = preAvaliadas
+      .filter(item => !item.bloqueadoServico && item.scoreDeterministico >= LIMIAR_APROVACAO_JEV)
+      .slice(0, 20);
+    const descartadasPorSufixo = preAvaliadas.filter(
+      item => item.bloqueadoServico || item.scoreDeterministico < 0.30
+    ).length;
 
     const scoresJevMap = new Map<number, number>();
     if (candidatas.length > 0) {
@@ -915,17 +1058,27 @@ export const catalogJevService = {
       candidatas.forEach((item) => {
         questions[`f_${item.idx}`] = {
           type: 'noul',
-          instructions: `Foto: "${item.foto.titulo}". Representa o produto "${termo}"? NÃO penalizar códigos SKU numéricos (ex: 1002110107), voltagens (Bivolt/110v/220v) ou velocidades/especificações técnicas. Penalizar apenas se for variante diferente (Plus, Pro, Max, Combo) ou peça/acessório avulso.`
+          instructions: ehServico
+            ? `Foto: "${item.foto.titulo}" (Fonte: "${item.foto.fonte || ''}"). Retrata o serviço/procedimento "${termo}" sendo realizado em atendimento profissional ou resultado aplicado (ex: cabelo tratado, lavatório, aplicação no salão)? Penalizar fortemente se for embalagem, pote, frasco, kit de cosmético ou anúncio de loja virtual.`
+            : `Foto: "${item.foto.titulo}". Representa o produto "${termo}"? NÃO penalizar códigos SKU numéricos (ex: 1002110107), voltagens (Bivolt/110v/220v) ou velocidades/especificações técnicas. Penalizar apenas se for variante diferente (Plus, Pro, Max, Combo) ou peça/acessório avulso.`
         };
       });
 
       try {
+        const contextoJev = ehServico
+          ? {
+              servico_exato: termo,
+              nicho: segmentoLoja || 'Serviços',
+              diretriz: 'Priorizar fotos reais do procedimento em execução ou resultado no cliente. Descartar embalagens, potes, kits e anúncios de e-commerce.'
+            }
+          : {
+              produto_exato: termo,
+              nicho: segmentoLoja || 'Varejo',
+              diretriz: 'Ignorar códigos SKU e voltagens. Penalizar apenas se for versão divergente ou acessório/peça.'
+            };
+
         const resultado = await typesafeService.avaliar(
-          {
-            produto_exato: termo,
-            nicho: segmentoLoja || 'Varejo',
-            diretriz: 'Ignorar códigos SKU e voltagens. Penalizar apenas se for versão divergente ou acessório/peça.'
-          },
+          contextoJev,
           questions,
           'jev-latest',
           1200
@@ -947,8 +1100,8 @@ export const catalogJevService = {
     const aprovadas: Array<{ foto: FotoResultadoSerpApi; score: number }> = [];
 
     preAvaliadas.forEach((item) => {
-      // Descarta de imediato apenas itens com penalização severa por variante/peça (< 30%)
-      if (item.scoreDeterministico < 0.30) {
+      // Descarta de imediato itens bloqueados (serviços) ou com penalização severa (< 30%)
+      if (item.bloqueadoServico || item.scoreDeterministico < 0.30) {
         return;
       }
       const noulJev = scoresJevMap.get(item.idx);
@@ -972,9 +1125,9 @@ export const catalogJevService = {
     // Garantia mínima de resultados: assegurar entre 12 e 20 fotos válidas
     if (aprovadas.length < 12) {
       const urlsPresentes = new Set(aprovadas.map(a => a.foto.urlOriginal || a.foto.urlThumbnail));
-      // 1ª camada de preenchimento: fotos não penalizadas com score >= 0.40
+      // 1ª camada de preenchimento: fotos não bloqueadas com score >= 0.40
       const complementares = preAvaliadas
-        .filter(item => item.scoreDeterministico >= 0.40 && !urlsPresentes.has(item.foto.urlOriginal || item.foto.urlThumbnail))
+        .filter(item => !item.bloqueadoServico && item.scoreDeterministico >= 0.40 && !urlsPresentes.has(item.foto.urlOriginal || item.foto.urlThumbnail))
         .sort((a, b) => b.scoreDeterministico - a.scoreDeterministico);
 
       for (const comp of complementares) {
@@ -983,15 +1136,16 @@ export const catalogJevService = {
         urlsPresentes.add(comp.foto.urlOriginal || comp.foto.urlThumbnail);
       }
 
-      // 2ª camada de segurança: se ainda houver menos de 12 fotos, aceita fotos da SerpApi que não sejam peças/insumos
+      // 2ª camada de segurança: apenas itens não bloqueados
       if (aprovadas.length < 12) {
         const termosPecaStrict = ['filamento', 'bico', 'nozzle', 'hotend', 'correia', 'capa', 'resina', 'extrusora'];
         for (const item of preAvaliadas) {
           if (aprovadas.length >= 12) break;
+          if (item.bloqueadoServico) continue;
           const urlKey = item.foto.urlOriginal || item.foto.urlThumbnail;
           if (urlsPresentes.has(urlKey)) continue;
           const titLower = `${item.foto.titulo} ${item.foto.fonte || ''}`.toLowerCase();
-          if (termosPecaStrict.some(tp => titLower.includes(tp))) continue;
+          if (!ehServico && termosPecaStrict.some(tp => titLower.includes(tp))) continue;
           aprovadas.push({ foto: item.foto, score: Math.max(0.50, item.scoreDeterministico) });
           urlsPresentes.add(urlKey);
         }
@@ -1007,7 +1161,7 @@ export const catalogJevService = {
       : 0;
 
     console.log(
-      `%c[HUBI JEV ⚡] [FOTOS]%c Produto: "${termo}" | Score médio: ${mediaScore}% | Fotos aprovadas (limiar >=50%): ${fotosFinais.length} (garantia: 12-20) | Descartadas: ${totalDescartadas} (variantes/acessórios: ${descartadasPorSufixo})`,
+      `%c[HUBI JEV ⚡] [FOTOS]%c ${ehServico ? 'Serviço' : 'Produto'}: "${termo}" | Score médio: ${mediaScore}% | Fotos aprovadas (limiar >=50%): ${fotosFinais.length} (garantia: 12-20) | Descartadas: ${totalDescartadas} (${ehServico ? 'e-commerce/embalagens' : 'variantes/acessórios'}: ${descartadasPorSufixo})`,
       'color: #10b981; font-weight: bold;',
       'color: #34d399;'
     );
