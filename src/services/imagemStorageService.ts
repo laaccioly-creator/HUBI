@@ -1,4 +1,4 @@
-import { supabase } from '../lib/supabase';
+import { supabase, supabaseFunctionsBaseUrl, supabaseAnonKey } from '../lib/supabase';
 
 export const PREFIXO_STORAGE_PROJETO =
   'https://eylpiwynsbnmcacmwiqg.supabase.co/storage/v1/object/public/';
@@ -34,8 +34,121 @@ export interface ResultadoEspelhamentoObrigatorio {
 }
 
 /**
+ * Obtém o access_token da sessão apenas se existir e não estiver expirado,
+ * evitando enviar JWT expirado no header Authorization (HTTP 401).
+ */
+async function obterTokenSessaoValido(): Promise<string | null> {
+  try {
+    const { data } = await supabase.auth.getSession();
+    const session = data?.session;
+    if (!session?.access_token) return null;
+    if (session.expires_at && session.expires_at * 1000 <= Date.now() + 15000) {
+      return null;
+    }
+    return session.access_token;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Invoca a Edge Function `espelhar-imagem-storage` enviando explicitamente a `apikey` pública
+ * e incluindo `Authorization` somente quando houver token de sessão válido.
+ */
+async function invocarEdgeEspelharImagem(payload: {
+  url: string;
+  thumbnail_url?: string;
+  loja_id: string;
+  produto_id?: string;
+}): Promise<{ ok: boolean; status: number; data: any }> {
+  const token = await obterTokenSessaoValido();
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: supabaseAnonKey
+  };
+  if (token) {
+    headers.Authorization = `Bearer ${token}`;
+  }
+
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), 16000);
+  try {
+    const res = await fetch(`${supabaseFunctionsBaseUrl}/espelhar-imagem-storage`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+      signal: ctrl.signal
+    });
+    const data = await res.json().catch(() => null);
+    return { ok: res.ok, status: res.status, data };
+  } catch {
+    return { ok: false, status: 0, data: null };
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/**
+ * Fallback automático no navegador: baixa a `thumbnailUrl` (Google encrypted-tbn0 com CORS liberado)
+ * e envia o Blob diretamente para o bucket público do Supabase Storage.
+ */
+async function baixarThumbnailEFazerUploadDireto(
+  thumbnailUrl: string,
+  lojaId: string
+): Promise<string | null> {
+  const urlThumb = String(thumbnailUrl || '').trim();
+  if (!urlThumb || !lojaId || !/^https?:\/\//i.test(urlThumb)) return null;
+
+  const ctrl = new AbortController();
+  const timer = window.setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const resp = await fetch(urlThumb, { mode: 'cors', signal: ctrl.signal });
+    if (!resp.ok) return null;
+
+    const blob = await resp.blob();
+    if (!blob || blob.size < 512) return null;
+
+    const tipo = (blob.type || '').toLowerCase();
+    let contentType = 'image/jpeg';
+    let ext = 'jpg';
+    if (tipo.includes('png')) {
+      contentType = 'image/png';
+      ext = 'png';
+    } else if (tipo.includes('webp')) {
+      contentType = 'image/webp';
+      ext = 'webp';
+    }
+
+    const idUnico =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+    const caminho = `${lojaId}/produtos/${idUnico}.${ext}`;
+
+    for (const bucket of ['produtos', 'fotos']) {
+      const { error } = await supabase.storage.from(bucket).upload(caminho, blob, {
+        contentType,
+        cacheControl: '31536000',
+        upsert: true
+      });
+      if (!error) {
+        const { data: publicData } = supabase.storage.from(bucket).getPublicUrl(caminho);
+        if (publicData?.publicUrl) {
+          return publicData.publicUrl;
+        }
+      }
+    }
+    return null;
+  } catch {
+    return null;
+  } finally {
+    window.clearTimeout(timer);
+  }
+}
+
+/**
  * Espelha uma URL externa no bucket público `produtos` do Supabase Storage via Edge Function,
- * com suporte a fallback automático pela `thumbnailUrl` (Google/Serper) em caso de bloqueio anti-hotlink.
+ * com suporte a fallback automático pela `thumbnailUrl` (Google/Serper) em caso de bloqueio anti-hotlink ou HTTP 401/403.
  * Retorna sucesso=false (e urlPublica=null) se nenhuma fonte puder ser salva no Storage.
  */
 export async function espelharImagemObrigatorioNoStorage(
@@ -71,24 +184,15 @@ export async function espelharImagemObrigatorioNoStorage(
   }
 
   try {
-    const { data, error } = await supabase.functions.invoke('espelhar-imagem-storage', {
-      body: {
-        url: alvoPrincipal,
-        ...(thumbLimpa && thumbLimpa !== alvoPrincipal ? { thumbnail_url: thumbLimpa } : {}),
-        loja_id: lojaId,
-        ...(produtoId ? { produto_id: produtoId } : {}),
-      },
+    const { ok, data } = await invocarEdgeEspelharImagem({
+      url: alvoPrincipal,
+      ...(thumbLimpa && thumbLimpa !== alvoPrincipal ? { thumbnail_url: thumbLimpa } : {}),
+      loja_id: lojaId,
+      ...(produtoId ? { produto_id: produtoId } : {}),
     });
 
-    if (error) {
-      return {
-        sucesso: false,
-        urlPublica: null,
-        erro: 'Falha ao conectar com o servidor de armazenamento de imagens.'
-      };
-    }
-
     if (
+      ok &&
       data?.sucesso === true &&
       typeof data.url_publica === 'string' &&
       ehUrlStorageProjeto(data.url_publica)
@@ -100,6 +204,18 @@ export async function espelharImagemObrigatorioNoStorage(
       };
     }
 
+    // Fallback automático no navegador: baixa a thumbnailUrl (Google cache com CORS liberado) e sobe no Storage
+    if (thumbLimpa) {
+      const urlDireta = await baixarThumbnailEFazerUploadDireto(thumbLimpa, lojaId);
+      if (urlDireta) {
+        return {
+          sucesso: true,
+          urlPublica: urlDireta,
+          usouFallbackThumbnail: true
+        };
+      }
+    }
+
     return {
       sucesso: false,
       urlPublica: null,
@@ -108,6 +224,16 @@ export async function espelharImagemObrigatorioNoStorage(
         : 'Não foi possível baixar esta imagem do site de origem.'
     };
   } catch {
+    if (thumbLimpa) {
+      const urlDireta = await baixarThumbnailEFazerUploadDireto(thumbLimpa, lojaId);
+      if (urlDireta) {
+        return {
+          sucesso: true,
+          urlPublica: urlDireta,
+          usouFallbackThumbnail: true
+        };
+      }
+    }
     return {
       sucesso: false,
       urlPublica: null,
@@ -173,21 +299,15 @@ export async function espelharImagemParaStorage(
   }
 
   try {
-    const { data, error } = await supabase.functions.invoke('espelhar-imagem-storage', {
-      body: {
-        url: urlLimpa,
-        ...(thumbLimpa && thumbLimpa !== urlLimpa ? { thumbnail_url: thumbLimpa } : {}),
-        loja_id: lojaId,
-        ...(produtoId ? { produto_id: produtoId } : {}),
-      },
+    const { ok, data } = await invocarEdgeEspelharImagem({
+      url: urlLimpa,
+      ...(thumbLimpa && thumbLimpa !== urlLimpa ? { thumbnail_url: thumbLimpa } : {}),
+      loja_id: lojaId,
+      ...(produtoId ? { produto_id: produtoId } : {}),
     });
 
-    if (error) {
-      console.warn('[imagemStorageService] Aviso ao invocar espelhar-imagem-storage; mantendo URL original.');
-      return urlLimpa;
-    }
-
     if (
+      ok &&
       data?.sucesso === true &&
       typeof data.url_publica === 'string' &&
       ehUrlStorageProjeto(data.url_publica)
@@ -195,8 +315,17 @@ export async function espelharImagemParaStorage(
       return data.url_publica;
     }
 
+    if (thumbLimpa) {
+      const urlDireta = await baixarThumbnailEFazerUploadDireto(thumbLimpa, lojaId);
+      if (urlDireta) return urlDireta;
+    }
+
     return urlLimpa;
   } catch {
+    if (thumbLimpa) {
+      const urlDireta = await baixarThumbnailEFazerUploadDireto(thumbLimpa, lojaId);
+      if (urlDireta) return urlDireta;
+    }
     console.warn('[imagemStorageService] Falha silenciosa ao espelhar imagem externa; mantendo URL original.');
     return urlLimpa;
   }

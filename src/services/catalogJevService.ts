@@ -906,7 +906,7 @@ export const catalogJevService = {
     }));
 
     // Seleciona as candidatas viáveis para o JEV (não penalizadas por variantes/peças)
-    const candidatas = preAvaliadas.filter(item => item.scoreDeterministico >= LIMIAR_APROVACAO_JEV).slice(0, 12);
+    const candidatas = preAvaliadas.filter(item => item.scoreDeterministico >= LIMIAR_APROVACAO_JEV).slice(0, 20);
     const descartadasPorSufixo = preAvaliadas.filter(item => item.scoreDeterministico < 0.30).length;
 
     const scoresJevMap = new Map<number, number>();
@@ -969,8 +969,8 @@ export const catalogJevService = {
     // Ordena da maior para a menor probabilidade
     aprovadas.sort((a, b) => b.score - a.score);
 
-    // Garantia mínima de resultados: assegurar entre 6 e 10 fotos válidas
-    if (aprovadas.length < 6) {
+    // Garantia mínima de resultados: assegurar entre 12 e 20 fotos válidas
+    if (aprovadas.length < 12) {
       const urlsPresentes = new Set(aprovadas.map(a => a.foto.urlOriginal || a.foto.urlThumbnail));
       // 1ª camada de preenchimento: fotos não penalizadas com score >= 0.40
       const complementares = preAvaliadas
@@ -978,16 +978,16 @@ export const catalogJevService = {
         .sort((a, b) => b.scoreDeterministico - a.scoreDeterministico);
 
       for (const comp of complementares) {
-        if (aprovadas.length >= 8) break;
+        if (aprovadas.length >= 16) break;
         aprovadas.push({ foto: comp.foto, score: comp.scoreDeterministico });
         urlsPresentes.add(comp.foto.urlOriginal || comp.foto.urlThumbnail);
       }
 
-      // 2ª camada de segurança: se ainda houver menos de 6 fotos, aceita fotos da SerpApi que não sejam peças/insumos
-      if (aprovadas.length < 6) {
+      // 2ª camada de segurança: se ainda houver menos de 12 fotos, aceita fotos da SerpApi que não sejam peças/insumos
+      if (aprovadas.length < 12) {
         const termosPecaStrict = ['filamento', 'bico', 'nozzle', 'hotend', 'correia', 'capa', 'resina', 'extrusora'];
         for (const item of preAvaliadas) {
-          if (aprovadas.length >= 6) break;
+          if (aprovadas.length >= 12) break;
           const urlKey = item.foto.urlOriginal || item.foto.urlThumbnail;
           if (urlsPresentes.has(urlKey)) continue;
           const titLower = `${item.foto.titulo} ${item.foto.fonte || ''}`.toLowerCase();
@@ -998,8 +998,8 @@ export const catalogJevService = {
       }
     }
 
-    // Teto de 10 fotos aprovadas para a interface
-    const fotosFinais = aprovadas.slice(0, 10);
+    // Teto de 20 fotos aprovadas para a interface
+    const fotosFinais = aprovadas.slice(0, 20);
     const totalDescartadas = fotos.length - fotosFinais.length;
 
     const mediaScore = fotosFinais.length > 0
@@ -1007,7 +1007,7 @@ export const catalogJevService = {
       : 0;
 
     console.log(
-      `%c[HUBI JEV ⚡] [FOTOS]%c Produto: "${termo}" | Score médio: ${mediaScore}% | Fotos aprovadas (limiar >=50%): ${fotosFinais.length} (garantia: 6-10) | Descartadas: ${totalDescartadas} (variantes/acessórios: ${descartadasPorSufixo})`,
+      `%c[HUBI JEV ⚡] [FOTOS]%c Produto: "${termo}" | Score médio: ${mediaScore}% | Fotos aprovadas (limiar >=50%): ${fotosFinais.length} (garantia: 12-20) | Descartadas: ${totalDescartadas} (variantes/acessórios: ${descartadasPorSufixo})`,
       'color: #10b981; font-weight: bold;',
       'color: #34d399;'
     );

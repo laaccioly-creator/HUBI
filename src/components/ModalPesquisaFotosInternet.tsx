@@ -654,10 +654,12 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
             </div>
           ) : fotosEncontradas.length > 0 ? (
             (() => {
-              const fotosValidas = fotosEncontradas.filter(f => {
-                const urlAlvo = f.urlOriginal || f.url;
-                return !imagensComErro.has(urlAlvo);
-              });
+              const fotosValidas = fotosEncontradas
+                .filter(f => {
+                  const urlAlvo = f.urlOriginal || f.url;
+                  return !imagensComErro.has(urlAlvo);
+                })
+                .slice(0, 16);
             if (fotosValidas.length === 0 && fotosEncontradas.length > 0) {
               return (
                 <div className="py-12 flex flex-col items-center justify-center text-center space-y-3 max-w-md mx-auto">

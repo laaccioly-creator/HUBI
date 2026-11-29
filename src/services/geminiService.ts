@@ -1838,7 +1838,7 @@ export const pesquisarFotosProdutoNaInternet = async (
       const resultadosSerpApi = await buscarFotosGoogleImagesSerpApi(
         termoPrincipal,
         serpApiKey,
-        { lojaId: loja?.id, numResultados: 20, ramoAtividade: ramoEfetivo }
+        { lojaId: loja?.id, numResultados: 30, ramoAtividade: ramoEfetivo }
       );
       console.log(
         `%c[HUBI IMAGENS]%c SerpApi retornou ${resultadosSerpApi.length} fotos para "${termoPrincipal}"`,
@@ -1846,7 +1846,7 @@ export const pesquisarFotosProdutoNaInternet = async (
         'color: #16a34a; font-weight: bold;'
       );
 
-      // Validação semântica e filtro de versão/modelo com HUBI JEV (garantia mínima de 6-10 fotos)
+      // Validação semântica e filtro de versão/modelo com HUBI JEV (garantia mínima de 12-20 fotos)
       let fotosParaRegistrar = resultadosSerpApi;
       try {
         fotosParaRegistrar = await catalogJevService.filtrarFotosCompativeisComJev(
@@ -1870,13 +1870,13 @@ export const pesquisarFotosProdutoNaInternet = async (
         );
       }
 
-      // Se ainda restarem menos de 6 fotos válidas e houver um termo alternativo diferente, busca complemento focado em fundo branco/produto
-      if (fotos.length < 6 && termoLimpo) {
+      // Se ainda restarem menos de 12 fotos válidas e houver um termo alternativo diferente, busca complemento focado em fundo branco/produto
+      if (fotos.length < 12 && termoLimpo) {
         const termoAlternativo = montarQueryEnriquecidaComRamo(`${termoLimpo} produto fundo branco`, ramoEfetivo);
         const resultadosComplementares = await buscarFotosGoogleImagesSerpApi(
           termoAlternativo,
           serpApiKey,
-          { lojaId: loja?.id, numResultados: 15, ramoAtividade: ramoEfetivo }
+          { lojaId: loja?.id, numResultados: 20, ramoAtividade: ramoEfetivo }
         ).catch(() => []);
         if (resultadosComplementares.length > 0) {
           const filtradosComp = await catalogJevService
@@ -1887,7 +1887,7 @@ export const pesquisarFotosProdutoNaInternet = async (
             )
             .catch(() => resultadosComplementares);
           for (const item of filtradosComp) {
-            if (fotos.length >= 10) break;
+            if (fotos.length >= 20) break;
             registrarFoto(
               item.urlOriginal,
               item.titulo,

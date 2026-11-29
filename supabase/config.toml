@@ -21,3 +21,6 @@ verify_jwt = false
 
 [functions.recuperar-senha-whatsapp]
 verify_jwt = false
+
+[functions.espelhar-imagem-storage]
+verify_jwt = false

@@ -752,7 +752,7 @@ export const buscarFotosGoogleImagesSerpApi = async (
   const ramoCurto = extrairRamoCurtoLoja(ramoAtividade);
   const safeOff = ehRamoAtividadeAdulto(ramoAtividade, queryFinal);
   const chaveCache = safeOff ? `${queryFinal}|safe_off` : queryFinal;
-  const num = Math.min(opcoes?.numResultados || 20, 20);
+  const num = Math.min(opcoes?.numResultados || 30, 30);
 
   if (!chaveLimpa) {
     logSerpErro('Chave do Serper.dev não configurada para esta loja (lojas.serper_api_key).');
