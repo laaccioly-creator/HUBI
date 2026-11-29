@@ -29,6 +29,14 @@ const NOMES_TERMO_GENERICO = new Set([
 
 const TIMEOUT_IDENTIFICACAO_FOTO_IA_MS = 10000;
 
+const REGEX_DOMINIO_BLOQUEADO_HOTLINK =
+  /(?:^|[./])(instagram\.com|cdninstagram\.com|fbcdn\.net|facebook\.com|tiktok\.com|tiktokcdn\.com)(?:[/:?]|$)/i;
+
+function ehFotoDominioBloqueado(foto: FotoResultadoInternet): boolean {
+  const textoAlvo = [foto.urlOriginal, foto.url, foto.fonte].filter(Boolean).join(' ');
+  return REGEX_DOMINIO_BLOQUEADO_HOTLINK.test(textoAlvo);
+}
+
 function ehTermoBuscaGenerico(termo: string): boolean {
   return NOMES_TERMO_GENERICO.has(termo.trim().toLowerCase());
 }
@@ -55,7 +63,6 @@ interface ModalPesquisaFotosInternetProps {
   segmentoLoja?: string;
   loja?: any;
   onAbrirConfiguracaoChave?: () => void;
-  onAvisoFalhaFotos?: (qtdFalhas: number, qtdSalvas: number) => void;
 }
 
 export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProps> = ({
@@ -70,8 +77,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   fotoReferenciaBase64,
   segmentoLoja,
   loja,
-  onAbrirConfiguracaoChave,
-  onAvisoFalhaFotos
+  onAbrirConfiguracaoChave
 }) => {
   const fotoReferenciaBase64Ref = useRef<PayloadBase64IA | null>(fotoReferenciaBase64 ?? null);
   fotoReferenciaBase64Ref.current = fotoReferenciaBase64 ?? null;
@@ -91,7 +97,6 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   const [modalQuotaAberta, setModalQuotaAberta] = useState<boolean>(false);
   const [imagensCarregadas, setImagensCarregadas] = useState<Set<string>>(new Set());
   const [imagensComErro, setImagensComErro] = useState<Set<string>>(new Set());
-  const [falhasOriginal, setFalhasOriginal] = useState<Set<string>>(new Set());
   const [mensagemToast, setMensagemToast] = useState<string | null>(null);
   const [arrastandoSobre, setArrastandoSobre] = useState<boolean>(false);
   const [salvandoGaleria, setSalvandoGaleria] = useState<boolean>(false);
@@ -171,16 +176,17 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
       setSelecionadas(new Set());
       setImagensCarregadas(new Set());
       setImagensComErro(new Set());
-      setFalhasOriginal(new Set());
 
       try {
-        let resultados = await pesquisarFotosProdutoNaInternet(
-          termoTratado,
-          codigoBarrasInicial,
-          fotoReferencia,
-          segmentoEfetivo,
-          loja
-        );
+        let resultados = (
+          await pesquisarFotosProdutoNaInternet(
+            termoTratado,
+            codigoBarrasInicial,
+            fotoReferencia,
+            segmentoEfetivo,
+            loja
+          )
+        ).filter((f) => !ehFotoDominioBloqueado(f));
 
         // Segunda tentativa automática com termo simplificado (Marca + Produto Principal)
         if (resultados.length === 0 && termoTratado) {
@@ -192,13 +198,15 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
 
           if (termoFallback && termoFallback.toLowerCase() !== termoTratado.toLowerCase()) {
             setTermoBusca(termoFallback);
-            resultados = await pesquisarFotosProdutoNaInternet(
-              termoFallback,
-              codigoBarrasInicial,
-              fotoReferencia,
-              segmentoEfetivo,
-              loja
-            );
+            resultados = (
+              await pesquisarFotosProdutoNaInternet(
+                termoFallback,
+                codigoBarrasInicial,
+                fotoReferencia,
+                segmentoEfetivo,
+                loja
+              )
+            ).filter((f) => !ehFotoDominioBloqueado(f));
           }
         }
 
@@ -263,7 +271,6 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
     setErroAutenticacao(false);
     setImagensCarregadas(new Set());
     setImagensComErro(new Set());
-    setFalhasOriginal(new Set());
     termoSimplificadoIARef.current = '';
     usuarioEditouBuscaRef.current = false;
 
@@ -405,17 +412,13 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
       setSalvandoGaleria(true);
       setErroSalvamentoGaleria(null);
 
-      const { urlsSalvas, totalFalhas } = await espelharLoteObrigatorioNoStorage(itens, loja.id);
+      const { urlsSalvas } = await espelharLoteObrigatorioNoStorage(itens, loja.id);
 
       if (urlsSalvas.length === 0) {
         setErroSalvamentoGaleria(
           'Não foi possível salvar as fotos selecionadas porque o site de origem bloqueou o download. Escolha outras imagens.'
         );
         return false;
-      }
-
-      if (totalFalhas > 0 && onAvisoFalhaFotos) {
-        onAvisoFalhaFotos(totalFalhas, urlsSalvas.length);
       }
 
       onAdicionarFotos(urlsSalvas);
@@ -677,17 +680,15 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
 
                 {/* Grid Responsivo de fotos */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 sm:gap-4">
-                  {fotosValidas.map((foto, idx) => {
+                  {fotosValidas.map((foto) => {
                     const urlAlvo = foto.urlOriginal || foto.url;
-                    const falhouOriginal = falhasOriginal.has(urlAlvo);
-                    // Prioriza sempre a foto original em alta resolução. Caso a foto original falhe (CORS/hotlink), recorre ao thumbnail
-                    const urlExibicao = falhouOriginal ? (foto.thumbnail || foto.url) : (foto.urlOriginal || foto.url);
+                    const urlExibicao = urlAlvo;
                     const estaSelecionada = selecionadas.has(urlAlvo);
                     const estaCarregada = imagensCarregadas.has(urlExibicao);
 
                     return (
                       <div
-                        key={idx}
+                        key={urlAlvo}
                         onClick={() => toggleSelecao(foto)}
                         className={`group relative rounded-2xl overflow-hidden border-2 cursor-pointer transition flex flex-col bg-white dark:bg-slate-800/80 shadow-xs ${
                           estaSelecionada
@@ -716,12 +717,14 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
                               setImagensCarregadas(prev => new Set(prev).add(urlExibicao));
                             }}
                             onError={() => {
-                              if (!falhouOriginal && foto.thumbnail && foto.thumbnail !== urlExibicao) {
-                                // Se a URL original falhar por bloqueio de hotlink do site de origem, recorre ao thumbnail do Google
-                                setFalhasOriginal(prev => new Set(prev).add(urlAlvo));
-                              } else {
-                                setImagensComErro(prev => new Set(prev).add(urlAlvo));
-                              }
+                              setImagensComErro(prev => new Set(prev).add(urlAlvo));
+                              setFotosEncontradas(prev => prev.filter(f => (f.urlOriginal || f.url) !== urlAlvo));
+                              setSelecionadas(prev => {
+                                if (!prev.has(urlAlvo)) return prev;
+                                const next = new Set(prev);
+                                next.delete(urlAlvo);
+                                return next;
+                              });
                             }}
                           />
 

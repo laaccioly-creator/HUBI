@@ -14,7 +14,7 @@ const modelosIndisponiveis404 = new Set<string>([
   'gemini-2.0-flash',
   'gemini-1.5-flash',
   'gemini-1.5-flash-8b',
-  'gemini-3.5-flash-lite'
+  'gemini-2.5-flash'
 ]);
 
 // Fallback de contingência caso a rede do cliente oscile ou a listagem falhe temporariamente
@@ -89,10 +89,8 @@ export const calcularScoreModelo = (nome: string): number => {
     score += 2000;
   } else if (limpo === 'gemini-3.8-flash-lite') {
     score += 1600;
-  } else if (limpo === 'gemini-3.5-flash') {
-    score += 1200;
-  } else if (limpo === 'gemini-2.5-flash') {
-    score += 1000;
+  } else if (limpo === 'gemini-3.5-flash-lite' || limpo === 'gemini-3.5-flash') {
+    score += 1400;
   }
   // Penaliza modelos pesados (pro), que costumam ter latência maior para varejo/chat
   if (limpo.includes('pro')) {

@@ -94,7 +94,7 @@ import {
   obterEspecialidadeLoja,
   obterLocalizacaoLoja,
   montarTextoContextoRadar,
-  pesquisarPrecosServicosLocaisGeminiSearch,
+  pesquisarPrecosRadarUnificadoProxy,
   getGeminiApiKey,
   salvarGeminiApiKey,
   obterOuBuscarGeminiApiKey,
@@ -112,8 +112,7 @@ import {
   obterOuBuscarSerpApiKey,
   buscarPrecosShoppingSerpApi,
   ehCompraInternacional,
-  extrairTermoPrincipalProduto,
-  ofertaCorrespondeAoModeloPesquisado
+  extrairTermoPrincipalProduto
 } from '../services/serpApiService';
 import { catalogJevService } from '../services/catalogJevService';
 import {
@@ -366,7 +365,7 @@ const montarChaveCacheRadar = (
   const loc = tipo === 'servico'
     ? `${normalizar(contexto?.cidade)}_${normalizar(contexto?.estado)}`
     : '';
-  return `hubi_radar_precos_cache_v23_${tipo}_${seg}_${esp}_${loc}_${normalizar(termo)}`;
+  return `hubi_radar_precos_cache_v24_${tipo}_${seg}_${esp}_${loc}_${normalizar(termo)}`;
 };
 
 const obterCacheRadarMercado = (
@@ -479,54 +478,7 @@ export const pesquisarPrecosMercadoIA = async (
     }
   }
 
-  let apiKey = getGeminiApiKey(loja);
-  if (!apiKey && loja?.id) {
-    apiKey = await obterOuBuscarGeminiApiKey(loja);
-  }
-  if (!apiKey && !loja?.id) {
-    throw new Error('Chave da API do Google Gemini não configurada. Configure a chave no topo da página.');
-  }
-
-  // BIFURCAÇÃO 1: MODO SERVIÇO (estabelecimentos locais/regionais + plataformas de agendamento via Gemini Search)
-  if (tipoItemAtual === 'servico') {
-    const ofertasServicos = await pesquisarPrecosServicosLocaisGeminiSearch({
-      nomeServico: nomeOriginal,
-      categoriaNome,
-      segmento,
-      especialidade,
-      cidade,
-      estado,
-      loja
-    });
-
-    console.log(
-      `%c[HUBI PERF ⏱️]%c [RADAR_PRECOS:SERVICO] Concluído em ${Math.round(performance.now() - tInicioRadar)}ms (${ofertasServicos.length} estabelecimentos/fontes)`,
-      'color: #0ea5e9; font-weight: bold;',
-      'color: #38bdf8;'
-    );
-
-    const mediaServicos = ofertasServicos.length > 0
-      ? Number((ofertasServicos.reduce((acc, cur) => acc + cur.preco, 0) / ofertasServicos.length).toFixed(2))
-      : 0;
-
-    const rawServicos = ofertasServicos.map((s) => ({
-      loja: s.loja,
-      preco: s.preco,
-      tipo: s.tipo || 'Estabelecimento Local',
-      url: s.url
-    }));
-
-    const resultadoServico: DadosMercadoIA = {
-      ...processarListaConcorrentes(rawServicos, mediaServicos, opcoesExtras?.precoCusto),
-      tipoItem: 'servico',
-      contextoPesquisa: contextoPesquisaTexto
-    };
-
-    salvarCacheRadarMercado(termoCache, resultadoServico, contextoCache);
-    return resultadoServico;
-  }
-
-  // BIFURCAÇÃO 2: MODO PRODUTO (Serper Shopping + JEV + Complemento Gemini desambiguado por segmento/especialidade)
+  // 2. Validação da chave Serper.dev (usada tanto para produtos quanto para serviços locais)
   let serperKey = obterSerpApiKey(loja);
   if (!serperKey && loja?.id) {
     serperKey = await obterOuBuscarSerpApiKey(loja);
@@ -537,113 +489,42 @@ export const pesquisarPrecosMercadoIA = async (
     );
   }
 
-  // 2. Núcleo Unificado de Contexto e Score (HUBI JEV + Serper + Complemento Gemini quando < 6 lojas):
-  // Utiliza exatamente o mesmo pipeline consolidado na 1ª abertura, no Preencher com IA e no Atualizar Pesquisa.
-  const termoParaContexto = nomeOriginal.length >= 2 ? nomeOriginal : (barcode?.trim() || nomeOriginal);
-  const contextoJev = await catalogJevService.obterContextoUnificadoProdutoJev({
-    nomeProduto: termoParaContexto,
+  // 3. Pipeline Unificado Ultrarrápido (Serper.dev ~300ms + 1 chamada Zero-Trust no gemini-proxy com gemini-3.5-flash-lite)
+  const itensRadar = await pesquisarPrecosRadarUnificadoProxy({
+    nomeItem: nomeOriginal,
+    tipoItem: tipoItemAtual,
     categoriaNome,
-    segmentoLoja: segmento,
-    especialidadeLoja: especialidade,
-    loja,
-    etapa: 'RADAR_PRECOS',
-    permitirComplementoGemini: true,
-    forcarAtualizacao: opcoesExtras?.forcarAtualizacao
+    segmento,
+    especialidade,
+    cidade,
+    estado,
+    loja
   });
 
-  const termoCanônico = contextoJev.termoCanonico || termoCache;
-  const ofertasSerp = contextoJev.ofertasAprovadas;
-
-  const parsed: any = {
-    preco_medio: ofertasSerp.length > 0
-      ? Number((ofertasSerp.reduce((acc, cur) => acc + cur.preco, 0) / ofertasSerp.length).toFixed(2))
-      : 0,
-    concorrentes: ofertasSerp.map((it) => ({
-      loja: it.loja,
-      preco: it.preco,
-      tipo: it.tipo || 'Marketplace',
-      url: it.url
-    }))
-  };
-
   console.log(
-    `%c[HUBI PERF ⏱️]%c [RADAR_PRECOS] Concluído em ${Math.round(performance.now() - tInicioRadar)}ms (${ofertasSerp.length} lojas)`,
+    `%c[HUBI PERF ⏱️]%c [RADAR_PRECOS:${tipoItemAtual.toUpperCase()}] Concluído em ${Math.round(performance.now() - tInicioRadar)}ms (${itensRadar.length} fontes via Serper + gemini-proxy)`,
     'color: #0ea5e9; font-weight: bold;',
     'color: #38bdf8;'
   );
 
-  if (!parsed) throw new Error('Não foi possível interpretar a resposta da IA.');
+  const mediaCalculada = itensRadar.length > 0
+    ? Number((itensRadar.reduce((acc, cur) => acc + cur.preco, 0) / itensRadar.length).toFixed(2))
+    : 0;
 
-  const termoBuscaLinks = termoCanônico || nomeProduto;
-  const gerarUrlConcorrenteFallback = (lojaNome: string): string => {
-    const l = (lojaNome || '').toLowerCase();
-    const q = encodeURIComponent(termoBuscaLinks);
-    if (l.includes('mercado livre')) return `https://lista.mercadolivre.com.br/${q}`;
-    if (l.includes('amazon')) return `https://www.amazon.com.br/s?k=${q}`;
-    if (l.includes('shopee')) return `https://shopee.com.br/search?keyword=${q}`;
-    if (l.includes('magalu') || l.includes('magazine')) return `https://www.magazineluiza.com.br/busca/${q}`;
-    if (l.includes('kabum')) return `https://www.kabum.com.br/busca/${q}`;
-    if (l.includes('casas bahia')) return `https://www.casasbahia.com.br/${q}/b`;
-    if (l.includes('pichau')) return `https://www.pichau.com.br/search?q=${q}`;
-    if (l.includes('terabyte')) return `https://www.terabyteshop.com.br/busca?str=${q}`;
-    return `https://www.google.com/search?tbm=shop&q=${q}`;
-  };
-
-  // Se o HUBI JEV aprovou anúncios reais (>= 75%), prioriza estritamente os anúncios aprovados
-  let rawList: any[] = [];
-  if (ofertasSerp.length > 0) {
-    rawList = ofertasSerp.map((s) => ({
-      loja: s.loja,
-      preco: s.preco,
-      tipo: s.tipo || 'E-commerce Especializado',
-      url: s.url
-    }));
-
-    // Permite enriquecer com itens da IA apenas se houver menos de 4 lojas reais aprovadas e sem compra internacional/variante
-    if (rawList.length < 4) {
-      const lojasAprovadas = new Set(rawList.map((r: any) => String(r.loja || '').trim().toLowerCase()));
-      const listaIa = Array.isArray(parsed.concorrentes) ? parsed.concorrentes : [];
-      for (const itemIa of listaIa) {
-        const chaveLoja = String(itemIa.loja || '').trim().toLowerCase();
-        if (
-          chaveLoja &&
-          !lojasAprovadas.has(chaveLoja) &&
-          ofertaCorrespondeAoModeloPesquisado(
-            nomeOriginal || termoCanônico,
-            `${itemIa.loja || ''} ${itemIa.observacao || ''}`,
-            `${itemIa.url || ''}`
-          )
-        ) {
-          rawList.push(itemIa);
-          lojasAprovadas.add(chaveLoja);
-        }
-      }
-    }
-  } else {
-    rawList = Array.isArray(parsed.concorrentes) ? [...parsed.concorrentes] : [];
-  }
-
-  rawList = rawList.map((item: any) => {
-    let itemUrl = item.url || item.link || item.uri;
-    if (!itemUrl || !String(itemUrl).startsWith('http')) {
-      const matchSerp = ofertasSerp.find(
-        (s) => s.loja.toLowerCase() === String(item.loja || '').toLowerCase() && s.url
-      );
-      itemUrl = matchSerp?.url || gerarUrlConcorrenteFallback(item.loja || '');
-    }
-    return {
-      ...item,
-      url: itemUrl ? String(itemUrl) : undefined
-    };
-  });
+  const rawList = itensRadar.map((item) => ({
+    loja: item.loja,
+    preco: item.preco,
+    tipo: item.tipo || (tipoItemAtual === 'servico' ? 'Estabelecimento Local' : 'Marketplace'),
+    url: item.url
+  }));
 
   const resultadoProcessado: DadosMercadoIA = {
     ...processarListaConcorrentes(
       rawList,
-      Number(parsed.preco_medio) || 0,
+      mediaCalculada,
       opcoesExtras?.precoCusto
     ),
-    tipoItem: 'produto',
+    tipoItem: tipoItemAtual,
     contextoPesquisa: contextoPesquisaTexto
   };
 
@@ -2173,20 +2054,18 @@ export const ProdutoCadastro: React.FC = () => {
       return;
     }
 
-    if (tipoItem !== 'servico') {
-      let serperKey = obterSerpApiKey(loja);
-      if (!serperKey && loja?.id) {
-        serperKey = await obterOuBuscarSerpApiKey(loja);
-        if (serperKey && setLoja && loja) {
-          setLoja({ ...loja, serper_api_key: serperKey });
-        }
+    let serperKey = obterSerpApiKey(loja);
+    if (!serperKey && loja?.id) {
+      serperKey = await obterOuBuscarSerpApiKey(loja);
+      if (serperKey && setLoja && loja) {
+        setLoja({ ...loja, serper_api_key: serperKey });
       }
-      if (!serperKey) {
-        setErroMercado(
-          'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas gratuitas em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
-        );
-        return;
-      }
+    }
+    if (!serperKey) {
+      setErroMercado(
+        'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas gratuitas em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
+      );
+      return;
     }
 
     const contextoCache = {
@@ -4562,11 +4441,6 @@ export const ProdutoCadastro: React.FC = () => {
         segmentoLoja={segmentoLoja}
         loja={loja}
         onAbrirConfiguracaoChave={() => setModalOnboardingSerpApiAberto(true)}
-        onAvisoFalhaFotos={(qtdFalhas, qtdSalvas) => {
-          mostrarAviso(
-            `${qtdFalhas} foto(s) bloqueada(s) pelo site de origem foram ignoradas. ${qtdSalvas} foto(s) salva(s) na galeria.`
-          );
-        }}
         onAdicionarFotos={async (novas) => {
           const urlsValidas: string[] = [];
           const externasParaEspelhar: string[] = [];
@@ -4585,17 +4459,12 @@ export const ProdutoCadastro: React.FC = () => {
             try {
               setFazendoUploadFoto(true);
               setUploadStatusMsg('Salvando fotos na galeria...');
-              const { urlsSalvas, totalFalhas } = await espelharLoteObrigatorioNoStorage(
+              const { urlsSalvas } = await espelharLoteObrigatorioNoStorage(
                 externasParaEspelhar.map((u) => ({ imageUrl: u })),
                 loja.id,
                 id
               );
               urlsValidas.push(...urlsSalvas);
-              if (totalFalhas > 0) {
-                mostrarAviso(
-                  `${totalFalhas} foto(s) não puderam ser baixadas por bloqueio do site de origem e foram descartadas.`
-                );
-              }
             } finally {
               setFazendoUploadFoto(false);
               setUploadStatusMsg('');

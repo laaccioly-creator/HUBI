@@ -2013,3 +2013,158 @@ export const buscarEspecificacoesProdutoSerper = async (
     window.clearTimeout(timer);
   }
 };
+
+export interface SnippetRadarSerper {
+  titulo: string;
+  snippet: string;
+  url: string;
+  fonte: string;
+  precoTexto?: string;
+  precoNum?: number;
+}
+
+/**
+ * Busca rápida (~300ms) de snippets e ofertas via Serper.dev (/search + opcional /shopping)
+ * para alimentar o Radar de Preços de Mercado em uma única chamada Zero-Trust no gemini-proxy.
+ */
+export const buscarSnippetsRadarSerper = async (params: {
+  query: string;
+  incluirShopping?: boolean;
+  loja?: any;
+  num?: number;
+}): Promise<SnippetRadarSerper[]> => {
+  const queryLimpa = (params.query || '').replace(/\s+/g, ' ').trim();
+  if (!queryLimpa) return [];
+
+  let chaveLimpa = obterSerpApiKey(params.loja);
+  if (!chaveLimpa && params.loja?.id) {
+    try {
+      chaveLimpa = await obterOuBuscarSerpApiKey(params.loja);
+    } catch {}
+  }
+
+  if (!chaveLimpa) {
+    throw new SerpApiAuthError(
+      'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas grátis em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
+    );
+  }
+
+  const numResultados = Math.min(Math.max(params.num ?? 20, 10), 30);
+
+  const postSerper = async (
+    endpoint: 'search' | 'shopping',
+    bodyPayload: Record<string, any>
+  ): Promise<any> => {
+    const ctrl = new AbortController();
+    const timer = window.setTimeout(() => ctrl.abort(), 4000);
+    try {
+      const res = await fetch(`https://google.serper.dev/${endpoint}`, {
+        method: 'POST',
+        headers: {
+          'X-API-KEY': chaveLimpa!,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify(bodyPayload),
+        signal: ctrl.signal,
+      });
+      if (!res.ok) return null;
+      return await res.json().catch(() => null);
+    } catch {
+      return null;
+    } finally {
+      window.clearTimeout(timer);
+    }
+  };
+
+  const chamadas: Promise<any>[] = [
+    postSerper('search', { q: queryLimpa, gl: 'br', hl: 'pt-br', num: numResultados }),
+  ];
+
+  if (params.incluirShopping) {
+    chamadas.push(
+      postSerper('shopping', { q: queryLimpa, gl: 'br', hl: 'pt-br' })
+    );
+  }
+
+  const respostas = await Promise.all(chamadas);
+  const dataSearch = respostas[0];
+  const dataShopping = params.incluirShopping ? respostas[1] : null;
+
+  const vistos = new Set<string>();
+  const resultados: SnippetRadarSerper[] = [];
+
+  const adicionarItem = (item: SnippetRadarSerper) => {
+    const chave = `${item.url || ''}|${item.titulo}`.toLowerCase();
+    if (!item.titulo || vistos.has(chave)) return;
+    vistos.add(chave);
+    resultados.push(item);
+  };
+
+  // 1. Itens estruturados do Google Shopping (quando incluirShopping=true)
+  const shoppingBrutos = [
+    ...(Array.isArray(dataShopping?.shopping) ? dataShopping.shopping : []),
+    ...(Array.isArray(dataShopping?.shopping_results) ? dataShopping.shopping_results : []),
+    ...(Array.isArray(dataSearch?.shopping) ? dataSearch.shopping : []),
+  ];
+
+  for (const s of shoppingBrutos) {
+    if (!s || typeof s !== 'object') continue;
+    const titulo = String(s.title || '').trim();
+    const url = String(s.link || '').trim();
+    const precoTexto = String(s.price || '').trim();
+    const precoNum = extrairPrecoNumericoBr(precoTexto || s.extracted_price) ?? undefined;
+    const fonte = normalizarNomeLojaBr(String(s.source || ''), url);
+    if (!titulo || !precoNum || precoNum <= 0) continue;
+    adicionarItem({
+      titulo,
+      snippet: String(s.snippet || s.delivery || '').trim(),
+      url,
+      fonte,
+      precoTexto: `R$ ${precoNum.toFixed(2)}`,
+      precoNum,
+    });
+  }
+
+  // 2. Answer box / Knowledge Graph se existir
+  if (dataSearch?.answerBox && typeof dataSearch.answerBox === 'object') {
+    const ab = dataSearch.answerBox;
+    const snippetAb = `${String(ab.answer || '')} ${String(ab.snippet || '')}`.trim();
+    const urlAb = String(ab.link || '').trim();
+    if (snippetAb) {
+      const precoAb = extrairPrecoNumericoBr(snippetAb) ?? undefined;
+      adicionarItem({
+        titulo: String(ab.title || queryLimpa),
+        snippet: snippetAb,
+        url: urlAb,
+        fonte: normalizarNomeLojaBr('', urlAb) || 'Google',
+        precoTexto: precoAb ? `R$ ${precoAb.toFixed(2)}` : undefined,
+        precoNum: precoAb,
+      });
+    }
+  }
+
+  // 3. Resultados orgânicos (estabelecimentos locais, plataformas de agendamento e lojas)
+  const organicos = Array.isArray(dataSearch?.organic) ? dataSearch.organic : [];
+  for (const org of organicos) {
+    if (!org || typeof org !== 'object') continue;
+    const titulo = String(org.title || '').trim();
+    const snippet = String(org.snippet || '').trim();
+    const url = String(org.link || '').trim();
+    const fonteRaw = String(org.source || org.displayLink || '');
+    const fonte = normalizarNomeLojaBr(fonteRaw, url);
+    const priceRange = org.priceRange ? String(org.priceRange) : '';
+    const textoPreco = `${priceRange} ${snippet} ${titulo}`;
+    const precoNum = extrairPrecoNumericoBr(textoPreco) ?? undefined;
+    if (!titulo && !snippet) continue;
+    adicionarItem({
+      titulo: titulo || fonte || queryLimpa,
+      snippet: [priceRange, snippet].filter(Boolean).join(' | '),
+      url,
+      fonte,
+      precoTexto: precoNum ? `R$ ${precoNum.toFixed(2)}` : undefined,
+      precoNum,
+    });
+  }
+
+  return resultados.slice(0, 25);
+};

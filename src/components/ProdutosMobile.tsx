@@ -1297,20 +1297,18 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       return;
     }
 
-    if (tipoItemAtual !== 'servico') {
-      let serperKey = obterSerpApiKey(loja);
-      if (!serperKey && loja?.id) {
-        serperKey = await obterOuBuscarSerpApiKey(loja);
-        if (serperKey && setLoja && loja) {
-          setLoja({ ...loja, serper_api_key: serperKey });
-        }
+    let serperKey = obterSerpApiKey(loja);
+    if (!serperKey && loja?.id) {
+      serperKey = await obterOuBuscarSerpApiKey(loja);
+      if (serperKey && setLoja && loja) {
+        setLoja({ ...loja, serper_api_key: serperKey });
       }
-      if (!serperKey) {
-        setErroMercado(
-          'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas gratuitas em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
-        );
-        return;
-      }
+    }
+    if (!serperKey) {
+      setErroMercado(
+        'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas gratuitas em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
+      );
+      return;
     }
 
     // Se já temos dados do radar em memória para o mesmo tipo e contexto, apresenta imediatamente
@@ -6400,12 +6398,6 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           segmentoLoja={segmentoLoja}
           loja={loja}
           onAbrirConfiguracaoChave={() => setModalOnboardingSerpApiAberto(true)}
-          onAvisoFalhaFotos={(qtdFalhas, qtdSalvas) => {
-            setMensagemFeedback({
-              texto: `${qtdFalhas} foto(s) bloqueada(s) pelo site de origem foram ignoradas. ${qtdSalvas} foto(s) salva(s) na galeria.`,
-              tipo: 'erro'
-            });
-          }}
           onAdicionarFotos={async (novasFotos) => {
             const urlsValidas: string[] = [];
             const externasParaEspelhar: string[] = [];
@@ -6420,29 +6412,21 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
               }
             }
 
-            let falhasExtras = 0;
             if (externasParaEspelhar.length > 0 && loja?.id) {
               try {
                 setSalvandoFotosGaleria(true);
-                const { urlsSalvas, totalFalhas } = await espelharLoteObrigatorioNoStorage(
+                const { urlsSalvas } = await espelharLoteObrigatorioNoStorage(
                   externasParaEspelhar.map((u) => ({ imageUrl: u })),
                   loja.id,
                   produtoEditando?.id
                 );
                 urlsValidas.push(...urlsSalvas);
-                falhasExtras = totalFalhas;
               } finally {
                 setSalvandoFotosGaleria(false);
               }
             }
 
-            if (urlsValidas.length === 0) {
-              setMensagemFeedback({
-                texto: 'Nenhuma foto pôde ser salva porque o site de origem bloqueou o download.',
-                tipo: 'erro'
-              });
-              return;
-            }
+            if (urlsValidas.length === 0) return;
 
             setFormData(prev => {
               const fotosAtualizadas = [...prev.fotos];
@@ -6458,10 +6442,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
             });
 
             setMensagemFeedback({
-              texto: falhasExtras > 0
-                ? `${urlsValidas.length} foto(s) salva(s) na galeria. ${falhasExtras} foto(s) bloqueada(s) foram descartadas.`
-                : `${urlsValidas.length} foto(s) adicionada(s) à galeria!`,
-              tipo: falhasExtras > 0 ? 'erro' : 'sucesso'
+              texto: `${urlsValidas.length} foto(s) adicionada(s) à galeria!`,
+              tipo: 'sucesso'
             });
           }}
         />

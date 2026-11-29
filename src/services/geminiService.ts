@@ -6,6 +6,8 @@ import {
   obterOuBuscarSerpApiKey,
   buscarFotosGoogleImagesSerpApi,
   buscarPrecosShoppingSerpApi,
+  buscarSnippetsRadarSerper,
+  type SnippetRadarSerper,
   limparTermoParaBuscaGoogle,
   extrairTermoEnxutoBusca,
   extrairRamoCurtoLoja,
@@ -2606,18 +2608,29 @@ Responda EXCLUSIVAMENTE em JSON válido no formato:
 {"ofertas":[{"loja":"Nome da Loja","titulo":"Título exato do anúncio","preco":149.90,"url":"https://..."}]}`;
 
   const requestBody: any = {
-    model: 'gemini-2.5-flash',
+    model: 'gemini-3.5-flash-lite',
     tools: [{ google_search: {} }],
     contents: [{ parts: [{ text: prompt }] }],
     generationConfig: {
       temperature: 0.1,
-      maxOutputTokens: 1024,
-      thinkingConfig: { thinkingBudget: 0 }
+      maxOutputTokens: 1024
     }
   };
 
   try {
-    const resData = await executarRequisicaoGemini(apiKey, requestBody, loja?.id);
+    const resData = loja?.id
+      ? await invocarGeminiProxyDireto<any>(
+          {
+            loja_id: loja.id,
+            model: 'gemini-3.5-flash-lite',
+            tools: requestBody.tools,
+            contents: requestBody.contents,
+            generationConfig: requestBody.generationConfig,
+            safetySettings: SAFETY_SETTINGS_VAREJO
+          },
+          12000
+        )
+      : await executarRequisicaoGemini(apiKey, requestBody, loja?.id);
     const parts = resData?.candidates?.[0]?.content?.parts || [];
     const rawText = parts.map((p: any) => p?.text || '').join('\n').trim();
     if (!rawText) return [];
@@ -2723,8 +2736,258 @@ const classificarTipoEstabelecimentoServico = (
 };
 
 /**
- * Pesquisa preços médios de prestação de serviços locais/regionais com Gemini + Google Search Grounding,
- * aplicando filtro de público-alvo (feminino/estética, masculino ou neutro) e otimização de latência.
+ * Motor unificado e ultrarrápido (meta: 2-4s) do Radar de Preços de Mercado:
+ * 1) Busca contextualizada via Serper.dev (~300ms);
+ * 2) Única chamada Zero-Trust à Edge Function `gemini-proxy` (`gemini-3.5-flash-lite`)
+ *    para extrair e normalizar de 8 a 10 estabelecimentos/lojas distintas com preços e links.
+ */
+export const pesquisarPrecosRadarUnificadoProxy = async (params: {
+  nomeItem: string;
+  tipoItem: 'produto' | 'servico';
+  categoriaNome?: string;
+  segmento?: string;
+  especialidade?: string;
+  cidade?: string;
+  estado?: string;
+  loja?: any;
+}): Promise<ItemShoppingSerpApi[]> => {
+  const nomeItem = (params.nomeItem || '').trim();
+  if (!nomeItem) return [];
+
+  const lojaId = String(params.loja?.id || '').trim();
+  if (!lojaId) {
+    throw new Error('Loja não identificada para consultar a Rubi IA com segurança.');
+  }
+
+  const segmento = (params.segmento || obterNomeSegmentoLoja(params.loja) || '').trim();
+  const especialidade = (params.especialidade || obterEspecialidadeLoja(params.loja) || '').trim();
+  const ramoCurto = extrairRamoCurtoLoja(segmento);
+  const locLoja = obterLocalizacaoLoja(params.loja);
+  const cidade = (params.cidade || locLoja.cidade || '').trim();
+  const estado = (params.estado || locLoja.estado || '').trim();
+  const localidadeTexto = [cidade, estado].filter(Boolean).join(' - ') || 'Brasil';
+
+  const ehServico = params.tipoItem === 'servico';
+  const perfilPublico = ehServico
+    ? detectarPerfilPublicoServico(nomeItem, params.categoriaNome)
+    : 'neutro';
+
+  // 1. Query contextualizada na Serper.dev (~300ms)
+  let querySerper = '';
+  if (ehServico) {
+    const localQuery = [cidade, estado].filter(Boolean).join(' ').trim();
+    if (perfilPublico === 'feminino_estetica') {
+      querySerper = `"${nomeItem}" preco salao beleza ${localQuery} -barbearia -barber`.trim();
+    } else if (perfilPublico === 'masculino') {
+      querySerper = `"${nomeItem}" preco barbearia ${localQuery}`.trim();
+    } else {
+      querySerper = `"${nomeItem}" preco ${ramoCurto || 'salao'} ${localQuery} -barbearia -barber`.trim();
+    }
+  } else {
+    querySerper = `"${nomeItem}" ${ramoCurto} preco`.replace(/\s+/g, ' ').trim();
+  }
+
+  let snippetsBrutos: SnippetRadarSerper[] = await buscarSnippetsRadarSerper({
+    query: querySerper,
+    incluirShopping: !ehServico,
+    loja: params.loja,
+    num: 20
+  });
+
+  // Fallback rápido se a query estrita com aspas vier vazia
+  if (snippetsBrutos.length < 4) {
+    const queryAmpla = ehServico
+      ? `${nomeItem} preco ${[cidade, estado].filter(Boolean).join(' ')}`.trim()
+      : `${nomeItem} ${ramoCurto} preco`.trim();
+    if (queryAmpla.toLowerCase() !== querySerper.toLowerCase()) {
+      const extras = await buscarSnippetsRadarSerper({
+        query: queryAmpla,
+        incluirShopping: !ehServico,
+        loja: params.loja,
+        num: 20
+      });
+      const vistosUrls = new Set(snippetsBrutos.map((s) => `${s.url}|${s.titulo}`.toLowerCase()));
+      for (const item of extras) {
+        const k = `${item.url}|${item.titulo}`.toLowerCase();
+        if (!vistosUrls.has(k)) {
+          vistosUrls.add(k);
+          snippetsBrutos.push(item);
+        }
+      }
+    }
+  }
+
+  // Pré-filtragem determinística antes de enviar para o gemini-proxy
+  const snippetsFiltrados = snippetsBrutos
+    .filter((s) => {
+      const combinado = `${s.fonte} ${s.titulo} ${s.snippet} ${s.url}`;
+      if (ehServico) {
+        if (REGEX_FONTES_PROIBIDAS_SERVICO.test(combinado)) return false;
+        if (
+          perfilPublico !== 'masculino' &&
+          (REGEX_BARBEARIA.test(s.fonte) || REGEX_BARBEARIA.test(s.titulo) || REGEX_BARBEARIA.test(s.url))
+        ) {
+          return false;
+        }
+        return true;
+      }
+      if (!ehCompraInternacional(nomeItem) && ehCompraInternacional(combinado)) {
+        return false;
+      }
+      return true;
+    })
+    .slice(0, 20);
+
+  const blocoSnippets = snippetsFiltrados.length > 0
+    ? snippetsFiltrados
+        .map(
+          (s, idx) =>
+            `${idx + 1}. Fonte: "${s.fonte}" | Título: "${s.titulo}"${s.precoTexto ? ` | Preço: ${s.precoTexto}` : ''}${s.snippet ? ` | Trecho: "${s.snippet.slice(0, 140)}"` : ''}${s.url ? ` | URL: ${s.url}` : ''}`
+        )
+        .join('\n')
+    : 'Nenhum snippet direto encontrado.';
+
+  const regraEspecifica = ehServico
+    ? (perfilPublico === 'feminino_estetica'
+        ? `PÚBLICO FEMININO/ESTÉTICA em ${localidadeTexto}: extraia apenas salões de beleza, institutos de beleza, clínicas de estética, estúdios capilares ou plataformas de agendamento (Booksy, Trinks, Fresha, Singu, Avec). PROIBIDO incluir barbearias ("Barbearia", "Barber"), e-commerces de bens físicos (Mercado Livre, Amazon, Magalu, Shopee, Dafiti, Netshoes, Casas Bahia) ou portais internacionais (Expatistan, Numbeo).`
+        : perfilPublico === 'masculino'
+          ? `PÚBLICO MASCULINO em ${localidadeTexto}: priorize barbearias, salões masculinos/unissex e plataformas de agendamento (AppBarber, Booksy, Trinks). PROIBIDO e-commerces de produtos físicos ou Expatistan/Numbeo.`
+          : `SERVIÇOS LOCAIS em ${localidadeTexto}: extraia estabelecimentos locais do segmento "${segmento || 'serviços'}" e plataformas de agendamento. PROIBIDO e-commerces de produtos físicos, barbearias masculinas (se não for barba/corte masculino) ou Expatistan/Numbeo.`)
+    : `PRODUTOS NO BRASIL (segmento "${segmento || 'varejo'}"${especialidade ? `, especialidade "${especialidade}"` : ''}): extraia lojas e marketplaces brasileiros distintos com preço à vista em BRL (R$) para "${nomeItem}", desambiguando para o segmento da loja e ignorando compras internacionais ou acessórios/kits diferentes.`;
+
+  const prompt = `Você é um analista de precificação do sistema HUBI.
+Analise os resultados reais coletados da web abaixo e extraia/normalize entre 8 e 10 ${ehServico ? 'estabelecimentos locais ou plataformas de agendamento distintos' : 'lojas ou marketplaces distintos'} com seus respectivos preços em BRL (R$) e links reais.
+
+ITEM PESQUISADO: "${nomeItem}" (${ehServico ? 'Serviço' : 'Produto'})
+${params.categoriaNome ? `CATEGORIA: "${params.categoriaNome}"` : ''}
+${segmento ? `SEGMENTO: "${segmento}"` : ''}
+${especialidade ? `ESPECIALIDADE: "${especialidade}"` : ''}
+${ehServico ? `LOCALIDADE: "${localidadeTexto}"` : ''}
+
+REGRAS OBRIGATÓRIAS:
+1. ${regraEspecifica}
+2. Retorne no mínimo 8 e no máximo 10 itens com nomes de ${ehServico ? 'estabelecimentos' : 'lojas'} distintos (nunca repita o mesmo nome).
+3. Use os preços e URLs dos snippets abaixo sempre que disponíveis. Caso faltem preços explícitos nos snippets para completar 8 a 10 referências na região, você pode complementar com faixas médias realistas do mercado local brasileiro mantendo preços coerentes e coerência com o segmento.
+4. Responda EXCLUSIVAMENTE JSON válido no formato:
+{"itens":[{"nome":"Nome do Estabelecimento ou Loja","titulo":"Nome do item/serviço","preco":85.00,"tipo":"${ehServico ? (perfilPublico === 'feminino_estetica' ? 'Salão de Beleza Local' : 'Estabelecimento Local') : 'E-commerce / Marketplace'}","url":"https://..."}]}
+
+RESULTADOS SERPER:
+${blocoSnippets}`;
+
+  // 2. Única chamada Zero-Trust via Edge Function `gemini-proxy` (gemini-3.5-flash-lite)
+  const resData = await invocarGeminiProxyDireto<any>(
+    {
+      loja_id: lojaId,
+      model: 'gemini-3.5-flash-lite',
+      contents: [{ parts: [{ text: prompt }] }],
+      generationConfig: {
+        temperature: 0.1,
+        maxOutputTokens: 1024,
+        responseMimeType: 'application/json'
+      },
+      safetySettings: SAFETY_SETTINGS_VAREJO
+    },
+    12000
+  );
+
+  const parts = resData?.candidates?.[0]?.content?.parts || [];
+  const rawText = parts.map((p: any) => p?.text || '').join('\n').trim();
+  const parsed = rawText ? extrairJsonDoTexto(rawText) : null;
+  const listaBruta = Array.isArray(parsed?.itens)
+    ? parsed.itens
+    : Array.isArray(parsed?.estabelecimentos)
+      ? parsed.estabelecimentos
+      : Array.isArray(parsed?.ofertas)
+        ? parsed.ofertas
+        : Array.isArray(parsed)
+          ? parsed
+          : [];
+
+  const vistos = new Set<string>();
+  const resultados: ItemShoppingSerpApi[] = [];
+
+  const adicionarResultado = (
+    nomeEstabelecimento: string,
+    tituloItem: string,
+    precoNum: number,
+    urlBruta: string,
+    tipoRaw?: string
+  ) => {
+    if (!nomeEstabelecimento || !precoNum || precoNum <= 0) return;
+
+    const urlLimpa = urlBruta ? desembrulharUrlGoogle(urlBruta) : '';
+    const textoVerif = `${nomeEstabelecimento} ${tituloItem} ${urlLimpa}`;
+
+    if (ehServico) {
+      if (REGEX_FONTES_PROIBIDAS_SERVICO.test(textoVerif)) return;
+      if (
+        perfilPublico !== 'masculino' &&
+        (REGEX_BARBEARIA.test(nomeEstabelecimento) || REGEX_BARBEARIA.test(urlLimpa))
+      ) {
+        return;
+      }
+    } else {
+      if (!ehCompraInternacional(nomeItem) && ehCompraInternacional(textoVerif)) return;
+    }
+
+    const chaveNome = nomeEstabelecimento.toLowerCase().trim();
+    if (!chaveNome || chaveNome === 'google' || chaveNome === 'google shopping' || chaveNome.includes('google.com')) {
+      return;
+    }
+    if (vistos.has(chaveNome)) return;
+    vistos.add(chaveNome);
+
+    const urlFinal =
+      urlLimpa && urlLimpa.startsWith('http')
+        ? urlLimpa
+        : ehServico
+          ? `https://www.google.com/search?q=${encodeURIComponent(`${nomeEstabelecimento} ${nomeItem} ${localidadeTexto}`.trim())}`
+          : `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(`${nomeEstabelecimento} ${nomeItem}`.trim())}`;
+
+    resultados.push({
+      titulo: tituloItem || nomeItem,
+      loja: nomeEstabelecimento,
+      preco: Number(precoNum.toFixed(2)),
+      precoTexto: `R$ ${precoNum.toFixed(2)}`,
+      url: urlFinal,
+      tipo: ehServico
+        ? classificarTipoEstabelecimentoServico(
+            nomeEstabelecimento,
+            urlFinal,
+            tipoRaw,
+            `${segmento} ${especialidade}`,
+            perfilPublico
+          )
+        : (tipoRaw && tipoRaw.trim()) || classificarTipoLojaShopping(nomeEstabelecimento)
+    });
+  };
+
+  for (const item of listaBruta) {
+    const nome = String(item?.nome || item?.estabelecimento || item?.loja || '').trim();
+    const titulo = String(item?.titulo || item?.servico || nomeItem).trim();
+    const preco = extrairPrecoNumericoBr(item?.preco ?? item?.price);
+    const url = String(item?.url || item?.link || '').trim();
+    if (nome && preco && preco > 0) {
+      adicionarResultado(nome, titulo, preco, url, item?.tipo);
+    }
+    if (resultados.length >= 10) break;
+  }
+
+  // Completa até 10 itens usando snippets diretos da Serper que já tenham preço válido (caso o JSON tenha retornado < 10)
+  if (resultados.length < 10) {
+    for (const s of snippetsFiltrados) {
+      if (s.precoNum && s.precoNum > 0) {
+        adicionarResultado(s.fonte || 'Estabelecimento', s.titulo, s.precoNum, s.url);
+      }
+      if (resultados.length >= 10) break;
+    }
+  }
+
+  return resultados.slice(0, 10);
+};
+
+/**
+ * Wrapper retrocompatível para pesquisa de preços de serviços locais via Radar Unificado Zero-Trust.
  */
 export const pesquisarPrecosServicosLocaisGeminiSearch = async (params: {
   nomeServico: string;
@@ -2735,132 +2998,16 @@ export const pesquisarPrecosServicosLocaisGeminiSearch = async (params: {
   estado?: string;
   loja?: any;
 }): Promise<ItemShoppingSerpApi[]> => {
-  const nomeServico = (params.nomeServico || '').trim();
-  if (!nomeServico) return [];
-
-  let apiKey = getGeminiApiKey(params.loja);
-  if (!apiKey && params.loja?.id) {
-    try {
-      apiKey = await obterOuBuscarGeminiApiKey(params.loja);
-    } catch {}
-  }
-  if (!apiKey && !params.loja?.id) {
-    throw new Error('Chave da API do Google Gemini não configurada. Configure a chave nas Configurações da Loja.');
-  }
-
-  const segmento = (params.segmento || obterNomeSegmentoLoja(params.loja) || '').trim();
-  const especialidade = (params.especialidade || obterEspecialidadeLoja(params.loja) || '').trim();
-  const locLoja = obterLocalizacaoLoja(params.loja);
-  const cidade = (params.cidade || locLoja.cidade || '').trim();
-  const estado = (params.estado || locLoja.estado || '').trim();
-  const localidadeTexto = [cidade, estado].filter(Boolean).join(' - ') || 'Brasil';
-  const perfilPublico = detectarPerfilPublicoServico(nomeServico, params.categoriaNome);
-
-  const regraPublico =
-    perfilPublico === 'feminino_estetica'
-      ? `PÚBLICO FEMININO/ESTÉTICA: Busque exclusivamente salões de beleza, institutos de beleza, esmalterias, clínicas de estética e estúdios capilares em ${localidadeTexto}. PROIBIDO incluir estabelecimentos com "Barbearia" ou "Barber" no nome.`
-      : perfilPublico === 'masculino'
-        ? `PÚBLICO MASCULINO: Priorize barbearias e salões masculinos/unissex em ${localidadeTexto}.`
-        : `PÚBLICO NEUTRO/UNISSEX: Busque salões de beleza e estúdios unissex em ${localidadeTexto} (ou prestadores locais do segmento "${segmento || 'serviços'}"), evitando barbearias exclusivamente masculinas.`;
-
-  const prompt = `Busque no Google Brasil preços reais em R$ (BRL) para o serviço "${nomeServico}" em ${localidadeTexto}.
-${params.categoriaNome ? `Categoria: ${params.categoriaNome}. ` : ''}${segmento ? `Segmento: ${segmento}. ` : ''}${especialidade ? `Especialidade: ${especialidade}. ` : ''}
-${regraPublico}
-Priorize estabelecimentos locais reais e plataformas de agendamento (Booksy, Trinks, AppBarber, Fresha, Singu, Avec, GetNinjas).
-PROIBIDO: e-commerces/marketplaces de bens físicos (Mercado Livre, Amazon, Magazine Luiza, Magalu, Shopee, Dafiti, Netshoes, Casas Bahia, Americanas, AliExpress, Shein) e portais de custo de vida (Expatistan, Numbeo, LivingCost).
-Retorne de 4 a 6 estabelecimentos reais distintos.
-
-Responda SOMENTE JSON válido:
-{"estabelecimentos":[{"estabelecimento":"Nome","servico":"Serviço","preco":80.00,"tipo":"Salão de Beleza Local","url":"https://..."}]}`;
-
-  const requestBody: any = {
-    model: 'gemini-2.5-flash',
-    tools: [{ google_search: {} }],
-    contents: [{ parts: [{ text: prompt }] }],
-    generationConfig: {
-      temperature: 0.1,
-      maxOutputTokens: 768,
-      thinkingConfig: { thinkingBudget: 0 }
-    }
-  };
-
-  try {
-    const resData = await executarRequisicaoGemini(apiKey, requestBody, params.loja?.id);
-    const parts = resData?.candidates?.[0]?.content?.parts || [];
-    const rawText = parts.map((p: any) => p?.text || '').join('\n').trim();
-    if (!rawText) return [];
-
-    const parsed = extrairJsonDoTexto(rawText);
-    const lista = Array.isArray(parsed?.estabelecimentos)
-      ? parsed.estabelecimentos
-      : Array.isArray(parsed?.ofertas)
-        ? parsed.ofertas
-        : Array.isArray(parsed)
-          ? parsed
-          : [];
-
-    const vistos = new Set<string>();
-    const resultados: ItemShoppingSerpApi[] = [];
-
-    for (const item of lista) {
-      const nomeEstabelecimento = String(
-        item?.estabelecimento || item?.loja || item?.nome || ''
-      ).trim();
-      const tituloServico = String(item?.servico || item?.titulo || nomeServico).trim();
-      const urlBruta = String(item?.url || item?.link || '').trim();
-      const urlLimpa = urlBruta ? desembrulharUrlGoogle(urlBruta) : '';
-      const precoNum = extrairPrecoNumericoBr(item?.preco ?? item?.price);
-
-      if (!nomeEstabelecimento || !precoNum || precoNum <= 0) continue;
-
-      const textoVerificacao = `${nomeEstabelecimento} ${tituloServico} ${urlLimpa}`;
-      if (REGEX_FONTES_PROIBIDAS_SERVICO.test(textoVerificacao)) {
-        continue;
-      }
-
-      // Descarta barbearias quando o serviço não for explicitamente masculino/barba
-      if (
-        perfilPublico !== 'masculino' &&
-        (REGEX_BARBEARIA.test(nomeEstabelecimento) || REGEX_BARBEARIA.test(urlLimpa))
-      ) {
-        continue;
-      }
-
-      const nomeLower = nomeEstabelecimento.toLowerCase();
-      if (nomeLower === 'google' || nomeLower === 'google shopping' || nomeLower.includes('google.com')) {
-        continue;
-      }
-      if (vistos.has(nomeLower)) continue;
-      vistos.add(nomeLower);
-
-      const urlFinal =
-        urlLimpa && urlLimpa.startsWith('http')
-          ? urlLimpa
-          : `https://www.google.com/search?q=${encodeURIComponent(`${nomeEstabelecimento} ${nomeServico} ${localidadeTexto}`.trim())}`;
-
-      resultados.push({
-        titulo: tituloServico,
-        loja: nomeEstabelecimento,
-        preco: precoNum,
-        precoTexto: `R$ ${precoNum.toFixed(2)}`,
-        url: urlFinal,
-        tipo: classificarTipoEstabelecimentoServico(
-          nomeEstabelecimento,
-          urlFinal,
-          item?.tipo,
-          `${segmento} ${especialidade}`,
-          perfilPublico
-        )
-      });
-
-      if (resultados.length >= 6) break;
-    }
-
-    return resultados;
-  } catch (err) {
-    console.warn('[GeminiSearchServicosLocais] Erro ao pesquisar preços regionais de serviços:', err);
-    throw err;
-  }
+  return pesquisarPrecosRadarUnificadoProxy({
+    nomeItem: params.nomeServico,
+    tipoItem: 'servico',
+    categoriaNome: params.categoriaNome,
+    segmento: params.segmento,
+    especialidade: params.especialidade,
+    cidade: params.cidade,
+    estado: params.estado,
+    loja: params.loja
+  });
 };
 
 export interface TextosApresentacaoCatalogoIA {
