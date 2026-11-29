@@ -86,6 +86,10 @@ import {
 import {
   atualizarProdutoExistenteComIA,
   obterNomeSegmentoLoja,
+  obterEspecialidadeLoja,
+  obterLocalizacaoLoja,
+  montarTextoContextoRadar,
+  pesquisarPrecosServicosLocaisGeminiSearch,
   getGeminiApiKey,
   salvarGeminiApiKey,
   obterOuBuscarGeminiApiKey,
@@ -131,6 +135,8 @@ export interface DadosMercadoIA {
   menoresPrecos: PrecoConcorrente[];
   maioresPrecos: PrecoConcorrente[];
   dataConsulta: string;
+  tipoItem?: 'produto' | 'servico';
+  contextoPesquisa?: string;
 }
 
 export interface ProdutoSugeridoIA {
@@ -322,11 +328,40 @@ const processarListaConcorrentes = (
   };
 };
 
-// Cache em Memória + localStorage para o Radar de Preços de Mercado (0ms para o mesmo termo pesquisado)
+// Cache em Memória + localStorage para o Radar de Preços de Mercado (0ms para o mesmo termo e contexto pesquisados)
 const cacheRadarMercadoMemoria = new Map<string, { timestamp: number; dados: DadosMercadoIA }>();
 
-const obterCacheRadarMercado = (termo: string): DadosMercadoIA | null => {
-  const chave = `hubi_radar_precos_cache_v21_${termo.toLowerCase().trim()}`;
+const montarChaveCacheRadar = (
+  termo: string,
+  contexto?: {
+    tipoItem?: 'produto' | 'servico';
+    segmento?: string;
+    especialidade?: string;
+    cidade?: string;
+    estado?: string;
+  }
+): string => {
+  const normalizar = (v?: string) => (v || '').toLowerCase().trim().replace(/\s+/g, ' ');
+  const tipo = contexto?.tipoItem === 'servico' ? 'servico' : 'produto';
+  const seg = normalizar(contexto?.segmento);
+  const esp = normalizar(contexto?.especialidade);
+  const loc = tipo === 'servico'
+    ? `${normalizar(contexto?.cidade)}_${normalizar(contexto?.estado)}`
+    : '';
+  return `hubi_radar_precos_cache_v22_${tipo}_${seg}_${esp}_${loc}_${normalizar(termo)}`;
+};
+
+const obterCacheRadarMercado = (
+  termo: string,
+  contexto?: {
+    tipoItem?: 'produto' | 'servico';
+    segmento?: string;
+    especialidade?: string;
+    cidade?: string;
+    estado?: string;
+  }
+): DadosMercadoIA | null => {
+  const chave = montarChaveCacheRadar(termo, contexto);
   const TTL_MS = 1000 * 60 * 60 * 6; // 6 horas
   const emMem = cacheRadarMercadoMemoria.get(chave);
   if (emMem && Date.now() - emMem.timestamp < TTL_MS && emMem.dados.totalPesquisados > 0) {
@@ -345,9 +380,19 @@ const obterCacheRadarMercado = (termo: string): DadosMercadoIA | null => {
   return null;
 };
 
-const salvarCacheRadarMercado = (termo: string, dados: DadosMercadoIA) => {
+const salvarCacheRadarMercado = (
+  termo: string,
+  dados: DadosMercadoIA,
+  contexto?: {
+    tipoItem?: 'produto' | 'servico';
+    segmento?: string;
+    especialidade?: string;
+    cidade?: string;
+    estado?: string;
+  }
+) => {
   if (!dados || dados.totalPesquisados === 0) return;
-  const chave = `hubi_radar_precos_cache_v21_${termo.toLowerCase().trim()}`;
+  const chave = montarChaveCacheRadar(termo, contexto);
   const item = { timestamp: Date.now(), dados };
   cacheRadarMercadoMemoria.set(chave, item);
   const serializado = JSON.stringify(item);
@@ -371,32 +416,48 @@ export const pesquisarPrecosMercadoIA = async (
     precoVendaAtual?: number;
     tipoUnidade?: string;
     forcarAtualizacao?: boolean;
+    tipoItem?: 'produto' | 'servico';
+    segmento?: string;
+    especialidade?: string;
+    cidade?: string;
+    estado?: string;
   }
 ): Promise<DadosMercadoIA> => {
   const tInicioRadar = performance.now();
   const nomeOriginal = (nomeProduto || '').trim();
-  const termoCache = extrairTermoPrincipalProduto(nomeOriginal) || nomeOriginal;
+  const tipoItemAtual: 'produto' | 'servico' = opcoesExtras?.tipoItem === 'servico' ? 'servico' : 'produto';
+  const segmento = (opcoesExtras?.segmento || segmentoLoja || (loja ? obterNomeSegmentoLoja(loja) : '') || '').trim();
+  const especialidade = (opcoesExtras?.especialidade ?? (loja ? obterEspecialidadeLoja(loja) : '')).trim();
+  const locLoja = obterLocalizacaoLoja(loja);
+  const cidade = (opcoesExtras?.cidade ?? locLoja.cidade).trim();
+  const estado = (opcoesExtras?.estado ?? locLoja.estado).trim().toUpperCase();
 
-  let serperKey = obterSerpApiKey(loja);
-  if (!serperKey && loja?.id) {
-    serperKey = await obterOuBuscarSerpApiKey(loja);
-  }
-  if (!serperKey) {
-    throw new Error(
-      'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas gratuitas em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
-    );
-  }
+  const contextoCache = {
+    tipoItem: tipoItemAtual,
+    segmento,
+    especialidade,
+    cidade,
+    estado
+  };
+  const contextoPesquisaTexto = montarTextoContextoRadar(contextoCache);
+  const termoCache = tipoItemAtual === 'servico'
+    ? nomeOriginal
+    : (extrairTermoPrincipalProduto(nomeOriginal) || nomeOriginal);
 
   // 1. Verificação instantânea no Cache Local (Memória + localStorage) em 0ms
   if (!opcoesExtras?.forcarAtualizacao && termoCache) {
-    const radarEmCache = obterCacheRadarMercado(termoCache);
+    const radarEmCache = obterCacheRadarMercado(termoCache, contextoCache);
     if (radarEmCache) {
       console.log(
-        `%c[HUBI PERF ⏱️]%c [RADAR_PRECOS] ⚡ [CACHE INSTANTÂNEO] ${radarEmCache.totalPesquisados} lojas em ${Math.round(performance.now() - tInicioRadar)}ms para "${nomeOriginal}"`,
+        `%c[HUBI PERF ⏱️]%c [RADAR_PRECOS] ⚡ [CACHE INSTANTÂNEO] ${radarEmCache.totalPesquisados} fontes em ${Math.round(performance.now() - tInicioRadar)}ms para "${nomeOriginal}" (${contextoPesquisaTexto})`,
         'color: #0ea5e9; font-weight: bold;',
         'color: #38bdf8;'
       );
-      return radarEmCache;
+      return {
+        ...radarEmCache,
+        tipoItem: tipoItemAtual,
+        contextoPesquisa: radarEmCache.contextoPesquisa || contextoPesquisaTexto
+      };
     }
   }
 
@@ -408,7 +469,55 @@ export const pesquisarPrecosMercadoIA = async (
     throw new Error('Chave da API do Google Gemini não configurada. Configure a chave no topo da página.');
   }
 
-  const segmento = segmentoLoja || (loja ? obterNomeSegmentoLoja(loja) : '') || '';
+  // BIFURCAÇÃO 1: MODO SERVIÇO (estabelecimentos locais/regionais + plataformas de agendamento via Gemini Search)
+  if (tipoItemAtual === 'servico') {
+    const ofertasServicos = await pesquisarPrecosServicosLocaisGeminiSearch({
+      nomeServico: nomeOriginal,
+      categoriaNome,
+      segmento,
+      especialidade,
+      cidade,
+      estado,
+      loja
+    });
+
+    console.log(
+      `%c[HUBI PERF ⏱️]%c [RADAR_PRECOS:SERVICO] Concluído em ${Math.round(performance.now() - tInicioRadar)}ms (${ofertasServicos.length} estabelecimentos/fontes)`,
+      'color: #0ea5e9; font-weight: bold;',
+      'color: #38bdf8;'
+    );
+
+    const mediaServicos = ofertasServicos.length > 0
+      ? Number((ofertasServicos.reduce((acc, cur) => acc + cur.preco, 0) / ofertasServicos.length).toFixed(2))
+      : 0;
+
+    const rawServicos = ofertasServicos.map((s) => ({
+      loja: s.loja,
+      preco: s.preco,
+      tipo: s.tipo || 'Estabelecimento Local',
+      url: s.url
+    }));
+
+    const resultadoServico: DadosMercadoIA = {
+      ...processarListaConcorrentes(rawServicos, mediaServicos, opcoesExtras?.precoCusto),
+      tipoItem: 'servico',
+      contextoPesquisa: contextoPesquisaTexto
+    };
+
+    salvarCacheRadarMercado(termoCache, resultadoServico, contextoCache);
+    return resultadoServico;
+  }
+
+  // BIFURCAÇÃO 2: MODO PRODUTO (Serper Shopping + JEV + Complemento Gemini desambiguado por segmento/especialidade)
+  let serperKey = obterSerpApiKey(loja);
+  if (!serperKey && loja?.id) {
+    serperKey = await obterOuBuscarSerpApiKey(loja);
+  }
+  if (!serperKey) {
+    throw new Error(
+      'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas gratuitas em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
+    );
+  }
 
   // 2. Núcleo Unificado de Contexto e Score (HUBI JEV + Serper + Complemento Gemini quando < 6 lojas):
   // Utiliza exatamente o mesmo pipeline consolidado na 1ª abertura, no Preencher com IA e no Atualizar Pesquisa.
@@ -417,82 +526,16 @@ export const pesquisarPrecosMercadoIA = async (
     nomeProduto: termoParaContexto,
     categoriaNome,
     segmentoLoja: segmento,
+    especialidadeLoja: especialidade,
     loja,
     etapa: 'RADAR_PRECOS',
-    permitirComplementoGemini: true
+    permitirComplementoGemini: true,
+    forcarAtualizacao: opcoesExtras?.forcarAtualizacao
   });
 
   const termoCanônico = contextoJev.termoCanonico || termoCache;
   const ofertasSerp = contextoJev.ofertasAprovadas;
 
-  const blocoOfertasSerp = ofertasSerp.length > 0
-    ? `\nANÚNCIOS REAIS APROVADOS PELO RUBI JEV (SCORE >= 75% PARA O MODELO EXATO "${nomeOriginal}"):\n` +
-      ofertasSerp
-        .slice(0, 15)
-        .map(
-          (it, idx) =>
-            `${idx + 1}. [Score JEV: ${Math.round(it.scoreJev * 100)}%] Produto: "${it.titulo}" | Loja: "${it.loja}" | Preço: R$ ${it.preco.toFixed(2)}${it.url ? ` | URL: ${it.url}` : ''}`
-        )
-        .join('\n') +
-      `\n\nINSTRUÇÃO CRÍTICA: Calcule a média e liste as lojas com base nos anúncios aprovados pelo score do RUBI JEV acima para o modelo exato ("${nomeOriginal}"), preservando os preços e URLs reais. NUNCA inclua versões diferentes (Plus, Pro, Combo, CFS, Max, Mini, Kit, Peça) que não estejam no nome pesquisado.`
-    : '';
-
-  const promptTexto = `
-Você é um especialista em inteligência de precificação no e-commerce brasileiro${segmento ? ` (segmento: "${segmento}")` : ''}.
-Estruture os preços reais de varejo no Brasil para o modelo exato:
-
-PRODUTO EXATO PESQUISADO: "${nomeOriginal || termoCanônico}"
-${categoriaNome ? `CATEGORIA: "${categoriaNome}"` : ''}
-${opcoesExtras?.precoCusto ? `PREÇO DE CUSTO: R$ ${opcoesExtras.precoCusto.toFixed(2)}` : ''}
-${blocoOfertasSerp}
-
-REGRAS ESTRITAS:
-1. Priorize 100% os anúncios reais aprovados pelo score do RUBI JEV (>= 75%) listados acima, mantendo lojas distintas (sem repetir a mesma loja).
-2. Exija correspondência exata com o modelo "${nomeOriginal || termoCanônico}". NUNCA misture versões diferentes (ex: Plus, Pro, Combo, CFS, Max, Mini) nem acessórios/kits/peças.
-3. Priorize o preço à vista atual em BRL (R$) e mantenha a URL real no campo "url".
-
-Retorne EXCLUSIVAMENTE JSON válido contendo "preco_medio" e "concorrentes".
-`;
-
-  const requestBody: any = {
-    model: 'gemini-3.8-flash',
-    contents: [
-      {
-        parts: [{ text: promptTexto }]
-      }
-    ],
-    generationConfig: {
-      temperature: 0.1,
-      maxOutputTokens: 1024,
-      thinkingConfig: {
-        thinkingBudget: 0
-      },
-      responseMimeType: 'application/json',
-      responseSchema: {
-        type: 'OBJECT',
-        properties: {
-          preco_medio: { type: 'NUMBER' },
-          concorrentes: {
-            type: 'ARRAY',
-            items: {
-              type: 'OBJECT',
-              properties: {
-                loja: { type: 'STRING' },
-                preco: { type: 'NUMBER' },
-                tipo: { type: 'STRING' },
-                url: { type: 'STRING' }
-              },
-              required: ['loja', 'preco', 'tipo']
-            }
-          }
-        },
-        required: ['preco_medio', 'concorrentes']
-      }
-    }
-  };
-
-  // Se a Serper + JEV (e eventual fallback fundamentado no Google Search) retornaram 0 ofertas reais,
-  // NUNCA inventar preços de memória via Gemini sem grounding: retorna lista vazia para preenchimento manual.
   const parsed: any = {
     preco_medio: ofertasSerp.length > 0
       ? Number((ofertasSerp.reduce((acc, cur) => acc + cur.preco, 0) / ofertasSerp.length).toFixed(2))
@@ -576,13 +619,17 @@ Retorne EXCLUSIVAMENTE JSON válido contendo "preco_medio" e "concorrentes".
     };
   });
 
-  const resultadoProcessado = processarListaConcorrentes(
-    rawList,
-    Number(parsed.preco_medio) || 0,
-    opcoesExtras?.precoCusto
-  );
+  const resultadoProcessado: DadosMercadoIA = {
+    ...processarListaConcorrentes(
+      rawList,
+      Number(parsed.preco_medio) || 0,
+      opcoesExtras?.precoCusto
+    ),
+    tipoItem: 'produto',
+    contextoPesquisa: contextoPesquisaTexto
+  };
 
-  salvarCacheRadarMercado(termoCache, resultadoProcessado);
+  salvarCacheRadarMercado(termoCache, resultadoProcessado, contextoCache);
   return resultadoProcessado;
 };
 
@@ -596,6 +643,8 @@ export const ProdutoCadastro: React.FC = () => {
   const permissions = usePermissions();
   const { mostrarSucesso, mostrarAviso, mostrarErro } = useFeedbackModal();
   const segmentoLoja = useMemo(() => obterNomeSegmentoLoja(loja), [loja]);
+  const especialidadeLoja = useMemo(() => obterEspecialidadeLoja(loja), [loja]);
+  const localizacaoLoja = useMemo(() => obterLocalizacaoLoja(loja), [loja]);
 
   const [produtosDaLoja, setProdutosDaLoja] = useState<Produto[]>([]);
   const [duplicadoModal, setDuplicadoModal] = useState<{
@@ -2068,44 +2117,81 @@ export const ProdutoCadastro: React.FC = () => {
     }
   };
 
+  const contextoRadarTexto = useMemo(
+    () =>
+      montarTextoContextoRadar({
+        tipoItem,
+        segmento: segmentoLoja,
+        especialidade: especialidadeLoja,
+        cidade: localizacaoLoja.cidade,
+        estado: localizacaoLoja.estado
+      }),
+    [tipoItem, segmentoLoja, especialidadeLoja, localizacaoLoja]
+  );
+
   // Funções do Radar de Preços de Mercado
   const handleAbrirRadarPrecos = async () => {
     setModalRadarAberto(true);
     setErroMercado(null);
 
     if (!nome.trim()) {
-      setErroMercado('Por favor, informe o nome do produto no formulário primeiro para pesquisar os concorrentes.');
-      return;
-    }
-
-    let serperKey = obterSerpApiKey(loja);
-    if (!serperKey && loja?.id) {
-      serperKey = await obterOuBuscarSerpApiKey(loja);
-      if (serperKey && setLoja && loja) {
-        setLoja({ ...loja, serper_api_key: serperKey });
-      }
-    }
-    if (!serperKey) {
       setErroMercado(
-        'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas gratuitas em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
+        tipoItem === 'servico'
+          ? 'Por favor, informe o nome do serviço no formulário primeiro para pesquisar os preços na região.'
+          : 'Por favor, informe o nome do produto no formulário primeiro para pesquisar os concorrentes.'
       );
       return;
     }
 
-    // Verifica cache instantâneo (Memória / localStorage) para o termo atual
-    const termoLimpo = extrairTermoPrincipalProduto(nome) || nome.trim();
-    const emCache = obterCacheRadarMercado(termoLimpo);
+    if (tipoItem !== 'servico') {
+      let serperKey = obterSerpApiKey(loja);
+      if (!serperKey && loja?.id) {
+        serperKey = await obterOuBuscarSerpApiKey(loja);
+        if (serperKey && setLoja && loja) {
+          setLoja({ ...loja, serper_api_key: serperKey });
+        }
+      }
+      if (!serperKey) {
+        setErroMercado(
+          'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas gratuitas em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
+        );
+        return;
+      }
+    }
+
+    const contextoCache = {
+      tipoItem,
+      segmento: segmentoLoja,
+      especialidade: especialidadeLoja,
+      cidade: localizacaoLoja.cidade,
+      estado: localizacaoLoja.estado
+    };
+
+    // Verifica cache instantâneo (Memória / localStorage) para o termo e contexto atuais
+    const termoLimpo = tipoItem === 'servico'
+      ? nome.trim()
+      : (extrairTermoPrincipalProduto(nome) || nome.trim());
+    const emCache = obterCacheRadarMercado(termoLimpo, contextoCache);
     if (emCache) {
       console.log(
-        `%c[HUBI SERPAPI ✅]%c ⚡ [CACHE INSTANTÂNEO] Recuperadas ${emCache.totalPesquisados} lojas em 0ms para "${termoLimpo}"`,
+        `%c[HUBI SERPAPI ✅]%c ⚡ [CACHE INSTANTÂNEO] Recuperadas ${emCache.totalPesquisados} fontes em 0ms para "${termoLimpo}"`,
         'background: #16a34a; color: #ffffff; font-weight: bold; padding: 2px 6px; border-radius: 4px;',
         'color: #16a34a; font-weight: bold;'
       );
-      setDadosMercado(emCache);
+      setDadosMercado({
+        ...emCache,
+        tipoItem,
+        contextoPesquisa: emCache.contextoPesquisa || contextoRadarTexto
+      });
       return;
     }
 
-    if (dadosMercado && dadosMercado.totalPesquisados > 0) {
+    if (
+      dadosMercado &&
+      dadosMercado.totalPesquisados > 0 &&
+      dadosMercado.tipoItem === tipoItem &&
+      dadosMercado.contextoPesquisa === contextoRadarTexto
+    ) {
       return;
     }
 
@@ -2114,7 +2200,11 @@ export const ProdutoCadastro: React.FC = () => {
 
   const buscarConcorrentesMercado = async (forcarAtualizacao = false) => {
     if (!nome.trim()) {
-      setErroMercado('Informe o nome do produto para realizar a pesquisa de mercado.');
+      setErroMercado(
+        tipoItem === 'servico'
+          ? 'Informe o nome do serviço para realizar a pesquisa regional.'
+          : 'Informe o nome do produto para realizar a pesquisa de mercado.'
+      );
       return;
     }
     try {
@@ -2122,7 +2212,12 @@ export const ProdutoCadastro: React.FC = () => {
       setErroMercado(null);
       const catNome = categorias.find(c => c.id === categoriaId)?.nome;
       const resultado = await pesquisarPrecosMercadoIA(nome, catNome, codigoBarras, loja, segmentoLoja, {
-        forcarAtualizacao
+        forcarAtualizacao,
+        tipoItem,
+        segmento: segmentoLoja,
+        especialidade: especialidadeLoja,
+        cidade: localizacaoLoja.cidade,
+        estado: localizacaoLoja.estado
       });
       setDadosMercado(resultado);
     } catch (err: any) {
@@ -4134,30 +4229,37 @@ export const ProdutoCadastro: React.FC = () => {
         <div className="fixed inset-0 bg-black/60 dark:bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-50 animate-in fade-in">
           <div className="bg-white dark:bg-[#000000] border border-slate-200 dark:border-[#1E293B] rounded-2xl w-full max-w-2xl max-h-[90vh] flex flex-col shadow-xl overflow-hidden animate-in zoom-in-95 duration-150">
             {/* Header do Modal */}
-            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-[#1E293B] flex items-center justify-between bg-white dark:bg-[#000000]">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-emerald-600 dark:bg-emerald-500 flex items-center justify-center text-white shadow-sm">
+            <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-[#1E293B] flex items-center justify-between gap-3 bg-white dark:bg-[#000000]">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl bg-emerald-600 dark:bg-emerald-500 flex items-center justify-center text-white shadow-sm shrink-0">
                   <Search className="w-5 h-5" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <h3 className="font-semibold text-sm sm:text-base text-slate-900 dark:text-slate-100">
                       Radar de Preços de Mercado
                     </h3>
-                    <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/30 px-2 py-0.5 rounded-full font-bold">
+                    <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/30 px-2 py-0.5 rounded-full font-bold shrink-0">
                       IA Gemini
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-md mt-0.5">
-                    {nome ? `Comparativo de concorrentes para: "${nome}"` : 'Pesquisa de preços na internet'}
+                    {nome
+                      ? tipoItem === 'servico'
+                        ? `Pesquisa regional de serviços para: "${nome}"`
+                        : `Comparativo de concorrentes para: "${nome}"`
+                      : 'Pesquisa de preços na internet'}
                   </p>
+                  <span className="inline-flex items-center text-[11px] bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 px-2 py-0.5 rounded-lg font-medium mt-1.5 max-w-full truncate">
+                    {dadosMercado?.contextoPesquisa || contextoRadarTexto}
+                  </span>
                 </div>
               </div>
 
               <button
                 type="button"
                 onClick={() => setModalRadarAberto(false)}
-                className="hubi-btn-close-x p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-[#0D111A] text-slate-400 hover:text-slate-700 dark:hover:text-white transition cursor-pointer"
+                className="hubi-btn-close-x p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-[#0D111A] text-slate-400 hover:text-slate-700 dark:hover:text-white transition cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5" />
               </button>
@@ -4169,7 +4271,11 @@ export const ProdutoCadastro: React.FC = () => {
                 <div className="py-12 flex flex-col items-center justify-center text-center space-y-3">
                   <SpinnerPesquisandoIA
                     texto="Pesquisando"
-                    subtexto={`Pesquisando cotações de concorrentes para "${nome}"...`}
+                    subtexto={
+                      tipoItem === 'servico'
+                        ? `Pesquisando valores praticados por estabelecimentos na região para "${nome}"...`
+                        : `Pesquisando cotações de concorrentes para "${nome}"...`
+                    }
                   />
                 </div>
               ) : erroMercado ? (
@@ -4194,14 +4300,16 @@ export const ProdutoCadastro: React.FC = () => {
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
                         <span className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-bold block">
-                          Preço Médio de Mercado
+                          {tipoItem === 'servico' ? 'Preço Médio na Região' : 'Preço Médio de Mercado'}
                         </span>
                         <div className="flex items-baseline gap-2 mt-0.5">
                           <span className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white">
                             R$ {dadosMercado.precoMedio.toFixed(2)}
                           </span>
                           <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                            (Baseado em {dadosMercado.totalPesquisados} lojas)
+                            {(dadosMercado.tipoItem || tipoItem) === 'servico'
+                              ? `(Baseado em ${dadosMercado.totalPesquisados} estabelecimentos na região)`
+                              : `(Baseado em ${dadosMercado.totalPesquisados} lojas)`}
                           </span>
                         </div>
                       </div>
@@ -4270,7 +4378,12 @@ export const ProdutoCadastro: React.FC = () => {
                                   )}
                                 </div>
                                 <span className="text-[10px] text-slate-500 dark:text-slate-400 block mt-0.5 truncate">
-                                  {item.tipo || 'Varejo'}
+                                  {item.tipo ||
+                                    ((dadosMercado.tipoItem || tipoItem) === 'servico'
+                                      ? /sal[aã]o|beleza|barbearia|est[eé]tica/i.test(segmentoLoja)
+                                        ? 'Salão / Barbearia Local'
+                                        : 'Estabelecimento Local'
+                                      : 'Varejo')}
                                 </span>
                               </div>
 
@@ -4328,7 +4441,12 @@ export const ProdutoCadastro: React.FC = () => {
                                   )}
                                 </div>
                                 <span className="text-[10px] text-slate-500 dark:text-slate-400 block mt-0.5 truncate">
-                                  {item.tipo || 'Varejo'}
+                                  {item.tipo ||
+                                    ((dadosMercado.tipoItem || tipoItem) === 'servico'
+                                      ? /sal[aã]o|beleza|barbearia|est[eé]tica/i.test(segmentoLoja)
+                                        ? 'Salão / Barbearia Local'
+                                        : 'Estabelecimento Local'
+                                      : 'Varejo')}
                                 </span>
                               </div>
 

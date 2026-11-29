@@ -174,6 +174,14 @@ export const SEGMENTOS_NEGOCIO = [
     exemploFala: 'Olá! Sou a Rubi, sua consultora de beleza. Me conta: qual tipo de cuidado para pele, cabelo ou maquiagem você procura hoje?'
   },
   {
+    id: 'salao_beleza',
+    nome: 'Salão de Beleza / Barbearia / Estética',
+    icone: '💇‍♀️',
+    papel: 'Consultora de Beleza e Agendamentos',
+    descricao: 'Cortes, coloração, escova, manicure, design de sobrancelhas, estética e barba',
+    exemploFala: 'Olá! Sou a Rubi, sua consultora de beleza e agendamentos. Qual serviço você deseja realizar hoje — corte, coloração, escova, manicure, estética ou barba?'
+  },
+  {
     id: 'mercado',
     nome: 'Mercado / Mercearia / Empório',
     icone: '🛒',

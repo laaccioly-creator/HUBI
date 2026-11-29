@@ -99,7 +99,10 @@ import {
   atualizarProdutoExistenteComIA,
   estimarDimensoesEPesoProduto,
   ProdutoSugeridoIA,
-  obterNomeSegmentoLoja
+  obterNomeSegmentoLoja,
+  obterEspecialidadeLoja,
+  obterLocalizacaoLoja,
+  montarTextoContextoRadar
 } from '../services/geminiService';
 import { ModalPesquisaFotosInternet } from './ModalPesquisaFotosInternet';
 import { espelharImagemParaStorage, espelharListaImagensProduto } from '../services/imagemStorageService';
@@ -197,6 +200,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
 
   const permissions = usePermissions();
   const segmentoLoja = useMemo(() => obterNomeSegmentoLoja(loja), [loja]);
+  const especialidadeLoja = useMemo(() => obterEspecialidadeLoja(loja), [loja]);
+  const localizacaoLoja = useMemo(() => obterLocalizacaoLoja(loja), [loja]);
 
   // =========================================================================
   // ESTADOS DE TELA E NAVEGAÇÃO
@@ -1252,49 +1257,91 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     }
   };
 
+  const tipoItemAtual: 'produto' | 'servico' = formData.tipoItem === 'servico' ? 'servico' : 'produto';
+  const contextoRadarTexto = useMemo(
+    () =>
+      montarTextoContextoRadar({
+        tipoItem: tipoItemAtual,
+        segmento: segmentoLoja,
+        especialidade: especialidadeLoja,
+        cidade: localizacaoLoja.cidade,
+        estado: localizacaoLoja.estado
+      }),
+    [tipoItemAtual, segmentoLoja, especialidadeLoja, localizacaoLoja]
+  );
+
   // Funções do Radar de Preços de Mercado (IA)
   const handleAbrirRadarPrecos = async () => {
     setModalRadarAberto(true);
     setErroMercado(null);
 
     if (!formData.nome.trim()) {
-      setErroMercado('Por favor, informe o nome do produto no formulário primeiro para pesquisar os concorrentes.');
-      return;
-    }
-
-    let serperKey = obterSerpApiKey(loja);
-    if (!serperKey && loja?.id) {
-      serperKey = await obterOuBuscarSerpApiKey(loja);
-      if (serperKey && setLoja && loja) {
-        setLoja({ ...loja, serper_api_key: serperKey });
-      }
-    }
-    if (!serperKey) {
       setErroMercado(
-        'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas gratuitas em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
+        tipoItemAtual === 'servico'
+          ? 'Por favor, informe o nome do serviço no formulário primeiro para pesquisar os preços na região.'
+          : 'Por favor, informe o nome do produto no formulário primeiro para pesquisar os concorrentes.'
       );
       return;
     }
 
-    // Se já temos dados do radar em memória, não chama a IA novamente! Apresenta imediatamente os dados salvos em memória.
-    if (dadosMercado) {
+    if (tipoItemAtual !== 'servico') {
+      let serperKey = obterSerpApiKey(loja);
+      if (!serperKey && loja?.id) {
+        serperKey = await obterOuBuscarSerpApiKey(loja);
+        if (serperKey && setLoja && loja) {
+          setLoja({ ...loja, serper_api_key: serperKey });
+        }
+      }
+      if (!serperKey) {
+        setErroMercado(
+          'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas gratuitas em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
+        );
+        return;
+      }
+    }
+
+    // Se já temos dados do radar em memória para o mesmo tipo e contexto, apresenta imediatamente
+    if (
+      dadosMercado &&
+      dadosMercado.totalPesquisados > 0 &&
+      dadosMercado.tipoItem === tipoItemAtual &&
+      dadosMercado.contextoPesquisa === contextoRadarTexto
+    ) {
       return;
     }
 
-    // Executa a pesquisa completa e aprofundada de mercado se ainda não houver dados em memória
-    await buscarConcorrentesMercado();
+    // Executa a pesquisa completa e aprofundada de mercado se ainda não houver dados compatíveis em memória
+    await buscarConcorrentesMercado(false);
   };
 
-  const buscarConcorrentesMercado = async () => {
+  const buscarConcorrentesMercado = async (forcarAtualizacao = false) => {
     if (!formData.nome.trim()) {
-      setErroMercado('Informe o nome do produto para realizar a pesquisa de mercado.');
+      setErroMercado(
+        tipoItemAtual === 'servico'
+          ? 'Informe o nome do serviço para realizar a pesquisa regional.'
+          : 'Informe o nome do produto para realizar a pesquisa de mercado.'
+      );
       return;
     }
     try {
       setBuscandoMercado(true);
       setErroMercado(null);
       const catNome = mapaCategorias.get(formData.categoriaId) || 'Geral';
-      const resultado = await pesquisarPrecosMercadoIA(formData.nome, catNome, formData.codigoBarras, loja, segmentoLoja);
+      const resultado = await pesquisarPrecosMercadoIA(
+        formData.nome,
+        catNome,
+        formData.codigoBarras,
+        loja,
+        segmentoLoja,
+        {
+          forcarAtualizacao,
+          tipoItem: tipoItemAtual,
+          segmento: segmentoLoja,
+          especialidade: especialidadeLoja,
+          cidade: localizacaoLoja.cidade,
+          estado: localizacaoLoja.estado
+        }
+      );
       setDadosMercado(resultado);
     } catch (err: any) {
       setErroMercado(err.message || 'Erro ao pesquisar preços de mercado.');
@@ -5878,28 +5925,35 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in">
             <div className="bg-white dark:bg-[#000000] border border-slate-200 dark:border-[#1E293B] rounded-t-3xl sm:rounded-3xl w-full max-w-lg p-5 shadow-2xl space-y-4 max-h-[85vh] flex flex-col animate-in slide-in-from-bottom duration-200 text-slate-900 dark:text-slate-100">
               {/* Header */}
-              <div className="flex items-center justify-between border-b border-slate-100 dark:border-[#1E293B] pb-3 shrink-0">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-emerald-500 to-indigo-500 flex items-center justify-center text-white shadow-sm">
+              <div className="flex items-start justify-between gap-2 border-b border-slate-100 dark:border-[#1E293B] pb-3 shrink-0">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-9 h-9 rounded-2xl bg-gradient-to-tr from-emerald-500 to-indigo-500 flex items-center justify-center text-white shadow-sm shrink-0">
                     <Zap className="w-5 h-5 fill-white" />
                   </div>
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex items-center gap-1.5">
                       <h3 className="font-black text-sm sm:text-base text-slate-900 dark:text-white">Radar de Preços</h3>
-                      <span className="text-[10px] bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/40 px-1.5 py-0.5 rounded-full font-bold">
+                      <span className="text-[10px] bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/40 px-1.5 py-0.5 rounded-full font-bold shrink-0">
                         IA Gemini
                       </span>
                     </div>
-                    <p className="text-[11px] text-slate-400 truncate max-w-[240px]">
-                      {formData.nome ? `Pesquisa para: "${formData.nome}"` : 'Pesquisa de mercado'}
+                    <p className="text-[11px] text-slate-400 truncate max-w-[260px]">
+                      {formData.nome
+                        ? tipoItemAtual === 'servico'
+                          ? `Pesquisa regional para: "${formData.nome}"`
+                          : `Pesquisa para: "${formData.nome}"`
+                        : 'Pesquisa de mercado'}
                     </p>
+                    <span className="inline-block text-[10px] bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 px-2 py-0.5 rounded-lg font-medium mt-1 max-w-[280px] truncate">
+                      {dadosMercado?.contextoPesquisa || contextoRadarTexto}
+                    </span>
                   </div>
                 </div>
 
                 <button
                   type="button"
                   onClick={() => setModalRadarAberto(false)}
-                  className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-[#0D111A] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer"
+                  className="p-1.5 rounded-full hover:bg-slate-100 dark:hover:bg-[#0D111A] text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition cursor-pointer shrink-0"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -5911,7 +5965,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                   <div className="py-12 flex flex-col items-center justify-center text-center space-y-3">
                     <SpinnerPesquisandoIA
                       texto="Pesquisando"
-                      subtexto={`Consultando valores praticados no mercado para "${formData.nome}"...`}
+                      subtexto={
+                        tipoItemAtual === 'servico'
+                          ? `Consultando valores praticados na região para "${formData.nome}"...`
+                          : `Consultando valores praticados no mercado para "${formData.nome}"...`
+                      }
                     />
                   </div>
                 ) : erroMercado ? (
@@ -5920,7 +5978,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                     <p className="text-xs text-rose-800 dark:text-rose-300 font-bold">{erroMercado}</p>
                     <button
                       type="button"
-                      onClick={buscarConcorrentesMercado}
+                      onClick={() => buscarConcorrentesMercado(true)}
                       className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-sm transition cursor-pointer"
                     >
                       Tentar Novamente
@@ -5930,15 +5988,22 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                   <div className="space-y-3">
                     {/* Preço Médio Card */}
                     <div className="p-4 bg-gradient-to-r from-emerald-50 to-indigo-50 dark:from-[#0B0F17] dark:to-[#000000] border border-emerald-200 dark:border-[#1E293B] rounded-2xl space-y-2.5">
-                      <div className="flex items-baseline justify-between">
+                      <div className="flex items-baseline justify-between gap-2">
                         <div>
-                          <span className="text-[10px] uppercase font-bold text-emerald-800 dark:text-emerald-400 block">Preço Médio</span>
+                          <span className="text-[10px] uppercase font-bold text-emerald-800 dark:text-emerald-400 block">
+                            {(dadosMercado.tipoItem || tipoItemAtual) === 'servico' ? 'Preço Médio na Região' : 'Preço Médio'}
+                          </span>
                           <span className="text-2xl font-black text-slate-900 dark:text-white">R$ {dadosMercado.precoMedio.toFixed(2)}</span>
+                          <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
+                            {(dadosMercado.tipoItem || tipoItemAtual) === 'servico'
+                              ? `Baseado em ${dadosMercado.totalPesquisados} estabelecimentos na região`
+                              : `Baseado em ${dadosMercado.totalPesquisados} lojas`}
+                          </span>
                         </div>
                         <button
                           type="button"
                           onClick={() => handleAplicarPrecoMercado(dadosMercado.precoMedio)}
-                          className="hubi-btn-cta px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl shadow-sm flex items-center gap-1.5 transition active:scale-95 cursor-pointer"
+                          className="hubi-btn-cta px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl shadow-sm flex items-center gap-1.5 transition active:scale-95 cursor-pointer shrink-0"
                         >
                           <Zap className="w-3.5 h-3.5" />
                           <span>Aplicar Sugerido (R$ {Math.floor(dadosMercado.precoMedio).toFixed(2)})</span>
@@ -5960,7 +6025,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
 
                     {/* Lista de Concorrentes */}
                     <div className="space-y-1.5">
-                      <span className="text-[10px] uppercase font-bold text-slate-400 block px-1">Lojas e Marketplaces Encontrados</span>
+                      <span className="text-[10px] uppercase font-bold text-slate-400 block px-1">
+                        {(dadosMercado.tipoItem || tipoItemAtual) === 'servico'
+                          ? 'Estabelecimentos e Plataformas na Região'
+                          : 'Lojas e Marketplaces Encontrados'}
+                      </span>
                       {dadosMercado.concorrentes.map((conc, idx) => (
                         <div
                           key={idx}
@@ -5981,7 +6050,14 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                                 </a>
                               )}
                             </div>
-                            {conc.tipo && <span className="text-[10px] text-slate-400 block truncate">{conc.tipo}</span>}
+                            <span className="text-[10px] text-slate-400 block truncate">
+                              {conc.tipo ||
+                                ((dadosMercado.tipoItem || tipoItemAtual) === 'servico'
+                                  ? /sal[aã]o|beleza|barbearia|est[eé]tica/i.test(segmentoLoja)
+                                    ? 'Salão / Barbearia Local'
+                                    : 'Estabelecimento Local'
+                                  : 'Varejo')}
+                            </span>
                           </div>
                           <div className="flex items-center gap-2">
                             <span className="font-black text-xs text-slate-900 dark:text-white">R$ {conc.preco.toFixed(2)}</span>
@@ -5999,7 +6075,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
 
                     <button
                       type="button"
-                      onClick={buscarConcorrentesMercado}
+                      onClick={() => buscarConcorrentesMercado(true)}
                       className="w-full py-2 bg-slate-100 hover:bg-slate-200 dark:bg-[#0B0F17] dark:hover:bg-[#0D111A] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#1E293B] font-bold text-xs rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       <RefreshCw className="w-3.5 h-3.5" />

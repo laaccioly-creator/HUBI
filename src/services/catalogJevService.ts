@@ -1232,6 +1232,7 @@ export const catalogJevService = {
     nomeProduto: string;
     categoriaNome?: string;
     segmentoLoja?: string;
+    especialidadeLoja?: string;
     loja?: { id?: string; serper_api_key?: string | null };
     etapa: EtapaPipelineJev;
     permitirComplementoGemini?: boolean;
@@ -1239,7 +1240,14 @@ export const catalogJevService = {
   }): Promise<ContextoUnificadoProdutoJev> {
     const tInicioCtx = performance.now();
     const nomeOriginal = (params.nomeProduto || '').trim();
-    const prefixoCacheCtx = `hubi_ctx_jev_v22_${params.etapa.toLowerCase()}`;
+    const contextoSegmentoCompleto = [params.segmentoLoja, params.especialidadeLoja]
+      .map(s => (s || '').trim())
+      .filter(Boolean)
+      .join(' - ');
+    const sufixoEspCache = params.especialidadeLoja?.trim()
+      ? `_${params.especialidadeLoja.trim().toLowerCase().slice(0, 32)}`
+      : '';
+    const prefixoCacheCtx = `hubi_ctx_jev_v22_${params.etapa.toLowerCase()}${sufixoEspCache}`;
     const ttlCacheCtx =
       params.etapa === 'RADAR_PRECOS' ? TTL_CACHE_RADAR_10MIN_MS : TTL_CACHE_SESSAO_15MIN_MS;
     const chaveOriginal = criarChaveCacheEscopada(prefixoCacheCtx, nomeOriginal, params.loja?.id);
@@ -1260,7 +1268,7 @@ export const catalogJevService = {
 
     const termoCanonico = await this.extrairTermoCanonicoBusca(
       nomeOriginal,
-      params.segmentoLoja,
+      contextoSegmentoCompleto || params.segmentoLoja,
       params.etapa
     );
     const chaveCanonico = criarChaveCacheEscopada(
@@ -1296,7 +1304,7 @@ export const catalogJevService = {
 
     let avaliacao = await this.pontuarOfertasShoppingComJev(
       termoCanonico || nomeOriginal,
-      params.segmentoLoja,
+      contextoSegmentoCompleto || params.segmentoLoja,
       ofertasBrutas,
       params.etapa
     );
@@ -1321,7 +1329,7 @@ export const catalogJevService = {
           ofertasBrutas = [...ofertasBrutas, ...ofertasPn];
           avaliacao = await this.pontuarOfertasShoppingComJev(
             termoCanonico || nomeOriginal,
-            params.segmentoLoja,
+            contextoSegmentoCompleto || params.segmentoLoja,
             ofertasBrutas,
             params.etapa
           );
@@ -1338,14 +1346,18 @@ export const catalogJevService = {
       const ofertasComplementares = await buscarOfertasComplementaresGeminiSearch(
         termoCanonico || nomeOriginal,
         avaliacao.aprovadas.map(o => o.loja),
-        params.loja
+        params.loja,
+        {
+          segmento: params.segmentoLoja,
+          especialidade: params.especialidadeLoja
+        }
       );
 
       if (ofertasComplementares.length > 0) {
         const aprovadasSerper = [...avaliacao.aprovadas];
         const avaliacaoCombinada = await this.pontuarOfertasShoppingComJev(
           termoCanonico || nomeOriginal,
-          params.segmentoLoja,
+          contextoSegmentoCompleto || params.segmentoLoja,
           [...ofertasBrutas, ...ofertasComplementares],
           params.etapa
         );

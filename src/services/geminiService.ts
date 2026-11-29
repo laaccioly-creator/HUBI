@@ -337,6 +337,7 @@ export const obterNomeSegmentoLoja = (loja?: any): string => {
     moda: 'Moda / Vestuário / Calçados',
     lingerie: 'Lingerie / Moda Íntima / Praia',
     cosmeticos: 'Beleza / Cosméticos / Perfumes',
+    salao_beleza: 'Salão de Beleza / Barbearia / Estética',
     motepecas: 'Motopeças / Autopeças / Oficina Mecânica',
     restaurante: 'Restaurante / Bar / Gastronomia / Delivery',
     mercado: 'Mercado / Mercearia / Empório',
@@ -352,6 +353,63 @@ export const obterNomeSegmentoLoja = (loja?: any): string => {
 
   if (!segmentoId) return '';
   return mapaNomes[segmentoId] || segmentoId;
+};
+
+/**
+ * Obtém a especialidade/subnicho configurada em loja.configuracoes_extras.perfil_negocio.descricao_especialidade
+ */
+export const obterEspecialidadeLoja = (loja?: any): string => {
+  return String(
+    loja?.configuracoes_extras?.perfil_negocio?.descricao_especialidade || ''
+  ).trim();
+};
+
+/**
+ * Obtém cidade e estado cadastrados na loja
+ */
+export const obterLocalizacaoLoja = (loja?: any): { cidade: string; estado: string } => {
+  return {
+    cidade: String(loja?.endereco_cidade || '').trim(),
+    estado: String(loja?.endereco_estado || '').trim().toUpperCase()
+  };
+};
+
+export interface ContextoRadarPrecos {
+  tipoItem: 'produto' | 'servico';
+  segmento?: string;
+  especialidade?: string;
+  cidade?: string;
+  estado?: string;
+}
+
+/**
+ * Monta o texto resumido do contexto aplicado no Radar de Preços para transparência ao lojista.
+ * Ex: "Contexto: Serviço • Salão de Beleza / Barbearia / Estética (Profissionais de Beleza) • Fortaleza - CE"
+ */
+export const montarTextoContextoRadar = (ctx: ContextoRadarPrecos): string => {
+  const partes: string[] = [ctx.tipoItem === 'servico' ? 'Serviço' : 'Produto'];
+
+  const seg = (ctx.segmento || '').trim();
+  const esp = (ctx.especialidade || '').trim();
+  if (seg && esp) {
+    partes.push(`${seg} (${esp})`);
+  } else if (seg) {
+    partes.push(seg);
+  } else if (esp) {
+    partes.push(esp);
+  }
+
+  const cid = (ctx.cidade || '').trim();
+  const est = (ctx.estado || '').trim();
+  if (cid && est) {
+    partes.push(`${cid} - ${est}`);
+  } else if (cid) {
+    partes.push(cid);
+  } else if (est) {
+    partes.push(est);
+  }
+
+  return `Contexto: ${partes.join(' • ')}`;
 };
 
 /**
@@ -2501,7 +2559,8 @@ Mínimos Correios: altura_cm >= 4, largura_cm >= 10, comprimento_cm >= 15.`;
 export const buscarOfertasComplementaresGeminiSearch = async (
   termoCanonico: string,
   lojasJaEncontradas: string[],
-  loja?: any
+  loja?: any,
+  contexto?: { segmento?: string; especialidade?: string }
 ): Promise<ItemShoppingSerpApi[]> => {
   const termo = (termoCanonico || '').trim();
   if (!termo) return [];
@@ -2519,18 +2578,32 @@ export const buscarOfertasComplementaresGeminiSearch = async (
     ? `Lojas já coletadas (NÃO repetir, traga OUTRAS lojas brasileiras): ${lojasJaEncontradas.join(', ')}.`
     : '';
 
+  const segmentoEfetivo = (contexto?.segmento || obterNomeSegmentoLoja(loja) || '').trim();
+  const especialidadeEfetiva = (contexto?.especialidade || obterEspecialidadeLoja(loja) || '').trim();
+  const blocoContextoSegmento = [
+    segmentoEfetivo ? `Segmento da loja: "${segmentoEfetivo}".` : '',
+    especialidadeEfetiva ? `Especialidade / Subnicho: "${especialidadeEfetiva}".` : ''
+  ]
+    .filter(Boolean)
+    .join(' ');
+
+  const instrucaoDesambiguacao = blocoContextoSegmento
+    ? `CONTEXTO OBRIGATÓRIO DO SEGMENTO: ${blocoContextoSegmento} Utilize esse segmento e especialidade para desambiguar termos genéricos (por exemplo, priorizar itens de beleza/cosméticos/salão, moda ou o nicho da loja em vez de peças automotivas, ferragens ou eletrônicos de outro ramo).`
+    : '';
+
   const prompt = `Pesquise no Google Brasil ofertas reais e atuais à vista (em R$ / BRL) do produto EXATO: "${termo}".
+${instrucaoDesambiguacao}
 ${listaJaExistentes}
-Inclua também o preço oficial na loja da fabricante no Brasil quando existir (ex: store.creality.com/br, crealitybrasil.com) e lojas brasileiras reais como KaBuM!, Slim 3D, Magazine Luiza, Pichau, TerabyteShop, Casas Bahia, Americanas, Mercado Livre, Amazon Brasil e lojas especializadas.
+Priorize lojas oficiais da marca/fabricante no Brasil, lojas especializadas do segmento e grandes varejistas/marketplaces brasileiros (como Mercado Livre, Amazon Brasil, Magazine Luiza, Shopee Brasil, Beleza na Web, Época Cosméticos, Droga Raia, Casas Bahia, KaBuM!, etc., conforme o nicho).
 
 REGRAS RÍGIDAS CONTRA ALUCINAÇÃO:
 1. Retorne APENAS lojas e preços efetivamente encontrados nos resultados reais da busca (NUNCA invente preços ou lojas).
-2. Exija correspondência EXATA com o modelo "${termo}". NUNCA inclua variantes diferentes (SE, Plus, Pro, Max, Combo, CFS, Mini, Lite), kits ou peças/acessórios.
+2. Exija correspondência EXATA com o modelo "${termo}" dentro do segmento da loja. NUNCA inclua variantes diferentes (SE, Plus, Pro, Max, Combo, CFS, Mini, Lite), kits ou peças/acessórios.
 3. NUNCA inclua compras internacionais / envio do exterior (EUA/China/Remessa Conforme).
-4. Use sempre o preço à vista em BRL (número decimal, ex: 3699.00).
+4. Use sempre o preço à vista em BRL (número decimal, ex: 149.90).
 
 Responda EXCLUSIVAMENTE em JSON válido no formato:
-{"ofertas":[{"loja":"Nome da Loja","titulo":"Título exato do anúncio","preco":3699.00,"url":"https://..."}]}`;
+{"ofertas":[{"loja":"Nome da Loja","titulo":"Título exato do anúncio","preco":149.90,"url":"https://..."}]}`;
 
   const requestBody: any = {
     model: 'gemini-3.8-flash',
@@ -2587,6 +2660,169 @@ Responda EXCLUSIVAMENTE em JSON válido no formato:
   } catch (err) {
     console.warn('[GeminiSearchComplementar] Aviso ao complementar lojas via Google Search:', err);
     return [];
+  }
+};
+
+const REGEX_FONTES_PROIBIDAS_SERVICO =
+  /(mercado\s*livre|mercadolivre|mercadolibre|amazon\.com|amazon\b|magazine\s*luiza|magazineluiza|\bmagalu\b|shopee|dafiti|netshoes|casas\s*bahia|casasbahia|americanas|submarino|aliexpress|shein|\btemu\b|kabum|pichau|terabyte|carrefour|ponto\s*frio|pontofrio|fast\s*shop|fastshop|expatistan|numbeo|livingcost|salaryexplorer|teleport\.org)/i;
+
+const REGEX_PLATAFORMAS_AGENDAMENTO =
+  /(booksy|trinks|appbarber|fresha|singu|avec|agendaai|agenda\s*a[ií]|gendo|getninjas|vaniday|belasis|bela\s*sis)/i;
+
+const REGEX_BELEZA_ESTABELECIMENTO =
+  /(sal[aã]o|beleza|barbearia|barber|est[eé]tica|studio|cabelo|hair|manicure|pedicure|sobrancelha|lash|nail|spa|depila[cç][aã]o)/i;
+
+const classificarTipoEstabelecimentoServico = (
+  nomeEstabelecimento: string,
+  url: string,
+  tipoInformado?: string,
+  segmento?: string
+): string => {
+  const combinado = `${nomeEstabelecimento} ${url} ${tipoInformado || ''}`;
+  if (REGEX_PLATAFORMAS_AGENDAMENTO.test(combinado)) {
+    return 'Plataforma de Agendamento';
+  }
+  if (REGEX_BELEZA_ESTABELECIMENTO.test(`${combinado} ${segmento || ''}`)) {
+    return 'Salão / Barbearia Local';
+  }
+  const limpo = (tipoInformado || '').trim();
+  if (limpo && !/e-?commerce|marketplace|loja\s+virtual/i.test(limpo)) {
+    return limpo;
+  }
+  return 'Estabelecimento Local';
+};
+
+/**
+ * Pesquisa preços médios de prestação de serviços locais/regionais com Gemini + Google Search Grounding,
+ * proibindo estritamente e-commerces de bens físicos e portais internacionais de custo de vida.
+ */
+export const pesquisarPrecosServicosLocaisGeminiSearch = async (params: {
+  nomeServico: string;
+  categoriaNome?: string;
+  segmento?: string;
+  especialidade?: string;
+  cidade?: string;
+  estado?: string;
+  loja?: any;
+}): Promise<ItemShoppingSerpApi[]> => {
+  const nomeServico = (params.nomeServico || '').trim();
+  if (!nomeServico) return [];
+
+  let apiKey = getGeminiApiKey(params.loja);
+  if (!apiKey && params.loja?.id) {
+    try {
+      apiKey = await obterOuBuscarGeminiApiKey(params.loja);
+    } catch {}
+  }
+  if (!apiKey && !params.loja?.id) {
+    throw new Error('Chave da API do Google Gemini não configurada. Configure a chave nas Configurações da Loja.');
+  }
+
+  const segmento = (params.segmento || obterNomeSegmentoLoja(params.loja) || '').trim();
+  const especialidade = (params.especialidade || obterEspecialidadeLoja(params.loja) || '').trim();
+  const locLoja = obterLocalizacaoLoja(params.loja);
+  const cidade = (params.cidade || locLoja.cidade || '').trim();
+  const estado = (params.estado || locLoja.estado || '').trim();
+  const localidadeTexto = [cidade, estado].filter(Boolean).join(' - ') || 'Brasil';
+
+  const prompt = `Pesquise no Google Brasil os preços médios reais praticados atualmente (em R$ / BRL) por estabelecimentos locais/regionais para o SERVIÇO abaixo:
+
+SERVIÇO PESQUISADO: "${nomeServico}"
+${params.categoriaNome ? `CATEGORIA DO SERVIÇO: "${params.categoriaNome}"` : ''}
+${segmento ? `SEGMENTO DO ESTABELECIMENTO: "${segmento}"` : ''}
+${especialidade ? `ESPECIALIDADE / SUBNICHO: "${especialidade}"` : ''}
+LOCALIZAÇÃO ALVO: "${localidadeTexto}"
+
+FONTES DESEJADAS (PRIORIDADE MÁXIMA):
+- Estabelecimentos locais/regionais reais do segmento e especialidade informados em ${localidadeTexto} (ex.: salões de beleza, barbearias, clínicas de estética, estúdios, oficinas ou prestadores locais na cidade/estado).
+- Plataformas brasileiras de agendamento e serviços como Booksy, Trinks, AppBarber, Fresha, Singu, Avec, AgendaAí e GetNinjas.
+- Tabelas de preços regionais, menus de serviços ou guias locais brasileiros em ${localidadeTexto}.
+
+PROIBIÇÕES ESTRITAS (NUNCA INCLUIR):
+1. É TERMINANTEMENTE PROIBIDO retornar resultados de e-commerces ou marketplaces de bens físicos (Mercado Livre, Amazon, Magazine Luiza, Magalu, Shopee, Dafiti, Netshoes, Casas Bahia, Americanas, Submarino, AliExpress, Shein, Temu, KaBuM!, Pichau, Terabyte, Carrefour). NÃO retorne preços de produtos/cosméticos/aparelhos vendidos online no lugar do serviço prestado!
+2. É TERMINANTEMENTE PROIBIDO retornar portais internacionais de custo de vida (Expatistan, Numbeo, LivingCost, Teleport, SalaryExplorer).
+3. Retorne apenas estabelecimentos, plataformas de agendamento ou referências regionais reais encontradas na busca, com valores em BRL (R$). Nunca invente estabelecimentos ou preços.
+4. Busque trazer de 4 a 10 referências distintas com preços coerentes para o serviço "${nomeServico}" na região de ${localidadeTexto}.
+
+Responda EXCLUSIVAMENTE em JSON válido no formato:
+{"estabelecimentos":[{"estabelecimento":"Nome do Salão, Barbearia, Plataforma ou Referência Regional","servico":"Nome do serviço encontrado","preco":60.00,"tipo":"Salão / Barbearia Local","url":"https://..."}]}`;
+
+  const requestBody: any = {
+    model: 'gemini-3.8-flash',
+    tools: [{ google_search: {} }],
+    contents: [{ parts: [{ text: prompt }] }],
+    generationConfig: {
+      temperature: 0.1,
+      maxOutputTokens: 2048,
+      thinkingConfig: { thinkingBudget: 0 }
+    }
+  };
+
+  try {
+    const resData = await executarRequisicaoGemini(apiKey, requestBody, params.loja?.id);
+    const parts = resData?.candidates?.[0]?.content?.parts || [];
+    const rawText = parts.map((p: any) => p?.text || '').join('\n').trim();
+    if (!rawText) return [];
+
+    const parsed = extrairJsonDoTexto(rawText);
+    const lista = Array.isArray(parsed?.estabelecimentos)
+      ? parsed.estabelecimentos
+      : Array.isArray(parsed?.ofertas)
+        ? parsed.ofertas
+        : Array.isArray(parsed)
+          ? parsed
+          : [];
+
+    const vistos = new Set<string>();
+    const resultados: ItemShoppingSerpApi[] = [];
+
+    for (const item of lista) {
+      const nomeEstabelecimento = String(
+        item?.estabelecimento || item?.loja || item?.nome || ''
+      ).trim();
+      const tituloServico = String(item?.servico || item?.titulo || nomeServico).trim();
+      const urlBruta = String(item?.url || item?.link || '').trim();
+      const urlLimpa = urlBruta ? desembrulharUrlGoogle(urlBruta) : '';
+      const precoNum = extrairPrecoNumericoBr(item?.preco ?? item?.price);
+
+      if (!nomeEstabelecimento || !precoNum || precoNum <= 0) continue;
+
+      const textoVerificacao = `${nomeEstabelecimento} ${tituloServico} ${urlLimpa}`;
+      if (REGEX_FONTES_PROIBIDAS_SERVICO.test(textoVerificacao)) {
+        continue;
+      }
+
+      const nomeLower = nomeEstabelecimento.toLowerCase();
+      if (nomeLower === 'google' || nomeLower === 'google shopping' || nomeLower.includes('google.com')) {
+        continue;
+      }
+      if (vistos.has(nomeLower)) continue;
+      vistos.add(nomeLower);
+
+      const urlFinal =
+        urlLimpa && urlLimpa.startsWith('http')
+          ? urlLimpa
+          : `https://www.google.com/search?q=${encodeURIComponent(`${nomeEstabelecimento} ${nomeServico} ${localidadeTexto}`.trim())}`;
+
+      resultados.push({
+        titulo: tituloServico,
+        loja: nomeEstabelecimento,
+        preco: precoNum,
+        precoTexto: `R$ ${precoNum.toFixed(2)}`,
+        url: urlFinal,
+        tipo: classificarTipoEstabelecimentoServico(
+          nomeEstabelecimento,
+          urlFinal,
+          item?.tipo,
+          `${segmento} ${especialidade}`
+        )
+      });
+    }
+
+    return resultados;
+  } catch (err) {
+    console.warn('[GeminiSearchServicosLocais] Erro ao pesquisar preços regionais de serviços:', err);
+    throw err;
   }
 };
 
