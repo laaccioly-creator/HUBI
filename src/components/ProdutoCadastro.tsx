@@ -1979,8 +1979,16 @@ export const ProdutoCadastro: React.FC = () => {
       // - NUNCA sobrescreve o Nome do Produto digitado pelo usuário
       // - Opera em 2 estágios progressivos: Estágio 1 (Preços/Categoria) destrava a tela; Estágio 2 (Descrição) preenche em background
       const catNome = categorias.find(c => c.id === categoriaId)?.nome;
+      const tipoItemAtual: 'produto' | 'servico' = tipoItem === 'servico' ? 'servico' : 'produto';
+      const especialidadeLoja =
+        loja?.configuracoes_extras?.perfil_negocio?.descricao_especialidade ||
+        loja?.sobre_loja ||
+        undefined;
       const dadosAtualizados = await atualizarProdutoExistenteComIA({
         nome: nomeInformado,
+        tipo: tipoItemAtual,
+        duracaoMinutos: tipoItemAtual === 'servico' ? duracaoEstimadaMinutos : undefined,
+        localPrestacao: tipoItemAtual === 'servico' ? localPrestacaoServico : undefined,
         descricao: descricao.trim(),
         fotos: fotosUrls,
         possuiImagens: Boolean(fotoPrincipal || fotosUrls.length > 0),
@@ -1988,6 +1996,7 @@ export const ProdutoCadastro: React.FC = () => {
         codigoBarras: codigoBarras.trim(),
         precoVendaAtual: Number(precoVendaVarejo) || undefined,
         segmentoLoja,
+        especialidadeLoja,
         loja,
         onEstagio1Pronto: (parcialEstagio1) => {
           void aplicarDadosSugeridosIA(parcialEstagio1, {
@@ -2031,6 +2040,10 @@ export const ProdutoCadastro: React.FC = () => {
     try {
       const catNome = categorias.find(c => c.id === categoriaId)?.nome;
       const tipoItemAtual: 'produto' | 'servico' = tipoItem === 'servico' ? 'servico' : 'produto';
+      const especialidadeLoja =
+        loja?.configuracoes_extras?.perfil_negocio?.descricao_especialidade ||
+        loja?.sobre_loja ||
+        undefined;
       const novaDescricao = await gerarDescricaoExclusivaIA({
         nome: nome.trim(),
         tipoItem: tipoItemAtual,
@@ -2039,6 +2052,7 @@ export const ProdutoCadastro: React.FC = () => {
         duracaoMinutos: tipoItemAtual === 'servico' ? duracaoEstimadaMinutos : undefined,
         localPrestacao: tipoItemAtual === 'servico' ? localPrestacaoServico : undefined,
         segmentoLoja,
+        especialidadeLoja,
         loja
       });
       if (novaDescricao) {

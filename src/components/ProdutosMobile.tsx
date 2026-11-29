@@ -1384,8 +1384,16 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
 
     try {
       const catNome = mapaCategorias.get(formData.categoriaId) || 'Geral';
+      const tipoItemAtual: 'produto' | 'servico' = formData.tipoItem === 'servico' ? 'servico' : 'produto';
+      const especialidadeLoja =
+        loja?.configuracoes_extras?.perfil_negocio?.descricao_especialidade ||
+        loja?.sobre_loja ||
+        undefined;
       const dadosAtualizados = await atualizarProdutoExistenteComIA({
-        nome: formData.nome || 'Produto',
+        nome: formData.nome || (tipoItemAtual === 'servico' ? 'Serviço' : 'Produto'),
+        tipo: tipoItemAtual,
+        duracaoMinutos: tipoItemAtual === 'servico' ? formData.duracaoEstimadaMinutos : undefined,
+        localPrestacao: tipoItemAtual === 'servico' ? formData.localPrestacaoServico : undefined,
         descricao: formData.descricao,
         fotoUrl: !formData.nome?.trim() ? formData.fotos[0] : undefined,
         fotos: formData.fotos,
@@ -1394,6 +1402,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         codigoBarras: formData.codigoBarras,
         precoVendaAtual: Number(formData.precoVenda?.replace(',', '.')) || undefined,
         segmentoLoja,
+        especialidadeLoja,
         loja,
         onEstagio1Pronto: (parcialEstagio1) => {
           aplicarCamposEstagio1(parcialEstagio1);
@@ -1998,6 +2007,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     try {
       const catNome = mapaCategorias.get(formData.categoriaId);
       const tipoItemAtual: 'produto' | 'servico' = formData.tipoItem === 'servico' ? 'servico' : 'produto';
+      const especialidadeLoja =
+        loja?.configuracoes_extras?.perfil_negocio?.descricao_especialidade ||
+        loja?.sobre_loja ||
+        undefined;
       const novaDescricao = await gerarDescricaoExclusivaIA({
         nome: formData.nome.trim(),
         tipoItem: tipoItemAtual,
@@ -2006,6 +2019,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         duracaoMinutos: tipoItemAtual === 'servico' ? formData.duracaoEstimadaMinutos : undefined,
         localPrestacao: tipoItemAtual === 'servico' ? formData.localPrestacaoServico : undefined,
         segmentoLoja,
+        especialidadeLoja,
         loja
       });
       setFormData(prev => ({ ...prev, descricao: novaDescricao }));

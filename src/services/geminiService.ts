@@ -1338,6 +1338,7 @@ export interface ParametrosDescricaoItemIA {
   duracaoMinutos?: number;
   localPrestacao?: 'loja' | 'externo' | 'ambos';
   segmentoLoja?: string;
+  especialidadeLoja?: string;
   loja?: (Partial<Loja> & { id?: string; segmento?: string }) | null;
 }
 
@@ -1365,22 +1366,31 @@ export const gerarDescricaoExclusivaIA = async (
   const ehServico = params.tipoItem === 'servico';
   const ramoEfetivo = (params.segmentoLoja || obterNomeSegmentoLoja(params.loja) || '').trim();
   const sobreLoja = (params.loja?.sobre_loja || '').trim();
+  const especialidadeEfetiva = (
+    params.especialidadeLoja ||
+    (params.loja as any)?.configuracoes_extras?.perfil_negocio?.descricao_especialidade ||
+    sobreLoja
+  ).trim();
   const categoriaLimpa = (params.categoriaNome || '').trim();
 
-  if (!ehServico && nomeExato) {
+  if (nomeExato) {
     try {
       const descricaoProfissional = await gerarDescricaoComercialProfissional({
         nome: nomeExato,
+        tipo: ehServico ? 'servico' : 'produto',
+        duracaoMinutos: ehServico ? params.duracaoMinutos : undefined,
+        localPrestacao: ehServico ? params.localPrestacao : undefined,
         categoriaNome: categoriaLimpa || undefined,
         descricaoAtual: descricaoBase || undefined,
         segmentoLoja: ramoEfetivo || undefined,
+        especialidadeLoja: especialidadeEfetiva || undefined,
         loja: params.loja,
         canal: 'cadastro',
         forcarRegeneracao: true,
       });
       if (descricaoProfissional && descricaoProfissional.trim()) {
         console.log(
-          `%c[HUBI PERF ⏱️]%c [DESCRICAO_IA] Concluído em ${Math.round(performance.now() - tInicioDesc)}ms para "${nomeExato}" (produto)`,
+          `%c[HUBI PERF ⏱️]%c [DESCRICAO_IA] Concluído em ${Math.round(performance.now() - tInicioDesc)}ms para "${nomeExato}" (${ehServico ? 'servico' : 'produto'})`,
           'color: #0ea5e9; font-weight: bold;',
           'color: #38bdf8;'
         );
@@ -1408,31 +1418,43 @@ export const gerarDescricaoExclusivaIA = async (
   if (ramoEfetivo) {
     detalhesContexto.push(`Segmento da loja: "${ramoEfetivo}"`);
   }
-  if (sobreLoja) {
+  if (especialidadeEfetiva) {
+    detalhesContexto.push(`Especialidade da loja: "${especialidadeEfetiva.slice(0, 180)}"`);
+  }
+  if (sobreLoja && sobreLoja !== especialidadeEfetiva) {
     detalhesContexto.push(`Sobre a loja: "${sobreLoja.slice(0, 180)}"`);
   }
 
   const blocoContexto = detalhesContexto.length > 0 ? `\nContexto:\n- ${detalhesContexto.join('\n- ')}` : '';
-  const blocoBaseLojista = descricaoBase
-    ? `\nDescrição atual escrita pelo lojista (OBRIGATÓRIO preservar e expandir todos os detalhes originais):\n"${descricaoBase.slice(0, 800)}"`
-    : '';
+  const blocoBaseLojista =
+    descricaoBase &&
+    !(
+      ehServico &&
+      /conte[uú]do da embalagem|garantia e envio|embalagem refor[cç]ada|nota fiscal/i.test(descricaoBase)
+    )
+      ? `\nDescrição atual escrita pelo lojista (OBRIGATÓRIO preservar e expandir todos os detalhes originais):\n"${descricaoBase.slice(0, 800)}"`
+      : '';
 
   const prompt = ehServico
-    ? `Crie e aprimore uma descrição comercial em português do Brasil (pt-BR) para Catálogo Online e WhatsApp de um SERVIÇO chamado "${nomeExato || 'Serviço'}"${blocoContexto}${blocoBaseLojista}
+    ? `Crie uma apresentação profissional, acolhedora e persuasiva em português do Brasil (pt-BR) em TEXTO PURO (plain_text) para o SERVIÇO chamado "${nomeExato || 'Serviço'}"${blocoContexto}${blocoBaseLojista}
+
+Estruture exclusivamente nos blocos adequados a serviços:
+- Abertura / Proposta de Valor: título claro seguido de 1 parágrafo acolhedor explicando o que é o procedimento/atendimento e para quem é indicado.
+- COMO FUNCIONA / ETAPAS DO ATENDIMENTO: 3 a 4 bullet points (•) com o passo a passo da sessão (avaliação, higienização/preparo, execução técnica, finalização).
+- PRINCIPAIS BENEFÍCIOS: 3 bullet points (•) com resultados práticos, bem-estar, estética, durabilidade ou solução técnica entregues.
+- RECOMENDAÇÕES E CUIDADOS: 2 bullet points (•) com dicas de preparo antes do atendimento ou manutenção pós-serviço.
 
 Regras obrigatórias:
-- Este item é um SERVIÇO (não é uma mercadoria física). É PROIBIDO usar termos de produto físico como "item original", "produto selecionado", "especificações de fábrica", "embalagem" ou "estoque".
-- Se houver uma descrição atual do lojista, preserve integralmente o escopo, etapas e informações citadas por ele, enriquecendo a clareza e o poder de convencimento.
-- Redija em escrita natural (Sentence Case, com maiúsculas apenas no início de frases e nomes próprios — NUNCA devolva o texto todo em CAIXA ALTA).
-- Estruture com uma breve abertura natural (quando enriquecer o escopo) seguida de 3 a 5 bullet points objetivos com emojis discretos destacando o que está incluso no serviço, segurança/cuidado, agilidade e modalidade de atendimento.
-- Finalize com 1 frase curta convidando o cliente para agendar ou chamar no WhatsApp.
-- Retorne APENAS o texto final pronto, sem preâmbulos como "Aqui está a descrição:" e sem aspas ao redor.`
+- Este item é um SERVIÇO (não é uma mercadoria física). É PROIBIDO usar termos de produto físico ou marketplace como "Conteúdo da embalagem", "Envio", "Frete", "Embalagem reforçada", "Produto novo", "Nota fiscal de envio", "Marca", "Modelo", "Garantia de fábrica", "Item original" ou "Estoque".
+- Faça revisão ortográfica e gramatical rigorosa em pt-BR (sem neologismos ou erros de digitação como "alcinhe").
+- Retorne SOMENTE texto puro (sem HTML e sem Markdown ** ou ##), sem preâmbulos como "Aqui está a descrição:" e sem aspas ao redor.`
     : `Crie e aprimore uma descrição comercial em português do Brasil (pt-BR) para Catálogo Online e WhatsApp de um PRODUTO chamado "${nomeExato || 'Produto'}"${blocoContexto}${blocoBaseLojista}
 
 Regras obrigatórias:
 - Se houver uma descrição atual do lojista, preserve e aprimore todas as informações e diferenciais citados por ele.
 - Interprete o produto estritamente dentro do segmento comercial informado${ramoEfetivo ? ` ("${ramoEfetivo}")` : ''}.
 - Redija em escrita natural (Sentence Case, com maiúsculas apenas no início de frases e nomes próprios — NUNCA devolva o texto todo em CAIXA ALTA).
+- Faça revisão ortográfica e gramatical rigorosa em pt-BR, sem palavras inventadas ou erros de digitação.
 - Use 3 a 5 bullet points objetivos com emojis discretos destacando características reais e benefícios práticos do produto${nomeExato ? ` "${nomeExato}"` : ''} (sem inventar versões Plus/Pro/Combo ou especificações fictícias).
 - Finalize com 1 frase curta de chamada para compra.
 - Retorne APENAS o texto final pronto, sem preâmbulos como "Aqui está a descrição:" e sem aspas ao redor.`;
@@ -1443,7 +1465,7 @@ Regras obrigatórias:
     safetySettings: SAFETY_SETTINGS_VAREJO,
     generationConfig: {
       temperature: 0.4,
-      maxOutputTokens: 500,
+      maxOutputTokens: ehServico ? 1200 : 500,
       thinkingConfig: { thinkingBudget: 0 }
     }
   };
@@ -1953,6 +1975,10 @@ async function invocarGeminiPreencherViaEdgeProxy(
  */
 export const atualizarProdutoExistenteComIA = async (dados: {
   nome: string;
+  tipo?: 'produto' | 'servico';
+  tipoItem?: 'produto' | 'servico';
+  duracaoMinutos?: number;
+  localPrestacao?: 'loja' | 'externo' | 'ambos';
   descricao?: string;
   fotoUrl?: string;
   fotos?: string[];
@@ -1961,16 +1987,25 @@ export const atualizarProdutoExistenteComIA = async (dados: {
   codigoBarras?: string;
   precoVendaAtual?: number;
   segmentoLoja?: string;
+  especialidadeLoja?: string;
   loja?: (Partial<Loja> & { id?: string; segmento?: string }) | null;
   onEstagio1Pronto?: (dadosParciais: ProdutoSugeridoIA) => void;
 }): Promise<ProdutoSugeridoIA> => {
   const tInicioPerf = performance.now();
+  const tipoEfetivo: 'produto' | 'servico' =
+    dados.tipo === 'servico' || dados.tipoItem === 'servico' ? 'servico' : 'produto';
+  const ehServico = tipoEfetivo === 'servico';
   const nomeInformadoPeloUsuario = (dados.nome && dados.nome.trim() && dados.nome.trim() !== 'Produto')
     ? dados.nome.trim()
     : '';
-  const termoReferencia = nomeInformadoPeloUsuario || (dados.descricao?.trim() || 'Produto');
+  const termoReferencia = nomeInformadoPeloUsuario || (dados.descricao?.trim() || (ehServico ? 'Serviço' : 'Produto'));
   const ramoEfetivo = (dados.segmentoLoja || obterNomeSegmentoLoja(dados.loja) || '').trim();
   const sobreLoja = (dados.loja?.sobre_loja || '').trim();
+  const especialidadeEfetiva = (
+    dados.especialidadeLoja ||
+    (dados.loja as any)?.configuracoes_extras?.perfil_negocio?.descricao_especialidade ||
+    sobreLoja
+  ).trim();
   const contextoSistema = montarContextoSegmentoSistema(ramoEfetivo, dados.loja);
   const jaPossuiImagens = Boolean(
     dados.possuiImagens ||
@@ -1978,16 +2013,16 @@ export const atualizarProdutoExistenteComIA = async (dados: {
     (dados.fotos && dados.fotos.length > 0)
   );
 
-  // Cache híbrido resiliente (Memória + sessionStorage, TTL 15 min) escopado por lojaId, ramo e termo normalizado
+  // Cache híbrido resiliente (Memória + sessionStorage, TTL 15 min) escopado por lojaId, tipo, ramo e termo normalizado
   const chaveCache = criarChaveCacheEscopada(
-    'hubi_preencher_ia_sessao_v24',
-    `${termoReferencia}::${ramoEfetivo}`,
+    'hubi_preencher_ia_sessao_v25',
+    `${tipoEfetivo}::${termoReferencia}::${ramoEfetivo}`,
     dados.loja?.id
   );
   const emCacheSessao = lerCacheHibridoSessao(cachePreencherIAMemoria, chaveCache);
   if (emCacheSessao) {
     console.log(
-      `%c[HUBI CACHE ⚡]%c Resposta instantânea via cache (0ms) para "${termoReferencia}"`,
+      `%c[HUBI CACHE ⚡]%c Resposta instantânea via cache (0ms) para "${termoReferencia}" (${tipoEfetivo})`,
       'color: #10b981; font-weight: bold;',
       'color: #34d399;'
     );
@@ -1998,18 +2033,23 @@ export const atualizarProdutoExistenteComIA = async (dados: {
   }
 
   const eanAtualDigitos = String(dados.codigoBarras || '').replace(/\D/g, '').trim();
-  const eanAtualValido = validarGtinGs1(eanAtualDigitos);
+  const eanAtualValido = !ehServico && validarGtinGs1(eanAtualDigitos);
+  const descricaoServicoContaminada =
+    ehServico &&
+    /conte[uú]do da embalagem|garantia e envio|embalagem refor[cç]ada|nota fiscal/i.test(dados.descricao || '');
   const precisaGerarDescricaoProfissional =
-    termoReferencia.length >= 2 && descricaoEhGenericaOuCurta(dados.descricao);
+    termoReferencia.length >= 2 && (descricaoServicoContaminada || descricaoEhGenericaOuCurta(dados.descricao));
 
   // 1. Disparo 100% paralelo (Promise.all):
   //    a) Pipeline Unificado Serper + JEV (passada única em PREENCHER_IA)
   //    b) Unidade de venda JEV
-  //    c) Descoberta e auditoria de EAN/GTIN via Serper + JEV (>= 85% + GS1) quando ausente/inválido
-  //    d) Geração de descrição comercial profissional unificada (plain_text 900-2200 chars)
+  //    c) Descoberta e auditoria de EAN/GTIN via Serper + JEV (>= 85% + GS1) quando ausente/inválido (apenas produto)
+  //    d) Geração de descrição comercial profissional unificada (produto vs serviço)
   //    e) Chamada enxuta via Edge Function gemini-proxy (thinkingBudget: 0, maxOutputTokens: 450)
   //    Obs.: Desacoplado de busca de fotos (especialmente quando jaPossuiImagens === true).
-  const unidadeJevPromise = catalogJevService.classificarUnidadeVenda({ nome: termoReferencia, descricao: dados.descricao }).catch(() => 'un');
+  const unidadeJevPromise = ehServico
+    ? Promise.resolve('un')
+    : catalogJevService.classificarUnidadeVenda({ nome: termoReferencia, descricao: dados.descricao }).catch(() => 'un');
   const contextoUnificadoPromise = catalogJevService.obterContextoUnificadoProdutoJev({
     nomeProduto: termoReferencia,
     categoriaNome: dados.categoriaNome,
@@ -2018,39 +2058,45 @@ export const atualizarProdutoExistenteComIA = async (dados: {
     etapa: 'PREENCHER_IA',
     permitirComplementoGemini: false
   });
-  const eanSerperJevPromise = eanAtualValido
-    ? Promise.resolve(null)
-    : catalogJevService
-        .descobrirEAuditarEanComSerperJev({
-          nomeProduto: termoReferencia,
-          categoriaNome: dados.categoriaNome,
-          loja: dados.loja ?? undefined,
-        })
-        .catch(() => null);
+  const eanSerperJevPromise =
+    ehServico || eanAtualValido
+      ? Promise.resolve(null)
+      : catalogJevService
+          .descobrirEAuditarEanComSerperJev({
+            nomeProduto: termoReferencia,
+            categoriaNome: dados.categoriaNome,
+            loja: dados.loja ?? undefined,
+          })
+          .catch(() => null);
 
   const descricaoProfissionalPromise = precisaGerarDescricaoProfissional
     ? gerarDescricaoComercialProfissional({
         nome: termoReferencia,
+        tipo: tipoEfetivo,
+        duracaoMinutos: ehServico ? dados.duracaoMinutos : undefined,
+        localPrestacao: ehServico ? dados.localPrestacao : undefined,
         categoriaNome: dados.categoriaNome,
         descricaoAtual: dados.descricao,
         codigoBarras: eanAtualValido ? eanAtualDigitos : undefined,
         segmentoLoja: ramoEfetivo || undefined,
+        especialidadeLoja: especialidadeEfetiva || undefined,
         loja: dados.loja,
         canal: 'cadastro',
+        forcarRegeneracao: descricaoServicoContaminada,
       }).catch(() => '')
     : Promise.resolve('');
 
   const geminiPromise = (async (): Promise<RespostaGeminiPreencherIA | null> => {
     if (termoReferencia.length < 2) return null;
     const chaveCacheGemini = criarChaveCacheEscopada(
-      'hubi_gemini_texto_v24',
-      `${termoReferencia}::${ramoEfetivo}`,
+      'hubi_gemini_texto_v25',
+      `${tipoEfetivo}::${termoReferencia}::${ramoEfetivo}`,
       dados.loja?.id
     );
     const geminiEmCache = lerCacheHibridoSessao(cacheGeminiTextoPreencherMemoria, chaveCacheGemini);
     if (geminiEmCache) {
       console.log(
-        `%c[HUBI CACHE ⚡]%c Resposta instantânea via cache (0ms) para "${termoReferencia}"`,
+        `%c[HUBI CACHE ⚡]%c Resposta instantânea via cache (0ms) para "${termoReferencia}" (${tipoEfetivo})`,
         'color: #10b981; font-weight: bold;',
         'color: #34d399;'
       );
@@ -2059,7 +2105,22 @@ export const atualizarProdutoExistenteComIA = async (dados: {
 
     const tGemini = performance.now();
     const termoLimpoContexto = limparTermoParaBuscaGoogle(termoReferencia) || termoReferencia;
-    const promptTexto = `Retorne EXCLUSIVAMENTE um JSON válido em pt-BR para o produto abaixo${ramoEfetivo ? ` (ramo de atividade da loja: "${ramoEfetivo}")` : ''}:
+    const promptTexto = ehServico
+      ? `Retorne EXCLUSIVAMENTE um JSON válido em pt-BR (com ortografia impecável, sem neologismos ou erros de digitação) para o SERVIÇO abaixo${ramoEfetivo ? ` (ramo de atividade da loja: "${ramoEfetivo}")` : ''}:
+SERVIÇO: "${termoReferencia}"
+${ramoEfetivo ? `RAMO DE ATIVIDADE DA LOJA: "${ramoEfetivo}"` : ''}
+${especialidadeEfetiva ? `ESPECIALIDADE DA LOJA: "${especialidadeEfetiva.slice(0, 220)}"` : ''}
+${dados.categoriaNome ? `CATEGORIA ATUAL: "${dados.categoriaNome}"` : ''}
+${dados.duracaoMinutos && dados.duracaoMinutos > 0 ? `DURAÇÃO ESTIMADA: ${dados.duracaoMinutos} minutos` : ''}
+${dados.localPrestacao ? `MODALIDADE: ${MAPA_LOCAL_ATENDIMENTO_IA[dados.localPrestacao]}` : ''}
+
+Campos obrigatórios do JSON:
+- "nome_padronizado": string limpa e profissional do serviço "${termoReferencia}".
+- "descricao_curta": texto acolhedor e consultivo focado em atendimento e experiência do cliente dentro do segmento da loja${ramoEfetivo ? ` ("${ramoEfetivo}")` : ''}, em 3 a 4 bullet points curtos (máximo de 400 caracteres). PROIBIDO usar termos de produto físico como "embalagem", "envio", "frete", "nota fiscal", "marca", "modelo" ou "garantia de fábrica".
+- "categoria_sugerida": categoria de serviço em pt-BR compatível com o ramo da loja.
+- "tipo_unidade": "un".
+- "peso_kg", "altura_cm", "largura_cm", "comprimento_cm": 0.`
+      : `Retorne EXCLUSIVAMENTE um JSON válido em pt-BR para o produto abaixo${ramoEfetivo ? ` (ramo de atividade da loja: "${ramoEfetivo}")` : ''}:
 PRODUTO: "${termoReferencia}"
 ${termoLimpoContexto !== termoReferencia ? `NOME COMERCIAL LIMPO (referência): "${termoLimpoContexto}"` : ''}
 ${ramoEfetivo ? `RAMO DE ATIVIDADE DA LOJA: "${ramoEfetivo}"` : ''}
@@ -2206,9 +2267,11 @@ Campos obrigatórios do JSON:
       sessionStorage.setItem(chaveRadar, payloadRadar);
     } catch {}
   }
-  const dimsFallback = (!parsedIA?.peso_kg || !parsedIA?.altura_cm)
-    ? await catalogJevService.estimarDimensoesComJev(termoReferencia, dados.categoriaNome, dados.descricao).catch(() => extrairDimensoesEPesoTexto(`${termoReferencia} ${dados.descricao || ''}`))
-    : { peso_kg: 0.35, altura_cm: 10, largura_cm: 15, comprimento_cm: 20 };
+  const dimsFallback = ehServico
+    ? { peso_kg: 0, altura_cm: 0, largura_cm: 0, comprimento_cm: 0 }
+    : !parsedIA?.peso_kg || !parsedIA?.altura_cm
+      ? await catalogJevService.estimarDimensoesComJev(termoReferencia, dados.categoriaNome, dados.descricao).catch(() => extrairDimensoesEPesoTexto(`${termoReferencia} ${dados.descricao || ''}`))
+      : { peso_kg: 0.35, altura_cm: 10, largura_cm: 15, comprimento_cm: 20 };
 
   // Nunca chutar preços inventados pelo Gemini quando Serper = 0 lojas (mantém apenas preço real da Serper ou atual da loja)
   const precoEstimado =
@@ -2253,11 +2316,11 @@ Campos obrigatórios do JSON:
     preco_custo_estimado: margemBlindada.preco_custo > 0 ? Math.floor(margemBlindada.preco_custo) : 0,
     descricao: descricaoFinal,
     tipo_unidade: parsedIA?.tipo_unidade || unidadeJev || 'un',
-    codigo_barras: codigoBarrasFinal,
-    peso_kg: Number(parsedIA?.peso_kg) > 0 ? Number(Number(parsedIA?.peso_kg).toFixed(3)) : (dimsFallback.peso_kg || 0.35),
-    altura_cm: Number(parsedIA?.altura_cm) > 0 ? Math.max(4, Math.round(Number(parsedIA?.altura_cm))) : (dimsFallback.altura_cm || 10),
-    largura_cm: Number(parsedIA?.largura_cm) > 0 ? Math.max(10, Math.round(Number(parsedIA?.largura_cm))) : (dimsFallback.largura_cm || 15),
-    comprimento_cm: Number(parsedIA?.comprimento_cm) > 0 ? Math.max(15, Math.round(Number(parsedIA?.comprimento_cm))) : (dimsFallback.comprimento_cm || 20)
+    codigo_barras: ehServico ? '' : codigoBarrasFinal,
+    peso_kg: ehServico ? 0 : (Number(parsedIA?.peso_kg) > 0 ? Number(Number(parsedIA?.peso_kg).toFixed(3)) : (dimsFallback.peso_kg || 0.35)),
+    altura_cm: ehServico ? 0 : (Number(parsedIA?.altura_cm) > 0 ? Math.max(4, Math.round(Number(parsedIA?.altura_cm))) : (dimsFallback.altura_cm || 10)),
+    largura_cm: ehServico ? 0 : (Number(parsedIA?.largura_cm) > 0 ? Math.max(10, Math.round(Number(parsedIA?.largura_cm))) : (dimsFallback.largura_cm || 15)),
+    comprimento_cm: ehServico ? 0 : (Number(parsedIA?.comprimento_cm) > 0 ? Math.max(15, Math.round(Number(parsedIA?.comprimento_cm))) : (dimsFallback.comprimento_cm || 20))
   };
 
   if (precoSemCentavos > 0 || descricaoFinal.length > 15) {

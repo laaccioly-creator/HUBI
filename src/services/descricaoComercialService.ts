@@ -18,6 +18,9 @@ export interface AtributoTecnicoDescricao {
 
 export interface ParametrosDescricaoComercialProfissional {
   nome: string;
+  tipo?: 'produto' | 'servico';
+  duracaoMinutos?: number | null;
+  localPrestacao?: 'loja' | 'externo' | 'ambos' | null;
   marca?: string | null;
   modelo?: string | null;
   categoriaNome?: string | null;
@@ -29,6 +32,7 @@ export interface ParametrosDescricaoComercialProfissional {
   larguraCm?: number | null;
   comprimentoCm?: number | null;
   segmentoLoja?: string | null;
+  especialidadeLoja?: string | null;
   loja?: (Partial<Loja> & { id?: string; serper_api_key?: string | null; segmento?: string | null; sobre_loja?: string | null }) | null;
   canal?: CanalDescricaoComercial;
   forcarRegeneracao?: boolean;
@@ -86,6 +90,9 @@ export function sanitizarDescricaoPlainText(texto: string): string {
     .replace(/^[ \t]*especifica[cç][oõ]es t[eé]cnicas\s*:?\s*$/gim, 'ESPECIFICAÇÕES TÉCNICAS:')
     .replace(/^[ \t]*conte[uú]do da embalagem\s*:?\s*$/gim, 'CONTEÚDO DA EMBALAGEM:')
     .replace(/^[ \t]*garantia e envio\s*:?\s*$/gim, 'GARANTIA E ENVIO:')
+    .replace(/^[ \t]*como funciona\s*\/\s*etapas do atendimento\s*:?\s*$/gim, 'COMO FUNCIONA / ETAPAS DO ATENDIMENTO:')
+    .replace(/^[ \t]*principais benef[ií]cios\s*:?\s*$/gim, 'PRINCIPAIS BENEFÍCIOS:')
+    .replace(/^[ \t]*recomenda[cç][oõ]es e cuidados\s*:?\s*$/gim, 'RECOMENDAÇÕES E CUIDADOS:')
     .replace(/[ \t]+$/gm, '')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
@@ -123,8 +130,18 @@ function extrairTextoRespostaGeminiProxy(data: unknown): string {
     .trim();
 }
 
-function ajustarLimiteMaximoPlainText(texto: string, limiteMax = TAMANHO_ALVO_MAX): string {
+function ajustarLimiteMaximoPlainText(
+  texto: string,
+  limiteMax = TAMANHO_ALVO_MAX,
+  ehServico = false
+): string {
   if (texto.length <= limiteMax) return texto;
+
+  if (ehServico) {
+    const corte = texto.slice(0, limiteMax);
+    const ultimaQuebra = corte.lastIndexOf('\n');
+    return (ultimaQuebra > Math.floor(limiteMax * 0.6) ? corte.slice(0, ultimaQuebra) : corte).trim();
+  }
 
   const blocoGarantia = [
     'GARANTIA E ENVIO:',
@@ -229,16 +246,32 @@ function montarListaAtributosParaPrompt(params: ParametrosDescricaoComercialProf
   return linhas.slice(0, 14);
 }
 
+const MAPA_LOCAL_PRESTACAO_SERVICO: Record<'loja' | 'externo' | 'ambos', string> = {
+  loja: 'Atendimento no estabelecimento',
+  externo: 'Atendimento em domicílio / externo',
+  ambos: 'Atendimento no estabelecimento ou em domicílio',
+};
+
+const REGEX_DESCRICAO_SERVICO_CONTAMINADA =
+  /conte[uú]do da embalagem|garantia e envio|embalagem refor[cç]ada|produto novo,\s*original|nota fiscal/i;
+
 /**
- * Gerador unificado de descrição comercial profissional (`plain_text` escaneável entre 900 e 2.200 caracteres)
- * para Cadastro do Rubi, Mercado Livre e Shopee, combinando ficha interna + pesquisa web (Serper + JEV) + Gemini.
+ * Gerador unificado de descrição comercial profissional (`plain_text` escaneável)
+ * distinguindo rigorosamente Serviços (apresentação consultiva focada em atendimento)
+ * de Produtos Físicos (ficha interna + pesquisa web Serper + JEV + Gemini).
  */
 export async function gerarDescricaoComercialProfissional(
   params: ParametrosDescricaoComercialProfissional
 ): Promise<string> {
+  const tipoItem: 'produto' | 'servico' = params.tipo === 'servico' ? 'servico' : 'produto';
+  const ehServico = tipoItem === 'servico';
   const nomeLimpo = (params.nome || '').trim();
   if (!nomeLimpo) {
-    throw new Error('Informe o nome do produto para gerar a descrição comercial profissional.');
+    throw new Error(
+      ehServico
+        ? 'Informe o nome do serviço para gerar a descrição profissional.'
+        : 'Informe o nome do produto para gerar a descrição comercial profissional.'
+    );
   }
 
   const marcaLimpa = (params.marca || '').trim();
@@ -246,7 +279,11 @@ export async function gerarDescricaoComercialProfissional(
   const canal = params.canal || 'cadastro';
   const segmentoLojaObj = (
     params.loja as
-      | { configuracoes_extras?: { perfil_negocio?: { segmento?: string } }; segmento?: string | null }
+      | {
+          configuracoes_extras?: { perfil_negocio?: { segmento?: string; descricao_especialidade?: string } };
+          segmento?: string | null;
+          sobre_loja?: string | null;
+        }
       | null
       | undefined
   );
@@ -256,10 +293,16 @@ export async function gerarDescricaoComercialProfissional(
     segmentoLojaObj?.segmento ||
     ''
   ).trim();
+  const especialidade = (
+    params.especialidadeLoja ||
+    segmentoLojaObj?.configuracoes_extras?.perfil_negocio?.descricao_especialidade ||
+    params.loja?.sobre_loja ||
+    ''
+  ).trim();
 
   const chaveCache = criarChaveCacheEscopada(
-    'hubi_descricao_profissional_v1',
-    `${nomeLimpo}::${marcaLimpa}::${modeloLimpo}::${canal}`,
+    'hubi_descricao_profissional_v2',
+    `${tipoItem}::${nomeLimpo}::${marcaLimpa}::${modeloLimpo}::${canal}`,
     params.loja?.id
   );
 
@@ -268,6 +311,106 @@ export async function gerarDescricaoComercialProfissional(
     if (emCache && !descricaoEhGenericaOuCurta(emCache)) {
       return emCache;
     }
+  }
+
+  const descricaoAtualLimpa = sanitizarDescricaoPlainText(params.descricaoAtual || '').slice(0, 900);
+
+  if (ehServico) {
+    const modalidadeTexto = params.localPrestacao
+      ? MAPA_LOCAL_PRESTACAO_SERVICO[params.localPrestacao]
+      : '';
+
+    const contextoSistemaServico = [
+      'Você é um especialista em atendimento, experiência do cliente e apresentação consultiva de serviços no Brasil.',
+      segmento ? `A empresa atua no segmento "${segmento}".` : '',
+      especialidade ? `Especialidade da loja/estabelecimento: "${especialidade.slice(0, 220)}".` : '',
+      'Redija descrições acolhedoras, claras, profissionais e persuasivas focadas na experiência e no cuidado com o cliente. Nunca trate serviços como mercadorias físicas de e-commerce.',
+    ]
+      .filter(Boolean)
+      .join(' ');
+
+    const podePreservarAtual =
+      Boolean(descricaoAtualLimpa) &&
+      !FRASES_GENERICAS_PROIBIDAS.some((r) => r.test(descricaoAtualLimpa)) &&
+      !REGEX_DESCRICAO_SERVICO_CONTAMINADA.test(descricaoAtualLimpa);
+
+    const blocoContextoServico = [
+      `SERVIÇO: "${nomeLimpo}"`,
+      params.categoriaNome ? `CATEGORIA: "${params.categoriaNome}"` : '',
+      params.duracaoMinutos && params.duracaoMinutos > 0
+        ? `DURAÇÃO ESTIMADA: ${params.duracaoMinutos} minutos`
+        : '',
+      modalidadeTexto ? `MODALIDADE DE ATENDIMENTO: ${modalidadeTexto}` : '',
+      segmento ? `SEGMENTO DA LOJA: "${segmento}"` : '',
+      especialidade ? `ESPECIALIDADE DA LOJA: "${especialidade.slice(0, 240)}"` : '',
+      podePreservarAtual
+        ? `INFORMAÇÕES EXISTENTES NO CADASTRO DO LOJISTA (preserve fatos válidos):\n"${descricaoAtualLimpa}"`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const instrucoesLayoutServico = `Gere uma apresentação profissional, acolhedora e persuasiva de SERVIÇO em TEXTO PURO (plain_text) em português do Brasil (pt-BR), entre 700 e 1.800 caracteres, focada em atendimento e experiência do cliente, seguindo EXATAMENTE esta estrutura e títulos de seção:
+
+[TÍTULO CLARO DO SERVIÇO + PROPOSTA DE VALOR em letra maiúscula]
+
+[Abertura / Proposta de Valor: parágrafo acolhedor com 2 a 4 linhas explicando o que é o procedimento/atendimento e para quem é indicado.]
+
+COMO FUNCIONA / ETAPAS DO ATENDIMENTO:
+• [Etapa 1: ex. avaliação inicial ou alinhamento das preferências do cliente]
+• [Etapa 2: ex. preparo ou higienização cuidadosa antes do procedimento]
+• [Etapa 3: execução técnica realizada com atenção e cuidado]
+• [Etapa 4: finalização e orientações finais de atendimento]
+
+PRINCIPAIS BENEFÍCIOS:
+• [Benefício prático 1: resultado estético, técnico, durabilidade ou conforto]
+• [Benefício prático 2: bem-estar, praticidade ou atendimento personalizado]
+• [Benefício prático 3: segurança, higiene ou acabamento profissional]
+
+RECOMENDAÇÕES E CUIDADOS:
+• [Dica prática de preparo pré-atendimento ou manutenção pós-serviço, aplicável à categoria]
+• [Orientação de agendamento ou conservação do resultado após a sessão]
+
+REGRAS ESTRITAS (PROIBIÇÃO ABSOLUTA — NÃO VIOLE):
+1. Este item é exclusivamente um SERVIÇO. É TERMINANTEMENTE PROIBIDO usar termos de produto físico ou marketplace: "Conteúdo da embalagem", "Envio", "Frete", "Embalagem reforçada", "Produto novo", "Nota fiscal de envio", "Marca", "Modelo", "Garantia de fábrica", "Item original" ou "Estoque".
+2. Retorne SOMENTE texto puro (plain_text). PROIBIDO usar tags HTML (<p>, <br>, <b>), PROIBIDO usar Markdown (**, ##, __, crases) e PROIBIDO colocar links, telefones, WhatsApp ou endereços.
+3. PROIBIDO usar chavões vazios de produto físico ou frases genéricas sem substância.
+4. QUALIDADE LINGUÍSTICA OBRIGATÓRIA: faça revisão ortográfica e gramatical rigorosa em português do Brasil (pt-BR). É proibido gerar palavras inventadas, neologismos ou erros de digitação (como "alcinhe" ou equivalentes).
+5. Garanta que o texto final tenha entre 700 e 1.800 caracteres, sem preâmbulos ("Aqui está a descrição:") nem explicações externas.`;
+
+    let textoServico = await invocarGeminiDescricao(
+      `${blocoContextoServico}\n\n${instrucoesLayoutServico}`,
+      params.loja?.id,
+      contextoSistemaServico
+    );
+
+    if (!textoServico) {
+      throw new Error('Não foi possível gerar a descrição do serviço com IA no momento.');
+    }
+
+    if (textoServico.length < 650) {
+      try {
+        const promptExpansaoServico = `Expanda e enriqueça a apresentação do SERVIÇO abaixo para que ela fique entre 850 e 1.600 caracteres em TEXTO PURO (plain_text) e português do Brasil impecável (sem neologismos ou erros de digitação), mantendo EXATAMENTE as 4 seções (Abertura / Proposta de Valor, COMO FUNCIONA / ETAPAS DO ATENDIMENTO:, PRINCIPAIS BENEFÍCIOS: e RECOMENDAÇÕES E CUIDADOS:), SEM HTML, SEM Markdown (** ou ##) e PROIBINDO termos de produto físico ("Conteúdo da embalagem", "Envio", "Frete", "Embalagem reforçada", "Produto novo", "Nota fiscal de envio", "Marca", "Modelo", "Garantia de fábrica"):\n\n${blocoContextoServico}\n\nRASCUNHO ATUAL (${textoServico.length} caracteres):\n${textoServico}`;
+        const textoExpandido = await invocarGeminiDescricao(
+          promptExpansaoServico,
+          params.loja?.id,
+          contextoSistemaServico
+        );
+        if (textoExpandido.length > textoServico.length) {
+          textoServico = textoExpandido;
+        }
+      } catch {
+        // Mantém a versão obtida na primeira chamada
+      }
+    }
+
+    textoServico = ajustarLimiteMaximoPlainText(textoServico, TAMANHO_ALVO_MAX, true);
+
+    if (!descricaoEhGenericaOuCurta(textoServico)) {
+      salvarCacheHibridoSessao(cacheDescricaoProfissionalMemoria, chaveCache, textoServico);
+    }
+
+    return textoServico;
   }
 
   // Pesquisa especificações reais na web via Serper.dev + filtro JEV para evitar alucinações de outros modelos
@@ -296,7 +439,6 @@ export async function gerarDescricaoComercialProfissional(
   }
 
   const atributosEstruturados = montarListaAtributosParaPrompt(params);
-  const descricaoAtualLimpa = sanitizarDescricaoPlainText(params.descricaoAtual || '').slice(0, 900);
 
   const contextoSistema = segmento
     ? `Você é um redator especialista em e-commerce brasileiro (Mercado Livre e Shopee) atuando para uma loja do segmento "${segmento}".`
@@ -308,6 +450,7 @@ export async function gerarDescricaoComercialProfissional(
     modeloLimpo ? `MODELO INFORMADO: "${modeloLimpo}"` : '',
     params.categoriaNome ? `CATEGORIA: "${params.categoriaNome}"` : '',
     segmento ? `SEGMENTO DA LOJA: "${segmento}"` : '',
+    especialidade ? `ESPECIALIDADE DA LOJA: "${especialidade.slice(0, 220)}"` : '',
     atributosEstruturados.length > 0
       ? `DADOS TÉCNICOS CONFIRMADOS NO SISTEMA:\n${atributosEstruturados.join('\n')}`
       : '',
@@ -354,8 +497,9 @@ REGRAS ESTRITAS (NÃO VIOLE):
 1. Retorne SOMENTE texto puro (plain_text). PROIBIDO usar tags HTML (<p>, <br>, <b>), PROIBIDO usar Markdown (**, ##, __, crases) e PROIBIDO colocar links, telefones, WhatsApp ou endereços.
 2. PROIBIDO usar frases genéricas vazias como "equipamento/produto selecionado com alto padrão de qualidade, desempenho confiável e excelente custo-benefício" ou chavões sem substância.
 3. NÃO invente especificações numéricas falsas (voltagem, watts, polegadas, mAh) se não estiverem confirmadas no nome do produto, nos dados do sistema ou nos trechos web acima. Se alguma especificação secundária não estiver confirmada, foque em atributos verificáveis da categoria/modelo sem mentir números.
-4. Garanta que o resultado final tenha no mínimo ${TAMANHO_ALVO_MIN} caracteres e no máximo ${TAMANHO_ALVO_MAX} caracteres.
-5. Não escreva preâmbulos ("Aqui está a descrição:") nem explicações fora do texto da descrição.`;
+4. Faça revisão ortográfica e gramatical rigorosa em português do Brasil (pt-BR), sem palavras inventadas ou erros de digitação.
+5. Garanta que o resultado final tenha no mínimo ${TAMANHO_ALVO_MIN} caracteres e no máximo ${TAMANHO_ALVO_MAX} caracteres.
+6. Não escreva preâmbulos ("Aqui está a descrição:") nem explicações fora do texto da descrição.`;
 
   let textoGerado = await invocarGeminiDescricao(
     `${blocoContexto}\n\n${instrucoesLayout}`,
@@ -384,7 +528,7 @@ REGRAS ESTRITAS (NÃO VIOLE):
     }
   }
 
-  textoGerado = ajustarLimiteMaximoPlainText(textoGerado, TAMANHO_ALVO_MAX);
+  textoGerado = ajustarLimiteMaximoPlainText(textoGerado, TAMANHO_ALVO_MAX, false);
 
   if (!descricaoEhGenericaOuCurta(textoGerado)) {
     salvarCacheHibridoSessao(cacheDescricaoProfissionalMemoria, chaveCache, textoGerado);

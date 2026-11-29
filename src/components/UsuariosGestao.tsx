@@ -41,6 +41,57 @@ const CORES_PALETA = [
   '#84CC16'  // Lime
 ];
 
+function renderBadgePerfilColaborador(usuario: UsuarioLoja) {
+  const especialidade = usuario.especialidade_cargo?.trim() || '';
+  const perfil = usuario.perfil;
+
+  let classesCor = 'bg-teal-500/15 text-teal-800 dark:text-teal-400 border border-teal-500/30 font-bold';
+  let fallback = 'PROFISSIONAL';
+  let icone: React.ReactNode = null;
+
+  if (perfil === 'owner') {
+    classesCor = 'bg-teal-500/15 text-teal-800 dark:text-teal-300 border border-teal-500/30 font-black';
+    fallback = 'OWNER';
+    icone = <Crown className="w-2.5 h-2.5 shrink-0" />;
+  } else if (perfil === 'admin') {
+    classesCor = 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-400 border border-emerald-500/30 font-black';
+    fallback = 'ADMIN';
+    icone = <Shield className="w-2.5 h-2.5 shrink-0" />;
+  } else if (perfil === 'gerente') {
+    classesCor = 'bg-indigo-500/15 text-indigo-800 dark:text-indigo-400 border border-indigo-500/30 font-bold';
+    fallback = 'GERENTE';
+  } else if (perfil === 'vendedor') {
+    classesCor = 'bg-amber-500/15 text-amber-800 dark:text-amber-400 border border-amber-500/30 font-bold';
+    fallback = 'VENDEDOR';
+  } else if ((perfil as string) === 'caixa') {
+    classesCor = 'bg-sky-500/15 text-sky-800 dark:text-sky-400 border border-sky-500/30 font-bold';
+    fallback = 'CAIXA';
+  }
+
+  const texto = especialidade || fallback;
+
+  if (icone) {
+    return (
+      <span
+        title={texto}
+        className={`inline-flex items-center gap-1 max-w-[180px] text-[10px] ${classesCor} px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0`}
+      >
+        {icone}
+        <span className="truncate">{texto}</span>
+      </span>
+    );
+  }
+
+  return (
+    <span
+      title={texto}
+      className={`inline-block max-w-[180px] truncate text-[10px] ${classesCor} px-2 py-0.5 rounded-full uppercase tracking-wider shrink-0`}
+    >
+      {texto}
+    </span>
+  );
+}
+
 export const UsuariosGestao: React.FC = () => {
   const navigate = useNavigate();
   const { loja } = useAuth();
@@ -491,7 +542,7 @@ export const UsuariosGestao: React.FC = () => {
                     onClick={() => handleAbrirEdicao(u)}
                     className={`p-3.5 rounded-2xl transition cursor-pointer flex items-center justify-between border ${isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-900 active:bg-slate-800' : 'bg-white border-2 border-slate-300 hover:bg-slate-50 active:bg-slate-100'}`}
                   >
-                    <div className="flex items-center gap-3 min-w-0">
+                    <div className="flex items-center gap-3 min-w-0 flex-1 mr-2">
                       <button
                         type="button"
                         onClick={(e) => {
@@ -514,7 +565,7 @@ export const UsuariosGestao: React.FC = () => {
                           formatarIniciais(u.nome_completo)
                         )}
                       </button>
-                      <div className="min-w-0">
+                      <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5">
                           <span className={`font-black text-xs sm:text-sm truncate ${isDark ? 'text-white' : 'text-black'}`}>
                             {u.nome_completo}
@@ -525,9 +576,12 @@ export const UsuariosGestao: React.FC = () => {
                             <Shield className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                           )}
                         </div>
-                        <span className={`text-sm leading-relaxed block truncate font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                          {u.whatsapp_atendimento ? formatarTelefone(u.whatsapp_atendimento) : ((u.email?.includes('@hubi.app') || u.email?.includes('@hubi.internal')) ? formatarTelefone(u.email.split('@')[0]) : (u.email || (isAdmin ? 'Administrador' : 'Vendedor')))}
-                        </span>
+                        <div className="flex items-center gap-1.5 mt-1 min-w-0">
+                          {renderBadgePerfilColaborador(u)}
+                          <span className={`text-xs sm:text-sm leading-relaxed truncate font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                            {u.whatsapp_atendimento ? formatarTelefone(u.whatsapp_atendimento) : ((u.email?.includes('@hubi.app') || u.email?.includes('@hubi.internal')) ? formatarTelefone(u.email.split('@')[0]) : (u.email || (isAdmin ? 'Administrador' : 'Vendedor')))}
+                          </span>
+                        </div>
                       </div>
                     </div>
 
@@ -694,8 +748,6 @@ export const UsuariosGestao: React.FC = () => {
             ) : (
               <div className={`divide-y ${isDark ? 'divide-slate-800/80' : 'divide-slate-200'}`}>
                 {usuarios.map((user) => {
-                  const ehOwner = user.perfil === 'owner';
-                  const ehAdmin = user.perfil === 'admin';
                   const fat = Number(user.faturamento_30d) || 0;
                   const count = Number(user.vendas_count_30d) || 0;
                   const perc = Number(user.percentual_participacao_30d) || 0;
@@ -754,37 +806,7 @@ export const UsuariosGestao: React.FC = () => {
                           </div>
 
                           <div className="flex items-center gap-2 mt-1 min-w-0">
-                            {ehOwner && (
-                              <span className="inline-flex items-center gap-1 text-[10px] bg-teal-500/15 text-teal-800 dark:text-teal-300 border border-teal-500/30 px-2 py-0.5 rounded-full font-black uppercase tracking-wider shrink-0">
-                                <Crown className="w-2.5 h-2.5" />
-                                OWNER
-                              </span>
-                            )}
-
-                            {ehAdmin && !ehOwner && (
-                              <span className="inline-flex items-center gap-1 text-[10px] bg-emerald-500/15 text-emerald-800 dark:text-emerald-400 border border-emerald-500/30 px-2 py-0.5 rounded-full font-black uppercase tracking-wider shrink-0">
-                                <Shield className="w-2.5 h-2.5" />
-                                ADMIN
-                              </span>
-                            )}
-
-                            {!ehOwner && !ehAdmin && user.perfil === 'gerente' && (
-                              <span className="text-[10px] bg-indigo-500/15 text-indigo-800 dark:text-indigo-400 border border-indigo-500/30 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider shrink-0">
-                                GERENTE
-                              </span>
-                            )}
-
-                            {!ehOwner && !ehAdmin && user.perfil === 'vendedor' && (
-                              <span className="text-[10px] bg-amber-500/15 text-amber-800 dark:text-amber-400 border border-amber-500/30 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider shrink-0">
-                                VENDEDOR
-                              </span>
-                            )}
-
-                            {!ehOwner && !ehAdmin && (user.perfil === 'profissional' || user.perfil === 'comum' || (user.perfil !== 'gerente' && user.perfil !== 'vendedor')) && (
-                              <span className="text-[10px] bg-teal-500/15 text-teal-800 dark:text-teal-400 border border-teal-500/30 px-2 py-0.5 rounded-full font-bold uppercase tracking-wider shrink-0">
-                                PROFISSIONAL
-                              </span>
-                            )}
+                            {renderBadgePerfilColaborador(user)}
 
                             <span className={`text-sm leading-relaxed truncate font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
                               {user.whatsapp_atendimento ? formatarTelefone(user.whatsapp_atendimento) : ((user.email?.includes('@hubi.app') || user.email?.includes('@hubi.internal')) ? formatarTelefone(user.email.split('@')[0]) : user.email)}
