@@ -2033,6 +2033,17 @@ async function invocarGeminiPreencherViaEdgeProxy(
  * Atualiza/preenche um produto a partir do NOME COMERCIAL através do SerpApi Shopping + Jev (System One) + Gemini Flash (via Edge Function).
  * NUNCA envia imagens, NUNCA dispara busca redundante de fotos quando o formulário já possui imagens e NUNCA sobrescreve o nome informado pelo usuário.
  */
+/**
+ * Calcula custo operacional realista (insumos/materiais) para prestação de serviços (~18% do valor cobrado),
+ * garantindo que seja sempre significativamente menor que o preço de venda do serviço.
+ */
+export const calcularCustoEstimadoServico = (precoVenda: number): number => {
+  if (!Number.isFinite(precoVenda) || precoVenda <= 0) return 0;
+  if (precoVenda <= 2) return 0;
+  const estimado = Math.round(precoVenda * 0.18);
+  return Math.min(Math.max(1, estimado), Math.max(0, Math.floor(precoVenda - 1)));
+};
+
 export const atualizarProdutoExistenteComIA = async (dados: {
   nome: string;
   tipo?: 'produto' | 'servico';
@@ -2067,16 +2078,18 @@ export const atualizarProdutoExistenteComIA = async (dados: {
     sobreLoja
   ).trim();
   const contextoSistema = montarContextoSegmentoSistema(ramoEfetivo, dados.loja);
+  const locLoja = obterLocalizacaoLoja(dados.loja);
   const jaPossuiImagens = Boolean(
     dados.possuiImagens ||
     (dados.fotoUrl && dados.fotoUrl.trim().length > 0) ||
     (dados.fotos && dados.fotos.length > 0)
   );
 
-  // Cache híbrido resiliente (Memória + sessionStorage, TTL 15 min) escopado por lojaId, tipo, ramo e termo normalizado
+  // Cache híbrido resiliente (Memória + sessionStorage, TTL 15 min) escopado por lojaId, tipo, ramo, localidade e termo normalizado
+  const sufixoLocalCache = ehServico ? `::${locLoja.cidade}::${locLoja.estado}` : '';
   const chaveCache = criarChaveCacheEscopada(
-    'hubi_preencher_ia_sessao_v25',
-    `${tipoEfetivo}::${termoReferencia}::${ramoEfetivo}`,
+    'hubi_preencher_ia_sessao_v26',
+    `${tipoEfetivo}::${termoReferencia}::${ramoEfetivo}${sufixoLocalCache}`,
     dados.loja?.id
   );
   const emCacheSessao = lerCacheHibridoSessao(cachePreencherIAMemoria, chaveCache);
@@ -2110,14 +2123,63 @@ export const atualizarProdutoExistenteComIA = async (dados: {
   const unidadeJevPromise = ehServico
     ? Promise.resolve('un')
     : catalogJevService.classificarUnidadeVenda({ nome: termoReferencia, descricao: dados.descricao }).catch(() => 'un');
-  const contextoUnificadoPromise = catalogJevService.obterContextoUnificadoProdutoJev({
-    nomeProduto: termoReferencia,
-    categoriaNome: dados.categoriaNome,
-    segmentoLoja: ramoEfetivo || undefined,
-    loja: dados.loja ?? undefined,
-    etapa: 'PREENCHER_IA',
-    permitirComplementoGemini: false
-  });
+  const contextoUnificadoPromise = ehServico
+    ? (async () => {
+        try {
+          const itensServico = await pesquisarPrecosRadarUnificadoProxy({
+            nomeItem: termoReferencia,
+            tipoItem: 'servico',
+            categoriaNome: dados.categoriaNome,
+            segmento: ramoEfetivo || undefined,
+            especialidade: especialidadeEfetiva || undefined,
+            cidade: locLoja.cidade || undefined,
+            estado: locLoja.estado || undefined,
+            loja: dados.loja
+          });
+          const precos = itensServico.map((i) => i.preco).filter((p) => p > 0);
+          const mediaRegional =
+            precos.length > 0
+              ? Math.floor(precos.reduce((a, b) => a + b, 0) / precos.length)
+              : 0;
+          return {
+            nomeOriginal: termoReferencia,
+            termoCanonico: termoReferencia,
+            ofertasAprovadas: itensServico.map((it) => ({
+              ...it,
+              scoreJev: 1
+            })),
+            totalAvaliados: itensServico.length,
+            totalAprovados: itensServico.length,
+            totalDescartados: 0,
+            confiancaMediaPercentual: itensServico.length > 0 ? 95 : 0,
+            resumoContextoTexto: '',
+            precoVendaVarejoSugerido: mediaRegional,
+            precoCustoSugerido: calcularCustoEstimadoServico(mediaRegional)
+          };
+        } catch {
+          return {
+            nomeOriginal: termoReferencia,
+            termoCanonico: termoReferencia,
+            ofertasAprovadas: [],
+            totalAvaliados: 0,
+            totalAprovados: 0,
+            totalDescartados: 0,
+            confiancaMediaPercentual: 0,
+            resumoContextoTexto: '',
+            precoVendaVarejoSugerido: 0,
+            precoCustoSugerido: 0
+          };
+        }
+      })()
+    : catalogJevService.obterContextoUnificadoProdutoJev({
+        nomeProduto: termoReferencia,
+        categoriaNome: dados.categoriaNome,
+        segmentoLoja: ramoEfetivo || undefined,
+        especialidadeLoja: especialidadeEfetiva || undefined,
+        loja: dados.loja ?? undefined,
+        etapa: 'PREENCHER_IA',
+        permitirComplementoGemini: false
+      });
   const eanSerperJevPromise =
     ehServico || eanAtualValido
       ? Promise.resolve(null)
@@ -2251,16 +2313,18 @@ Campos obrigatórios do JSON:
           precos.length > 0 ? Math.floor(precos.reduce((a, b) => a + b, 0) / precos.length) : 0;
         const precoEst = mediaSerp || Number(dados.precoVendaAtual) || 0;
         const precoSemCent = precoEst > 0 ? Math.floor(precoEst) : 0;
-        const margemEstagio1 = blindarMargemCustoVarejo(precoSemCent, ctxJev.precoCustoSugerido);
+        const custoEstagio1 = ehServico
+          ? calcularCustoEstimadoServico(precoSemCent)
+          : Math.floor(blindarMargemCustoVarejo(precoSemCent, ctxJev.precoCustoSugerido).preco_custo || 0);
 
         dados.onEstagio1Pronto({
           nome: nomeInformadoPeloUsuario || ctxJev.termoCanonico || termoReferencia,
           categoria_sugerida: dados.categoriaNome || '',
           preco_venda_estimado: precoSemCent,
-          preco_custo_estimado: margemEstagio1.preco_custo > 0 ? Math.floor(margemEstagio1.preco_custo) : 0,
+          preco_custo_estimado: custoEstagio1 > 0 ? custoEstagio1 : 0,
           descricao: '',
           tipo_unidade: unidJev || 'un',
-          codigo_barras: dados.codigoBarras || ''
+          codigo_barras: ehServico ? '' : (dados.codigoBarras || '')
         });
       }
       return [ctxJev, unidJev] as const;
@@ -2308,8 +2372,10 @@ Campos obrigatórios do JSON:
         ? [...concorrentesRadar.slice(qtdMenores)].reverse().slice(0, 5)
         : [];
       const mediaRadar = Number((concorrentesRadar.reduce((acc, c) => acc + c.preco, 0) / concorrentesRadar.length).toFixed(2));
-      const termoRadar = (contextoJev.termoCanonico || termoReferencia).toLowerCase().trim();
-      const chaveRadar = `hubi_radar_precos_cache_v21_${termoRadar}`;
+      const norm = (v?: string) => (v || '').toLowerCase().trim().replace(/\s+/g, ' ');
+      const termoRadar = norm(ehServico ? termoReferencia : (contextoJev.termoCanonico || termoReferencia));
+      const locRadar = ehServico ? `${norm(locLoja.cidade)}_${norm(locLoja.estado)}` : '';
+      const chaveRadar = `hubi_radar_precos_cache_v24_${tipoEfetivo}_${norm(ramoEfetivo)}_${norm(especialidadeEfetiva)}_${locRadar}_${termoRadar}`;
       const payloadRadar = JSON.stringify({
         timestamp: Date.now(),
         dados: {
@@ -2320,7 +2386,15 @@ Campos obrigatórios do JSON:
           concorrentes: concorrentesRadar,
           menoresPrecos,
           maioresPrecos,
-          dataConsulta: formatarDataLocal(new Date())
+          dataConsulta: formatarDataLocal(new Date()),
+          tipoItem: tipoEfetivo,
+          contextoPesquisa: montarTextoContextoRadar({
+            tipoItem: tipoEfetivo,
+            segmento: ramoEfetivo,
+            especialidade: especialidadeEfetiva,
+            cidade: locLoja.cidade,
+            estado: locLoja.estado
+          })
         }
       });
       localStorage.setItem(chaveRadar, payloadRadar);
@@ -2362,10 +2436,15 @@ Campos obrigatórios do JSON:
       ? textoDescricaoIA
       : descricaoExistenteLimpa || textoDescricaoIA;
 
-  const margemBlindada = blindarMargemCustoVarejo(
-    precoSemCentavos,
-    contextoJev.precoCustoSugerido
-  );
+  const precoCustoFinal = ehServico
+    ? calcularCustoEstimadoServico(precoSemCentavos)
+    : (() => {
+        const margemBlindada = blindarMargemCustoVarejo(
+          precoSemCentavos,
+          contextoJev.precoCustoSugerido
+        );
+        return margemBlindada.preco_custo > 0 ? Math.floor(margemBlindada.preco_custo) : 0;
+      })();
 
   const resultadoFinal: ProdutoSugeridoIA = {
     // NUNCA sobrescreve o nome se o usuário já o informou
@@ -2373,7 +2452,7 @@ Campos obrigatórios do JSON:
     categoria_sugerida: parsedIA?.categoria_sugerida || dados.categoriaNome || 'Geral',
     subcategoria_sugerida: parsedIA?.subcategoria_sugerida || undefined,
     preco_venda_estimado: precoSemCentavos,
-    preco_custo_estimado: margemBlindada.preco_custo > 0 ? Math.floor(margemBlindada.preco_custo) : 0,
+    preco_custo_estimado: precoCustoFinal,
     descricao: descricaoFinal,
     tipo_unidade: parsedIA?.tipo_unidade || unidadeJev || 'un',
     codigo_barras: ehServico ? '' : codigoBarrasFinal,

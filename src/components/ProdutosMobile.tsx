@@ -102,7 +102,8 @@ import {
   obterNomeSegmentoLoja,
   obterEspecialidadeLoja,
   obterLocalizacaoLoja,
-  montarTextoContextoRadar
+  montarTextoContextoRadar,
+  calcularCustoEstimadoServico
 } from '../services/geminiService';
 import { ModalPesquisaFotosInternet } from './ModalPesquisaFotosInternet';
 import {
@@ -782,6 +783,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const [salvandoProduto, setSalvandoProduto] = useState<boolean>(false);
   const [processandoIA, setProcessandoIA] = useState<boolean>(false);
   const [mensagemStatusIA, setMensagemStatusIA] = useState<string>('');
+  const [sugestaoPrecoIAPendente, setSugestaoPrecoIAPendente] = useState<{
+    precoVenda: number;
+    precoCusto: number;
+    precoAtual: number;
+  } | null>(null);
   const [mensagemFeedback, setMensagemFeedback] = useState<{ texto: string; tipo: 'sucesso' | 'erro' } | null>(null);
 
   // Estados do Radar de Preços de Mercado (IA Gemini)
@@ -1390,7 +1396,12 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     setProcessandoIA(true);
     setRedigindoDescricaoIA(false);
     descricaoEditadaManualRef.current = false;
-    setMensagemStatusIA('Atualizando produto com IA...');
+    setSugestaoPrecoIAPendente(null);
+    setMensagemStatusIA('Atualizando informações com IA...');
+
+    const tipoItemAtual: 'produto' | 'servico' = formData.tipoItem === 'servico' ? 'servico' : 'produto';
+    const precoAtualNum = parseFloat((formData.precoVenda || '').replace(',', '.')) || 0;
+    const devePreservarPrecos = Boolean(produtoEditando) && precoAtualNum > 0;
 
     const aplicarCamposEstagio1 = (parcial: {
       nome?: string;
@@ -1407,15 +1418,33 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
 
       if (parcial.preco_venda_estimado && parcial.preco_venda_estimado > 0) {
         const semCentavos = Math.floor(parcial.preco_venda_estimado);
-        const descAtacado = Number(regrasPrecificacaoLoja.descontoAtacado) || 20;
-        const descAuto = Number(regrasPrecificacaoLoja.descontoAutoatacado) || 25;
-        precoVendaFmt = semCentavos.toFixed(2).replace('.', ',');
-        atacadoSugerido = (semCentavos * (1 - descAtacado / 100)).toFixed(2).replace('.', ',');
-        autoSugerido = (semCentavos * (1 - descAuto / 100)).toFixed(2).replace('.', ',');
+        const custoIa = Number(parcial.preco_custo_estimado) || 0;
+        const custoSeguro =
+          tipoItemAtual === 'servico'
+            ? (custoIa > 0 && custoIa < semCentavos && custoIa <= Math.ceil(semCentavos * 0.35)
+                ? custoIa
+                : calcularCustoEstimadoServico(semCentavos))
+            : (custoIa > 0 && custoIa < semCentavos ? custoIa : 0);
 
-        const custoEst = Number(parcial.preco_custo_estimado) || 0;
-        if (custoEst > 0 && custoEst < semCentavos) {
-          precoCustoFmt = custoEst.toFixed(2).replace('.', ',');
+        if (devePreservarPrecos) {
+          if (semCentavos !== Math.floor(precoAtualNum)) {
+            setSugestaoPrecoIAPendente({
+              precoVenda: semCentavos,
+              precoCusto: custoSeguro,
+              precoAtual: precoAtualNum
+            });
+          }
+        } else {
+          precoVendaFmt = semCentavos.toFixed(2).replace('.', ',');
+          if (tipoItemAtual !== 'servico') {
+            const descAtacado = Number(regrasPrecificacaoLoja.descontoAtacado) || 20;
+            const descAuto = Number(regrasPrecificacaoLoja.descontoAutoatacado) || 25;
+            atacadoSugerido = (semCentavos * (1 - descAtacado / 100)).toFixed(2).replace('.', ',');
+            autoSugerido = (semCentavos * (1 - descAuto / 100)).toFixed(2).replace('.', ',');
+          }
+          if (custoSeguro > 0 && custoSeguro < semCentavos) {
+            precoCustoFmt = custoSeguro.toFixed(2).replace('.', ',');
+          }
         }
       }
 
@@ -1435,14 +1464,15 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         precoCusto: precoCustoFmt,
         precoAtacado: atacadoSugerido !== undefined ? atacadoSugerido : prev.precoAtacado,
         precoAutoatacado: autoSugerido !== undefined ? autoSugerido : prev.precoAutoatacado,
-        codigoBarras: !prev.codigoBarras.trim() && parcial.codigo_barras ? parcial.codigo_barras : prev.codigoBarras,
+        codigoBarras: tipoItemAtual === 'servico'
+          ? prev.codigoBarras
+          : (!prev.codigoBarras.trim() && parcial.codigo_barras ? parcial.codigo_barras : prev.codigoBarras),
         tipoUnidade: (parcial.tipo_unidade as TipoUnidade) || prev.tipoUnidade
       }));
     };
 
     try {
       const catNome = mapaCategorias.get(formData.categoriaId) || 'Geral';
-      const tipoItemAtual: 'produto' | 'servico' = formData.tipoItem === 'servico' ? 'servico' : 'produto';
       const especialidadeLoja =
         loja?.configuracoes_extras?.perfil_negocio?.descricao_especialidade ||
         loja?.sobre_loja ||
@@ -1496,6 +1526,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     limparCacheVisaoIA();
     setDadosMercado(null);
     setErroMercado(null);
+    setSugestaoPrecoIAPendente(null);
     const corSalva = obterCorProduto(p);
     const taxaServico = (p as any).taxa_deslocamento_domicilio;
     const modoTaxa: 'padrao' | 'especifico' | 'gratis' =
@@ -4105,6 +4136,53 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                 </button>
               </div>
             </div>
+
+            {sugestaoPrecoIAPendente && (
+              <div className="p-3.5 rounded-2xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-950/30 space-y-2.5 text-xs">
+                <div className="space-y-0.5">
+                  <span className="font-bold text-black dark:text-amber-200 block">
+                    Preço atual mantido: R$ {sugestaoPrecoIAPendente.precoAtual.toFixed(2).replace('.', ',')}
+                  </span>
+                  <span className="text-slate-700 dark:text-slate-300 block">
+                    A IA encontrou média de mercado de{' '}
+                    <b>R$ {sugestaoPrecoIAPendente.precoVenda.toFixed(2).replace('.', ',')}</b>
+                    {sugestaoPrecoIAPendente.precoCusto > 0
+                      ? ` (custo estimado: R$ ${sugestaoPrecoIAPendente.precoCusto.toFixed(2).replace('.', ',')}).`
+                      : '.'}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const v = sugestaoPrecoIAPendente.precoVenda;
+                      const c = sugestaoPrecoIAPendente.precoCusto;
+                      const ehServ = formData.tipoItem === 'servico';
+                      const descAtacado = Number(regrasPrecificacaoLoja.descontoAtacado) || 20;
+                      const descAuto = Number(regrasPrecificacaoLoja.descontoAutoatacado) || 25;
+                      setFormData(prev => ({
+                        ...prev,
+                        precoVenda: v.toFixed(2).replace('.', ','),
+                        precoCusto: c > 0 ? c.toFixed(2).replace('.', ',') : prev.precoCusto,
+                        precoAtacado: ehServ ? prev.precoAtacado : (v * (1 - descAtacado / 100)).toFixed(2).replace('.', ','),
+                        precoAutoatacado: ehServ ? prev.precoAutoatacado : (v * (1 - descAuto / 100)).toFixed(2).replace('.', ',')
+                      }));
+                      setSugestaoPrecoIAPendente(null);
+                    }}
+                    className="flex-1 py-2 px-3 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-extrabold transition cursor-pointer"
+                  >
+                    Aplicar Preço Sugerido
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSugestaoPrecoIAPendente(null)}
+                    className="py-2 px-3 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-black dark:text-white border border-slate-300 dark:border-slate-700 font-bold transition cursor-pointer"
+                  >
+                    Manter Atual
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Status de Ativação do Produto */}
             <div className="flex items-center justify-between p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm">

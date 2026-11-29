@@ -95,6 +95,7 @@ import {
   obterLocalizacaoLoja,
   montarTextoContextoRadar,
   pesquisarPrecosRadarUnificadoProxy,
+  calcularCustoEstimadoServico,
   getGeminiApiKey,
   salvarGeminiApiKey,
   obterOuBuscarGeminiApiKey,
@@ -568,6 +569,11 @@ export const ProdutoCadastro: React.FC = () => {
   const [redigindoDescricaoIA, setRedigindoDescricaoIA] = useState<boolean>(false);
   const descricaoEditadaManualRef = useRef<boolean>(false);
   const [sucessoIAMsg, setSucessoIAMsg] = useState<string | null>(null);
+  const [sugestaoPrecoIAPendente, setSugestaoPrecoIAPendente] = useState<{
+    precoVenda: number;
+    precoCusto: number;
+    precoAtual: number;
+  } | null>(null);
 
   // Modal de Categorias
   const [modalCategorias, setModalCategorias] = useState<boolean>(false);
@@ -1034,6 +1040,7 @@ export const ProdutoCadastro: React.FC = () => {
     setNovaOpcaoNome('');
     setDadosMercado(null);
     setSucessoIAMsg(null);
+    setSugestaoPrecoIAPendente(null);
     setOpcoesDuvidaIA([]);
     revogarPreviewUrls();
     setTemAlteracoesNaoSalvas(false);
@@ -1734,7 +1741,7 @@ export const ProdutoCadastro: React.FC = () => {
   // Aplicar dados retornados pela IA nos estados do produto
   const aplicarDadosSugeridosIA = async (
     dadosSugeridos: ProdutoSugeridoIA,
-    opcoes?: { preservarNome?: boolean; preservarDescricao?: boolean }
+    opcoes?: { preservarNome?: boolean; preservarDescricao?: boolean; preservarPrecos?: boolean }
   ) => {
     const nomeExistente = nome.trim();
     const devePreservarNome = opcoes?.preservarNome ?? (nomeExistente.length > 0);
@@ -1752,18 +1759,48 @@ export const ProdutoCadastro: React.FC = () => {
 
     // Regra padrão: Preço médio sugerido sem os centavos (ex: R$ 37,40 vira R$ 37,00)
     const precoSugerido = dadosSugeridos.dados_mercado?.precoMedio || dadosSugeridos.preco_venda_estimado;
-    const precoVarejoFinal = precoSugerido && precoSugerido > 0
-      ? Math.floor(precoSugerido)
-      : (Number(precoVendaVarejo) || 0);
-    if (precoSugerido && precoSugerido > 0) {
-      handlePrecoVarejoChange(precoVarejoFinal.toFixed(2));
-    }
-    let precoCustoFinal = Number(dadosSugeridos.preco_custo_estimado) || 0;
-    if (precoVarejoFinal > 0 && (!precoCustoFinal || precoCustoFinal >= precoVarejoFinal)) {
-      precoCustoFinal = Number((precoVarejoFinal * 0.70).toFixed(2));
-    }
-    if (precoCustoFinal > 0) {
-      setPrecoCusto(precoCustoFinal.toFixed(2));
+    const precoSugeridoSemCentavos = precoSugerido && precoSugerido > 0 ? Math.floor(precoSugerido) : 0;
+    const precoVendaAtualNum = Number(precoVendaVarejo) || 0;
+    const ehServicoAtual = tipoItem === 'servico';
+
+    const calcularCustoSeguro = (valorVenda: number): number => {
+      const custoIa = Number(dadosSugeridos.preco_custo_estimado) || 0;
+      if (ehServicoAtual) {
+        if (custoIa > 0 && custoIa < valorVenda && custoIa <= Math.ceil(valorVenda * 0.35)) {
+          return custoIa;
+        }
+        return calcularCustoEstimadoServico(valorVenda);
+      }
+      if (custoIa > 0 && custoIa < valorVenda) {
+        return custoIa;
+      }
+      return valorVenda > 0 ? Number((valorVenda * 0.70).toFixed(2)) : 0;
+    };
+
+    if (opcoes?.preservarPrecos && precoVendaAtualNum > 0) {
+      if (
+        precoSugeridoSemCentavos > 0 &&
+        precoSugeridoSemCentavos !== Math.floor(precoVendaAtualNum)
+      ) {
+        setSugestaoPrecoIAPendente({
+          precoVenda: precoSugeridoSemCentavos,
+          precoCusto: calcularCustoSeguro(precoSugeridoSemCentavos),
+          precoAtual: precoVendaAtualNum
+        });
+      }
+    } else {
+      const precoVarejoFinal = precoSugeridoSemCentavos > 0
+        ? precoSugeridoSemCentavos
+        : precoVendaAtualNum;
+      if (precoSugeridoSemCentavos > 0) {
+        handlePrecoVarejoChange(precoVarejoFinal.toFixed(2));
+      }
+      const precoCustoFinal = precoVarejoFinal > 0 ? calcularCustoSeguro(precoVarejoFinal) : 0;
+      if (precoCustoFinal > 0) {
+        setPrecoCusto(precoCustoFinal.toFixed(2));
+      } else if (ehServicoAtual && precoVarejoFinal > 0) {
+        setPrecoCusto('0.00');
+      }
     }
     if (dadosSugeridos.tipo_unidade) {
       setTipoUnidade(dadosSugeridos.tipo_unidade.toLowerCase());
@@ -1933,6 +1970,7 @@ export const ProdutoCadastro: React.FC = () => {
       setRedigindoDescricaoIA(false);
       descricaoEditadaManualRef.current = false;
       setSucessoIAMsg(null);
+      setSugestaoPrecoIAPendente(null);
 
       // 2. Se o Nome do Produto já foi digitado:
       // - NUNCA envia as imagens da galeria na requisição para o Gemini (reduz drasticamente a latência)
@@ -1940,6 +1978,7 @@ export const ProdutoCadastro: React.FC = () => {
       // - Opera em 2 estágios progressivos: Estágio 1 (Preços/Categoria) destrava a tela; Estágio 2 (Descrição) preenche em background
       const catNome = categorias.find(c => c.id === categoriaId)?.nome;
       const tipoItemAtual: 'produto' | 'servico' = tipoItem === 'servico' ? 'servico' : 'produto';
+      const devePreservarPrecos = (ehEdicao || modoAcao === 'atualizar') && Number(precoVendaVarejo) > 0;
       const especialidadeLoja =
         loja?.configuracoes_extras?.perfil_negocio?.descricao_especialidade ||
         loja?.sobre_loja ||
@@ -1961,7 +2000,8 @@ export const ProdutoCadastro: React.FC = () => {
         onEstagio1Pronto: (parcialEstagio1) => {
           void aplicarDadosSugeridosIA(parcialEstagio1, {
             preservarNome: true,
-            preservarDescricao: true
+            preservarDescricao: true,
+            preservarPrecos: devePreservarPrecos
           });
           setAnalisandoIA(false);
           setRedigindoDescricaoIA(true);
@@ -1971,12 +2011,13 @@ export const ProdutoCadastro: React.FC = () => {
       if (dadosAtualizados) {
         await aplicarDadosSugeridosIA(dadosAtualizados, {
           preservarNome: true,
-          preservarDescricao: descricaoEditadaManualRef.current
+          preservarDescricao: descricaoEditadaManualRef.current,
+          preservarPrecos: devePreservarPrecos
         });
         setSucessoIAMsg(
           modoAcao === 'atualizar'
-            ? '✨ Informações e ficha técnica do produto atualizadas com sucesso pela IA!'
-            : '✨ Informações comerciais preenchidas com sucesso a partir do nome do produto!'
+            ? '✨ Informações e ficha técnica atualizadas com sucesso pela IA!'
+            : '✨ Informações comerciais preenchidas com sucesso a partir do nome!'
         );
       }
     } catch (err: any) {
@@ -2488,6 +2529,45 @@ export const ProdutoCadastro: React.FC = () => {
             <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/40 border border-emerald-200 dark:border-emerald-500/30 rounded-xl flex items-center gap-2.5 text-xs text-emerald-700 dark:text-emerald-300 animate-in fade-in">
               <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               <span>{sucessoIAMsg}</span>
+            </div>
+          )}
+
+          {/* Confirmação opcional antes de sobrescrever preço já definido manualmente */}
+          {sugestaoPrecoIAPendente && (
+            <div className="p-3.5 bg-amber-50 dark:bg-amber-950/30 border border-amber-300 dark:border-amber-500/40 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs animate-in fade-in">
+              <div className="space-y-0.5">
+                <span className="font-bold text-black dark:text-amber-200 block">
+                  Preço atual mantido: R$ {sugestaoPrecoIAPendente.precoAtual.toFixed(2)}
+                </span>
+                <span className="text-slate-700 dark:text-slate-300 block">
+                  A IA encontrou média de mercado de <b>R$ {sugestaoPrecoIAPendente.precoVenda.toFixed(2)}</b>
+                  {sugestaoPrecoIAPendente.precoCusto > 0
+                    ? ` (custo estimado: R$ ${sugestaoPrecoIAPendente.precoCusto.toFixed(2)}).`
+                    : '.'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => {
+                    handlePrecoVarejoChange(sugestaoPrecoIAPendente.precoVenda.toFixed(2));
+                    if (sugestaoPrecoIAPendente.precoCusto > 0) {
+                      setPrecoCusto(sugestaoPrecoIAPendente.precoCusto.toFixed(2));
+                    }
+                    setSugestaoPrecoIAPendente(null);
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-extrabold transition cursor-pointer"
+                >
+                  Aplicar Preço Sugerido
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSugestaoPrecoIAPendente(null)}
+                  className="px-3 py-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-black dark:text-white border border-slate-300 dark:border-slate-700 font-bold transition cursor-pointer"
+                >
+                  Manter Atual
+                </button>
+              </div>
             </div>
           )}
 
