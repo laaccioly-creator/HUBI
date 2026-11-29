@@ -79,6 +79,7 @@ import { MobileHeader } from './layout/MobileHeader';
 import { MoneyInput } from './ui/MoneyInput';
 import { ModalGerenciarCategorias } from './ModalGerenciarCategorias';
 import { ModalPesquisaFotosInternet } from './ModalPesquisaFotosInternet';
+import { ModalConfirmarTipoItemIA } from './ModalConfirmarTipoItemIA';
 import { ModalOnboardingSerpApi } from './ModalOnboardingSerpApi';
 import { SpinnerPesquisandoIA } from './SpinnerPesquisandoIA';
 import { ModalDuvidaProdutoIA } from './ModalDuvidaProdutoIA';
@@ -587,7 +588,11 @@ export const ProdutoCadastro: React.FC = () => {
   const [modalFotosInternetAberto, setModalFotosInternetAberto] = useState<boolean>(false);
   const [modalOnboardingSerpApiAberto, setModalOnboardingSerpApiAberto] = useState<boolean>(false);
 
-  const handleAbrirPesquisaFotos = async () => {
+  // Confirmação única do Tipo do Item antes da primeira consulta de IA ou pesquisa de fotos
+  const [tipoItemDefinidoPeloUsuario, setTipoItemDefinidoPeloUsuario] = useState<boolean>(() => Boolean(id));
+  const [acaoPendenteConfirmacaoTipo, setAcaoPendenteConfirmacaoTipo] = useState<'ia' | 'fotos' | null>(null);
+
+  const executarAbrirPesquisaFotos = async () => {
     let chave = obterSerpApiKey(loja);
     if (!chave && loja?.id) {
       chave = await obterOuBuscarSerpApiKey(loja);
@@ -605,6 +610,14 @@ export const ProdutoCadastro: React.FC = () => {
     } else {
       setModalFotosInternetAberto(true);
     }
+  };
+
+  const handleAbrirPesquisaFotos = async () => {
+    if (!tipoItemDefinidoPeloUsuario) {
+      setAcaoPendenteConfirmacaoTipo('fotos');
+      return;
+    }
+    await executarAbrirPesquisaFotos();
   };
 
   // Modal de Dúvida / Seleção de Produto pela IA
@@ -977,6 +990,27 @@ export const ProdutoCadastro: React.FC = () => {
     };
   }, [isDirty, setTemAlteracoesNaoSalvas]);
 
+  const aplicarTipoItemNoFormulario = useCallback((novoTipo: 'produto' | 'servico') => {
+    setTipoItemDefinidoPeloUsuario(true);
+    if (novoTipo === 'produto') {
+      setTipoItem('produto');
+      return;
+    }
+
+    setTipoItem('servico');
+    setQuantidadeEstoque('0');
+    setEstoqueMinimoAlerta('0');
+    setTemVariacoes(false);
+    setVendaPorPeso(false);
+    setCodigoBalanca('');
+    setCodigoBarras('');
+    setFornecedorId('');
+    setPrecoVendaAtacado('');
+    setPrecoVendaAutoatacado('');
+    setAtacadoMinimoAtivo(false);
+    setDistribuidorMinimoAtivo(false);
+  }, []);
+
   // Limpeza completa do formulário e descarte de rascunho
   const limparFormularioCompleto = useCallback(() => {
     try {
@@ -994,6 +1028,8 @@ export const ProdutoCadastro: React.FC = () => {
     setDescricao('');
     setTipoUnidade('un');
     setTipoItem('produto');
+    setTipoItemDefinidoPeloUsuario(false);
+    setAcaoPendenteConfirmacaoTipo(null);
     setAtivo(true);
     setFotosUrls([]);
     setFotoPrincipal('');
@@ -1405,6 +1441,7 @@ export const ProdutoCadastro: React.FC = () => {
           setVendaPorPeso(Boolean(prod.venda_por_peso || prod.permite_fracionado || ['kg', 'g', 'l', 'ml', 'm'].includes((prod.tipo_unidade || '').toLowerCase())));
           setCodigoBalanca(prod.codigo_balanca != null ? String(prod.codigo_balanca) : '');
           setTipoItem((prod.tipo_item as any) || 'produto');
+          setTipoItemDefinidoPeloUsuario(true);
 
           let profissionaisCarregadosIds: string[] = [];
 
@@ -1945,7 +1982,15 @@ export const ProdutoCadastro: React.FC = () => {
   };
 
   // Rotina Unificada de Preenchimento / Atualização com Inteligência Artificial
-  const handleExecutarPreenchimentoIA = async (modoAcao: 'atualizar' | 'preencher' = 'preencher') => {
+  const handleExecutarPreenchimentoIA = async (
+    modoAcao: 'atualizar' | 'preencher' = 'preencher',
+    tipoItemOverride?: 'produto' | 'servico'
+  ) => {
+    if (modoAcao === 'preencher' && !tipoItemDefinidoPeloUsuario && !tipoItemOverride) {
+      setAcaoPendenteConfirmacaoTipo('ia');
+      return;
+    }
+
     const nomeInformado = nome.trim();
     const fotoAlvo = fotoPrincipal || fotosUrls[0];
 
@@ -1977,7 +2022,7 @@ export const ProdutoCadastro: React.FC = () => {
       // - NUNCA sobrescreve o Nome do Produto digitado pelo usuário
       // - Opera em 2 estágios progressivos: Estágio 1 (Preços/Categoria) destrava a tela; Estágio 2 (Descrição) preenche em background
       const catNome = categorias.find(c => c.id === categoriaId)?.nome;
-      const tipoItemAtual: 'produto' | 'servico' = tipoItem === 'servico' ? 'servico' : 'produto';
+      const tipoItemAtual: 'produto' | 'servico' = (tipoItemOverride ?? tipoItem) === 'servico' ? 'servico' : 'produto';
       const devePreservarPrecos = (ehEdicao || modoAcao === 'atualizar') && Number(precoVendaVarejo) > 0;
       const especialidadeLoja =
         loja?.configuracoes_extras?.perfil_negocio?.descricao_especialidade ||
@@ -2864,7 +2909,7 @@ export const ProdutoCadastro: React.FC = () => {
               <div className="inline-flex p-1 bg-slate-100 dark:bg-[#000000] rounded-xl border border-slate-200 dark:border-[#1E293B] gap-1 self-start sm:self-auto">
                 <button
                   type="button"
-                  onClick={() => setTipoItem('produto')}
+                  onClick={() => aplicarTipoItemNoFormulario('produto')}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                     tipoItem === 'produto'
                       ? 'bg-emerald-600 text-white shadow-xs'
@@ -2876,20 +2921,7 @@ export const ProdutoCadastro: React.FC = () => {
                 </button>
                 <button
                   type="button"
-                  onClick={() => {
-                    setTipoItem('servico');
-                    setQuantidadeEstoque('0');
-                    setEstoqueMinimoAlerta('0');
-                    setTemVariacoes(false);
-                    setVendaPorPeso(false);
-                    setCodigoBalanca('');
-                    setCodigoBarras('');
-                    setFornecedorId('');
-                    setPrecoVendaAtacado('');
-                    setPrecoVendaAutoatacado('');
-                    setAtacadoMinimoAtivo(false);
-                    setDistribuidorMinimoAtivo(false);
-                  }}
+                  onClick={() => aplicarTipoItemNoFormulario('servico')}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer ${
                     tipoItem === 'servico'
                       ? 'bg-emerald-600 text-white shadow-xs'
@@ -4660,6 +4692,24 @@ export const ProdutoCadastro: React.FC = () => {
           }
         }}
         onCancelar={() => setDuplicadoModal(null)}
+      />
+
+      {/* Modal de Confirmação de Tipo do Item (Produto Físico vs Serviço) antes da IA / Fotos */}
+      <ModalConfirmarTipoItemIA
+        isOpen={acaoPendenteConfirmacaoTipo !== null}
+        nomeItem={nome}
+        onClose={() => setAcaoPendenteConfirmacaoTipo(null)}
+        overlayId="modal-confirmar-tipo-item-ia-desktop"
+        onSelecionarTipo={(tipoEscolhido) => {
+          const acao = acaoPendenteConfirmacaoTipo;
+          aplicarTipoItemNoFormulario(tipoEscolhido);
+          setAcaoPendenteConfirmacaoTipo(null);
+          if (acao === 'ia') {
+            void handleExecutarPreenchimentoIA('preencher', tipoEscolhido);
+          } else if (acao === 'fotos') {
+            void executarAbrirPesquisaFotos();
+          }
+        }}
       />
 
       {/* Modal Câmera Ao Vivo In-App Unificado (WebRTC Stream - Anti-OOM no Mobile) */}

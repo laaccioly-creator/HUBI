@@ -106,6 +106,7 @@ import {
   calcularCustoEstimadoServico
 } from '../services/geminiService';
 import { ModalPesquisaFotosInternet } from './ModalPesquisaFotosInternet';
+import { ModalConfirmarTipoItemIA } from './ModalConfirmarTipoItemIA';
 import {
   ehUrlStorageProjeto,
   espelharImagemParaStorage,
@@ -284,8 +285,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const [modalCriarComIAAberto, setModalCriarComIAAberto] = useState<boolean>(false); // Criar / Preencher com IA completo
   const [modalFotosInternetAberto, setModalFotosInternetAberto] = useState<boolean>(false); // Pesquisar Fotos na Internet
   const [modalOnboardingSerpApiAberto, setModalOnboardingSerpApiAberto] = useState<boolean>(false); // Onboarding SerpApi
+  const [tipoItemDefinidoPeloUsuario, setTipoItemDefinidoPeloUsuario] = useState<boolean>(false);
+  const [acaoPendenteConfirmacaoTipo, setAcaoPendenteConfirmacaoTipo] = useState<'ia' | 'fotos' | null>(null);
 
-  const handleAbrirPesquisaFotos = async () => {
+  const executarAbrirPesquisaFotos = async () => {
     let chave = obterSerpApiKey(loja);
     if (!chave && loja?.id) {
       chave = await obterOuBuscarSerpApiKey(loja);
@@ -303,6 +306,14 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     } else {
       setModalFotosInternetAberto(true);
     }
+  };
+
+  const handleAbrirPesquisaFotos = async () => {
+    if (!tipoItemDefinidoPeloUsuario) {
+      setAcaoPendenteConfirmacaoTipo('fotos');
+      return;
+    }
+    await executarAbrirPesquisaFotos();
   };
   const [modalDuvidaAberto, setModalDuvidaAberto] = useState<boolean>(false); // Dúvida da IA entre múltiplos produtos
   const [opcoesDuvidaIA, setOpcoesDuvidaIA] = useState<ProdutoSugeridoIA[]>([]);
@@ -1141,6 +1152,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       return;
     }
     setProdutoEditando(null);
+    setTipoItemDefinidoPeloUsuario(false);
+    setAcaoPendenteConfirmacaoTipo(null);
     limparCacheVisaoIA();
     const initialData = {
       nome: '',
@@ -1519,6 +1532,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
 
   const abrirEditarProduto = (p: Produto, aba: 'cadastro' | 'estoque' = 'cadastro') => {
     setProdutoEditando(p);
+    setTipoItemDefinidoPeloUsuario(true);
+    setAcaoPendenteConfirmacaoTipo(null);
     limparCacheVisaoIA();
     setDadosMercado(null);
     setErroMercado(null);
@@ -2260,7 +2275,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   };
 
   // Reaproveita foto ou nome já presentes no formulário antes de abrir modal de captura
-  const handleBotaoPreencherComIA = async () => {
+  const executarBotaoPreencherComIA = async () => {
     const fotoExistente = formData.fotos[0];
     if (fotoExistente) {
       const payloadPronto = obterPayloadVisaoIAParaUrl(fotoExistente);
@@ -2274,6 +2289,14 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     }
 
     setModalCriarComIAAberto(true);
+  };
+
+  const handleBotaoPreencherComIA = async () => {
+    if (!tipoItemDefinidoPeloUsuario) {
+      setAcaoPendenteConfirmacaoTipo('ia');
+      return;
+    }
+    await executarBotaoPreencherComIA();
   };
 
   // Criar Categoria rápida (TELA016)
@@ -4221,7 +4244,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => setFormData(prev => ({ ...prev, tipoItem: 'produto' }))}
+                    onClick={() => {
+                      setTipoItemDefinidoPeloUsuario(true);
+                      setFormData(prev => ({ ...prev, tipoItem: 'produto' }));
+                    }}
                     className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
                       formData.tipoItem !== 'servico'
                         ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
@@ -4234,7 +4260,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                   </button>
                   <button
                     type="button"
-                    onClick={() => setFormData(prev => ({ ...prev, tipoItem: 'servico', quantidadeEstoque: 0, estoqueMinimo: 0 }))}
+                    onClick={() => {
+                      setTipoItemDefinidoPeloUsuario(true);
+                      setFormData(prev => ({ ...prev, tipoItem: 'servico', quantidadeEstoque: 0, estoqueMinimo: 0 }));
+                    }}
                     className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
                       formData.tipoItem === 'servico'
                         ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
@@ -7411,6 +7440,29 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           </div>
         </div>
       )}
+
+      {/* MODAL CONFIRMAÇÃO ÚNICA DO TIPO DO ITEM (PRODUTO VS SERVIÇO) */}
+      <ModalConfirmarTipoItemIA
+        isOpen={acaoPendenteConfirmacaoTipo !== null}
+        nomeItem={formData.nome}
+        onClose={() => setAcaoPendenteConfirmacaoTipo(null)}
+        overlayId="modal-confirmar-tipo-item-ia-mobile"
+        onSelecionarTipo={(tipoEscolhido) => {
+          const acao = acaoPendenteConfirmacaoTipo;
+          setTipoItemDefinidoPeloUsuario(true);
+          setFormData(prev =>
+            tipoEscolhido === 'servico'
+              ? { ...prev, tipoItem: 'servico', quantidadeEstoque: 0, estoqueMinimo: 0 }
+              : { ...prev, tipoItem: 'produto' }
+          );
+          setAcaoPendenteConfirmacaoTipo(null);
+          if (acao === 'ia') {
+            void executarBotaoPreencherComIA();
+          } else if (acao === 'fotos') {
+            void executarAbrirPesquisaFotos();
+          }
+        }}
+      />
 
       {/* MODAL ENTRADA / AJUSTE DE ESTOQUE */}
       <ModalEntradaEstoque
