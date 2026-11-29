@@ -141,13 +141,11 @@ interface ProdutosMobileProps {
   mapaAnunciosMl?: Record<string, AnuncioMlResumo[]>;
   mapaAnunciosShopee?: Record<string, AnuncioMlResumo[]>;
   shopIdShopee?: number | null;
+  mlConectado?: boolean;
+  shopeeConectada?: boolean;
   onRecarregarAnunciosMl?: () => void;
   onAbrirPublicarMassaMl?: (categoriaInicialId?: string | null) => void;
-  onSincronizarMl?: () => void;
-  sincronizandoMl?: boolean;
   onAbrirPublicarMassaShopee?: (categoriaInicialId?: string | null) => void;
-  onSincronizarShopee?: () => void;
-  sincronizandoShopee?: boolean;
 }
 
 // 9 Cores da Etiqueta / Tarja (TELA013)
@@ -171,13 +169,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   mapaAnunciosMl = {},
   mapaAnunciosShopee = {},
   shopIdShopee = null,
+  mlConectado = false,
+  shopeeConectada = false,
   onRecarregarAnunciosMl,
   onAbrirPublicarMassaMl,
-  onSincronizarMl,
-  sincronizandoMl = false,
-  onAbrirPublicarMassaShopee,
-  onSincronizarShopee,
-  sincronizandoShopee = false
+  onAbrirPublicarMassaShopee
 }) => {
   const navigate = useNavigate();
   const { loja, usuario, setLoja } = useAuth();
@@ -3934,26 +3930,30 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                       </a>
                     );
                   })()}
-                  <button
-                    type="button"
-                    disabled={verificandoConexaoMl}
-                    onClick={() => handleAbrirModalMercadoLivre(produtoEditando)}
-                    className="hubi-btn-neutral px-2.5 py-1.5 rounded-xl border text-xs font-extrabold flex items-center gap-1 shadow-xs cursor-pointer transition select-none bg-[#FFE600] hover:bg-[#F5DC00] border-amber-500 text-slate-950"
-                    title="Vincular ou publicar no Mercado Livre"
-                  >
-                    <ShoppingBag className="w-3.5 h-3.5 text-[#2D3277]" />
-                    <span>ML{mapaAnunciosMl[produtoEditando.id]?.length ? ` (${mapaAnunciosMl[produtoEditando.id].length})` : ''}</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={verificandoConexaoShopee}
-                    onClick={() => handleAbrirModalShopee(produtoEditando)}
-                    className="px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 shadow-xs cursor-pointer transition select-none bg-[#EE4D2D] hover:bg-[#D73211] text-white"
-                    title="Vincular ou publicar na Shopee"
-                  >
-                    <Store className="w-3.5 h-3.5 text-white" />
-                    <span>Shopee{mapaAnunciosShopee[produtoEditando.id]?.length ? ` (${mapaAnunciosShopee[produtoEditando.id].length})` : ''}</span>
-                  </button>
+                  {mlConectado && (
+                    <button
+                      type="button"
+                      disabled={verificandoConexaoMl}
+                      onClick={() => handleAbrirModalMercadoLivre(produtoEditando)}
+                      className="hubi-btn-neutral px-2.5 py-1.5 rounded-xl border text-xs font-extrabold flex items-center gap-1 shadow-xs cursor-pointer transition select-none bg-[#FFE600] hover:bg-[#F5DC00] border-amber-500 text-slate-950"
+                      title="Vincular ou publicar no Mercado Livre"
+                    >
+                      <ShoppingBag className="w-3.5 h-3.5 text-[#2D3277]" />
+                      <span>ML{mapaAnunciosMl[produtoEditando.id]?.length ? ` (${mapaAnunciosMl[produtoEditando.id].length})` : ''}</span>
+                    </button>
+                  )}
+                  {shopeeConectada && (
+                    <button
+                      type="button"
+                      disabled={verificandoConexaoShopee}
+                      onClick={() => handleAbrirModalShopee(produtoEditando)}
+                      className="px-2.5 py-1.5 rounded-xl text-xs font-semibold flex items-center gap-1 shadow-xs cursor-pointer transition select-none bg-[#EE4D2D] hover:bg-[#D73211] text-white"
+                      title="Vincular ou publicar na Shopee"
+                    >
+                      <Store className="w-3.5 h-3.5 text-white" />
+                      <span>Shopee{mapaAnunciosShopee[produtoEditando.id]?.length ? ` (${mapaAnunciosShopee[produtoEditando.id].length})` : ''}</span>
+                    </button>
+                  )}
                 </>
               )}
 
@@ -6839,21 +6839,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         </div>
       </div>
 
-      {/* Ação rápida: Sincronização e Publicação em Massa no Mercado Livre e Shopee (Mobile) */}
-      {abaLista === 'itens' && permissions.podeCadastrarAlterarProdutos && (onAbrirPublicarMassaMl || onSincronizarMl || onAbrirPublicarMassaShopee || onSincronizarShopee) && (
+      {/* Ação rápida: Publicação em Massa no Mercado Livre e Shopee (Mobile - somente se conectado) */}
+      {abaLista === 'itens' && permissions.podeCadastrarAlterarProdutos && ((mlConectado && onAbrirPublicarMassaMl) || (shopeeConectada && onAbrirPublicarMassaShopee)) && (
         <div className="px-4 py-2 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#08131A] flex items-center justify-end gap-2 shrink-0 flex-wrap">
-          {onSincronizarMl && (
-            <button
-              type="button"
-              disabled={sincronizandoMl}
-              onClick={onSincronizarMl}
-              className="hubi-btn-neutral inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black text-xs font-medium transition cursor-pointer shadow-2xs disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 text-black ${sincronizandoMl ? 'animate-spin' : ''}`} />
-              <span>{sincronizandoMl ? 'Sincronizando...' : 'Sincronizar ML'}</span>
-            </button>
-          )}
-          {onAbrirPublicarMassaMl && (
+          {mlConectado && onAbrirPublicarMassaMl && (
             <button
               type="button"
               onClick={() => {
@@ -6869,18 +6858,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
               <span>Publicar em Massa no ML</span>
             </button>
           )}
-          {onSincronizarShopee && (
-            <button
-              type="button"
-              disabled={sincronizandoShopee}
-              onClick={onSincronizarShopee}
-              className="hubi-btn-neutral inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black text-xs font-medium transition cursor-pointer shadow-2xs disabled:opacity-50"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 text-black ${sincronizandoShopee ? 'animate-spin' : ''}`} />
-              <span>{sincronizandoShopee ? 'Sincronizando...' : 'Sincronizar Shopee'}</span>
-            </button>
-          )}
-          {onAbrirPublicarMassaShopee && (
+          {shopeeConectada && onAbrirPublicarMassaShopee && (
             <button
               type="button"
               onClick={() => {

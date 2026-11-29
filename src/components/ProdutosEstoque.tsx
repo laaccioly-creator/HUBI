@@ -156,6 +156,7 @@ export const ProdutosEstoque: React.FC = () => {
   const [modalConectarMlAberto, setModalConectarMlAberto] = useState<boolean>(false);
   const [verificandoConexaoMl, setVerificandoConexaoMl] = useState<boolean>(false);
   const [sincronizandoMl, setSincronizandoMl] = useState<boolean>(false);
+  const [mlConectado, setMlConectado] = useState<boolean>(false);
   const [desvinculandoMlId, setDesvinculandoMlId] = useState<string | null>(null);
   const syncInicialMlLojaRef = useRef<string | null>(null);
 
@@ -164,6 +165,7 @@ export const ProdutosEstoque: React.FC = () => {
   const [modalConectarShopeeAberto, setModalConectarShopeeAberto] = useState<boolean>(false);
   const [verificandoConexaoShopee, setVerificandoConexaoShopee] = useState<boolean>(false);
   const [sincronizandoShopee, setSincronizandoShopee] = useState<boolean>(false);
+  const [shopeeConectada, setShopeeConectada] = useState<boolean>(false);
   const [desvinculandoShopeeId, setDesvinculandoShopeeId] = useState<string | null>(null);
   const syncInicialShopeeLojaRef = useRef<string | null>(null);
 
@@ -451,18 +453,48 @@ export const ProdutosEstoque: React.FC = () => {
         setProdutos(produtosEnriquecidos as unknown as Produto[]);
       }
 
-      // 3. Carregar vínculos ativos do Mercado Livre e Shopee por produto
+      // 3. Carregar contas ativas (marketplace_contas) e vínculos de anúncios por produto
       try {
-        const [{ data: anunciosData, error: erroAnuncios }, contaShopeeAtiva] = await Promise.all([
+        const [{ data: anunciosData, error: erroAnuncios }, resContas] = await Promise.all([
           supabase
             .from('marketplace_anuncios')
             .select('id, produto_id, variacao_id, plataforma, ml_item_id, status_anuncio, permalink, sincronizacao_ativa')
             .eq('loja_id', loja.id),
-          shopeeService.obterConta(loja.id).catch(() => null),
+          supabase
+            .from('marketplace_contas')
+            .select('id, provedor, plataforma, status_conexao, seller_id, ml_user_id')
+            .eq('loja_id', loja.id)
+            .eq('status_conexao', 'conectado')
+            .not('access_token', 'is', null),
         ]);
 
-        if (contaShopeeAtiva) {
-          setShopIdShopee(Number(contaShopeeAtiva.seller_id || contaShopeeAtiva.ml_user_id) || null);
+        let contasAtivas: Array<Record<string, any>> = Array.isArray(resContas.data) ? resContas.data : [];
+        if (resContas.error) {
+          // Fallback caso a coluna `plataforma` não exista na tabela remota
+          const resContasFallback = await supabase
+            .from('marketplace_contas')
+            .select('id, provedor, status_conexao, ml_user_id')
+            .eq('loja_id', loja.id)
+            .eq('status_conexao', 'conectado')
+            .not('access_token', 'is', null);
+          contasAtivas = Array.isArray(resContasFallback.data) ? resContasFallback.data : [];
+        }
+
+        const temMlAtivo = contasAtivas.some(
+          (c) => c.plataforma === 'mercadolivre' || c.provedor === 'mercadolivre'
+        );
+        const contaShopeeEncontrada = contasAtivas.find(
+          (c) => c.plataforma === 'shopee' || c.provedor === 'shopee'
+        );
+        setMlConectado(temMlAtivo);
+        setShopeeConectada(Boolean(contaShopeeEncontrada));
+
+        if (contaShopeeEncontrada) {
+          setShopIdShopee(
+            Number(contaShopeeEncontrada.seller_id || contaShopeeEncontrada.ml_user_id) || null
+          );
+        } else {
+          setShopIdShopee(null);
         }
 
         if (!erroAnuncios && Array.isArray(anunciosData)) {
@@ -481,11 +513,11 @@ export const ProdutosEstoque: React.FC = () => {
           setMapaAnunciosMl(mapaMl);
           setMapaAnunciosShopee(mapaShopee);
 
-          if (Object.keys(mapaMl).length > 0 && syncInicialMlLojaRef.current !== loja.id) {
+          if (temMlAtivo && Object.keys(mapaMl).length > 0 && syncInicialMlLojaRef.current !== loja.id) {
             syncInicialMlLojaRef.current = loja.id;
             void sincronizarStatusMl(true);
           }
-          if (Object.keys(mapaShopee).length > 0 && syncInicialShopeeLojaRef.current !== loja.id) {
+          if (contaShopeeEncontrada && Object.keys(mapaShopee).length > 0 && syncInicialShopeeLojaRef.current !== loja.id) {
             syncInicialShopeeLojaRef.current = loja.id;
             void sincronizarStatusShopee(true);
           }
@@ -874,13 +906,11 @@ export const ProdutosEstoque: React.FC = () => {
           mapaAnunciosMl={mapaAnunciosMl}
           mapaAnunciosShopee={mapaAnunciosShopee}
           shopIdShopee={shopIdShopee}
+          mlConectado={mlConectado}
+          shopeeConectada={shopeeConectada}
           onRecarregarAnunciosMl={carregarProdutos}
-          onAbrirPublicarMassaMl={handleAbrirPublicarMassaMl}
-          onSincronizarMl={() => void sincronizarStatusMl(false)}
-          sincronizandoMl={sincronizandoMl}
-          onAbrirPublicarMassaShopee={handleAbrirPublicarMassaShopee}
-          onSincronizarShopee={() => void sincronizarStatusShopee(false)}
-          sincronizandoShopee={sincronizandoShopee}
+          onAbrirPublicarMassaMl={mlConectado ? handleAbrirPublicarMassaMl : undefined}
+          onAbrirPublicarMassaShopee={shopeeConectada ? handleAbrirPublicarMassaShopee : undefined}
         />
       </div>
 
@@ -912,51 +942,32 @@ export const ProdutosEstoque: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Botões Publicar em Massa & Sincronizar (ML e Shopee) */}
-            {permissions.podeCadastrarAlterarProdutos && (
-              <>
-                <button
-                  type="button"
-                  disabled={sincronizandoMl}
-                  onClick={() => void sincronizarStatusMl(false)}
-                  className="hubi-btn-neutral inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black text-xs font-medium transition cursor-pointer shadow-sm disabled:opacity-50"
-                  title="Sincronizar status e remover vínculos excluídos diretamente no Mercado Livre"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 text-black ${sincronizandoMl ? 'animate-spin' : ''}`} />
-                  <span>{sincronizandoMl ? 'Sincronizando ML...' : 'Sincronizar ML'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={verificandoConexaoMl}
-                  onClick={() => handleAbrirPublicarMassaMl()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#FFE600] hover:bg-[#F5DC00] border border-amber-400/70 text-black text-xs font-semibold transition cursor-pointer shadow-sm disabled:opacity-50"
-                  title="Publicar vários produtos em lote no Mercado Livre"
-                >
-                  <ShoppingBag className="w-4 h-4 text-black" />
-                  <span>Publicar em Massa no ML</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={sincronizandoShopee}
-                  onClick={() => void sincronizarStatusShopee(false)}
-                  className="hubi-btn-neutral inline-flex items-center gap-1.5 px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black text-xs font-medium transition cursor-pointer shadow-sm disabled:opacity-50"
-                  title="Sincronizar status e remover vínculos excluídos diretamente na Shopee"
-                >
-                  <RefreshCw className={`w-3.5 h-3.5 text-black ${sincronizandoShopee ? 'animate-spin' : ''}`} />
-                  <span>{sincronizandoShopee ? 'Sincronizando Shopee...' : 'Sincronizar Shopee'}</span>
-                </button>
-                <button
-                  type="button"
-                  disabled={verificandoConexaoShopee}
-                  onClick={() => void handleAbrirPublicarMassaShopee()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#EE4D2D] hover:bg-[#D73211] text-white text-xs font-semibold transition cursor-pointer shadow-sm disabled:opacity-50"
-                  title="Publicar vários produtos em lote na Shopee"
-                >
-                  <Store className="w-4 h-4 text-white" />
-                  <span>Publicar em Massa na Shopee</span>
-                </button>
-              </>
+          <div className="flex items-center gap-2 flex-wrap shrink-0">
+            {/* Botões Publicar em Massa condicionais (somente se a conta estiver conectada) */}
+            {permissions.podeCadastrarAlterarProdutos && mlConectado && (
+              <button
+                type="button"
+                disabled={verificandoConexaoMl}
+                onClick={() => handleAbrirPublicarMassaMl()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#FFE600] hover:bg-[#F5DC00] border border-amber-400/70 text-black text-xs font-semibold transition cursor-pointer shadow-sm disabled:opacity-50 whitespace-nowrap"
+                title="Publicar vários produtos em lote no Mercado Livre"
+              >
+                <ShoppingBag className="w-4 h-4 text-black" />
+                <span>Publicar em Massa no ML</span>
+              </button>
+            )}
+
+            {permissions.podeCadastrarAlterarProdutos && shopeeConectada && (
+              <button
+                type="button"
+                disabled={verificandoConexaoShopee}
+                onClick={() => void handleAbrirPublicarMassaShopee()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-[#EE4D2D] hover:bg-[#D73211] text-white text-xs font-semibold transition cursor-pointer shadow-sm disabled:opacity-50 whitespace-nowrap"
+                title="Publicar vários produtos em lote na Shopee"
+              >
+                <Store className="w-4 h-4 text-white" />
+                <span>Publicar em Massa na Shopee</span>
+              </button>
             )}
 
             {/* Botão Gerenciar Categorias */}
@@ -964,25 +975,21 @@ export const ProdutosEstoque: React.FC = () => {
               <button
                 type="button"
                 onClick={() => setModalCategorias(true)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer shadow-sm ${isDark ? 'bg-[#000000] hover:bg-slate-900 border-slate-700 text-white' : 'bg-white hover:bg-slate-50 border-2 border-slate-300 text-black'}`}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer shadow-sm whitespace-nowrap ${isDark ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-white' : 'bg-slate-200 hover:bg-slate-300 border-slate-300 text-black'}`}
                 title="Gerenciar Categorias de Produtos"
               >
-                <FolderPlus className="w-4 h-4 text-emerald-500" />
+                <FolderPlus className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 <span>Categorias</span>
               </button>
             )}
 
-            {/* Botão Novo Produto */}
+            {/* Botão Novo Produto / Serviço */}
             {permissions.podeCadastrarAlterarProdutos && (
               <Link
                 to="/products/create"
-                className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs shadow-sm transition cursor-pointer ${
-                  isDark
-                    ? 'bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-bold border border-emerald-500'
-                    : 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black font-semibold'
-                }`}
+                className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-extrabold bg-emerald-300 hover:bg-emerald-400 active:bg-emerald-500 text-black border border-emerald-400 shadow-sm transition cursor-pointer whitespace-nowrap"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-4 h-4 text-black" />
                 <span>+ Novo Produto / Serviço</span>
               </Link>
             )}
@@ -1581,53 +1588,57 @@ export const ProdutosEstoque: React.FC = () => {
                                   <Edit2 className="w-4 h-4" />
                                 </Link>
 
-                                <button
-                                  type="button"
-                                  disabled={verificandoConexaoMl}
-                                  onClick={() => handleAbrirModalMercadoLivre(produto)}
-                                  className={
-                                    anuncioPrincipalMl
-                                      ? 'p-1.5 rounded-lg transition cursor-pointer bg-[#FFE600] hover:bg-[#F5DC00] text-slate-950 border border-amber-500 shadow-xs'
-                                      : `p-1.5 rounded-lg transition cursor-pointer ${
-                                          isDark
-                                            ? 'text-amber-400 hover:text-amber-300 hover:bg-amber-400/10'
-                                            : 'text-amber-600 hover:text-amber-700 hover:bg-amber-50'
-                                        }`
-                                  }
-                                  title={
-                                    anuncioPrincipalMl
-                                      ? `Mercado Livre: ${anuncioPrincipalMl.ml_item_id} (${obterLabelStatusMl(statusMl)})`
-                                      : 'Publicar ou vincular no Mercado Livre'
-                                  }
-                                >
-                                  <ShoppingBag
-                                    className={`w-4 h-4 ${
-                                      anuncioPrincipalMl ? 'text-[#2D3277] fill-[#2D3277]/15' : 'text-[#FFE600]'
-                                    }`}
-                                  />
-                                </button>
+                                {mlConectado && (
+                                  <button
+                                    type="button"
+                                    disabled={verificandoConexaoMl}
+                                    onClick={() => handleAbrirModalMercadoLivre(produto)}
+                                    className={
+                                      anuncioPrincipalMl
+                                        ? 'p-1.5 rounded-lg transition cursor-pointer bg-[#FFE600] hover:bg-[#F5DC00] text-slate-950 border border-amber-500 shadow-xs'
+                                        : `p-1.5 rounded-lg transition cursor-pointer ${
+                                            isDark
+                                              ? 'text-amber-400 hover:text-amber-300 hover:bg-amber-400/10'
+                                              : 'text-amber-600 hover:text-amber-700 hover:bg-amber-50'
+                                          }`
+                                    }
+                                    title={
+                                      anuncioPrincipalMl
+                                        ? `Mercado Livre: ${anuncioPrincipalMl.ml_item_id} (${obterLabelStatusMl(statusMl)})`
+                                        : 'Publicar ou vincular no Mercado Livre'
+                                    }
+                                  >
+                                    <ShoppingBag
+                                      className={`w-4 h-4 ${
+                                        anuncioPrincipalMl ? 'text-[#2D3277] fill-[#2D3277]/15' : 'text-[#FFE600]'
+                                      }`}
+                                    />
+                                  </button>
+                                )}
 
-                                <button
-                                  type="button"
-                                  disabled={verificandoConexaoShopee}
-                                  onClick={() => handleAbrirModalShopee(produto)}
-                                  className={
-                                    anuncioPrincipalShopee
-                                      ? 'p-1.5 rounded-lg transition cursor-pointer bg-[#EE4D2D] hover:bg-[#D73211] text-white shadow-xs'
-                                      : `p-1.5 rounded-lg transition cursor-pointer ${
-                                          isDark
-                                            ? 'text-[#EE4D2D] hover:bg-[#EE4D2D]/15'
-                                            : 'text-[#EE4D2D] hover:bg-orange-50'
-                                        }`
-                                  }
-                                  title={
-                                    anuncioPrincipalShopee
-                                      ? `Shopee: #${anuncioPrincipalShopee.ml_item_id} (${obterLabelStatusMl(anuncioPrincipalShopee.status_anuncio)})`
-                                      : 'Publicar ou vincular na Shopee'
-                                  }
-                                >
-                                  <Store className={`w-4 h-4 ${anuncioPrincipalShopee ? 'text-white' : 'text-[#EE4D2D]'}`} />
-                                </button>
+                                {shopeeConectada && (
+                                  <button
+                                    type="button"
+                                    disabled={verificandoConexaoShopee}
+                                    onClick={() => handleAbrirModalShopee(produto)}
+                                    className={
+                                      anuncioPrincipalShopee
+                                        ? 'p-1.5 rounded-lg transition cursor-pointer bg-[#EE4D2D] hover:bg-[#D73211] text-white shadow-xs'
+                                        : `p-1.5 rounded-lg transition cursor-pointer ${
+                                            isDark
+                                              ? 'text-[#EE4D2D] hover:bg-[#EE4D2D]/15'
+                                              : 'text-[#EE4D2D] hover:bg-orange-50'
+                                          }`
+                                    }
+                                    title={
+                                      anuncioPrincipalShopee
+                                        ? `Shopee: #${anuncioPrincipalShopee.ml_item_id} (${obterLabelStatusMl(anuncioPrincipalShopee.status_anuncio)})`
+                                        : 'Publicar ou vincular na Shopee'
+                                    }
+                                  >
+                                    <Store className={`w-4 h-4 ${anuncioPrincipalShopee ? 'text-white' : 'text-[#EE4D2D]'}`} />
+                                  </button>
+                                )}
 
                                 <button
                                   onClick={() => toggleDestaque(produto.id, produto.destaque)}
