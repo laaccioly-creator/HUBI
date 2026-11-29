@@ -143,6 +143,7 @@ export interface DadosMercadoIA {
   dataConsulta: string;
   tipoItem?: 'produto' | 'servico';
   contextoPesquisa?: string;
+  chaveCache?: string;
 }
 
 export interface ProdutoSugeridoIA {
@@ -350,7 +351,7 @@ const processarListaConcorrentes = (
 // Cache em Memória + localStorage para o Radar de Preços de Mercado (0ms para o mesmo termo e contexto pesquisados)
 const cacheRadarMercadoMemoria = new Map<string, { timestamp: number; dados: DadosMercadoIA }>();
 
-const montarChaveCacheRadar = (
+export const montarChaveCacheRadar = (
   termo: string,
   contexto?: {
     tipoItem?: 'produto' | 'servico';
@@ -364,13 +365,11 @@ const montarChaveCacheRadar = (
   const tipo = contexto?.tipoItem === 'servico' ? 'servico' : 'produto';
   const seg = normalizar(contexto?.segmento);
   const esp = normalizar(contexto?.especialidade);
-  const loc = tipo === 'servico'
-    ? `${normalizar(contexto?.cidade)}_${normalizar(contexto?.estado)}`
-    : '';
-  return `hubi_radar_precos_cache_v24_${tipo}_${seg}_${esp}_${loc}_${normalizar(termo)}`;
+  const loc = `${normalizar(contexto?.cidade)}_${normalizar(contexto?.estado)}`;
+  return `hubi_radar_precos_cache_radar_v3_${tipo}_${seg}_${esp}_${loc}_${normalizar(termo)}`;
 };
 
-const obterCacheRadarMercado = (
+export const obterCacheRadarMercado = (
   termo: string,
   contexto?: {
     tipoItem?: 'produto' | 'servico';
@@ -459,9 +458,8 @@ export const pesquisarPrecosMercadoIA = async (
     estado
   };
   const contextoPesquisaTexto = montarTextoContextoRadar(contextoCache);
-  const termoCache = tipoItemAtual === 'servico'
-    ? nomeOriginal
-    : (extrairTermoPrincipalProduto(nomeOriginal) || nomeOriginal);
+  const termoCache = nomeOriginal.toLowerCase();
+  const chaveAtual = montarChaveCacheRadar(termoCache, contextoCache);
 
   // 1. Verificação instantânea no Cache Local (Memória + localStorage) em 0ms
   if (!opcoesExtras?.forcarAtualizacao && termoCache) {
@@ -475,7 +473,8 @@ export const pesquisarPrecosMercadoIA = async (
       return {
         ...radarEmCache,
         tipoItem: tipoItemAtual,
-        contextoPesquisa: radarEmCache.contextoPesquisa || contextoPesquisaTexto
+        contextoPesquisa: radarEmCache.contextoPesquisa || contextoPesquisaTexto,
+        chaveCache: chaveAtual
       };
     }
   }
@@ -527,7 +526,8 @@ export const pesquisarPrecosMercadoIA = async (
       opcoesExtras?.precoCusto
     ),
     tipoItem: tipoItemAtual,
-    contextoPesquisa: contextoPesquisaTexto
+    contextoPesquisa: contextoPesquisaTexto,
+    chaveCache: chaveAtual
   };
 
   salvarCacheRadarMercado(termoCache, resultadoProcessado, contextoCache);
@@ -2132,12 +2132,26 @@ export const ProdutoCadastro: React.FC = () => {
     setErroMercado(null);
 
     if (!nome.trim()) {
+      setDadosMercado(null);
       setErroMercado(
         tipoItem === 'servico'
           ? 'Por favor, informe o nome do serviço no formulário primeiro para pesquisar os preços na região.'
           : 'Por favor, informe o nome do produto no formulário primeiro para pesquisar os concorrentes.'
       );
       return;
+    }
+
+    const contextoCache = {
+      tipoItem,
+      segmento: segmentoLoja,
+      especialidade: especialidadeLoja,
+      cidade: localizacaoLoja.cidade,
+      estado: localizacaoLoja.estado
+    };
+    const chaveAtual = montarChaveCacheRadar(nome.trim(), contextoCache);
+
+    if (!dadosMercado || dadosMercado.chaveCache !== chaveAtual) {
+      setDadosMercado(null);
     }
 
     let serperKey = obterSerpApiKey(loja);
@@ -2154,39 +2168,28 @@ export const ProdutoCadastro: React.FC = () => {
       return;
     }
 
-    const contextoCache = {
-      tipoItem,
-      segmento: segmentoLoja,
-      especialidade: especialidadeLoja,
-      cidade: localizacaoLoja.cidade,
-      estado: localizacaoLoja.estado
-    };
+    if (
+      dadosMercado &&
+      dadosMercado.totalPesquisados > 0 &&
+      dadosMercado.chaveCache === chaveAtual
+    ) {
+      return;
+    }
 
     // Verifica cache instantâneo (Memória / localStorage) para o termo e contexto atuais
-    const termoLimpo = tipoItem === 'servico'
-      ? nome.trim()
-      : (extrairTermoPrincipalProduto(nome) || nome.trim());
-    const emCache = obterCacheRadarMercado(termoLimpo, contextoCache);
+    const emCache = obterCacheRadarMercado(nome.trim(), contextoCache);
     if (emCache) {
       console.log(
-        `%c[HUBI SERPAPI ✅]%c ⚡ [CACHE INSTANTÂNEO] Recuperadas ${emCache.totalPesquisados} fontes em 0ms para "${termoLimpo}"`,
+        `%c[HUBI SERPAPI ✅]%c ⚡ [CACHE INSTANTÂNEO] Recuperadas ${emCache.totalPesquisados} fontes em 0ms para "${nome.trim()}"`,
         'background: #16a34a; color: #ffffff; font-weight: bold; padding: 2px 6px; border-radius: 4px;',
         'color: #16a34a; font-weight: bold;'
       );
       setDadosMercado({
         ...emCache,
         tipoItem,
-        contextoPesquisa: emCache.contextoPesquisa || contextoRadarTexto
+        contextoPesquisa: emCache.contextoPesquisa || contextoRadarTexto,
+        chaveCache: chaveAtual
       });
-      return;
-    }
-
-    if (
-      dadosMercado &&
-      dadosMercado.totalPesquisados > 0 &&
-      dadosMercado.tipoItem === tipoItem &&
-      dadosMercado.contextoPesquisa === contextoRadarTexto
-    ) {
       return;
     }
 
@@ -2195,12 +2198,24 @@ export const ProdutoCadastro: React.FC = () => {
 
   const buscarConcorrentesMercado = async (forcarAtualizacao = false) => {
     if (!nome.trim()) {
+      setDadosMercado(null);
       setErroMercado(
         tipoItem === 'servico'
           ? 'Informe o nome do serviço para realizar a pesquisa regional.'
           : 'Informe o nome do produto para realizar a pesquisa de mercado.'
       );
       return;
+    }
+    const contextoCache = {
+      tipoItem,
+      segmento: segmentoLoja,
+      especialidade: especialidadeLoja,
+      cidade: localizacaoLoja.cidade,
+      estado: localizacaoLoja.estado
+    };
+    const chaveAtual = montarChaveCacheRadar(nome.trim(), contextoCache);
+    if (forcarAtualizacao || !dadosMercado || dadosMercado.chaveCache !== chaveAtual) {
+      setDadosMercado(null);
     }
     try {
       setBuscandoMercado(true);

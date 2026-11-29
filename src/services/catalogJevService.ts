@@ -87,6 +87,34 @@ export const invalidarCachesAntigosPipelineJev = (): void => {
 invalidarCachesAntigosPipelineJev();
 
 /**
+ * Invalida caches antigos do Radar de Preços (anteriores a `radar_v3`) em localStorage e sessionStorage
+ * para evitar contaminação por resultados de `[PREENCHER_IA]` ou chaves sem contexto completo.
+ */
+export const invalidarCachesAntigosRadarPrecos = (): void => {
+  try {
+    const FLAG_RADAR_V3 = 'hubi_radar_precos_cache_radar_v3_migrado';
+    if (localStorage.getItem(FLAG_RADAR_V3) === 'true') return;
+
+    const limparStorage = (storage: Storage) => {
+      const chavesParaRemover: string[] = [];
+      for (let i = 0; i < storage.length; i++) {
+        const k = storage.key(i);
+        if (k && k.startsWith('hubi_radar_precos_cache_') && !k.startsWith('hubi_radar_precos_cache_radar_v3_')) {
+          chavesParaRemover.push(k);
+        }
+      }
+      chavesParaRemover.forEach(k => storage.removeItem(k));
+    };
+
+    limparStorage(localStorage);
+    limparStorage(sessionStorage);
+    localStorage.setItem(FLAG_RADAR_V3, 'true');
+  } catch {}
+};
+
+invalidarCachesAntigosRadarPrecos();
+
+/**
  * Sufixos de variação/modelo que DEVEM ser penalizados (< 30%)
  * APENAS caso apareçam no resultado da SerpApi mas NÃO estejam no Nome do Produto digitado pelo usuário.
  */

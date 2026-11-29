@@ -70,7 +70,7 @@ function setupBuscaFotosMiddleware(middlewares: any) {
     }
   });
 
-  // Middleware proxy para SerpApi (Google Images Engine) em desenvolvimento local
+  // Middleware proxy exclusivo para Serper.dev (Google Images / Shopping / Search) em desenvolvimento local
   middlewares.use('/api/buscar-fotos-serpapi', async (req: any, res: any) => {
     res.setHeader('Access-Control-Allow-Origin', '*');
     res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
@@ -85,33 +85,46 @@ function setupBuscaFotosMiddleware(middlewares: any) {
     try {
       const urlObj = new URL(req.url || '', 'http://localhost:3000');
       const action = urlObj.searchParams.get('action');
-      const apiKey = urlObj.searchParams.get('api_key') || '';
+      const apiKey = (urlObj.searchParams.get('api_key') || '').trim();
 
       if (action === 'account') {
         if (!apiKey) {
           res.statusCode = 401;
           res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify({ error: 'Chave de API não informada' }));
+          res.end(JSON.stringify({ error: 'Chave do Serper.dev não informada', error_type: 'auth' }));
           return;
         }
 
-        const accountRes = await fetch(`https://serpapi.com/account.json?api_key=${encodeURIComponent(apiKey)}`);
-        const accountData = await accountRes.json().catch(() => ({}));
-        res.statusCode = accountRes.status;
+        const checkRes = await fetch('https://google.serper.dev/images', {
+          method: 'POST',
+          headers: {
+            'X-API-KEY': apiKey,
+            'Content-Type': 'application/json'
+          },
+          body: JSON.stringify({ q: 'teste', gl: 'br', hl: 'pt-br', num: 1 })
+        });
+        const checkData = await checkRes.json().catch(() => ({}));
+        res.statusCode = checkRes.status;
         res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify(accountData));
+        res.end(
+          JSON.stringify(
+            checkRes.ok
+              ? { ok: true, provider: 'serper.dev' }
+              : { error: checkData.message || 'Chave do Serper.dev inválida ou expirada.', error_type: checkRes.status === 429 ? 'quota' : 'auth' }
+          )
+        );
         return;
       }
 
       const q = urlObj.searchParams.get('q') || '';
       const engine = urlObj.searchParams.get('engine') || 'google_images';
-      const num = Math.min(parseInt(urlObj.searchParams.get('num') || '12', 10), 20);
+      const num = Math.min(Math.max(parseInt(urlObj.searchParams.get('num') || '30', 10) || 30, 1), 30);
       const safeParam = (urlObj.searchParams.get('safe') || '').trim().toLowerCase();
       const ramoAtividade = (urlObj.searchParams.get('ramo_atividade') || '').trim().toLowerCase();
       if (!apiKey) {
         res.statusCode = 401;
         res.setHeader('Content-Type', 'application/json');
-        res.end(JSON.stringify({ error: 'Chave de API SerpApi não informada', error_type: 'auth' }));
+        res.end(JSON.stringify({ error: 'Chave do Serper.dev não informada', error_type: 'auth' }));
         return;
       }
 
@@ -133,7 +146,6 @@ function setupBuscaFotosMiddleware(middlewares: any) {
       const ehNichoAdulto = /\b(sex\s*shop|sexshop|erotic[oa]s?|intim[oa]s?|adult[oa]s?|sensua(?:l|is))\b/i.test(ramoNorm);
       const safeOff = safeParam === 'off' || ehNichoAdulto;
 
-      // Tenta consultar primeiramente a API oficial do Serper.dev
       const serperRes = await fetch(serperEndpoint, {
         method: 'POST',
         headers: {
@@ -144,7 +156,7 @@ function setupBuscaFotosMiddleware(middlewares: any) {
           q: q.trim(),
           gl: 'br',
           hl: 'pt-br',
-          num: engine === 'google_images' ? Math.min(Math.max(num * 2, 20), 40) : num,
+          num: engine === 'google_images' ? 30 : num,
           ...(safeOff ? { safe: 'off' } : {})
         })
       });
@@ -167,47 +179,56 @@ function setupBuscaFotosMiddleware(middlewares: any) {
           return;
         }
 
-        if (Array.isArray(serperData.images)) {
-          res.statusCode = 200;
-          res.setHeader('Content-Type', 'application/json');
-          res.end(JSON.stringify({
-            images_results: serperData.images,
-            results: serperData.images,
-            images: serperData.images
-          }));
-          return;
-        }
+        const imagesMapped = (Array.isArray(serperData.images) ? serperData.images : []).map((img: any, index: number) => ({
+          imageUrl: img?.imageUrl || '',
+          thumbnailUrl: img?.thumbnailUrl || img?.imageUrl || '',
+          title: img?.title || q.trim(),
+          source: img?.source || img?.domain || 'Google Imagens',
+          link: img?.link || '',
+          imageWidth: typeof img?.imageWidth === 'number' ? img.imageWidth : img?.width,
+          imageHeight: typeof img?.imageHeight === 'number' ? img.imageHeight : img?.height,
+          position: img?.position || index + 1
+        }));
+
+        res.statusCode = 200;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({
+          images_results: imagesMapped,
+          results: imagesMapped,
+          images: imagesMapped
+        }));
+        return;
       }
 
-      if (serperRes.status === 401 || serperRes.status === 403) {
+      if (
+        serperRes.status === 401 ||
+        serperRes.status === 403 ||
+        serperData?.message?.toLowerCase?.().includes('unauthorized') ||
+        serperData?.message?.toLowerCase?.().includes('invalid api key')
+      ) {
         res.statusCode = 401;
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify({ error: 'Chave do Serper.dev inválida ou expirada.', error_type: 'auth' }));
         return;
       }
 
-      if (serperRes.status === 429) {
+      if (
+        serperRes.status === 429 ||
+        serperData?.message?.toLowerCase?.().includes('credit') ||
+        serperData?.message?.toLowerCase?.().includes('quota')
+      ) {
         res.statusCode = 429;
         res.setHeader('Content-Type', 'application/json');
         res.end(JSON.stringify({ error: 'Limite de cota de pesquisas gratuitas do Serper.dev atingido.', error_type: 'quota' }));
         return;
       }
 
-      // Fallback para SerpApi legado
-      const searchParams = new URLSearchParams({
-        engine,
-        q: q.trim(),
-        hl: 'pt',
-        gl: 'br',
-        api_key: apiKey
-      });
-
-      const serpRes = await fetch(`https://serpapi.com/search.json?${searchParams.toString()}`);
-      const serpData = await serpRes.json().catch(() => ({}));
-
-      res.statusCode = serpRes.status;
+      res.statusCode = serperRes.status || 502;
       res.setHeader('Content-Type', 'application/json');
-      res.end(JSON.stringify(serpData));
+      res.end(JSON.stringify({
+        error: serperData?.message || 'Erro ao consultar a API do Serper.dev.',
+        error_type: 'general'
+      }));
     } catch (err: any) {
       res.statusCode = 500;
       res.setHeader('Content-Type', 'application/json');

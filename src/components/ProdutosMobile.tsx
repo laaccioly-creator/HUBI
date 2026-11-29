@@ -87,7 +87,13 @@ import { mercadoLivreService } from '../services/mercadoLivreService';
 import { obterPermalinkAnuncioShopee, shopeeService } from '../services/shopeeService';
 import { obterPermalinkAnuncioMl } from '../utils/gdmMercadoLivreMapper';
 import type { AnuncioMlResumo } from './ProdutosEstoque';
-import { pesquisarPrecosMercadoIA, DadosMercadoIA, promoverFotoParaCapa } from './ProdutoCadastro';
+import {
+  pesquisarPrecosMercadoIA,
+  montarChaveCacheRadar,
+  obterCacheRadarMercado,
+  DadosMercadoIA,
+  promoverFotoParaCapa
+} from './ProdutoCadastro';
 import { UNIDADES_PADRAO } from './CadastrosAuxiliares';
 import { formatarDataLocal, formatarHoraLocal, formatarDataHoraLocal } from '../utils/dateTime';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
@@ -1304,12 +1310,26 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     setErroMercado(null);
 
     if (!formData.nome.trim()) {
+      setDadosMercado(null);
       setErroMercado(
         tipoItemAtual === 'servico'
           ? 'Por favor, informe o nome do serviço no formulário primeiro para pesquisar os preços na região.'
           : 'Por favor, informe o nome do produto no formulário primeiro para pesquisar os concorrentes.'
       );
       return;
+    }
+
+    const contextoCache = {
+      tipoItem: tipoItemAtual,
+      segmento: segmentoLoja,
+      especialidade: especialidadeLoja,
+      cidade: localizacaoLoja.cidade,
+      estado: localizacaoLoja.estado
+    };
+    const chaveAtual = montarChaveCacheRadar(formData.nome.trim(), contextoCache);
+
+    if (!dadosMercado || dadosMercado.chaveCache !== chaveAtual) {
+      setDadosMercado(null);
     }
 
     let serperKey = obterSerpApiKey(loja);
@@ -1326,28 +1346,50 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       return;
     }
 
-    // Se já temos dados do radar em memória para o mesmo tipo e contexto, apresenta imediatamente
+    // Se já temos dados do radar em memória para o mesmo item, tipo e contexto, apresenta imediatamente
     if (
       dadosMercado &&
       dadosMercado.totalPesquisados > 0 &&
-      dadosMercado.tipoItem === tipoItemAtual &&
-      dadosMercado.contextoPesquisa === contextoRadarTexto
+      dadosMercado.chaveCache === chaveAtual
     ) {
       return;
     }
 
-    // Executa a pesquisa completa e aprofundada de mercado se ainda não houver dados compatíveis em memória
+    const emCache = obterCacheRadarMercado(formData.nome.trim(), contextoCache);
+    if (emCache) {
+      setDadosMercado({
+        ...emCache,
+        tipoItem: tipoItemAtual,
+        contextoPesquisa: emCache.contextoPesquisa || contextoRadarTexto,
+        chaveCache: chaveAtual
+      });
+      return;
+    }
+
+    // Executa a pesquisa completa e aprofundada de mercado se ainda não houver dados compatíveis em memória/cache
     await buscarConcorrentesMercado(false);
   };
 
   const buscarConcorrentesMercado = async (forcarAtualizacao = false) => {
     if (!formData.nome.trim()) {
+      setDadosMercado(null);
       setErroMercado(
         tipoItemAtual === 'servico'
           ? 'Informe o nome do serviço para realizar a pesquisa regional.'
           : 'Informe o nome do produto para realizar a pesquisa de mercado.'
       );
       return;
+    }
+    const contextoCache = {
+      tipoItem: tipoItemAtual,
+      segmento: segmentoLoja,
+      especialidade: especialidadeLoja,
+      cidade: localizacaoLoja.cidade,
+      estado: localizacaoLoja.estado
+    };
+    const chaveAtual = montarChaveCacheRadar(formData.nome.trim(), contextoCache);
+    if (forcarAtualizacao || !dadosMercado || dadosMercado.chaveCache !== chaveAtual) {
+      setDadosMercado(null);
     }
     try {
       setBuscandoMercado(true);

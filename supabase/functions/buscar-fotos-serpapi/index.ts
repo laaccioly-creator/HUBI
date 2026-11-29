@@ -301,7 +301,7 @@ serve(async (req: Request) => {
       q: queryFinal,
       gl: "br",
       hl: "pt-br",
-      num: engine === "google_images" ? Math.min(Math.max(num * 2, 20), 40) : num,
+      num: engine === "google_images" ? 30 : num,
       ...(safeOff ? { safe: "off" } : {}),
     };
 
@@ -468,6 +468,10 @@ serve(async (req: Request) => {
             largura,
             altura,
             // Compatibilidade completa com o contrato do frontend:
+            imageUrl,
+            thumbnailUrl: item.thumbnailUrl || item.thumbnail || imageUrl,
+            title: titulo,
+            link: item.link || undefined,
             urlOriginal: imageUrl,
             urlThumbnail: item.thumbnailUrl || item.thumbnail || imageUrl,
             thumbnail: item.thumbnailUrl || item.thumbnail || imageUrl,

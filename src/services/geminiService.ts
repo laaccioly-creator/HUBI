@@ -2379,50 +2379,6 @@ Campos obrigatórios do JSON:
       const soma = precosValidos.reduce((a, b) => a + b, 0);
       precoMedioSerp = Math.floor(soma / precosValidos.length);
     }
-
-    // Salva ofertas aprovadas diretamente no cache compartilhado do Radar de Preços (0ms ao abrir o Radar)
-    try {
-      const ordenadas = [...ofertasAprovadas].sort((a, b) => a.preco - b.preco);
-      const concorrentesRadar = ordenadas.map(it => ({
-        loja: it.loja,
-        preco: Number(it.preco.toFixed(2)),
-        tipo: it.tipo || 'E-commerce Especializado',
-        url: it.url
-      }));
-      const qtdMenores = concorrentesRadar.length === 1 ? 1 : Math.min(5, Math.ceil(concorrentesRadar.length / 2));
-      const menoresPrecos = concorrentesRadar.slice(0, qtdMenores);
-      const maioresPrecos = concorrentesRadar.length >= 2
-        ? [...concorrentesRadar.slice(qtdMenores)].reverse().slice(0, 5)
-        : [];
-      const mediaRadar = Number((concorrentesRadar.reduce((acc, c) => acc + c.preco, 0) / concorrentesRadar.length).toFixed(2));
-      const norm = (v?: string) => (v || '').toLowerCase().trim().replace(/\s+/g, ' ');
-      const termoRadar = norm(ehServico ? termoReferencia : (contextoJev.termoCanonico || termoReferencia));
-      const locRadar = ehServico ? `${norm(locLoja.cidade)}_${norm(locLoja.estado)}` : '';
-      const chaveRadar = `hubi_radar_precos_cache_v24_${tipoEfetivo}_${norm(ramoEfetivo)}_${norm(especialidadeEfetiva)}_${locRadar}_${termoRadar}`;
-      const payloadRadar = JSON.stringify({
-        timestamp: Date.now(),
-        dados: {
-          precoMedio: mediaRadar,
-          menorPreco: concorrentesRadar[0].preco,
-          maiorPreco: concorrentesRadar[concorrentesRadar.length - 1].preco,
-          totalPesquisados: concorrentesRadar.length,
-          concorrentes: concorrentesRadar,
-          menoresPrecos,
-          maioresPrecos,
-          dataConsulta: formatarDataLocal(new Date()),
-          tipoItem: tipoEfetivo,
-          contextoPesquisa: montarTextoContextoRadar({
-            tipoItem: tipoEfetivo,
-            segmento: ramoEfetivo,
-            especialidade: especialidadeEfetiva,
-            cidade: locLoja.cidade,
-            estado: locLoja.estado
-          })
-        }
-      });
-      localStorage.setItem(chaveRadar, payloadRadar);
-      sessionStorage.setItem(chaveRadar, payloadRadar);
-    } catch {}
   }
   const dimsFallback = ehServico
     ? { peso_kg: 0, altura_cm: 0, largura_cm: 0, comprimento_cm: 0 }
