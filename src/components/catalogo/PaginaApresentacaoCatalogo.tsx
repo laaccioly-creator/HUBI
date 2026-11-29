@@ -17,6 +17,10 @@ import {
 } from 'lucide-react';
 import type { Categoria, Loja, Produto, UsuarioLoja } from '../../types';
 import { ModalMiniCurriculoProfissional } from '../agendamento/ModalMiniCurriculoProfissional';
+import {
+  obterArvoreCategorias,
+  produtoPertenceAoFiltroCategoria
+} from '../../utils/categoriasHierarquia';
 
 export interface PaginaApresentacaoCatalogoProps {
   loja: Loja;
@@ -27,6 +31,15 @@ export interface PaginaApresentacaoCatalogoProps {
   onSelecionarEspecialidade: (categoriaId: string) => void;
   onAbrirVitrineCompleta: () => void;
   onAgendarComProfissional: (profissional: UsuarioLoja) => void;
+}
+
+interface CardEspecialidadeLanding {
+  id: string;
+  nome: string;
+  categoriaPaiNome: string | null;
+  descricao: string;
+  imagemSubcategoria: string | null;
+  imagemPai: string | null;
 }
 
 export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProps> = ({
@@ -41,26 +54,61 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
 }) => {
   const [profissionalCurriculo, setProfissionalCurriculo] = useState<UsuarioLoja | null>(null);
   const [fotoAmpliada, setFotoAmpliada] = useState<string | null>(null);
+  const [imagensComErro, setImagensComErro] = useState<Record<string, boolean>>({});
 
-  const categoriasPrincipais = useMemo(() => {
-    return categorias.filter((c) => c.ativo !== false && !c.categoria_pai_id);
-  }, [categorias]);
+  const especialidadesCards = useMemo<CardEspecialidadeLanding[]>(() => {
+    const ativas = categorias.filter((c) => c.ativo !== false);
+    const arvore = obterArvoreCategorias(ativas, loja.id);
+    const cards: CardEspecialidadeLanding[] = [];
 
-  const contagemPorCategoria = useMemo(() => {
-    const mapa: Record<string, number> = {};
-    for (const prod of produtos) {
-      if (prod.categoria_id) {
-        mapa[prod.categoria_id] = (mapa[prod.categoria_id] || 0) + 1;
-      }
-      if (prod.subcategoria_id) {
-        const sub = categorias.find((c) => c.id === prod.subcategoria_id);
-        if (sub?.categoria_pai_id) {
-          mapa[sub.categoria_pai_id] = (mapa[sub.categoria_pai_id] || 0) + 1;
+    for (const pai of arvore) {
+      const subcategoriasAtivas = (pai.subcategorias || []).filter((s) => s.ativo !== false);
+      const imagemPai = pai.imagem_url?.trim() || null;
+
+      if (subcategoriasAtivas.length > 0) {
+        for (const sub of subcategoriasAtivas) {
+          cards.push({
+            id: sub.id,
+            nome: sub.nome,
+            categoriaPaiNome: pai.nome,
+            descricao:
+              sub.descricao?.trim() ||
+              pai.descricao?.trim() ||
+              `Veja os procedimentos, valores e horários disponíveis em ${sub.nome}.`,
+            imagemSubcategoria: sub.imagem_url?.trim() || null,
+            imagemPai
+          });
         }
+      } else {
+        cards.push({
+          id: pai.id,
+          nome: pai.nome,
+          categoriaPaiNome: null,
+          descricao:
+            pai.descricao?.trim() ||
+            `Veja os procedimentos, valores e horários disponíveis em ${pai.nome}.`,
+          imagemSubcategoria: null,
+          imagemPai
+        });
       }
     }
+
+    return cards;
+  }, [categorias, loja.id]);
+
+  const contagemPorCard = useMemo(() => {
+    const mapa: Record<string, number> = {};
+    for (const card of especialidadesCards) {
+      let total = 0;
+      for (const prod of produtos) {
+        if (produtoPertenceAoFiltroCategoria(prod, card.id, categorias, loja.id)) {
+          total += 1;
+        }
+      }
+      mapa[card.id] = total;
+    }
     return mapa;
-  }, [produtos, categorias]);
+  }, [especialidadesCards, produtos, categorias, loja.id]);
 
   const galeriaUrls = useMemo(() => {
     return Array.isArray(loja.lp_galeria_urls)
@@ -342,7 +390,7 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
             </button>
           </div>
 
-          {categoriasPrincipais.length === 0 ? (
+          {especialidadesCards.length === 0 ? (
             <div className={`p-8 rounded-3xl border text-center space-y-3 ${isDark ? 'bg-[#0F172A] border-slate-800' : 'bg-white border-slate-200'}`}>
               <p className="text-sm font-medium text-slate-400">
                 Explore nossa vitrine completa para visualizar todos os serviços e produtos disponíveis.
@@ -357,18 +405,26 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
             </div>
           ) : (
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {categoriasPrincipais.map((cat) => {
-                const qtd = contagemPorCategoria[cat.id] || 0;
+              {especialidadesCards.map((card) => {
+                const qtd = contagemPorCard[card.id] || 0;
+                const urlSubValida =
+                  card.imagemSubcategoria && !imagensComErro[card.imagemSubcategoria]
+                    ? card.imagemSubcategoria
+                    : null;
+                const urlPaiValida =
+                  card.imagemPai && !imagensComErro[card.imagemPai] ? card.imagemPai : null;
+                const imagemExibida = urlSubValida || urlPaiValida;
+
                 return (
                   <div
-                    key={cat.id}
-                    onClick={() => onSelecionarEspecialidade(cat.id)}
+                    key={card.id}
+                    onClick={() => onSelecionarEspecialidade(card.id)}
                     role="button"
                     tabIndex={0}
                     onKeyDown={(e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
-                        onSelecionarEspecialidade(cat.id);
+                        onSelecionarEspecialidade(card.id);
                       }
                     }}
                     className={`group rounded-3xl border overflow-hidden shadow-sm hover:shadow-xl transition-all cursor-pointer flex flex-col ${
@@ -378,16 +434,22 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
                     }`}
                   >
                     <div className="h-44 w-full overflow-hidden relative bg-slate-900">
-                      {cat.imagem_url ? (
+                      {imagemExibida ? (
                         <img
-                          src={cat.imagem_url}
-                          alt={cat.nome}
+                          src={imagemExibida}
+                          alt={card.nome}
+                          onError={() =>
+                            setImagensComErro((prev) => ({
+                              ...prev,
+                              [imagemExibida]: true
+                            }))
+                          }
                           className="w-full h-full object-cover group-hover:scale-105 transition duration-300"
                         />
                       ) : (
-                        <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-800 to-emerald-950/60 text-emerald-300/80 gap-2">
+                        <div className="w-full h-full flex flex-col items-center justify-center bg-gradient-to-br from-slate-800 to-emerald-950/60 text-emerald-300/80 gap-2 px-4 text-center">
                           <Scissors className="w-10 h-10" />
-                          <span className="text-xs font-black uppercase tracking-wider">{cat.nome}</span>
+                          <span className="text-xs font-black uppercase tracking-wider">{card.nome}</span>
                         </div>
                       )}
                       {qtd > 0 && (
@@ -399,11 +461,16 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
 
                     <div className="p-5 flex-1 flex flex-col justify-between gap-4">
                       <div className="space-y-1.5">
+                        {card.categoriaPaiNome && (
+                          <span className="inline-block text-[10px] font-black uppercase tracking-wider text-emerald-600 dark:text-emerald-400">
+                            {card.categoriaPaiNome}
+                          </span>
+                        )}
                         <h3 className="text-lg font-black group-hover:text-emerald-500 transition">
-                          {cat.nome}
+                          {card.nome}
                         </h3>
                         <p className={`text-xs sm:text-sm leading-relaxed line-clamp-3 ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
-                          {cat.descricao?.trim() || `Veja os procedimentos, valores e horários disponíveis em ${cat.nome}.`}
+                          {card.descricao}
                         </p>
                       </div>
 

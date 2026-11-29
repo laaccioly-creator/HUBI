@@ -31,6 +31,7 @@ export interface ResultadoEspelhamentoStorage {
   sucesso: true;
   urlPublica: string;
   espelhadaAgora: boolean;
+  usouFallbackThumbnail?: boolean;
   bytes?: Uint8Array;
   mime?: MimeImagemPermitido;
   ext?: ExtensaoImagemPermitida;
@@ -310,12 +311,14 @@ export async function espelharImagemExternaNoStorage(
   supabaseAdmin: any,
   params: {
     url: string;
+    thumbnailUrl?: string;
     lojaId: string;
     supabaseUrl?: string;
   }
 ): Promise<ResultadoEspelhamentoStorage | FalhaEspelhamentoStorage> {
-  const { url, lojaId, supabaseUrl } = params;
+  const { url, thumbnailUrl, lojaId, supabaseUrl } = params;
   const urlLimpa = String(url || "").trim();
+  const thumbnailLimpa = String(thumbnailUrl || "").trim();
 
   if (ehUrlSupabaseStorageProjeto(urlLimpa, supabaseUrl)) {
     return {
@@ -325,7 +328,26 @@ export async function espelharImagemExternaNoStorage(
     };
   }
 
-  const download = await baixarImagemExterna(urlLimpa);
+  let download = await baixarImagemExterna(urlLimpa);
+  let usouFallbackThumbnail = false;
+
+  if (!download.sucesso && thumbnailLimpa && thumbnailLimpa !== urlLimpa) {
+    if (ehUrlSupabaseStorageProjeto(thumbnailLimpa, supabaseUrl)) {
+      return {
+        sucesso: true,
+        urlPublica: thumbnailLimpa,
+        espelhadaAgora: false,
+        usouFallbackThumbnail: true,
+      };
+    }
+
+    const downloadThumb = await baixarImagemExterna(thumbnailLimpa);
+    if (downloadThumb.sucesso) {
+      download = downloadThumb;
+      usouFallbackThumbnail = true;
+    }
+  }
+
   if (!download.sucesso) {
     return {
       sucesso: false,
@@ -369,6 +391,7 @@ export async function espelharImagemExternaNoStorage(
     sucesso: true,
     urlPublica,
     espelhadaAgora: true,
+    usouFallbackThumbnail,
     bytes: download.bytes,
     mime: download.mime,
     ext: download.ext,

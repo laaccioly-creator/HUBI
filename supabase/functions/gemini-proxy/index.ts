@@ -11,10 +11,10 @@ const corsHeaders = {
 };
 
 const MODELOS_RAPIDOS_HOMOLOGADOS = [
-  "gemini-3.5-flash-lite",
-  "gemini-3.8-flash-lite",
-  "gemini-3.8-flash",
   "gemini-2.5-flash",
+  "gemini-3.8-flash",
+  "gemini-3.8-flash-lite",
+  "gemini-3.5-flash-lite",
 ] as const;
 
 const CONTENTS_TESTE_MINIMO = [
@@ -88,8 +88,10 @@ function sanitizarPayloadParaModelo(
       ? ({ ...(clone.generationConfig as Record<string, unknown>) })
       : {};
 
-  // Remove thinkingConfig para evitar rejeições ou travamentos entre versões dos modelos Flash
-  delete genCfgAtual.thinkingConfig;
+  // Preserva thinkingConfig no gemini-2.5-flash (ex: thinkingBudget: 0 para resposta em 3-5s); remove nos demais modelos
+  if (!modelo.toLowerCase().includes("gemini-2.5-flash")) {
+    delete genCfgAtual.thinkingConfig;
+  }
 
   if (!ehTts) {
     if (ehMultimodal) {
@@ -141,6 +143,8 @@ async function chamarGoogleGemini(
 ): Promise<ResultadoChamadaGoogle> {
   const googleUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:${action}?key=${apiKey}`;
   let payloadAtual = sanitizarPayloadParaModelo(payloadBase, modelo);
+  const temTools = Array.isArray(payloadAtual.tools) && payloadAtual.tools.length > 0;
+  const timeoutChamadaMs = temTools ? 9000 : TIMEOUT_CHAMADA_GOOGLE_MS;
 
   try {
     let response = await fetchComTimeout(
@@ -150,7 +154,7 @@ async function chamarGoogleGemini(
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payloadAtual),
       },
-      TIMEOUT_CHAMADA_GOOGLE_MS
+      timeoutChamadaMs
     );
 
     if (
@@ -159,8 +163,8 @@ async function chamarGoogleGemini(
       typeof payloadAtual.generationConfig === "object"
     ) {
       const genCfg = payloadAtual.generationConfig as Record<string, unknown>;
-      if (genCfg.responseSchema) {
-        const { responseSchema: _rs, ...cleanGenCfg } = genCfg;
+      if (genCfg.responseSchema || genCfg.thinkingConfig) {
+        const { responseSchema: _rs, thinkingConfig: _tc, ...cleanGenCfg } = genCfg;
         payloadAtual = {
           ...payloadAtual,
           generationConfig: cleanGenCfg,
@@ -172,7 +176,7 @@ async function chamarGoogleGemini(
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify(payloadAtual),
           },
-          TIMEOUT_CHAMADA_GOOGLE_MS
+          timeoutChamadaMs
         );
       }
     }
@@ -483,7 +487,9 @@ serve(async (req: Request) => {
       const requestedModel = String(model || "").replace(/^models\//i, "").trim();
       const filaModelos: string[] = requestedModel.toLowerCase().includes("-tts")
         ? [requestedModel, ...MODELOS_RAPIDOS_HOMOLOGADOS]
-        : [...MODELOS_RAPIDOS_HOMOLOGADOS];
+        : requestedModel && (MODELOS_RAPIDOS_HOMOLOGADOS as readonly string[]).includes(requestedModel)
+          ? [requestedModel, ...MODELOS_RAPIDOS_HOMOLOGADOS.filter((m) => m !== requestedModel)]
+          : [...MODELOS_RAPIDOS_HOMOLOGADOS];
 
       const actionLimpa = String(action || "generateContent").trim() || "generateContent";
       if (

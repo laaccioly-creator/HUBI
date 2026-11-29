@@ -2606,12 +2606,12 @@ Responda EXCLUSIVAMENTE em JSON válido no formato:
 {"ofertas":[{"loja":"Nome da Loja","titulo":"Título exato do anúncio","preco":149.90,"url":"https://..."}]}`;
 
   const requestBody: any = {
-    model: 'gemini-3.8-flash',
+    model: 'gemini-2.5-flash',
     tools: [{ google_search: {} }],
     contents: [{ parts: [{ text: prompt }] }],
     generationConfig: {
       temperature: 0.1,
-      maxOutputTokens: 2048,
+      maxOutputTokens: 1024,
       thinkingConfig: { thinkingBudget: 0 }
     }
   };
@@ -2672,17 +2672,47 @@ const REGEX_PLATAFORMAS_AGENDAMENTO =
 const REGEX_BELEZA_ESTABELECIMENTO =
   /(sal[aã]o|beleza|barbearia|barber|est[eé]tica|studio|cabelo|hair|manicure|pedicure|sobrancelha|lash|nail|spa|depila[cç][aã]o)/i;
 
+const REGEX_SERVICO_MASCULINO =
+  /\b(masculin[oa]s?|barba|bigode|degrad[eê]|navalha|navalhado|barbearia|corte\s+social\s+masculino|pezinho)\b/i;
+
+const REGEX_SERVICO_FEMININO_ESTETICA =
+  /\b(feminin[oa]s?|mulher|escova|mechas?|luzes|morena\s+iluminada|colora[cç][aã]o|progressiva|botox\s+capilar|selagem|manicure|pedicure|unha|alongamento|sobrancelha|design\s+de\s+sobrancelha|depila[cç][aã]o|maquiagem|make|penteado|c[ií]lios|cilios|lash|est[eé]tica|limpeza\s+de\s+pele|drenagem)\b/i;
+
+const REGEX_BARBEARIA = /\b(barbearia|barber|barbershop)\b/i;
+
+type PerfilPublicoServico = 'feminino_estetica' | 'masculino' | 'neutro';
+
+const detectarPerfilPublicoServico = (
+  nomeServico: string,
+  categoriaNome?: string
+): PerfilPublicoServico => {
+  const texto = `${nomeServico} ${categoriaNome || ''}`;
+  const ehMasculino = REGEX_SERVICO_MASCULINO.test(texto);
+  const ehFemininoEstetica = REGEX_SERVICO_FEMININO_ESTETICA.test(texto);
+
+  if (ehMasculino && !ehFemininoEstetica) return 'masculino';
+  if (ehFemininoEstetica) return 'feminino_estetica';
+  return 'neutro';
+};
+
 const classificarTipoEstabelecimentoServico = (
   nomeEstabelecimento: string,
   url: string,
   tipoInformado?: string,
-  segmento?: string
+  segmento?: string,
+  perfilPublico: PerfilPublicoServico = 'neutro'
 ): string => {
   const combinado = `${nomeEstabelecimento} ${url} ${tipoInformado || ''}`;
   if (REGEX_PLATAFORMAS_AGENDAMENTO.test(combinado)) {
     return 'Plataforma de Agendamento';
   }
   if (REGEX_BELEZA_ESTABELECIMENTO.test(`${combinado} ${segmento || ''}`)) {
+    if (perfilPublico === 'feminino_estetica') {
+      return 'Salão de Beleza Local';
+    }
+    if (perfilPublico === 'masculino') {
+      return 'Barbearia / Salão Local';
+    }
     return 'Salão / Barbearia Local';
   }
   const limpo = (tipoInformado || '').trim();
@@ -2694,7 +2724,7 @@ const classificarTipoEstabelecimentoServico = (
 
 /**
  * Pesquisa preços médios de prestação de serviços locais/regionais com Gemini + Google Search Grounding,
- * proibindo estritamente e-commerces de bens físicos e portais internacionais de custo de vida.
+ * aplicando filtro de público-alvo (feminino/estética, masculino ou neutro) e otimização de latência.
  */
 export const pesquisarPrecosServicosLocaisGeminiSearch = async (params: {
   nomeServico: string;
@@ -2724,36 +2754,32 @@ export const pesquisarPrecosServicosLocaisGeminiSearch = async (params: {
   const cidade = (params.cidade || locLoja.cidade || '').trim();
   const estado = (params.estado || locLoja.estado || '').trim();
   const localidadeTexto = [cidade, estado].filter(Boolean).join(' - ') || 'Brasil';
+  const perfilPublico = detectarPerfilPublicoServico(nomeServico, params.categoriaNome);
 
-  const prompt = `Pesquise no Google Brasil os preços médios reais praticados atualmente (em R$ / BRL) por estabelecimentos locais/regionais para o SERVIÇO abaixo:
+  const regraPublico =
+    perfilPublico === 'feminino_estetica'
+      ? `PÚBLICO FEMININO/ESTÉTICA: Busque exclusivamente salões de beleza, institutos de beleza, esmalterias, clínicas de estética e estúdios capilares em ${localidadeTexto}. PROIBIDO incluir estabelecimentos com "Barbearia" ou "Barber" no nome.`
+      : perfilPublico === 'masculino'
+        ? `PÚBLICO MASCULINO: Priorize barbearias e salões masculinos/unissex em ${localidadeTexto}.`
+        : `PÚBLICO NEUTRO/UNISSEX: Busque salões de beleza e estúdios unissex em ${localidadeTexto} (ou prestadores locais do segmento "${segmento || 'serviços'}"), evitando barbearias exclusivamente masculinas.`;
 
-SERVIÇO PESQUISADO: "${nomeServico}"
-${params.categoriaNome ? `CATEGORIA DO SERVIÇO: "${params.categoriaNome}"` : ''}
-${segmento ? `SEGMENTO DO ESTABELECIMENTO: "${segmento}"` : ''}
-${especialidade ? `ESPECIALIDADE / SUBNICHO: "${especialidade}"` : ''}
-LOCALIZAÇÃO ALVO: "${localidadeTexto}"
+  const prompt = `Busque no Google Brasil preços reais em R$ (BRL) para o serviço "${nomeServico}" em ${localidadeTexto}.
+${params.categoriaNome ? `Categoria: ${params.categoriaNome}. ` : ''}${segmento ? `Segmento: ${segmento}. ` : ''}${especialidade ? `Especialidade: ${especialidade}. ` : ''}
+${regraPublico}
+Priorize estabelecimentos locais reais e plataformas de agendamento (Booksy, Trinks, AppBarber, Fresha, Singu, Avec, GetNinjas).
+PROIBIDO: e-commerces/marketplaces de bens físicos (Mercado Livre, Amazon, Magazine Luiza, Magalu, Shopee, Dafiti, Netshoes, Casas Bahia, Americanas, AliExpress, Shein) e portais de custo de vida (Expatistan, Numbeo, LivingCost).
+Retorne de 4 a 6 estabelecimentos reais distintos.
 
-FONTES DESEJADAS (PRIORIDADE MÁXIMA):
-- Estabelecimentos locais/regionais reais do segmento e especialidade informados em ${localidadeTexto} (ex.: salões de beleza, barbearias, clínicas de estética, estúdios, oficinas ou prestadores locais na cidade/estado).
-- Plataformas brasileiras de agendamento e serviços como Booksy, Trinks, AppBarber, Fresha, Singu, Avec, AgendaAí e GetNinjas.
-- Tabelas de preços regionais, menus de serviços ou guias locais brasileiros em ${localidadeTexto}.
-
-PROIBIÇÕES ESTRITAS (NUNCA INCLUIR):
-1. É TERMINANTEMENTE PROIBIDO retornar resultados de e-commerces ou marketplaces de bens físicos (Mercado Livre, Amazon, Magazine Luiza, Magalu, Shopee, Dafiti, Netshoes, Casas Bahia, Americanas, Submarino, AliExpress, Shein, Temu, KaBuM!, Pichau, Terabyte, Carrefour). NÃO retorne preços de produtos/cosméticos/aparelhos vendidos online no lugar do serviço prestado!
-2. É TERMINANTEMENTE PROIBIDO retornar portais internacionais de custo de vida (Expatistan, Numbeo, LivingCost, Teleport, SalaryExplorer).
-3. Retorne apenas estabelecimentos, plataformas de agendamento ou referências regionais reais encontradas na busca, com valores em BRL (R$). Nunca invente estabelecimentos ou preços.
-4. Busque trazer de 4 a 10 referências distintas com preços coerentes para o serviço "${nomeServico}" na região de ${localidadeTexto}.
-
-Responda EXCLUSIVAMENTE em JSON válido no formato:
-{"estabelecimentos":[{"estabelecimento":"Nome do Salão, Barbearia, Plataforma ou Referência Regional","servico":"Nome do serviço encontrado","preco":60.00,"tipo":"Salão / Barbearia Local","url":"https://..."}]}`;
+Responda SOMENTE JSON válido:
+{"estabelecimentos":[{"estabelecimento":"Nome","servico":"Serviço","preco":80.00,"tipo":"Salão de Beleza Local","url":"https://..."}]}`;
 
   const requestBody: any = {
-    model: 'gemini-3.8-flash',
+    model: 'gemini-2.5-flash',
     tools: [{ google_search: {} }],
     contents: [{ parts: [{ text: prompt }] }],
     generationConfig: {
       temperature: 0.1,
-      maxOutputTokens: 2048,
+      maxOutputTokens: 768,
       thinkingConfig: { thinkingBudget: 0 }
     }
   };
@@ -2792,6 +2818,14 @@ Responda EXCLUSIVAMENTE em JSON válido no formato:
         continue;
       }
 
+      // Descarta barbearias quando o serviço não for explicitamente masculino/barba
+      if (
+        perfilPublico !== 'masculino' &&
+        (REGEX_BARBEARIA.test(nomeEstabelecimento) || REGEX_BARBEARIA.test(urlLimpa))
+      ) {
+        continue;
+      }
+
       const nomeLower = nomeEstabelecimento.toLowerCase();
       if (nomeLower === 'google' || nomeLower === 'google shopping' || nomeLower.includes('google.com')) {
         continue;
@@ -2814,9 +2848,12 @@ Responda EXCLUSIVAMENTE em JSON válido no formato:
           nomeEstabelecimento,
           urlFinal,
           item?.tipo,
-          `${segmento} ${especialidade}`
+          `${segmento} ${especialidade}`,
+          perfilPublico
         )
       });
+
+      if (resultados.length >= 6) break;
     }
 
     return resultados;

@@ -87,7 +87,7 @@ import { mercadoLivreService } from '../services/mercadoLivreService';
 import { obterPermalinkAnuncioShopee, shopeeService } from '../services/shopeeService';
 import { obterPermalinkAnuncioMl } from '../utils/gdmMercadoLivreMapper';
 import type { AnuncioMlResumo } from './ProdutosEstoque';
-import { pesquisarPrecosMercadoIA, DadosMercadoIA } from './ProdutoCadastro';
+import { pesquisarPrecosMercadoIA, DadosMercadoIA, promoverFotoParaCapa } from './ProdutoCadastro';
 import { UNIDADES_PADRAO } from './CadastrosAuxiliares';
 import { formatarDataLocal, formatarHoraLocal, formatarDataHoraLocal } from '../utils/dateTime';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
@@ -105,7 +105,12 @@ import {
   montarTextoContextoRadar
 } from '../services/geminiService';
 import { ModalPesquisaFotosInternet } from './ModalPesquisaFotosInternet';
-import { espelharImagemParaStorage, espelharListaImagensProduto } from '../services/imagemStorageService';
+import {
+  ehUrlStorageProjeto,
+  espelharImagemParaStorage,
+  espelharListaImagensProduto,
+  espelharLoteObrigatorioNoStorage
+} from '../services/imagemStorageService';
 import { catalogJevService } from '../services/catalogJevService';
 import { ModalOnboardingSerpApi } from './ModalOnboardingSerpApi';
 import { SpinnerPesquisandoIA } from './SpinnerPesquisandoIA';
@@ -264,6 +269,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const [modalFotoFullscreen, setModalFotoFullscreen] = useState<string | null>(null); // TELA014
   const [modalOpcoesFotoAberto, setModalOpcoesFotoAberto] = useState<boolean>(false); // Opções de Foto (Câmera / Galeria / Gerenciar)
   const [modalGaleriaFotosAberto, setModalGaleriaFotosAberto] = useState<boolean>(false); // TELA015
+  const [salvandoFotosGaleria, setSalvandoFotosGaleria] = useState<boolean>(false);
   const [modalCategoriasAberto, setModalCategoriasAberto] = useState<boolean>(false); // TELA016
   const [modalSubcategoriasAberto, setModalSubcategoriasAberto] = useState<boolean>(false); // Seletor Subcategorias
   const [buscaSubcategoria, setBuscaSubcategoria] = useState<string>('');
@@ -875,6 +881,13 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     setFotoPrincipalBase64IA(null);
     setDuplicadoModal(null);
     duplicidadeConfirmadaChaveRef.current = null;
+  };
+
+  const handleDefinirFotoCapaMobile = (urlSelecionada: string) => {
+    setFormData((prev) => ({
+      ...prev,
+      fotos: promoverFotoParaCapa(prev.fotos, urlSelecionada)
+    }));
   };
 
   const abrirCameraCaptura = (modo: 'produto' | 'ia') => {
@@ -1517,7 +1530,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       exibirCatalogo: p.exibir_catalogo !== false,
       ativo: p.ativo !== false,
       corEtiqueta: corSalva,
-      fotos: p.fotos_urls || [],
+      fotos: Array.isArray(p.fotos_urls) ? p.fotos_urls.map((f: any) => String(f || '').trim()).filter(Boolean) : [],
       estoqueMinimo: Number(p.estoque_minimo_alerta || 0),
       gerenciarEstoque: true,
       quantidadeEstoque: getEstoqueReal(p),
@@ -1591,8 +1604,9 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     try {
       setSalvandoProduto(true);
 
+      const fotosOrdenadas = promoverFotoParaCapa(formData.fotos || [], formData.fotos?.[0]).slice(0, 7);
       const fotosComDataUrlEnviado = await Promise.all(
-        (formData.fotos || []).slice(0, 7).map((foto) => ProdutoService.uploadFotoDataUrl(foto, loja.id))
+        fotosOrdenadas.map((foto) => ProdutoService.uploadFotoDataUrl(foto, loja.id))
       );
       const fotosFinalUrls = await espelharListaImagensProduto(
         fotosComDataUrlEnviado,
@@ -3557,15 +3571,19 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         </div>
 
         {/* Conteúdo com Foto Principal e Grade de Slots */}
-        <div className="flex-1 overflow-y-auto p-4 space-y-6 flex flex-col items-center">
-          {/* Foto Principal */}
+        <div className="flex-1 overflow-y-auto p-4 space-y-5 flex flex-col items-center">
+          {/* Foto Principal (Capa) */}
           {formData.fotos[0] ? (
-            <div className="relative w-64 h-64 border border-slate-200 dark:border-[#1E293B] rounded-3xl overflow-hidden shadow-md flex items-center justify-center bg-slate-50 dark:bg-[#000000]">
+            <div className="relative w-64 h-64 border-2 border-emerald-500/80 dark:border-emerald-500/60 rounded-3xl overflow-hidden shadow-md flex items-center justify-center bg-slate-50 dark:bg-[#000000]">
               <img src={formData.fotos[0]} alt="Principal" className="w-full h-full object-contain" />
+              <span className="absolute bottom-2.5 left-2.5 bg-emerald-600/95 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full shadow-xs">
+                Capa
+              </span>
               <button
                 type="button"
                 onClick={() => setFormData(prev => ({ ...prev, fotos: prev.fotos.slice(1) }))}
                 className="absolute top-3 right-3 p-2 rounded-full bg-slate-900/80 text-white hover:bg-rose-600 transition cursor-pointer"
+                title="Remover foto de capa"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -3577,44 +3595,71 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
             </div>
           )}
 
-          {/* Grade 2x3 de Slots */}
-          <div className="grid grid-cols-3 gap-3 w-full max-w-xs">
-            {/* Slot 1: Botão Adicionar */}
-            <label className="h-24 rounded-2xl border-2 border-dashed border-emerald-500/80 dark:border-emerald-500/40 bg-emerald-50/50 dark:bg-emerald-950/20 flex flex-col items-center justify-center text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 transition cursor-pointer">
-              <Plus className="w-6 h-6 mb-0.5" />
-              <span className="text-[10px] font-bold uppercase">Adicionar</span>
-              <input
-                type="file"
-                accept="image/*"
-                onChange={(e) => {
-                  handleProcessarArquivoFoto(e.target.files?.[0]);
-                  e.target.value = '';
-                }}
-                className="hidden"
-              />
-            </label>
+          {/* Fotos Cadastradas e Seleção de Capa */}
+          <div className="w-full max-w-xs space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-slate-800 dark:text-slate-200">
+                Fotos Cadastradas ({formData.fotos.length}/7)
+              </span>
+              {formData.fotos.length > 1 && (
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Toque para definir como Capa
+                </span>
+              )}
+            </div>
 
-            {/* Slots 2 a 7 */}
-            {[1, 2, 3, 4, 5, 6].map((idx) => {
-              const foto = formData.fotos[idx];
-              if (foto) {
+            <div className="grid grid-cols-3 gap-3 w-full">
+              {formData.fotos.map((foto, idx) => {
+                const ehCapa = idx === 0;
                 return (
-                  <div key={idx} className="relative h-24 rounded-2xl border border-slate-200 dark:border-[#1E293B] overflow-hidden bg-slate-50 dark:bg-[#000000] shadow-sm">
-                    <img src={foto} alt={`Foto ${idx}`} className="w-full h-full object-cover" />
+                  <div
+                    key={`${foto}-${idx}`}
+                    onClick={() => !ehCapa && handleDefinirFotoCapaMobile(foto)}
+                    className={`relative h-24 rounded-2xl overflow-hidden bg-slate-50 dark:bg-[#000000] shadow-sm transition ${
+                      ehCapa
+                        ? 'border-2 border-emerald-500 ring-2 ring-emerald-500/30'
+                        : 'border border-slate-200 dark:border-[#1E293B] cursor-pointer hover:border-emerald-400'
+                    }`}
+                    title={ehCapa ? 'Foto de capa atual' : 'Toque para definir como Capa'}
+                  >
+                    <img src={foto} alt={`Foto ${idx + 1}`} className="w-full h-full object-cover" />
+                    {ehCapa && (
+                      <span className="absolute bottom-0 inset-x-0 bg-emerald-600/90 text-white text-[9px] font-bold text-center py-0.5">
+                        Capa
+                      </span>
+                    )}
                     <button
                       type="button"
-                      onClick={() => setFormData(prev => ({ ...prev, fotos: prev.fotos.filter((_, i) => i !== idx) }))}
-                      className="absolute top-1.5 right-1.5 p-1 rounded-full bg-slate-900/80 text-white cursor-pointer"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setFormData(prev => ({ ...prev, fotos: prev.fotos.filter((_, i) => i !== idx) }));
+                      }}
+                      className="absolute top-1.5 right-1.5 p-1 rounded-full bg-slate-900/80 hover:bg-rose-600 text-white transition cursor-pointer"
+                      title="Remover foto"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
                   </div>
                 );
-              }
-              return (
-                <div key={idx} className="h-24 rounded-2xl border border-slate-100 dark:border-[#1E293B] bg-slate-50/60 dark:bg-[#000000]" />
-              );
-            })}
+              })}
+
+              {/* Slot Adicionar quando < 7 */}
+              {formData.fotos.length < 7 && (
+                <label className="h-24 rounded-2xl border-2 border-dashed border-emerald-500/80 dark:border-emerald-500/40 bg-emerald-50/50 dark:bg-emerald-950/20 flex flex-col items-center justify-center text-emerald-600 dark:text-emerald-400 hover:bg-emerald-50 transition cursor-pointer">
+                  <Plus className="w-6 h-6 mb-0.5" />
+                  <span className="text-[10px] font-bold uppercase">Adicionar</span>
+                  <input
+                    type="file"
+                    accept="image/*"
+                    onChange={(e) => {
+                      handleProcessarArquivoFoto(e.target.files?.[0]);
+                      e.target.value = '';
+                    }}
+                    className="hidden"
+                  />
+                </label>
+              )}
+            </div>
           </div>
         </div>
 
@@ -3971,7 +4016,12 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                 className="aspect-square w-28 h-28 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 flex items-center justify-center overflow-hidden flex-shrink-0 cursor-pointer shadow-sm relative group"
                 title={formData.fotos[0] ? 'Clique para ampliar ou gerenciar foto' : 'Clique para adicionar foto'}
               >
-                {formData.fotos[0] ? (
+                {salvandoFotosGaleria ? (
+                  <div className="w-full h-full flex flex-col items-center justify-center p-2 text-emerald-600 dark:text-emerald-400 text-center bg-emerald-50 dark:bg-emerald-950/30">
+                    <Loader2 className="w-6 h-6 animate-spin mb-1" />
+                    <span className="text-[10px] font-bold leading-tight">Salvando fotos na galeria...</span>
+                  </div>
+                ) : formData.fotos[0] ? (
                   <img
                     src={formData.fotos[0]}
                     alt="Foto do Produto"
@@ -5988,12 +6038,14 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                   <div className="space-y-3">
                     {/* Preço Médio Card */}
                     <div className="p-4 bg-gradient-to-r from-emerald-50 to-indigo-50 dark:from-[#0B0F17] dark:to-[#000000] border border-emerald-200 dark:border-[#1E293B] rounded-2xl space-y-2.5">
-                      <div className="flex items-baseline justify-between gap-2">
-                        <div>
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div className="min-w-0">
                           <span className="text-[10px] uppercase font-bold text-emerald-800 dark:text-emerald-400 block">
                             {(dadosMercado.tipoItem || tipoItemAtual) === 'servico' ? 'Preço Médio na Região' : 'Preço Médio'}
                           </span>
-                          <span className="text-2xl font-black text-slate-900 dark:text-white">R$ {dadosMercado.precoMedio.toFixed(2)}</span>
+                          <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white whitespace-nowrap inline-block">
+                            R$ {dadosMercado.precoMedio.toFixed(2)}
+                          </span>
                           <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
                             {(dadosMercado.tipoItem || tipoItemAtual) === 'servico'
                               ? `Baseado em ${dadosMercado.totalPesquisados} estabelecimentos na região`
@@ -6348,10 +6400,53 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           segmentoLoja={segmentoLoja}
           loja={loja}
           onAbrirConfiguracaoChave={() => setModalOnboardingSerpApiAberto(true)}
-          onAdicionarFotos={(novasFotos) => {
+          onAvisoFalhaFotos={(qtdFalhas, qtdSalvas) => {
+            setMensagemFeedback({
+              texto: `${qtdFalhas} foto(s) bloqueada(s) pelo site de origem foram ignoradas. ${qtdSalvas} foto(s) salva(s) na galeria.`,
+              tipo: 'erro'
+            });
+          }}
+          onAdicionarFotos={async (novasFotos) => {
+            const urlsValidas: string[] = [];
+            const externasParaEspelhar: string[] = [];
+
+            for (const fotoUrl of novasFotos) {
+              const limpa = String(fotoUrl || '').trim();
+              if (!limpa) continue;
+              if (ehUrlStorageProjeto(limpa) || limpa.startsWith('data:image/')) {
+                urlsValidas.push(limpa);
+              } else {
+                externasParaEspelhar.push(limpa);
+              }
+            }
+
+            let falhasExtras = 0;
+            if (externasParaEspelhar.length > 0 && loja?.id) {
+              try {
+                setSalvandoFotosGaleria(true);
+                const { urlsSalvas, totalFalhas } = await espelharLoteObrigatorioNoStorage(
+                  externasParaEspelhar.map((u) => ({ imageUrl: u })),
+                  loja.id,
+                  produtoEditando?.id
+                );
+                urlsValidas.push(...urlsSalvas);
+                falhasExtras = totalFalhas;
+              } finally {
+                setSalvandoFotosGaleria(false);
+              }
+            }
+
+            if (urlsValidas.length === 0) {
+              setMensagemFeedback({
+                texto: 'Nenhuma foto pôde ser salva porque o site de origem bloqueou o download.',
+                tipo: 'erro'
+              });
+              return;
+            }
+
             setFormData(prev => {
               const fotosAtualizadas = [...prev.fotos];
-              for (const foto of novasFotos) {
+              for (const foto of urlsValidas) {
                 if (!fotosAtualizadas.includes(foto) && fotosAtualizadas.length < 7) {
                   fotosAtualizadas.push(foto);
                 }
@@ -6361,26 +6456,12 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                 fotos: fotosAtualizadas
               };
             });
-            if (loja?.id && novasFotos.length > 0) {
-              void espelharListaImagensProduto(novasFotos, loja.id, produtoEditando?.id).then((espelhadas) => {
-                const mapaUrls = new Map<string, string>();
-                novasFotos.forEach((orig, idx) => {
-                  const esp = espelhadas[idx];
-                  if (esp && esp !== orig) {
-                    mapaUrls.set(orig, esp);
-                  }
-                });
-                if (mapaUrls.size > 0) {
-                  setFormData(prev => ({
-                    ...prev,
-                    fotos: prev.fotos.map((f: string) => mapaUrls.get(f) || f),
-                  }));
-                }
-              });
-            }
+
             setMensagemFeedback({
-              texto: `${novasFotos.length} foto(s) adicionada(s) à galeria!`,
-              tipo: 'sucesso'
+              texto: falhasExtras > 0
+                ? `${urlsValidas.length} foto(s) salva(s) na galeria. ${falhasExtras} foto(s) bloqueada(s) foram descartadas.`
+                : `${urlsValidas.length} foto(s) adicionada(s) à galeria!`,
+              tipo: falhasExtras > 0 ? 'erro' : 'sucesso'
             });
           }}
         />

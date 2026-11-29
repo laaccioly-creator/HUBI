@@ -7,7 +7,6 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
   ehUrlSupabaseStorageProjeto,
   espelharImagemExternaNoStorage,
-  normalizarUrlImagemExterna,
 } from "../_shared/imagemStorageHelper.ts";
 
 const corsHeaders = {
@@ -35,6 +34,12 @@ serve(async (req: Request) => {
 
     const corpo = await req.json().catch(() => ({}));
     const url = typeof corpo?.url === "string" ? corpo.url.trim() : "";
+    const thumbnailUrl =
+      typeof corpo?.thumbnail_url === "string"
+        ? corpo.thumbnail_url.trim()
+        : typeof corpo?.thumbnailUrl === "string"
+          ? corpo.thumbnailUrl.trim()
+          : "";
     const lojaId = typeof corpo?.loja_id === "string" ? corpo.loja_id.trim() : "";
 
     if (!url || !lojaId) {
@@ -86,6 +91,7 @@ serve(async (req: Request) => {
 
     const resultado = await espelharImagemExternaNoStorage(supabaseAdmin, {
       url,
+      thumbnailUrl: thumbnailUrl || undefined,
       lojaId,
       supabaseUrl,
     });
@@ -94,7 +100,7 @@ serve(async (req: Request) => {
       return new Response(
         JSON.stringify({
           sucesso: false,
-          url_publica: normalizarUrlImagemExterna(url),
+          url_publica: null,
           erro: resultado.erro || "Não foi possível espelhar a imagem externa.",
         }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -106,6 +112,7 @@ serve(async (req: Request) => {
         sucesso: true,
         url_publica: resultado.urlPublica,
         ja_espelhada: !resultado.espelhadaAgora,
+        usou_fallback_thumbnail: Boolean(resultado.usouFallbackThumbnail),
       }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );

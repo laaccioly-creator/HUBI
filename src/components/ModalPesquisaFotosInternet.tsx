@@ -12,6 +12,10 @@ import { limparTermoParaBuscaGoogle, extrairRamoCurtoLoja, montarQueryEnriquecid
 import { SpinnerPesquisandoIA } from './SpinnerPesquisandoIA';
 import { ModalQuotaExcedidaSerpApi } from './ModalQuotaExcedidaSerpApi';
 import type { PayloadBase64IA } from '../utils/imageCompressor';
+import {
+  espelharLoteObrigatorioNoStorage,
+  type OrigemImagemParaEspelhar
+} from '../services/imagemStorageService';
 
 const NOMES_TERMO_GENERICO = new Set([
   '',
@@ -51,6 +55,7 @@ interface ModalPesquisaFotosInternetProps {
   segmentoLoja?: string;
   loja?: any;
   onAbrirConfiguracaoChave?: () => void;
+  onAvisoFalhaFotos?: (qtdFalhas: number, qtdSalvas: number) => void;
 }
 
 export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProps> = ({
@@ -65,7 +70,8 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   fotoReferenciaBase64,
   segmentoLoja,
   loja,
-  onAbrirConfiguracaoChave
+  onAbrirConfiguracaoChave,
+  onAvisoFalhaFotos
 }) => {
   const fotoReferenciaBase64Ref = useRef<PayloadBase64IA | null>(fotoReferenciaBase64 ?? null);
   fotoReferenciaBase64Ref.current = fotoReferenciaBase64 ?? null;
@@ -88,6 +94,8 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   const [falhasOriginal, setFalhasOriginal] = useState<Set<string>>(new Set());
   const [mensagemToast, setMensagemToast] = useState<string | null>(null);
   const [arrastandoSobre, setArrastandoSobre] = useState<boolean>(false);
+  const [salvandoGaleria, setSalvandoGaleria] = useState<boolean>(false);
+  const [erroSalvamentoGaleria, setErroSalvamentoGaleria] = useState<string | null>(null);
 
   const vagasDisponiveis = Math.max(0, maxFotos - fotosAtuaisCount);
   const segmentoEfetivo = segmentoLoja || obterNomeSegmentoLoja(loja);
@@ -158,6 +166,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
 
       setCarregando(true);
       setErro(null);
+      setErroSalvamentoGaleria(null);
       setErroAutenticacao(false);
       setSelecionadas(new Set());
       setImagensCarregadas(new Set());
@@ -367,6 +376,8 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   }, [isOpen, nomeInicial, codigoBarrasInicial, fotoReferencia, segmentoEfetivo, loja, realizarBusca]);
 
   const toggleSelecao = (foto: FotoResultadoInternet) => {
+    if (salvandoGaleria) return;
+    setErroSalvamentoGaleria(null);
     const urlAlvo = foto.urlOriginal || foto.url;
     const novoSet = new Set(selecionadas);
     if (novoSet.has(urlAlvo)) {
@@ -381,24 +392,74 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
     setSelecionadas(novoSet);
   };
 
-  const handleConfirmar = () => {
-    if (selecionadas.size === 0) return;
-    onAdicionarFotos(Array.from(selecionadas));
-    onClose();
+  const espelharEConfirmarItens = async (itens: OrigemImagemParaEspelhar[]): Promise<boolean> => {
+    if (itens.length === 0 || salvandoGaleria) return false;
+
+    if (!loja?.id) {
+      onAdicionarFotos(itens.map((i) => i.imageUrl).filter(Boolean));
+      onClose();
+      return true;
+    }
+
+    try {
+      setSalvandoGaleria(true);
+      setErroSalvamentoGaleria(null);
+
+      const { urlsSalvas, totalFalhas } = await espelharLoteObrigatorioNoStorage(itens, loja.id);
+
+      if (urlsSalvas.length === 0) {
+        setErroSalvamentoGaleria(
+          'Não foi possível salvar as fotos selecionadas porque o site de origem bloqueou o download. Escolha outras imagens.'
+        );
+        return false;
+      }
+
+      if (totalFalhas > 0 && onAvisoFalhaFotos) {
+        onAvisoFalhaFotos(totalFalhas, urlsSalvas.length);
+      }
+
+      onAdicionarFotos(urlsSalvas);
+      onClose();
+      return true;
+    } catch {
+      setErroSalvamentoGaleria('Não foi possível salvar as fotos na galeria. Tente novamente.');
+      return false;
+    } finally {
+      setSalvandoGaleria(false);
+    }
   };
 
-  const handleAdicionarUnica = (foto: FotoResultadoInternet) => {
+  const handleConfirmar = async () => {
+    if (selecionadas.size === 0 || salvandoGaleria) return;
+    const itens: OrigemImagemParaEspelhar[] = Array.from(selecionadas).map((urlSel) => {
+      const fotoCorrespondente = fotosEncontradas.find(
+        (f) => (f.urlOriginal || f.url) === urlSel || f.url === urlSel || f.thumbnail === urlSel
+      );
+      return {
+        imageUrl: urlSel,
+        thumbnailUrl: fotoCorrespondente?.thumbnail || fotoCorrespondente?.url || null
+      };
+    });
+    await espelharEConfirmarItens(itens);
+  };
+
+  const handleAdicionarUnica = async (foto: FotoResultadoInternet) => {
     const urlAlvo = foto.urlOriginal || foto.url;
-    onAdicionarFotos([urlAlvo]);
-    onClose();
+    await espelharEConfirmarItens([
+      {
+        imageUrl: urlAlvo,
+        thumbnailUrl: foto.thumbnail || foto.url || null
+      }
+    ]);
   };
 
-  const handleAdicionarManual = () => {
+  const handleAdicionarManual = async () => {
     const limpo = urlManual.trim();
     if (!limpo.startsWith('http://') && !limpo.startsWith('https://')) return;
-    onAdicionarFotos([limpo]);
-    setUrlManual('');
-    onClose();
+    const ok = await espelharEConfirmarItens([{ imageUrl: limpo }]);
+    if (ok) {
+      setUrlManual('');
+    }
   };
 
   if (!isOpen) return null;
@@ -473,8 +534,9 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
 
           <button
             type="button"
+            disabled={salvandoGaleria}
             onClick={onClose}
-            className="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-800 dark:hover:text-white transition cursor-pointer"
+            className="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-800 dark:hover:text-white transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <X className="w-5 h-5" />
           </button>
@@ -541,12 +603,12 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
             />
             <button
               type="button"
-              disabled={!urlManual.trim().startsWith('http')}
-              onClick={handleAdicionarManual}
+              disabled={salvandoGaleria || !urlManual.trim().startsWith('http')}
+              onClick={() => void handleAdicionarManual()}
               className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-teal-600 disabled:opacity-40 text-slate-700 hover:text-slate-900 dark:text-slate-200 dark:hover:text-white text-xs font-bold transition flex items-center gap-1.5 cursor-pointer shrink-0 border border-slate-200 dark:border-transparent"
             >
-              <Plus className="w-3.5 h-3.5" />
-              <span>Adicionar Link</span>
+              {salvandoGaleria ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Plus className="w-3.5 h-3.5" />}
+              <span>{salvandoGaleria ? 'Salvando...' : 'Adicionar Link'}</span>
             </button>
           </div>
         </div>
@@ -732,10 +794,22 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
           )}
         </div>
 
+        {erroSalvamentoGaleria && (
+          <div className="mx-4 mb-3 px-3.5 py-2.5 rounded-xl bg-rose-50 dark:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 flex items-center gap-2 text-xs font-semibold text-rose-700 dark:text-rose-300 shrink-0">
+            <AlertCircle className="w-4 h-4 shrink-0 text-rose-500" />
+            <span>{erroSalvamentoGaleria}</span>
+          </div>
+        )}
+
         {/* Footer do Modal */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/95 flex items-center justify-between shrink-0">
+        <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/95 flex items-center justify-between gap-2 shrink-0">
           <div className="text-xs text-slate-600 dark:text-slate-400">
-            {selecionadas.size > 0 ? (
+            {salvandoGaleria ? (
+              <span className="text-emerald-600 dark:text-emerald-300 font-bold flex items-center gap-1.5">
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                <span>Salvando fotos na galeria...</span>
+              </span>
+            ) : selecionadas.size > 0 ? (
               <span className="text-teal-600 dark:text-teal-300 font-bold">
                 {selecionadas.size} foto(s) pronta(s) para adicionar
               </span>
@@ -747,20 +821,30 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
           <div className="flex items-center gap-2">
             <button
               type="button"
+              disabled={salvandoGaleria}
               onClick={onClose}
-              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold transition cursor-pointer border border-slate-200 dark:border-transparent"
+              className="px-4 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-300 text-xs font-bold transition cursor-pointer border border-slate-200 dark:border-transparent disabled:opacity-40 disabled:cursor-not-allowed"
             >
               Cancelar
             </button>
 
             <button
               type="button"
-              disabled={selecionadas.size === 0}
-              onClick={handleConfirmar}
+              disabled={selecionadas.size === 0 || salvandoGaleria}
+              onClick={() => void handleConfirmar()}
               className="px-5 py-2 rounded-xl bg-gradient-to-r from-teal-500 to-emerald-600 hover:from-teal-400 hover:to-emerald-500 text-white text-xs font-black shadow-lg shadow-teal-500/20 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed flex items-center gap-1.5"
             >
-              <Plus className="w-4 h-4" />
-              <span>Adicionar à Galeria ({selecionadas.size})</span>
+              {salvandoGaleria ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Salvando fotos na galeria...</span>
+                </>
+              ) : (
+                <>
+                  <Plus className="w-4 h-4" />
+                  <span>Adicionar à Galeria ({selecionadas.size})</span>
+                </>
+              )}
             </button>
           </div>
         </div>

@@ -49,7 +49,12 @@ import { useAuth } from '../contexts/AuthContext';
 import { usePermissions } from '../hooks/usePermissions';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { ProdutoService } from '../services/produtoService';
-import { espelharImagemParaStorage, espelharListaImagensProduto } from '../services/imagemStorageService';
+import {
+  ehUrlStorageProjeto,
+  espelharImagemParaStorage,
+  espelharListaImagensProduto,
+  espelharLoteObrigatorioNoStorage
+} from '../services/imagemStorageService';
 import { agendamentoService } from '../services/agendamentoService';
 import { logger } from '../services/loggerService';
 import { formatarDataLocal } from '../utils/dateTime';
@@ -158,6 +163,19 @@ export interface ProdutoSugeridoIA {
   comprimento_cm?: number;
   foto_url?: string;
 }
+
+/**
+ * Garante que a URL selecionada como Capa ocupe sempre a posição 0 (`fotos_urls[0]`),
+ * preservando a ordem relativa das demais fotos sem duplicidades.
+ */
+export const promoverFotoParaCapa = (fotos: string[], urlCapa?: string): string[] => {
+  const listaLimpa = Array.from(
+    new Set((fotos || []).map((f) => String(f || '').trim()).filter(Boolean))
+  );
+  const capaLimpa = String(urlCapa || '').trim();
+  if (!capaLimpa) return listaLimpa;
+  return [capaLimpa, ...listaLimpa.filter((f) => f !== capaLimpa)];
+};
 
 const comprimirArquivoImagem = async (
   file: File | Blob
@@ -348,7 +366,7 @@ const montarChaveCacheRadar = (
   const loc = tipo === 'servico'
     ? `${normalizar(contexto?.cidade)}_${normalizar(contexto?.estado)}`
     : '';
-  return `hubi_radar_precos_cache_v22_${tipo}_${seg}_${esp}_${loc}_${normalizar(termo)}`;
+  return `hubi_radar_precos_cache_v23_${tipo}_${seg}_${esp}_${loc}_${normalizar(termo)}`;
 };
 
 const obterCacheRadarMercado = (
@@ -768,8 +786,18 @@ export const ProdutoCadastro: React.FC = () => {
   }, [ehEdicao, loja?.id]);
 
   // Estados do Produto (Fotos - até 7)
-  const [fotosUrls, setFotosUrls] = useState<string[]>(() => rascunhoSalvo?.fotosUrls || []);
-  const [fotoPrincipal, setFotoPrincipal] = useState<string>(() => rascunhoSalvo?.fotoPrincipal || '');
+  const [fotosUrls, setFotosUrls] = useState<string[]>(() =>
+    promoverFotoParaCapa(rascunhoSalvo?.fotosUrls || [], rascunhoSalvo?.fotoPrincipal)
+  );
+  const [fotoPrincipal, setFotoPrincipal] = useState<string>(
+    () =>
+      promoverFotoParaCapa(rascunhoSalvo?.fotosUrls || [], rascunhoSalvo?.fotoPrincipal)[0] || ''
+  );
+
+  const handleDefinirFotoCapa = (urlSelecionada: string) => {
+    setFotosUrls((prev) => promoverFotoParaCapa(prev, urlSelecionada));
+    setFotoPrincipal(urlSelecionada);
+  };
   const [fotoPrincipalBase64IA, setFotoPrincipalBase64IA] = useState<{
     url: string;
     payload: PayloadBase64IA;
@@ -1568,7 +1596,9 @@ export const ProdutoCadastro: React.FC = () => {
           setLarguraCm((prod as any).largura_cm !== null && (prod as any).largura_cm !== undefined ? String((prod as any).largura_cm) : '');
           setComprimentoCm((prod as any).comprimento_cm !== null && (prod as any).comprimento_cm !== undefined ? String((prod as any).comprimento_cm) : '');
 
-          const fotosDb = Array.isArray(prod.fotos_urls) ? prod.fotos_urls : [];
+          const fotosDb = Array.isArray(prod.fotos_urls)
+            ? prod.fotos_urls.map((f: any) => String(f || '').trim()).filter(Boolean)
+            : [];
           const fotoReaproveitada = (
             location.state as { fotoParaReaproveitar?: string } | null
           )?.fotoParaReaproveitar;
@@ -2317,10 +2347,7 @@ export const ProdutoCadastro: React.FC = () => {
     try {
       setSalvando(true);
 
-      const todasFotos = [...fotosUrls];
-      if (fotoPrincipal && !todasFotos.includes(fotoPrincipal)) {
-        todasFotos.unshift(fotoPrincipal);
-      }
+      const todasFotos = promoverFotoParaCapa(fotosUrls, fotoPrincipal);
 
       // Garante que fotos vindas da internet/IA/URL externa fiquem hospedadas no Supabase Storage próprio
       const fotosEspelhadas = await espelharListaImagensProduto(
@@ -2328,12 +2355,8 @@ export const ProdutoCadastro: React.FC = () => {
         loja.id,
         id
       );
-      if (fotosEspelhadas.length > 0) {
-        setFotosUrls(fotosEspelhadas);
-        if (!fotoPrincipal || fotoPrincipal !== fotosEspelhadas[0]) {
-          setFotoPrincipal(fotosEspelhadas[0]);
-        }
-      }
+      setFotosUrls(fotosEspelhadas);
+      setFotoPrincipal(fotosEspelhadas[0] || '');
 
       const estoqueFinal = temVariacoes && opcoesVariacao.length > 0
         ? opcoesVariacao.reduce((acc, v) => acc + (Number(v.estoque) || 0), 0)
@@ -2618,10 +2641,10 @@ export const ProdutoCadastro: React.FC = () => {
                     </span>
                   </div>
                 </div>
-              ) : fotoPrincipal ? (
+              ) : (fotosUrls[0] || fotoPrincipal) ? (
                 <div className="relative w-full aspect-square max-w-[280px] rounded-2xl overflow-hidden border-2 border-slate-200 dark:border-[#1E293B] bg-slate-100 dark:bg-[#000000] shadow-sm group">
                   <img
-                    src={fotoPrincipal}
+                    src={fotosUrls[0] || fotoPrincipal}
                     alt="Foto do Produto"
                     className="w-full h-full object-cover"
                   />
@@ -2639,7 +2662,8 @@ export const ProdutoCadastro: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => {
-                        const restantes = fotosUrls.filter(f => f !== fotoPrincipal);
+                        const capaAtual = fotosUrls[0] || fotoPrincipal;
+                        const restantes = fotosUrls.filter(f => f !== capaAtual);
                         setFotosUrls(restantes);
                         setFotoPrincipal(restantes[0] || '');
                       }}
@@ -2774,10 +2798,10 @@ export const ProdutoCadastro: React.FC = () => {
 
                   <div className="grid grid-cols-4 sm:grid-cols-7 gap-2">
                     {fotosUrls.map((url, i) => {
-                      const ehPrincipal = (fotoPrincipal === url) || (!fotoPrincipal && i === 0);
+                      const ehPrincipal = i === 0;
                       return (
                         <div
-                          key={i}
+                          key={`${url}-${i}`}
                           className={`relative aspect-square rounded-xl overflow-hidden bg-slate-100 dark:bg-[#000000] border transition group ${
                             ehPrincipal ? 'border-emerald-500 ring-2 ring-emerald-500/40' : 'border-slate-200 dark:border-[#1E293B] hover:border-slate-400 dark:hover:border-slate-600'
                           }`}
@@ -2785,7 +2809,7 @@ export const ProdutoCadastro: React.FC = () => {
                           <img
                             src={url}
                             alt={`Foto ${i + 1}`}
-                            onClick={() => setFotoPrincipal(url)}
+                            onClick={() => handleDefinirFotoCapa(url)}
                             className="w-full h-full object-cover cursor-pointer"
                           />
                           {ehPrincipal && (
@@ -2795,12 +2819,11 @@ export const ProdutoCadastro: React.FC = () => {
                           )}
                           <button
                             type="button"
-                            onClick={() => {
+                            onClick={(e) => {
+                              e.stopPropagation();
                               const novas = fotosUrls.filter(f => f !== url);
                               setFotosUrls(novas);
-                              if (fotoPrincipal === url) {
-                                setFotoPrincipal(novas[0] || '');
-                              }
+                              setFotoPrincipal(novas[0] || '');
                             }}
                             className="absolute top-1 right-1 p-1 bg-black/70 hover:bg-rose-600 text-slate-300 hover:text-white rounded-md opacity-0 group-hover:opacity-100 transition cursor-pointer"
                             title="Remover foto"
@@ -4302,8 +4325,8 @@ export const ProdutoCadastro: React.FC = () => {
                         <span className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-bold block">
                           {tipoItem === 'servico' ? 'Preço Médio na Região' : 'Preço Médio de Mercado'}
                         </span>
-                        <div className="flex items-baseline gap-2 mt-0.5">
-                          <span className="text-2xl sm:text-3xl font-black text-slate-900 dark:text-white">
+                        <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mt-0.5">
+                          <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white whitespace-nowrap shrink-0">
                             R$ {dadosMercado.precoMedio.toFixed(2)}
                           </span>
                           <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
@@ -4317,7 +4340,7 @@ export const ProdutoCadastro: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleAplicarPrecoMercado(dadosMercado.precoMedio)}
-                        className="hubi-btn-cta px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-sm flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95"
+                        className="hubi-btn-cta px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-sm flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
                       >
                         <Zap className="w-4 h-4 fill-current" />
                         <span>Aplicar Preço Sugerido (R$ {Math.floor(dadosMercado.precoMedio).toFixed(2)})</span>
@@ -4539,35 +4562,60 @@ export const ProdutoCadastro: React.FC = () => {
         segmentoLoja={segmentoLoja}
         loja={loja}
         onAbrirConfiguracaoChave={() => setModalOnboardingSerpApiAberto(true)}
-        onAdicionarFotos={(novas) => {
+        onAvisoFalhaFotos={(qtdFalhas, qtdSalvas) => {
+          mostrarAviso(
+            `${qtdFalhas} foto(s) bloqueada(s) pelo site de origem foram ignoradas. ${qtdSalvas} foto(s) salva(s) na galeria.`
+          );
+        }}
+        onAdicionarFotos={async (novas) => {
+          const urlsValidas: string[] = [];
+          const externasParaEspelhar: string[] = [];
+
+          for (const urlItem of novas) {
+            const limpa = String(urlItem || '').trim();
+            if (!limpa) continue;
+            if (ehUrlStorageProjeto(limpa) || limpa.startsWith('data:image/')) {
+              urlsValidas.push(limpa);
+            } else {
+              externasParaEspelhar.push(limpa);
+            }
+          }
+
+          if (externasParaEspelhar.length > 0 && loja?.id) {
+            try {
+              setFazendoUploadFoto(true);
+              setUploadStatusMsg('Salvando fotos na galeria...');
+              const { urlsSalvas, totalFalhas } = await espelharLoteObrigatorioNoStorage(
+                externasParaEspelhar.map((u) => ({ imageUrl: u })),
+                loja.id,
+                id
+              );
+              urlsValidas.push(...urlsSalvas);
+              if (totalFalhas > 0) {
+                mostrarAviso(
+                  `${totalFalhas} foto(s) não puderam ser baixadas por bloqueio do site de origem e foram descartadas.`
+                );
+              }
+            } finally {
+              setFazendoUploadFoto(false);
+              setUploadStatusMsg('');
+            }
+          }
+
+          if (urlsValidas.length === 0) return;
+
           setFotosUrls(prev => {
             const combinadas = [...prev];
-            for (const n of novas) {
+            for (const n of urlsValidas) {
               if (!combinadas.includes(n) && combinadas.length < 7) {
                 combinadas.push(n);
               }
             }
             return combinadas;
           });
-          const primeira = !fotoPrincipal ? novas[0] : fotoPrincipal;
-          if (!fotoPrincipal && novas[0]) {
-            setFotoPrincipal(novas[0]);
-          }
-          // Espelha em segundo plano para o bucket público `produtos` do Supabase Storage
-          if (loja?.id && novas.length > 0) {
-            void espelharListaImagensProduto(novas, loja.id, id).then((espelhadas) => {
-              const mapaUrls = new Map<string, string>();
-              novas.forEach((orig, idx) => {
-                const esp = espelhadas[idx];
-                if (esp && esp !== orig) {
-                  mapaUrls.set(orig, esp);
-                }
-              });
-              if (mapaUrls.size > 0) {
-                setFotosUrls(prev => prev.map(u => mapaUrls.get(u) || u));
-                setFotoPrincipal(prev => (prev ? (mapaUrls.get(prev) || prev) : prev));
-              }
-            });
+          const primeira = !fotoPrincipal ? urlsValidas[0] : fotoPrincipal;
+          if (!fotoPrincipal && urlsValidas[0]) {
+            setFotoPrincipal(urlsValidas[0]);
           }
           // Pré-carrega no cache para que 'Preencher Ficha a partir da Foto' seja instantâneo (< 2s)
           if (primeira && !fotoVisaoIACache.has(primeira)) {
