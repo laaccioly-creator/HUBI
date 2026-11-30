@@ -34,7 +34,11 @@ import {
   PackageCheck,
   Box,
   CornerDownRight,
-  Tags
+  Tags,
+  Image as ImageIcon,
+  Upload,
+  Scissors,
+  Package
 } from 'lucide-react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
@@ -57,6 +61,10 @@ import { MobileHeader } from './layout/MobileHeader';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import { ModalConfirmacaoExclusao } from './ModalConfirmacaoExclusao';
+import { ModalPesquisaFotosInternet } from './ModalPesquisaFotosInternet';
+import { uploadImagemComprimidaStorage } from '../utils/storageUpload';
+import { espelharImagemParaStorage } from '../services/imagemStorageService';
+import { obterNomeSegmentoLoja } from '../services/geminiService';
 import { formatarMoeda } from '../utils/formatters';
 
 export const UNIDADES_PADRAO: Array<{ sigla: string; nome: string; permite_fracionado: boolean; padrao?: boolean }> = [
@@ -156,11 +164,16 @@ export const CadastrosAuxiliares: React.FC = () => {
   const [modalCategoriaAberta, setModalCategoriaAberta] = useState<boolean>(false);
   const [catEditando, setCatEditando] = useState<Categoria | null>(null);
   const [catPaiSelecionadaId, setCatPaiSelecionadaId] = useState<string>('');
+  const [catModoModal, setCatModoModal] = useState<'nivel1' | 'nivel2' | 'nivel3'>('nivel1');
   const [catNome, setCatNome] = useState<string>('');
   const [catIcone, setCatIcone] = useState<string>('📦');
+  const [catImagemUrl, setCatImagemUrl] = useState<string | null>(null);
+  const [uploadingFotoCat, setUploadingFotoCat] = useState<boolean>(false);
+  const [modalFotoInternetCatAberto, setModalFotoInternetCatAberto] = useState<boolean>(false);
   const [inputSubcategoria, setInputSubcategoria] = useState<string>('');
-  const [subcategoriasForm, setSubcategoriasForm] = useState<{ id?: string; nome: string }[]>([]);
+  const [subcategoriasForm, setSubcategoriasForm] = useState<{ id?: string; nome: string; imagem_url?: string | null }[]>([]);
   const [idsSubcategoriasExcluidas, setIdsSubcategoriasExcluidas] = useState<string[]>([]);
+  const [gruposRapidosForm, setGruposRapidosForm] = useState<string[]>([]);
 
   const [modalUnidadeAberta, setModalUnidadeAberta] = useState<boolean>(false);
   const [unidadeEditando, setUnidadeEditando] = useState<UnidadeMedida | null>(null);
@@ -512,48 +525,83 @@ export const CadastrosAuxiliares: React.FC = () => {
   };
 
   // ============================================================================
-  // FUNÇÕES DE CATEGORIAS & SUBCATEGORIAS (3 NÍVEIS)
+  // FUNÇÕES DE CATEGORIAS & SUBCATEGORIAS (3 NÍVEIS + BLOCOS VISUAIS)
   // ============================================================================
   const arvoreCategorias = useMemo(
     () => obterArvoreCategorias(categorias, loja?.id),
     [categorias, loja?.id]
   );
 
-  const nivelAtualModalCat = useMemo<1 | 2 | 3>(() => {
-    if (!catPaiSelecionadaId) return 1;
-    const nivelPai = obterNivelCategoria(catPaiSelecionadaId, categorias, loja?.id);
-    return nivelPai >= 2 ? 3 : 2;
-  }, [catPaiSelecionadaId, categorias, loja?.id]);
+  const segmentoLoja = useMemo(() => obterNomeSegmentoLoja(loja), [loja]);
 
-  const opcoesPaisModalCat = useMemo(() => {
-    const lista: Array<{ id: string; label: string; nivel: 1 | 2 }> = [];
-    const editandoNoArvore = catEditando
-      ? arvoreCategorias.find((c) => c.id === catEditando.id)
-      : undefined;
-    const editandoTemNetas = Boolean(
-      editandoNoArvore?.subcategorias.some((s) => (s.subcategorias || []).length > 0)
-    );
-    const editandoTemFilhas = Boolean(
-      catEditando &&
-        (editandoNoArvore?.subcategorias.length ||
-          categorias.some((c) => obterCategoriaPaiId(c, loja?.id) === catEditando.id))
-    );
+  const nivelAtualModalCat: 1 | 2 | 3 =
+    catModoModal === 'nivel3' ? 3 : catModoModal === 'nivel2' ? 2 : 1;
 
-    for (const cat of arvoreCategorias) {
-      if (cat.id !== catEditando?.id && !editandoTemNetas) {
-        lista.push({ id: cat.id, label: cat.nome, nivel: 1 });
-      }
-      for (const sub of cat.subcategorias || []) {
-        if (sub.id !== catEditando?.id && !editandoTemFilhas) {
-          const ehFilhoDoEditado = catEditando && obterCategoriaPaiId(sub, loja?.id) === catEditando.id;
-          if (!ehFilhoDoEditado) {
-            lista.push({ id: sub.id, label: `${cat.nome} > ${sub.nome}`, nivel: 2 });
-          }
-        }
-      }
+  const renderIconeCategoria = (nome: string, className = 'w-5 h-5 text-emerald-700 dark:text-emerald-400') => {
+    const n = (nome || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    if (
+      n.includes('servic') ||
+      n.includes('cort') ||
+      n.includes('cabel') ||
+      n.includes('barb') ||
+      n.includes('salao') ||
+      n.includes('manic') ||
+      n.includes('pedic') ||
+      n.includes('depil') ||
+      n.includes('sobranc') ||
+      n.includes('estetic') ||
+      n.includes('reflex')
+    ) {
+      return <Scissors className={className} />;
     }
-    return lista;
-  }, [arvoreCategorias, catEditando, categorias, loja?.id]);
+    if (
+      n.includes('trat') ||
+      n.includes('spa') ||
+      n.includes('quim') ||
+      n.includes('color') ||
+      n.includes('hidrat') ||
+      n.includes('esmal') ||
+      n.includes('belez') ||
+      n.includes('maqui')
+    ) {
+      return <Sparkles className={className} />;
+    }
+    return <Package className={className} />;
+  };
+
+  const handleUploadFotoCategoria = async (file?: File) => {
+    if (!file || !loja?.id) return;
+    try {
+      setUploadingFotoCat(true);
+      const url = await uploadImagemComprimidaStorage(loja.id, 'categorias', file, {
+        maxDimension: 1024,
+        quality: 0.8
+      });
+      setCatImagemUrl(url);
+    } catch {
+      mostrarErro('Não foi possível enviar a imagem selecionada. Tente novamente.', 'Erro no Upload');
+    } finally {
+      setUploadingFotoCat(false);
+    }
+  };
+
+  const handleSelecionarFotoInternetCat = async (urls: string[]) => {
+    const urlSelecionada = urls?.[0];
+    setModalFotoInternetCatAberto(false);
+    if (!urlSelecionada || !loja?.id) return;
+    try {
+      setUploadingFotoCat(true);
+      const urlFinal = await espelharImagemParaStorage(urlSelecionada, loja.id);
+      setCatImagemUrl(urlFinal);
+    } catch {
+      mostrarErro('Não foi possível aplicar a foto selecionada.', 'Erro na Foto');
+    } finally {
+      setUploadingFotoCat(false);
+    }
+  };
 
   const adicionarSubcategoriaChip = (e?: React.MouseEvent | React.KeyboardEvent) => {
     if (e) e.preventDefault();
@@ -582,46 +630,87 @@ export const CadastrosAuxiliares: React.FC = () => {
     });
   };
 
+  const adicionarGrupoNaFilaRapida = (e?: React.MouseEvent | React.KeyboardEvent) => {
+    if (e) e.preventDefault();
+    const raw = catNome.trim();
+    if (!raw) return;
+    const nomes = raw.split(',').map((s) => s.trim().toUpperCase()).filter(Boolean);
+    setGruposRapidosForm((prev) => {
+      const novos = [...prev];
+      for (const n of nomes) {
+        if (!novos.includes(n)) novos.push(n);
+      }
+      return novos;
+    });
+    setCatNome('');
+  };
+
   const abrirModalNovaCategoria = () => {
     setCatEditando(null);
+    setCatModoModal('nivel1');
     setCatPaiSelecionadaId('');
     setCatNome('');
     setCatIcone('📦');
+    setCatImagemUrl(null);
     setSubcategoriasForm([]);
     setInputSubcategoria('');
     setIdsSubcategoriasExcluidas([]);
+    setGruposRapidosForm([]);
+    setModalCategoriaAberta(true);
+  };
+
+  const abrirModalNovaSubcategoria = (catPai: Categoria) => {
+    setCatEditando(null);
+    setCatModoModal('nivel2');
+    setCatPaiSelecionadaId(catPai.id);
+    setCatNome('');
+    setCatIcone('📦');
+    setCatImagemUrl(null);
+    setSubcategoriasForm([]);
+    setInputSubcategoria('');
+    setIdsSubcategoriasExcluidas([]);
+    setGruposRapidosForm([]);
     setModalCategoriaAberta(true);
   };
 
   const abrirModalNovoGrupo = (subcategoria: Categoria) => {
     setCatEditando(null);
+    setCatModoModal('nivel3');
     setCatPaiSelecionadaId(subcategoria.id);
     setCatNome('');
     setCatIcone('📦');
+    setCatImagemUrl(null);
     setSubcategoriasForm([]);
     setInputSubcategoria('');
     setIdsSubcategoriasExcluidas([]);
+    setGruposRapidosForm([]);
     setModalCategoriaAberta(true);
   };
 
   const abrirModalEditarCategoria = (cat: Categoria) => {
     const paiId = obterCategoriaPaiId(cat, loja?.id) || '';
+    const nivel = obterNivelCategoria(cat.id, categorias, loja?.id);
     setCatEditando(cat);
+    setCatModoModal(nivel === 3 ? 'nivel3' : nivel === 2 ? 'nivel2' : 'nivel1');
     setCatPaiSelecionadaId(paiId);
     setCatNome(cat.nome);
     setCatIcone(cat.icone || '📦');
+    setCatImagemUrl(cat.imagem_url || null);
     const filhas = categorias.filter(
       (c) => c.categoria_pai_id === cat.id || obterCategoriaPaiId(c, loja?.id) === cat.id
     );
-    setSubcategoriasForm(filhas.map((f) => ({ id: f.id, nome: f.nome })));
+    setSubcategoriasForm(
+      nivel < 3 ? filhas.map((f) => ({ id: f.id, nome: f.nome, imagem_url: f.imagem_url || null })) : []
+    );
     setInputSubcategoria('');
     setIdsSubcategoriasExcluidas([]);
+    setGruposRapidosForm([]);
     setModalCategoriaAberta(true);
   };
 
   const salvarCategoria = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!catNome.trim() || !loja?.id) return;
+    if (!loja?.id) return;
 
     // Bloqueio explícito contra criação de Nível 4
     if (catPaiSelecionadaId) {
@@ -635,10 +724,84 @@ export const CadastrosAuxiliares: React.FC = () => {
       }
     }
 
+    // Criação rápida de 1 ou mais grupos no Nível 3
+    if (!catEditando && catModoModal === 'nivel3') {
+      const nomesParaCriar = [...gruposRapidosForm];
+      if (catNome.trim()) {
+        catNome
+          .split(',')
+          .map((s) => s.trim().toUpperCase())
+          .filter(Boolean)
+          .forEach((n) => {
+            if (!nomesParaCriar.includes(n)) nomesParaCriar.push(n);
+          });
+      }
+      if (nomesParaCriar.length === 0 || !catPaiSelecionadaId) return;
+
+      try {
+        setSalvando(true);
+        let ordemAtual = categorias.length > 0 ? Math.max(...categorias.map((c) => c.ordem_exibicao || 0)) + 1 : 1;
+        for (const nomeGrupo of nomesParaCriar) {
+          let { data: novoGrupo, error } = await supabase
+            .from('categorias')
+            .insert([{
+              loja_id: loja.id,
+              nome: nomeGrupo,
+              icone: null,
+              ordem_exibicao: ordemAtual++,
+              ativo: true,
+              categoria_pai_id: catPaiSelecionadaId
+            }])
+            .select()
+            .single();
+          if (error) {
+            const fallback = await supabase
+              .from('categorias')
+              .insert([{
+                loja_id: loja.id,
+                nome: nomeGrupo,
+                icone: null,
+                ordem_exibicao: ordemAtual,
+                ativo: true
+              }])
+              .select()
+              .single();
+            novoGrupo = fallback.data;
+            error = fallback.error;
+          }
+          if (error) throw error;
+          if (novoGrupo?.id) {
+            salvarVinculoCategoriaPaiLocal(loja.id, novoGrupo.id, catPaiSelecionadaId);
+          }
+        }
+        exibirAlertaSucesso(
+          nomesParaCriar.length > 1
+            ? `${nomesParaCriar.length} grupos criados com sucesso!`
+            : 'Novo grupo criado com sucesso!'
+        );
+        setModalCategoriaAberta(false);
+        setCatEditando(null);
+        setCatPaiSelecionadaId('');
+        setCatNome('');
+        setCatImagemUrl(null);
+        setGruposRapidosForm([]);
+        setModalSecaoAberta('categorias');
+        carregarDados();
+      } catch (err: any) {
+        mostrarErro(err.message || 'Tente novamente', 'Erro ao salvar grupo');
+      } finally {
+        setSalvando(false);
+      }
+      return;
+    }
+
+    if (!catNome.trim()) return;
+
     try {
       setSalvando(true);
       let categoriaSalvaId = catEditando?.id;
       const paiIdFinal = catPaiSelecionadaId || null;
+      const imagemLimpa = catImagemUrl?.trim() || null;
 
       if (catEditando) {
         const { error } = await supabase
@@ -646,6 +809,7 @@ export const CadastrosAuxiliares: React.FC = () => {
           .update({
             nome: catNome.trim().toUpperCase(),
             icone: catEditando.icone || null,
+            imagem_url: imagemLimpa,
             categoria_pai_id: paiIdFinal
           })
           .eq('id', catEditando.id)
@@ -655,7 +819,8 @@ export const CadastrosAuxiliares: React.FC = () => {
             .from('categorias')
             .update({
               nome: catNome.trim().toUpperCase(),
-              icone: catEditando.icone || null
+              icone: catEditando.icone || null,
+              imagem_url: imagemLimpa
             })
             .eq('id', catEditando.id)
             .eq('loja_id', loja.id);
@@ -663,7 +828,7 @@ export const CadastrosAuxiliares: React.FC = () => {
         }
         salvarVinculoCategoriaPaiLocal(loja.id, catEditando.id, paiIdFinal);
         sessionStorage.setItem('hubi_recem_criado_categoria', catEditando.id);
-        exibirAlertaSucesso('Categoria atualizada com sucesso!');
+        exibirAlertaSucesso('Alterações salvas com sucesso!');
       } else {
         const maxOrdem = categorias.length > 0 ? Math.max(...categorias.map(c => c.ordem_exibicao || 0)) + 1 : 1;
         let { data: novaCat, error } = await supabase
@@ -672,6 +837,7 @@ export const CadastrosAuxiliares: React.FC = () => {
             loja_id: loja.id,
             nome: catNome.trim().toUpperCase(),
             icone: null,
+            imagem_url: imagemLimpa,
             ordem_exibicao: maxOrdem,
             ativo: true,
             categoria_pai_id: paiIdFinal
@@ -685,6 +851,7 @@ export const CadastrosAuxiliares: React.FC = () => {
               loja_id: loja.id,
               nome: catNome.trim().toUpperCase(),
               icone: null,
+              imagem_url: imagemLimpa,
               ordem_exibicao: maxOrdem,
               ativo: true
             }])
@@ -700,9 +867,7 @@ export const CadastrosAuxiliares: React.FC = () => {
           sessionStorage.setItem('hubi_recem_criado_categoria', novaCat.id);
         }
         exibirAlertaSucesso(
-          nivelAtualModalCat === 3
-            ? 'Novo grupo criado com sucesso!'
-            : nivelAtualModalCat === 2
+          nivelAtualModalCat === 2
             ? 'Nova subcategoria criada com sucesso!'
             : 'Nova categoria criada com sucesso!'
         );
@@ -749,6 +914,7 @@ export const CadastrosAuxiliares: React.FC = () => {
         }
 
         for (const sub of listaSubsParaSalvar) {
+          if (!sub.nome.trim()) continue;
           if (sub.id) {
             await supabase
               .from('categorias')
@@ -783,9 +949,11 @@ export const CadastrosAuxiliares: React.FC = () => {
       setCatPaiSelecionadaId('');
       setCatNome('');
       setCatIcone('📦');
+      setCatImagemUrl(null);
       setSubcategoriasForm([]);
       setInputSubcategoria('');
       setIdsSubcategoriasExcluidas([]);
+      setGruposRapidosForm([]);
       setModalSecaoAberta('categorias');
       carregarDados();
     } catch (err: any) {
@@ -1638,8 +1806,9 @@ export const CadastrosAuxiliares: React.FC = () => {
   const isDirtyPrecificacao = Boolean(modalSecaoAberta === 'precificacao' && snapshotPrecificacaoInicial && snapshotPrecificacaoAtual !== snapshotPrecificacaoInicial);
   const isDirtyCategoria = modalCategoriaAberta && Boolean(
     catEditando
-      ? catNome.trim() !== (catEditando.nome || '').trim()
-      : Boolean(catNome.trim())
+      ? catNome.trim() !== (catEditando.nome || '').trim() ||
+        (catImagemUrl || null) !== (catEditando.imagem_url || null)
+      : Boolean(catNome.trim() || catImagemUrl || gruposRapidosForm.length > 0 || subcategoriasForm.length > 0)
   );
   const isDirtyUnidade = modalUnidadeAberta && Boolean(
     unidadeEditando
@@ -1690,9 +1859,12 @@ export const CadastrosAuxiliares: React.FC = () => {
       setCatPaiSelecionadaId('');
       setCatNome('');
       setCatIcone('📦');
+      setCatImagemUrl(null);
+      setModalFotoInternetCatAberto(false);
       setSubcategoriasForm([]);
       setInputSubcategoria('');
       setIdsSubcategoriasExcluidas([]);
+      setGruposRapidosForm([]);
       setModalSecaoAberta('categorias');
     };
     if (isDirtyCategoria) {
@@ -2338,178 +2510,281 @@ export const CadastrosAuxiliares: React.FC = () => {
                     Nenhuma categoria encontrada. Clique em <strong>Nova Categoria</strong> para adicionar.
                   </div>
                 ) : (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
+                  <div className="space-y-6">
                     {categoriasPrincipaisFiltradas.map((cat) => {
+                      const subcategorias = cat.subcategorias || [];
                       const qtdProdsTotal = contagemProdutosCat[cat.id] || 0;
-                      const qtdGruposNivel3 = (cat.subcategorias || []).reduce(
+                      const qtdGruposNivel3 = subcategorias.reduce(
                         (acc, sub) => acc + (sub.subcategorias || []).length,
                         0
                       );
 
                       return (
-                        <div
+                        <section
                           key={cat.id}
-                          className={`p-3.5 rounded-2xl border flex flex-col justify-between transition group shadow-2xs ${
+                          className={`rounded-2xl border overflow-hidden transition shadow-xs ${
                             isDark
-                              ? 'bg-[#000000] border-slate-700 hover:border-slate-600'
-                              : 'bg-white border-2 border-slate-300 hover:border-slate-400'
+                              ? 'bg-[#000000] border-slate-700'
+                              : 'bg-white border-slate-200'
                           }`}
                         >
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="flex-1 min-w-0 text-left">
-                              <h3 className={`font-semibold text-sm leading-snug group-hover:text-emerald-500 transition line-clamp-2 break-words ${
-                                isDark ? 'text-white' : 'text-black'
-                              }`} title={cat.nome}>
-                                {cat.nome}
-                              </h3>
-                              <span className={`text-sm font-medium block mt-0.5 ${
-                                isDark ? 'text-slate-300' : 'text-black'
-                              }`}>
-                                {qtdProdsTotal} {qtdProdsTotal === 1 ? 'produto' : 'produtos'}
-                                {(cat.subcategorias || []).length > 0 && (
-                                  <span className="text-xs text-emerald-600 dark:text-emerald-400 font-bold ml-1.5">
-                                    • {(cat.subcategorias || []).length} subcat(s)
-                                    {qtdGruposNivel3 > 0 ? ` • ${qtdGruposNivel3} grupo(s)` : ''}
+                          {/* Cabeçalho do Bloco (Categoria Raiz) */}
+                          <div
+                            className={`px-4 sm:px-5 py-4 border-b flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                              isDark
+                                ? 'bg-slate-900/70 border-slate-800'
+                                : 'bg-slate-50/80 border-slate-200'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3.5 min-w-0">
+                              {cat.imagem_url ? (
+                                <img
+                                  src={cat.imagem_url}
+                                  alt={cat.nome}
+                                  className="w-11 h-11 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                                />
+                              ) : (
+                                <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/15 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
+                                  {renderIconeCategoria(cat.nome)}
+                                </div>
+                              )}
+                              <div className="min-w-0">
+                                <h3
+                                  className={`text-lg font-bold leading-tight break-words ${
+                                    isDark ? 'text-white' : 'text-slate-900'
+                                  }`}
+                                >
+                                  {cat.nome}
+                                </h3>
+                                <div className={`flex flex-wrap items-center gap-x-2 gap-y-0.5 text-xs font-semibold mt-0.5 ${
+                                  isDark ? 'text-slate-300' : 'text-slate-700'
+                                }`}>
+                                  <span>
+                                    {subcategorias.length}{' '}
+                                    {subcategorias.length === 1 ? 'subcategoria' : 'subcategorias'}
                                   </span>
-                                )}
-                              </span>
+                                  <span>•</span>
+                                  <span>
+                                    {qtdGruposNivel3} {qtdGruposNivel3 === 1 ? 'grupo' : 'grupos'}
+                                  </span>
+                                  <span>•</span>
+                                  <span>
+                                    {qtdProdsTotal} {qtdProdsTotal === 1 ? 'item' : 'itens'}
+                                  </span>
+                                </div>
+                              </div>
                             </div>
 
-                            <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                            <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                              <button
+                                type="button"
+                                onClick={() => abrirModalNovaSubcategoria(cat)}
+                                className={`px-3 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                                  isDark
+                                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-500'
+                                    : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
+                                }`}
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>Nova Subcategoria</span>
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => abrirModalEditarCategoria(cat)}
-                                className={`p-1.5 rounded-lg transition cursor-pointer ${
-                                  isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'
+                                className={`p-2 rounded-xl border transition cursor-pointer ${
+                                  isDark
+                                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-slate-700'
+                                    : 'bg-slate-100 hover:bg-slate-200 text-black border-slate-300'
                                 }`}
-                                title="Editar Categoria e Subcategorias"
+                                title={`Editar categoria "${cat.nome}"`}
                               >
                                 <Edit2 className="w-4 h-4" />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => excluirCategoria(cat)}
-                                className={`p-1.5 rounded-lg text-rose-500 transition cursor-pointer ${
-                                  isDark ? 'hover:bg-rose-500/10' : 'hover:bg-rose-50'
+                                className={`p-2 rounded-xl border text-rose-600 dark:text-rose-400 transition cursor-pointer ${
+                                  isDark
+                                    ? 'bg-slate-800 hover:bg-rose-500/15 border-slate-700'
+                                    : 'bg-slate-100 hover:bg-rose-50 border-slate-300'
                                 }`}
-                                title="Excluir Categoria"
+                                title={`Excluir categoria "${cat.nome}"`}
                               >
                                 <Trash2 className="w-4 h-4" />
                               </button>
                             </div>
                           </div>
 
-                          {/* SUBCATEGORIAS (NÍVEL 2) E GRUPOS (NÍVEL 3) ANINHADOS/RECUADOS */}
-                          {cat.subcategorias && cat.subcategorias.length > 0 && (
-                            <div className={`mt-3 pt-2.5 border-t ${isDark ? 'border-slate-800' : 'border-slate-100'} space-y-1.5`}>
-                              <span className="text-xs font-black uppercase tracking-wider text-black dark:text-slate-300 block px-0.5">
-                                Subcategorias &amp; Grupos:
-                              </span>
-                              <div className="space-y-1.5 pl-2 border-l-2 border-emerald-500/40">
-                                {cat.subcategorias.map((sub) => {
+                          {/* Corpo do Bloco: Grid de Cards Visuais ou Faixa Vazia Compacta */}
+                          <div className="p-4 sm:p-5">
+                            {subcategorias.length === 0 ? (
+                              <div
+                                className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 px-4 py-3 rounded-xl border border-dashed ${
+                                  isDark
+                                    ? 'bg-slate-900/40 border-slate-700 text-slate-300'
+                                    : 'bg-slate-50 border-slate-300 text-slate-800'
+                                }`}
+                              >
+                                <span className="text-xs sm:text-sm font-semibold">
+                                  Nenhuma subcategoria cadastrada em <strong>{cat.nome}</strong>.
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => abrirModalNovaSubcategoria(cat)}
+                                  className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition cursor-pointer self-start sm:self-auto ${
+                                    isDark
+                                      ? 'bg-slate-800 hover:bg-slate-700 text-emerald-400 border border-slate-700'
+                                      : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
+                                  }`}
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>Adicionar primeira subcategoria</span>
+                                </button>
+                              </div>
+                            ) : (
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                                {subcategorias.map((sub) => {
                                   const qtdSub = contagemProdutosCat[sub.id] || 0;
                                   const gruposNivel3 = sub.subcategorias || [];
+                                  const fotoSub = sub.imagem_url || cat.imagem_url || null;
+
                                   return (
-                                    <div key={sub.id} className="space-y-1">
-                                      <div
-                                        className={`flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl text-xs transition ${
-                                          isDark ? 'bg-slate-900/60 hover:bg-slate-800/80' : 'bg-slate-50 hover:bg-slate-100'
-                                        }`}
-                                      >
-                                        <div className="flex items-center gap-1.5 min-w-0">
-                                          <CornerDownRight className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                                          <span className={`font-semibold truncate ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
-                                            {sub.nome}
-                                          </span>
-                                          <span className="text-xs font-semibold text-black dark:text-slate-300 shrink-0">
-                                            ({qtdSub})
-                                          </span>
+                                    <div
+                                      key={sub.id}
+                                      className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 transition ${
+                                        isDark
+                                          ? 'bg-slate-900/60 border-slate-700 hover:border-emerald-500/60'
+                                          : 'bg-white border-slate-200 hover:border-emerald-400 shadow-2xs'
+                                      }`}
+                                    >
+                                      <div className="space-y-3">
+                                        <div className="flex items-start gap-3">
+                                          {fotoSub ? (
+                                            <img
+                                              src={fotoSub}
+                                              alt={sub.nome}
+                                              className="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                                            />
+                                          ) : (
+                                            <div className="w-14 h-14 rounded-xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/15 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
+                                              {renderIconeCategoria(sub.nome, 'w-6 h-6 text-emerald-700 dark:text-emerald-400')}
+                                            </div>
+                                          )}
+
+                                          <div className="flex-1 min-w-0">
+                                            <h4
+                                              className={`text-sm font-semibold leading-snug line-clamp-2 break-words ${
+                                                isDark ? 'text-white' : 'text-slate-900'
+                                              }`}
+                                              title={sub.nome}
+                                            >
+                                              {sub.nome}
+                                            </h4>
+                                            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                                              <span
+                                                className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                                                  isDark
+                                                    ? 'bg-slate-800 text-emerald-300 border-slate-700'
+                                                    : 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                                }`}
+                                              >
+                                                {gruposNivel3.length}{' '}
+                                                {gruposNivel3.length === 1 ? 'grupo' : 'grupos'}
+                                              </span>
+                                              <span
+                                                className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                                                  isDark
+                                                    ? 'bg-slate-800 text-slate-200 border-slate-700'
+                                                    : 'bg-slate-100 text-slate-800 border-slate-200'
+                                                }`}
+                                              >
+                                                {qtdSub} {qtdSub === 1 ? 'item' : 'itens'}
+                                              </span>
+                                            </div>
+                                          </div>
                                         </div>
 
-                                        <div className="flex items-center gap-1 shrink-0">
-                                          <button
-                                            type="button"
-                                            onClick={() => abrirModalNovoGrupo(sub)}
-                                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition cursor-pointer ${
+                                        {/* Resumo legível dos Grupos (3º nível) */}
+                                        {gruposNivel3.length > 0 ? (
+                                          <div
+                                            className={`p-2.5 rounded-xl border text-xs leading-relaxed ${
                                               isDark
-                                                ? 'bg-slate-800 hover:bg-emerald-600 text-slate-200 hover:text-white border-slate-700'
-                                                : 'bg-slate-200 hover:bg-emerald-300 text-black border-slate-300'
+                                                ? 'bg-[#050C10] border-slate-800 text-slate-300'
+                                                : 'bg-slate-50 border-slate-200 text-slate-800'
                                             }`}
-                                            title={`Adicionar Grupo (3º nível) em "${sub.nome}"`}
                                           >
-                                            + Grupo
-                                          </button>
+                                            <span className="font-bold block text-[11px] uppercase tracking-wider mb-1 text-emerald-700 dark:text-emerald-400">
+                                              Grupos (3º Nível):
+                                            </span>
+                                            <p className="font-medium break-words">
+                                              {gruposNivel3.map((g) => g.nome).join(' • ')}
+                                            </p>
+                                          </div>
+                                        ) : (
+                                          <p
+                                            className={`text-xs font-medium ${
+                                              isDark ? 'text-slate-400' : 'text-slate-500'
+                                            }`}
+                                          >
+                                            Sem grupos de 3º nível (opcional).
+                                          </p>
+                                        )}
+                                      </div>
+
+                                      {/* Rodapé de Ações do Card */}
+                                      <div
+                                        className={`pt-2.5 border-t flex items-center justify-between gap-2 ${
+                                          isDark ? 'border-slate-800' : 'border-slate-100'
+                                        }`}
+                                      >
+                                        <button
+                                          type="button"
+                                          onClick={() => abrirModalNovoGrupo(sub)}
+                                          className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition cursor-pointer ${
+                                            isDark
+                                              ? 'bg-slate-800 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-slate-700'
+                                              : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
+                                          }`}
+                                          title={`Adicionar Grupo (3º nível) em "${sub.nome}"`}
+                                        >
+                                          <Plus className="w-3.5 h-3.5" />
+                                          <span>Grupo</span>
+                                        </button>
+
+                                        <div className="flex items-center gap-1">
                                           <button
                                             type="button"
                                             onClick={() => abrirModalEditarCategoria(sub)}
-                                            className="p-1 rounded text-slate-400 hover:text-emerald-400 transition cursor-pointer"
-                                            title={`Editar subcategoria "${sub.nome}" e seus grupos`}
+                                            className={`p-1.5 rounded-xl border transition cursor-pointer ${
+                                              isDark
+                                                ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-slate-700'
+                                                : 'bg-slate-100 hover:bg-slate-200 text-black border-slate-300'
+                                            }`}
+                                            title={`Editar "${sub.nome}", foto e grupos`}
                                           >
-                                            <Edit2 className="w-3 h-3" />
+                                            <Edit2 className="w-3.5 h-3.5" />
                                           </button>
                                           <button
                                             type="button"
                                             onClick={() => excluirSubcategoriaIndividual(sub, cat.nome)}
-                                            className="p-1 rounded text-slate-400 hover:text-rose-500 transition cursor-pointer"
-                                            title={`Excluir subcategoria "${sub.nome}"`}
+                                            className={`p-1.5 rounded-xl border text-rose-600 dark:text-rose-400 transition cursor-pointer ${
+                                              isDark
+                                                ? 'bg-slate-800 hover:bg-rose-500/15 border-slate-700'
+                                                : 'bg-slate-100 hover:bg-rose-50 border-slate-300'
+                                            }`}
+                                            title={`Excluir "${sub.nome}"`}
                                           >
-                                            <Trash2 className="w-3 h-3" />
+                                            <Trash2 className="w-3.5 h-3.5" />
                                           </button>
                                         </div>
                                       </div>
-
-                                      {/* NÍVEL 3: Grupos / Sub-subcategorias */}
-                                      {gruposNivel3.length > 0 && (
-                                        <div className="pl-3 ml-2.5 border-l-2 border-slate-300 dark:border-slate-700 space-y-1">
-                                          {gruposNivel3.map((grupo) => {
-                                            const qtdGrupo = contagemProdutosCat[grupo.id] || 0;
-                                            return (
-                                              <div
-                                                key={grupo.id}
-                                                className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg text-xs transition ${
-                                                  isDark ? 'bg-slate-900/35 hover:bg-slate-800/60' : 'bg-slate-100/80 hover:bg-slate-200/70'
-                                                }`}
-                                              >
-                                                <div className="flex items-center gap-1.5 min-w-0">
-                                                  <CornerDownRight className="w-3 h-3 text-slate-500 dark:text-slate-400 shrink-0" />
-                                                  <span className={`font-medium truncate ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                                                    {grupo.nome}
-                                                  </span>
-                                                  <span className="text-[11px] font-semibold text-black dark:text-slate-400 shrink-0">
-                                                    ({qtdGrupo})
-                                                  </span>
-                                                </div>
-
-                                                <div className="flex items-center gap-1 shrink-0">
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => abrirModalEditarCategoria(grupo)}
-                                                    className="p-1 rounded text-slate-400 hover:text-emerald-400 transition cursor-pointer"
-                                                    title={`Editar grupo "${grupo.nome}"`}
-                                                  >
-                                                    <Edit2 className="w-3 h-3" />
-                                                  </button>
-                                                  <button
-                                                    type="button"
-                                                    onClick={() => excluirSubcategoriaIndividual(grupo, sub.nome)}
-                                                    className="p-1 rounded text-slate-400 hover:text-rose-500 transition cursor-pointer"
-                                                    title={`Excluir grupo "${grupo.nome}"`}
-                                                  >
-                                                    <Trash2 className="w-3 h-3" />
-                                                  </button>
-                                                </div>
-                                              </div>
-                                            );
-                                          })}
-                                        </div>
-                                      )}
                                     </div>
                                   );
                                 })}
                               </div>
-                            </div>
-                          )}
-                        </div>
+                            )}
+                          </div>
+                        </section>
                       );
                     })}
                   </div>
@@ -3555,212 +3830,392 @@ export const CadastrosAuxiliares: React.FC = () => {
       {/* ========================================================================= */}
       {/* MODAL CATEGORIA                                                           */}
       {/* ========================================================================= */}
-      {modalCategoriaAberta && (
-        <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in">
-          <div className={`w-full max-w-md p-6 space-y-4 rounded-3xl shadow-2xl animate-in zoom-in-95 duration-150 ${
-            isDark
-              ? 'bg-[#000000] border border-slate-700 text-white'
-              : 'bg-white border-2 border-slate-300 text-black'
-          }`}>
-            <div className={`flex items-center justify-between border-b pb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-              <h3 className={`font-black text-base ${isDark ? 'text-white' : 'text-black'}`}>
-                {catEditando
-                  ? `Editar Nível ${nivelAtualModalCat}`
-                  : nivelAtualModalCat === 3
-                  ? 'Novo Grupo (Nível 3)'
-                  : nivelAtualModalCat === 2
-                  ? 'Nova Subcategoria (Nível 2)'
-                  : 'Nova Categoria (Nível 1)'}
-              </h3>
-              <button
-                type="button"
-                onClick={fecharModalCategoria}
-                className={`p-1 rounded-lg transition cursor-pointer ${
-                  isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'
-                }`}
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+      {modalCategoriaAberta && (() => {
+        const paiAtualObj = catPaiSelecionadaId
+          ? categorias.find((c) => c.id === catPaiSelecionadaId) || null
+          : null;
 
-            <form onSubmit={salvarCategoria} className="space-y-4">
-              <div>
-                <label className={`text-sm font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                  {nivelAtualModalCat === 3
-                    ? 'Nome do Grupo / Sub-subcategoria:*'
-                    : nivelAtualModalCat === 2
-                    ? 'Nome da Subcategoria:*'
-                    : 'Nome da Categoria:*'}
-                </label>
-                <input
-                  type="text"
-                  placeholder={
-                    nivelAtualModalCat === 3
-                      ? 'Ex: SPA DOS PÉS, ESMALTAÇÃO EM GEL...'
-                      : nivelAtualModalCat === 2
-                      ? 'Ex: PEDICURE, MANICURE...'
-                      : 'Ex: BEBIDAS, ROUPAS, SERVIÇOS...'
-                  }
-                  value={catNome}
-                  onChange={(e) => setCatNome(e.target.value)}
-                  className={`w-full rounded-xl px-3.5 py-2.5 text-xs font-bold uppercase focus:outline-none transition border ${
-                    isDark
-                      ? 'bg-[#08131A] border-slate-700 text-white placeholder:text-slate-500 focus:border-emerald-500'
-                      : 'bg-white border-2 border-slate-300 text-black placeholder:text-slate-400 focus:border-emerald-500'
-                  }`}
-                  required
-                />
-              </div>
-
-              <div>
-                <label className={`text-sm font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                  Vincular dentro de (Nível Hierárquico):
-                </label>
-                <select
-                  value={catPaiSelecionadaId}
-                  onChange={(e) => setCatPaiSelecionadaId(e.target.value)}
-                  className={`w-full rounded-xl px-3 py-2 text-xs font-bold focus:outline-none transition border ${
-                    isDark
-                      ? 'bg-[#08131A] border-slate-700 text-white focus:border-emerald-500'
-                      : 'bg-white border-2 border-slate-300 text-black focus:border-emerald-500'
-                  }`}
-                >
-                  <option value="">Categoria Principal (Nível 1 — Raiz)</option>
-                  {opcoesPaisModalCat.map((op) => (
-                    <option key={op.id} value={op.id}>
-                      {op.nivel === 1 ? `↳ Subcategoria de: ${op.label} (Nível 2)` : `↳↳ Grupo de: ${op.label} (Nível 3)`}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* SEÇÃO DE FILHOS VINCULADOS (NÍVEL 2 OU NÍVEL 3) OU BLOQUEIO DE NÍVEL 4 */}
-              {nivelAtualModalCat >= 3 ? (
-                <div
-                  className={`p-3 rounded-xl border flex items-start gap-2 text-xs font-semibold ${
-                    isDark
-                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
-                      : 'bg-amber-50 border-amber-300 text-amber-900'
-                  }`}
-                >
-                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
-                  <span>
-                    Nível 3 (Grupo / Sub-subcategoria) — limite máximo da hierarquia atingido. Não é possível criar um 4º nível.
-                  </span>
+        return (
+          <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in">
+            <div className={`w-full max-w-lg p-6 space-y-4 rounded-3xl shadow-2xl animate-in zoom-in-95 duration-150 max-h-[90vh] flex flex-col ${
+              isDark
+                ? 'bg-[#000000] border border-slate-700 text-white'
+                : 'bg-white border-2 border-slate-300 text-black'
+            }`}>
+              <div className={`flex items-start justify-between gap-3 border-b pb-3 shrink-0 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+                <div>
+                  <h3 className={`font-black text-base ${isDark ? 'text-white' : 'text-black'}`}>
+                    {catModoModal === 'nivel3'
+                      ? catEditando
+                        ? `Editar Grupo: ${catEditando.nome}`
+                        : `Novo Grupo em ${paiAtualObj?.nome || 'Subcategoria'}`
+                      : catModoModal === 'nivel2'
+                      ? catEditando
+                        ? `Editar Subcategoria${paiAtualObj ? ` (em ${paiAtualObj.nome})` : ''}`
+                        : `Nova Subcategoria${paiAtualObj ? ` (em ${paiAtualObj.nome})` : ''}`
+                      : catEditando
+                      ? `Editar Categoria: ${catEditando.nome}`
+                      : 'Nova Categoria Principal'}
+                  </h3>
+                  {paiAtualObj && (
+                    <p className={`text-xs font-semibold mt-0.5 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                      {catModoModal === 'nivel3' ? `Subcategoria pai: ${paiAtualObj.nome}` : `Categoria pai: ${paiAtualObj.nome}`}
+                    </p>
+                  )}
                 </div>
-              ) : (
-                <div className={`pt-3 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className={`text-sm font-bold flex items-center gap-1.5 ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                      <Tags className="w-4 h-4 text-emerald-500" />
-                      <span>
-                        {nivelAtualModalCat === 2
-                          ? 'Grupos / Sub-subcategorias (Nível 3 - Opcional)'
-                          : 'Subcategorias vinculadas (Nível 2 - Opcional)'}
-                      </span>
-                    </label>
-                    <span className={`text-xs font-semibold ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                      {subcategoriasForm.length} vinculada(s)
-                    </span>
-                  </div>
+                <button
+                  type="button"
+                  onClick={fecharModalCategoria}
+                  className={`p-1.5 rounded-lg transition cursor-pointer shrink-0 ${
+                    isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'
+                  }`}
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
 
-                  <div className="flex gap-1.5">
+              <form onSubmit={salvarCategoria} className="space-y-4 overflow-y-auto pr-0.5 flex-1">
+                {/* Campo Principal: Nome */}
+                <div>
+                  <label className={`text-sm font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                    {catModoModal === 'nivel3'
+                      ? 'Nome do Grupo *'
+                      : catModoModal === 'nivel2'
+                      ? 'Nome da Subcategoria *'
+                      : 'Nome da Categoria *'}
+                  </label>
+                  <div className="flex gap-2">
                     <input
                       type="text"
-                      value={inputSubcategoria}
-                      onChange={(e) => setInputSubcategoria(e.target.value)}
+                      placeholder={
+                        catModoModal === 'nivel3'
+                          ? 'Ex: Corte Masculino, Spa dos Pés...'
+                          : catModoModal === 'nivel2'
+                          ? 'Ex: CORTES, COLORAÇÃO E QUÍMICA...'
+                          : 'Ex: SERVIÇOS, PRODUTOS...'
+                      }
+                      value={catNome}
+                      onChange={(e) => setCatNome(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
+                        if (e.key === 'Enter' && catModoModal === 'nivel3' && !catEditando && gruposRapidosForm.length > 0 && catNome.trim()) {
                           e.preventDefault();
-                          adicionarSubcategoriaChip();
+                          adicionarGrupoNaFilaRapida();
                         }
                       }}
-                      placeholder={
-                        nivelAtualModalCat === 2
-                          ? 'Ex: Spa dos Pés, Esmaltação em Gel...'
-                          : 'Ex: Pedicure, Manicure, Cabelos...'
-                      }
-                      className={`flex-1 rounded-xl px-3 py-2 text-xs font-medium uppercase focus:outline-none transition border ${
+                      className={`flex-1 rounded-xl px-3.5 py-2.5 text-xs font-bold uppercase focus:outline-none transition border ${
                         isDark
                           ? 'bg-[#08131A] border-slate-700 text-white placeholder:text-slate-500 focus:border-emerald-500'
                           : 'bg-white border-2 border-slate-300 text-black placeholder:text-slate-400 focus:border-emerald-500'
                       }`}
+                      required={catModoModal !== 'nivel3' || Boolean(catEditando) || gruposRapidosForm.length === 0}
                     />
-                    <button
-                      type="button"
-                      onClick={adicionarSubcategoriaChip}
-                      className={`px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer shrink-0 ${
-                        isDark
-                          ? 'hubi-btn-cta bg-emerald-600 hover:bg-emerald-700 text-white'
-                          : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
-                      }`}
-                      title="Adicionar à lista"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      <span>Adicionar</span>
-                    </button>
+                    {catModoModal === 'nivel3' && !catEditando && (
+                      <button
+                        type="button"
+                        onClick={adicionarGrupoNaFilaRapida}
+                        disabled={!catNome.trim()}
+                        className={`px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer shrink-0 disabled:opacity-50 ${
+                          isDark
+                            ? 'bg-slate-800 hover:bg-slate-700 text-emerald-300 border border-slate-700'
+                            : 'bg-slate-200 hover:bg-slate-300 text-black border border-slate-300'
+                        }`}
+                        title="Adicionar à fila para cadastrar vários grupos de uma vez"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Na fila</span>
+                      </button>
+                    )}
                   </div>
-
-                  {/* Lista de tags/chips com botão X */}
-                  {subcategoriasForm.length > 0 && (
-                    <div className="flex flex-wrap gap-1.5 mt-2.5 max-h-28 overflow-y-auto p-1">
-                      {subcategoriasForm.map((sub, idx) => (
-                        <span
-                          key={sub.id || `chip_${idx}_${sub.nome}`}
-                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border animate-in zoom-in-95 duration-150 ${
-                            isDark
-                              ? 'bg-slate-800/90 text-emerald-300 border-emerald-500/30'
-                              : 'bg-emerald-50 text-emerald-900 border-emerald-300'
-                          }`}
-                        >
-                          <span className="truncate max-w-[140px]">{sub.nome}</span>
-                          <button
-                            type="button"
-                            onClick={() => removerSubcategoriaChip(idx)}
-                            className="hover:text-rose-500 p-0.5 rounded transition cursor-pointer"
-                            title={`Remover "${sub.nome}"`}
-                          >
-                            <X className="w-3 h-3" />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
+                  {catModoModal === 'nivel3' && !catEditando && (
+                    <p className={`text-[11px] font-medium mt-1 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                      Dica: separe por vírgula ou clique em &quot;+ Na fila&quot; para criar vários grupos em sequência.
+                    </p>
                   )}
                 </div>
-              )}
 
-              <div className="flex gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={fecharModalCategoria}
-                  className={`flex-1 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
-                    isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-800 text-white' : 'bg-slate-200 border-slate-300 hover:bg-slate-300 text-black'
-                  }`}
-                >
-                  Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={salvando}
-                  className={`flex-1 py-2.5 rounded-xl text-xs font-black transition cursor-pointer disabled:opacity-50 border ${
-                    isDark
-                      ? 'hubi-btn-cta bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 border-emerald-500'
-                      : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 shadow-xs'
-                  }`}
-                >
-                  {salvando
-                    ? 'Salvando...'
-                    : nivelAtualModalCat === 3
-                    ? 'Salvar Grupo'
-                    : nivelAtualModalCat === 2
-                    ? 'Salvar Subcategoria'
-                    : 'Salvar Categoria'}
-                </button>
-              </div>
-            </form>
+                {/* Fila de grupos rápidos (quando Nível 3 em criação) */}
+                {catModoModal === 'nivel3' && !catEditando && gruposRapidosForm.length > 0 && (
+                  <div className={`p-3 rounded-xl border space-y-2 ${isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
+                    <span className={`text-xs font-bold block ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                      Grupos na fila ({gruposRapidosForm.length}):
+                    </span>
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                      {gruposRapidosForm.map((nomeG, idx) => (
+                        <div
+                          key={`${nomeG}-${idx}`}
+                          className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs font-bold ${
+                            isDark ? 'bg-[#08131A] border-slate-700 text-white' : 'bg-white border-slate-200 text-black'
+                          }`}
+                        >
+                          <span className="break-words flex-1">{nomeG}</span>
+                          <button
+                            type="button"
+                            onClick={() => setGruposRapidosForm((prev) => prev.filter((_, i) => i !== idx))}
+                            className="p-1 text-slate-400 hover:text-rose-500 transition cursor-pointer shrink-0"
+                            title="Remover da fila"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {/* Foto / Imagem Opcional (Nível 1 e Nível 2) */}
+                {catModoModal !== 'nivel3' && (
+                  <div className={`p-3 rounded-2xl border space-y-2.5 ${
+                    isDark ? 'bg-slate-900/60 border-slate-800' : 'bg-slate-50 border-slate-200'
+                  }`}>
+                    <div className="flex items-center gap-3">
+                      <div className={`w-14 h-14 rounded-xl border overflow-hidden flex items-center justify-center shrink-0 ${
+                        isDark ? 'bg-[#000000] border-slate-700' : 'bg-white border-slate-300'
+                      }`}>
+                        {uploadingFotoCat ? (
+                          <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
+                        ) : catImagemUrl ? (
+                          <img src={catImagemUrl} alt="Prévia da imagem" className="w-full h-full object-cover" />
+                        ) : (
+                          <ImageIcon className="w-5 h-5 text-slate-400" />
+                        )}
+                      </div>
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        <span className={`text-xs font-bold block ${isDark ? 'text-slate-200' : 'text-black'}`}>
+                          {catModoModal === 'nivel2'
+                            ? 'Foto / Imagem da Subcategoria (Opcional)'
+                            : 'Foto / Imagem da Categoria (Opcional)'}
+                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <label className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer ${
+                            isDark
+                              ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-700'
+                              : 'bg-slate-200 hover:bg-slate-300 text-black border-slate-300'
+                          }`}>
+                            <Upload className="w-3 h-3" />
+                            <span>{catImagemUrl ? 'Trocar' : 'Enviar Foto'}</span>
+                            <input
+                              type="file"
+                              accept="image/*"
+                              disabled={uploadingFotoCat}
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (file) void handleUploadFotoCategoria(file);
+                                e.target.value = '';
+                              }}
+                              className="hidden"
+                            />
+                          </label>
+                          <button
+                            type="button"
+                            disabled={uploadingFotoCat}
+                            onClick={() => setModalFotoInternetCatAberto(true)}
+                            className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50 ${
+                              isDark
+                                ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-700'
+                                : 'bg-slate-200 hover:bg-slate-300 text-black border-slate-300'
+                            }`}
+                          >
+                            <Globe className="w-3 h-3" />
+                            <span>Buscar Foto</span>
+                          </button>
+                          {catImagemUrl && (
+                            <button
+                              type="button"
+                              onClick={() => setCatImagemUrl(null)}
+                              className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer ${
+                                isDark
+                                  ? 'bg-slate-800 hover:bg-rose-950/50 text-slate-200 hover:text-rose-300 border-slate-700'
+                                  : 'bg-slate-200 hover:bg-rose-100 text-black hover:text-rose-700 border-slate-300'
+                              }`}
+                            >
+                              <Trash2 className="w-3 h-3" />
+                              <span>Remover</span>
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                    <input
+                      type="url"
+                      value={catImagemUrl || ''}
+                      onChange={(e) => setCatImagemUrl(e.target.value || null)}
+                      placeholder="Ou cole a URL da imagem (opcional)..."
+                      className={`w-full rounded-xl px-3 py-1.5 text-xs focus:outline-none border ${
+                        isDark
+                          ? 'bg-[#08131A] border-slate-700 text-white placeholder:text-slate-500 focus:border-emerald-500'
+                          : 'bg-white border-slate-300 text-black placeholder:text-slate-400 focus:border-emerald-500'
+                      }`}
+                    />
+                  </div>
+                )}
+
+                {/* SEÇÃO VERTICAL LIMPA DE FILHOS (Nível 1 -> Subcategorias | Nível 2 -> Grupos 3º Nível) */}
+                {catModoModal !== 'nivel3' && (
+                  <div className={`pt-3 border-t space-y-2.5 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+                    <div className="flex items-center justify-between">
+                      <label className={`text-sm font-bold flex items-center gap-1.5 ${isDark ? 'text-slate-200' : 'text-black'}`}>
+                        <Tags className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                        <span>
+                          {catModoModal === 'nivel2'
+                            ? 'Grupos / 3º Nível (Opcional)'
+                            : 'Subcategorias vinculadas (Opcional)'}
+                        </span>
+                      </label>
+                      <span className={`text-xs font-semibold ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                        {subcategoriasForm.length} {subcategoriasForm.length === 1 ? 'item' : 'itens'}
+                      </span>
+                    </div>
+
+                    <div className="flex gap-1.5">
+                      <input
+                        type="text"
+                        value={inputSubcategoria}
+                        onChange={(e) => setInputSubcategoria(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            adicionarSubcategoriaChip();
+                          }
+                        }}
+                        placeholder={
+                          catModoModal === 'nivel2'
+                            ? 'Ex: Corte Masculino, Corte Feminino...'
+                            : 'Ex: Cortes, Coloração, Pedicure...'
+                        }
+                        className={`flex-1 rounded-xl px-3 py-2 text-xs font-medium uppercase focus:outline-none transition border ${
+                          isDark
+                            ? 'bg-[#08131A] border-slate-700 text-white placeholder:text-slate-500 focus:border-emerald-500'
+                            : 'bg-white border-2 border-slate-300 text-black placeholder:text-slate-400 focus:border-emerald-500'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={adicionarSubcategoriaChip}
+                        className={`px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer shrink-0 ${
+                          isDark
+                            ? 'hubi-btn-cta bg-emerald-600 hover:bg-emerald-700 text-white'
+                            : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
+                        }`}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>{catModoModal === 'nivel2' ? 'Adicionar Grupo' : 'Adicionar Subcategoria'}</span>
+                      </button>
+                    </div>
+
+                    {/* Lista vertical organizada (1 item por linha, sem cortar texto) */}
+                    {subcategoriasForm.length > 0 && (
+                      <div className={`space-y-1.5 max-h-60 overflow-y-auto p-2 rounded-xl border ${
+                        isDark ? 'bg-slate-900/50 border-slate-800' : 'bg-slate-50 border-slate-200'
+                      }`}>
+                        {subcategoriasForm.map((sub, idx) => {
+                          const qtdItensFilho = sub.id ? (contagemProdutosCat[sub.id] || 0) : 0;
+                          const qtdGruposFilho = sub.id
+                            ? categorias.filter((c) => obterCategoriaPaiId(c, loja?.id) === sub.id).length
+                            : 0;
+
+                          return (
+                            <div
+                              key={sub.id || `linha_${idx}_${sub.nome}`}
+                              className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border ${
+                                isDark ? 'bg-[#08131A] border-slate-700' : 'bg-white border-slate-200'
+                              }`}
+                            >
+                              {catModoModal === 'nivel2' ? (
+                                <input
+                                  type="text"
+                                  value={sub.nome}
+                                  onChange={(e) => {
+                                    const val = e.target.value;
+                                    setSubcategoriasForm((prev) =>
+                                      prev.map((item, i) => (i === idx ? { ...item, nome: val } : item))
+                                    );
+                                  }}
+                                  className={`flex-1 min-w-0 bg-transparent text-xs font-bold uppercase focus:outline-none ${
+                                    isDark ? 'text-white' : 'text-black'
+                                  }`}
+                                />
+                              ) : (
+                                <div className="flex-1 min-w-0">
+                                  <span className={`text-xs font-bold block break-words ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                                    {sub.nome}
+                                  </span>
+                                  {sub.id && (
+                                    <span className={`text-[11px] font-medium block ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                                      {qtdGruposFilho} {qtdGruposFilho === 1 ? 'grupo' : 'grupos'} • {qtdItensFilho}{' '}
+                                      {qtdItensFilho === 1 ? 'item' : 'itens'}
+                                    </span>
+                                  )}
+                                </div>
+                              )}
+
+                              <div className="flex items-center gap-1 shrink-0">
+                                {catModoModal === 'nivel1' && sub.id && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const subObj = categorias.find((c) => c.id === sub.id);
+                                      if (subObj) abrirModalEditarCategoria(subObj);
+                                    }}
+                                    className={`p-1.5 rounded-lg transition cursor-pointer ${
+                                      isDark ? 'text-slate-400 hover:text-emerald-400 hover:bg-slate-800' : 'text-slate-600 hover:text-black hover:bg-slate-100'
+                                    }`}
+                                    title={`Editar subcategoria "${sub.nome}" e seus grupos`}
+                                  >
+                                    <Edit2 className="w-3.5 h-3.5" />
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => removerSubcategoriaChip(idx)}
+                                  className="p-1.5 rounded-lg text-slate-500 hover:text-rose-500 transition cursor-pointer"
+                                  title={`Excluir "${sub.nome}"`}
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex gap-2 pt-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={fecharModalCategoria}
+                    className={`flex-1 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                      isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-800 text-white' : 'bg-slate-200 border-slate-300 hover:bg-slate-300 text-black'
+                    }`}
+                  >
+                    Cancelar
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={salvando || uploadingFotoCat}
+                    className={`flex-1 py-2.5 rounded-xl text-xs font-black transition cursor-pointer disabled:opacity-50 border ${
+                      isDark
+                        ? 'hubi-btn-cta bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 border-emerald-500'
+                        : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 shadow-xs'
+                    }`}
+                  >
+                    {salvando
+                      ? 'Salvando...'
+                      : catModoModal === 'nivel3'
+                      ? catEditando
+                        ? 'Salvar Grupo'
+                        : 'Salvar Grupo(s)'
+                      : catModoModal === 'nivel2'
+                      ? 'Salvar Subcategoria'
+                      : 'Salvar Categoria'}
+                  </button>
+                </div>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* ========================================================================= */}
       {/* MODAL UNIDADE DE MEDIDA                                                   */}
@@ -4576,6 +5031,19 @@ export const CadastrosAuxiliares: React.FC = () => {
         descricao={modalExclusaoConfig.descricao}
         carregando={modalExclusaoConfig.carregando}
       />
+
+      {modalFotoInternetCatAberto && (
+        <ModalPesquisaFotosInternet
+          isOpen={modalFotoInternetCatAberto}
+          onClose={() => setModalFotoInternetCatAberto(false)}
+          onAdicionarFotos={(urls) => void handleSelecionarFotoInternetCat(urls)}
+          nomeInicial={catNome.trim()}
+          fotosAtuaisCount={0}
+          maxFotos={1}
+          segmentoLoja={segmentoLoja}
+          loja={loja}
+        />
+      )}
     </div>
   );
 };

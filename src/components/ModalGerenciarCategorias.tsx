@@ -14,7 +14,9 @@ import {
   Upload,
   Globe,
   Image as ImageIcon,
-  Link2
+  Link2,
+  Scissors,
+  Package
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -149,35 +151,40 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
     return nivelPai >= 2 ? 3 : 2;
   }, [categoriaPaiSelecionadaId, categorias, loja?.id]);
 
-  const opcoesPaisDisponiveis = useMemo(() => {
-    const lista: Array<{ id: string; label: string; nivel: 1 | 2 }> = [];
-    const editandoTemNetas = Boolean(
-      categoriaEditando &&
-        arvoreCategorias
-          .find((c) => c.id === categoriaEditando.id)
-          ?.subcategorias.some((s) => (s.subcategorias || []).length > 0)
-    );
-    const editandoTemFilhas = Boolean(
-      categoriaEditando &&
-        (categoriaEditando.subcategorias?.length ||
-          arvoreCategorias.find((c) => c.id === categoriaEditando.id)?.subcategorias.length)
-    );
-
-    for (const cat of arvoreCategorias) {
-      if (cat.id !== categoriaEditando?.id && !editandoTemNetas) {
-        lista.push({ id: cat.id, label: cat.nome, nivel: 1 });
-      }
-      for (const sub of cat.subcategorias || []) {
-        if (sub.id !== categoriaEditando?.id && !editandoTemFilhas) {
-          const ehFilhoDoEditado = categoriaEditando && obterCategoriaPaiId(sub, loja?.id) === categoriaEditando.id;
-          if (!ehFilhoDoEditado) {
-            lista.push({ id: sub.id, label: `${cat.nome} > ${sub.nome}`, nivel: 2 });
-          }
-        }
-      }
+  const renderIconeCategoria = (nome: string, className = 'w-5 h-5 text-emerald-700 dark:text-emerald-400') => {
+    const n = (nome || '')
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '');
+    if (
+      n.includes('servic') ||
+      n.includes('cort') ||
+      n.includes('cabel') ||
+      n.includes('barb') ||
+      n.includes('salao') ||
+      n.includes('manic') ||
+      n.includes('pedic') ||
+      n.includes('depil') ||
+      n.includes('sobranc') ||
+      n.includes('estetic') ||
+      n.includes('reflex')
+    ) {
+      return <Scissors className={className} />;
     }
-    return lista;
-  }, [arvoreCategorias, categoriaEditando, loja?.id]);
+    if (
+      n.includes('trat') ||
+      n.includes('spa') ||
+      n.includes('quim') ||
+      n.includes('color') ||
+      n.includes('hidrat') ||
+      n.includes('esmal') ||
+      n.includes('belez') ||
+      n.includes('maqui')
+    ) {
+      return <Sparkles className={className} />;
+    }
+    return <Package className={className} />;
+  };
 
   const categoriasDisponiveisParaVincular = useMemo(() => {
     const idsNoForm = new Set(subcategoriasForm.map((s) => s.id).filter(Boolean));
@@ -341,6 +348,7 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
 
   const iniciarEdicaoCategoria = (catAlvo: Categoria) => {
     const paiId = obterCategoriaPaiId(catAlvo, loja?.id) || '';
+    const nivelAlvo = obterNivelCategoria(catAlvo.id, categorias, loja?.id);
     setCategoriaEditando(catAlvo);
     setCategoriaPaiSelecionadaId(paiId);
     setNovoNome(catAlvo.nome);
@@ -348,12 +356,31 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
     setInputSubcategoria('');
     setIdsSubcategoriasRemovidas([]);
     setCategoriaParaVincularId('');
-    const filhas = (catAlvo.subcategorias || []).map((sub) => ({
+    const filhasRaw =
+      nivelAlvo < 3
+        ? (catAlvo.subcategorias && catAlvo.subcategorias.length > 0
+            ? catAlvo.subcategorias
+            : categorias.filter((c) => obterCategoriaPaiId(c, loja?.id) === catAlvo.id))
+        : [];
+    const filhas = filhasRaw.map((sub) => ({
       id: sub.id,
       nome: sub.nome,
       imagem_url: sub.imagem_url || null
     }));
     setSubcategoriasForm(filhas);
+    setErroMsg(null);
+    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
+
+  const iniciarNovaSubcategoriaParaPai = (catPai: Categoria) => {
+    setCategoriaEditando(null);
+    setCategoriaPaiSelecionadaId(catPai.id);
+    setNovoNome('');
+    setImagemUrlPai(null);
+    setInputSubcategoria('');
+    setSubcategoriasForm([]);
+    setIdsSubcategoriasRemovidas([]);
+    setCategoriaParaVincularId('');
     setErroMsg(null);
     formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
@@ -558,6 +585,29 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
       const imagemPaiLimpa = imagemUrlPai?.trim() || null;
       const paiIdFinal = categoriaPaiSelecionadaId || null;
 
+      // Se estiver criando múltiplos grupos no Nível 3 separados por vírgula
+      if (!categoriaEditando && nivelAtualForm === 3 && novoNome.includes(',')) {
+        const nomesGrupos = novoNome
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (nomesGrupos.length > 0 && paiIdFinal) {
+          let ordemBase = categorias.length + 1;
+          for (const nomeGrupo of nomesGrupos) {
+            await inserirSubcategoriaComFallback(
+              loja.id,
+              nomeGrupo,
+              paiIdFinal,
+              ordemBase++,
+              null
+            );
+          }
+          cancelarEdicao();
+          onCategoriasAtualizadas();
+          return;
+        }
+      }
+
       if (categoriaEditando) {
         const { data: catAtualizada, error: errUpdate } = await supabase
           .from('categorias')
@@ -755,15 +805,20 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
     }
   };
 
+  const paiFormObj = useMemo(
+    () => (categoriaPaiSelecionadaId ? categorias.find((c) => c.id === categoriaPaiSelecionadaId) || null : null),
+    [categoriaPaiSelecionadaId, categorias]
+  );
+
   return (
     <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in">
-      <div className="bg-slate-100 dark:bg-[#08131A] border-2 border-slate-300 dark:border-slate-400 rounded-2xl w-full max-w-lg p-5 sm:p-6 space-y-4 shadow-2xl text-black dark:text-white max-h-[92vh] flex flex-col">
+      <div className="bg-slate-100 dark:bg-[#08131A] border-2 border-slate-300 dark:border-slate-400 rounded-2xl w-full max-w-4xl p-5 sm:p-6 space-y-4 shadow-2xl text-black dark:text-white max-h-[92vh] flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-300 dark:border-slate-700 pb-3 shrink-0">
           <div className="flex items-center gap-2.5 text-emerald-600 dark:text-emerald-400">
             <FolderPlus className="w-5 h-5" />
             <h3 className="font-extrabold text-base text-black dark:text-white">
-              Gerenciar Categorias e Subcategorias
+              Gerenciar Categorias, Subcategorias e Grupos
             </h3>
           </div>
           <button
@@ -785,26 +840,37 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
           </div>
         )}
 
-        <div className="overflow-y-auto flex-1 space-y-4 pr-0.5">
-          {/* Formulário Integrado de Categoria, Subcategorias e Grupos */}
+        <div className="overflow-y-auto flex-1 space-y-5 pr-0.5">
+          {/* Formulário Contextual (Nível 1, Nível 2 ou Nível 3 — sem dropdown confuso) */}
           <form
             ref={formRef}
             onSubmit={handleSalvarFormularioCategoria}
-            className="space-y-3 bg-white dark:bg-[#050C10] border-2 border-slate-300 dark:border-slate-700 rounded-xl p-3.5"
+            className="space-y-3 bg-white dark:bg-[#050C10] border-2 border-slate-300 dark:border-slate-700 rounded-2xl p-4"
           >
-            <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-extrabold text-black dark:text-white uppercase tracking-wider">
-                {categoriaEditando
-                  ? `Editando Nível ${nivelAtualForm}: ${categoriaEditando.nome}`
-                  : nivelAtualForm === 1
-                  ? 'Nome da Categoria Principal (Nível 1)'
-                  : nivelAtualForm === 2
-                  ? 'Nome da Subcategoria (Nível 2)'
-                  : 'Nome do Grupo / Sub-subcategoria (Nível 3)'}
-              </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <label className="text-xs font-extrabold text-black dark:text-white uppercase tracking-wider block">
+                  {nivelAtualForm === 3
+                    ? categoriaEditando
+                      ? `Editar Grupo: ${categoriaEditando.nome}`
+                      : `Novo Grupo em ${paiFormObj?.nome || 'Subcategoria'}`
+                    : nivelAtualForm === 2
+                    ? categoriaEditando
+                      ? `Editar Subcategoria${paiFormObj ? ` (em ${paiFormObj.nome})` : ''}`
+                      : `Nova Subcategoria${paiFormObj ? ` (em ${paiFormObj.nome})` : ''}`
+                    : categoriaEditando
+                    ? `Editar Categoria: ${categoriaEditando.nome}`
+                    : 'Nova Categoria Principal'}
+                </label>
+                {paiFormObj && (
+                  <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 block mt-0.5">
+                    {nivelAtualForm === 3 ? `Subcategoria pai: ${paiFormObj.nome}` : `Categoria pai: ${paiFormObj.nome}`}
+                  </span>
+                )}
+              </div>
 
               <div className="flex items-center gap-2">
-                {geminiAtivo && !categoriaEditando && (
+                {geminiAtivo && !categoriaEditando && nivelAtualForm === 1 && (
                   <div className="relative">
                     <button
                       type="button"
@@ -853,13 +919,13 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
                   </div>
                 )}
 
-                {categoriaEditando && (
+                {(categoriaEditando || Boolean(categoriaPaiSelecionadaId)) && (
                   <button
                     type="button"
                     onClick={cancelarEdicao}
                     className="text-[11px] font-bold text-rose-600 dark:text-rose-400 hover:underline cursor-pointer"
                   >
-                    Cancelar edição
+                    {categoriaEditando ? 'Cancelar edição' : 'Voltar para Nova Categoria'}
                   </button>
                 )}
               </div>
@@ -870,146 +936,155 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
               required
               placeholder={
                 nivelAtualForm === 3
-                  ? 'Ex: Spa dos Pés, Esmaltação em Gel...'
+                  ? 'Nome do Grupo (separe vários por vírgula, ex: Corte Masculino, Corte Feminino)...'
                   : nivelAtualForm === 2
-                  ? 'Ex: Pedicure, Manicure, Cortes...'
-                  : 'Ex: Bebidas, Hortifrúti, Serviços...'
+                  ? 'Nome da Subcategoria (ex: Cortes, Coloração, Pedicure)...'
+                  : 'Nome da Categoria Principal (ex: Serviços, Produtos)...'
               }
               value={novoNome}
               onChange={(e) => setNovoNome(e.target.value)}
               className="w-full bg-slate-50 dark:bg-[#000000] border-2 border-slate-300 dark:border-slate-700 text-black dark:text-white placeholder-slate-400 rounded-xl px-3.5 py-2 text-xs font-semibold focus:border-emerald-600 dark:focus:border-emerald-500 focus:outline-none"
             />
 
-            {/* Seletor de Nível / Categoria Pai (até 3 níveis) */}
-            <div className="space-y-1">
-              <label className="text-xs font-bold text-black dark:text-slate-200 block">
-                Vincular dentro de (Nível Hierárquico)
-              </label>
-              <select
-                value={categoriaPaiSelecionadaId}
-                onChange={(e) => setCategoriaPaiSelecionadaId(e.target.value)}
-                className="w-full bg-slate-50 dark:bg-[#000000] border-2 border-slate-300 dark:border-slate-700 text-black dark:text-white rounded-xl px-3 py-2 text-xs font-semibold focus:border-emerald-600 dark:focus:border-emerald-500 focus:outline-none"
-              >
-                <option value="">Categoria Principal (Nível 1 — Raiz)</option>
-                {opcoesPaisDisponiveis.map((op) => (
-                  <option key={op.id} value={op.id}>
-                    {op.nivel === 1 ? `↳ Subcategoria de: ${op.label} (Nível 2)` : `↳↳ Grupo de: ${op.label} (Nível 3)`}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Foto opcional da Categoria Pai */}
-            <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-1.5">
-              <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#000000] overflow-hidden flex items-center justify-center shrink-0">
-                  {uploadingFotoAlvo === 'pai' ? (
-                    <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
-                  ) : imagemUrlPai ? (
-                    <img src={imagemUrlPai} alt="Capa da categoria" className="w-full h-full object-cover" />
-                  ) : (
-                    <ImageIcon className="w-4 h-4 text-slate-400" />
-                  )}
-                </div>
-
-                <div className="flex-1 min-w-0 space-y-1">
-                  <span className="text-xs font-bold text-black dark:text-slate-200 block">
-                    Foto da Categoria Pai (Opcional)
-                  </span>
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <label className="px-2.5 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-black dark:text-white border border-slate-300 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer">
-                      <Upload className="w-3 h-3" />
-                      <span>{imagemUrlPai ? 'Trocar' : 'Enviar Foto'}</span>
-                      <input
-                        type="file"
-                        accept="image/*"
-                        disabled={uploadingFotoAlvo === 'pai'}
-                        onChange={(e) => {
-                          const file = e.target.files?.[0];
-                          if (file) void handleUploadFotoLocal('pai', file);
-                          e.target.value = '';
-                        }}
-                        className="hidden"
-                      />
-                    </label>
-
-                    <button
-                      type="button"
-                      disabled={uploadingFotoAlvo === 'pai'}
-                      onClick={() => setModalFotoInternetAlvo({ tipo: 'pai' })}
-                      className="px-2.5 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-black dark:text-white border border-slate-300 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
-                      title="Buscar imagem via Serper.dev"
-                    >
-                      <Globe className="w-3 h-3" />
-                      <span>Buscar Foto</span>
-                    </button>
-
-                    {imagemUrlPai && (
-                      <button
-                        type="button"
-                        onClick={() => setImagemUrlPai(null)}
-                        className="px-2 py-1 rounded-lg bg-slate-200 hover:bg-rose-100 dark:bg-slate-800 dark:hover:bg-rose-950/50 text-black hover:text-rose-700 dark:text-slate-200 dark:hover:text-rose-300 border border-slate-300 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
-                        title="Remover foto da categoria"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        <span>Remover</span>
-                      </button>
+            {/* Foto opcional (Nível 1 e Nível 2) */}
+            {nivelAtualForm < 3 && (
+              <div className="p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-2">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-[#000000] overflow-hidden flex items-center justify-center shrink-0">
+                    {uploadingFotoAlvo === 'pai' ? (
+                      <Loader2 className="w-4 h-4 animate-spin text-emerald-600" />
+                    ) : imagemUrlPai ? (
+                      <img src={imagemUrlPai} alt="Capa da categoria" className="w-full h-full object-cover" />
+                    ) : (
+                      <ImageIcon className="w-4 h-4 text-slate-400" />
                     )}
                   </div>
-                </div>
-              </div>
-              <p className="text-[11px] text-slate-600 dark:text-slate-400 leading-snug">
-                Opcional — se você usa subcategorias com fotos próprias, não precisa preencher aqui.
-              </p>
-            </div>
 
-            {/* Seção Reativa: Filhos vinculados (Nível 2 ou Nível 3) ou Bloqueio de Nível 4 */}
-            {nivelAtualForm >= 3 ? (
-              <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-500/10 border border-amber-300 dark:border-amber-500/30 flex items-start gap-2 text-xs font-semibold text-amber-900 dark:text-amber-300">
-                <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
-                <span>
-                  Nível 3 (Grupo / Sub-subcategoria) — limite máximo da hierarquia atingido. Não é possível criar um 4º nível abaixo deste grupo.
-                </span>
+                  <div className="flex-1 min-w-0 space-y-1">
+                    <span className="text-xs font-bold text-black dark:text-slate-200 block">
+                      {nivelAtualForm === 2 ? 'Foto da Subcategoria (Opcional)' : 'Foto da Categoria (Opcional)'}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <label className="px-2.5 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-black dark:text-white border border-slate-300 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer">
+                        <Upload className="w-3 h-3" />
+                        <span>{imagemUrlPai ? 'Trocar' : 'Enviar Foto'}</span>
+                        <input
+                          type="file"
+                          accept="image/*"
+                          disabled={uploadingFotoAlvo === 'pai'}
+                          onChange={(e) => {
+                            const file = e.target.files?.[0];
+                            if (file) void handleUploadFotoLocal('pai', file);
+                            e.target.value = '';
+                          }}
+                          className="hidden"
+                        />
+                      </label>
+
+                      <button
+                        type="button"
+                        disabled={uploadingFotoAlvo === 'pai'}
+                        onClick={() => setModalFotoInternetAlvo({ tipo: 'pai' })}
+                        className="px-2.5 py-1 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-black dark:text-white border border-slate-300 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
+                        title="Buscar imagem via Serper.dev"
+                      >
+                        <Globe className="w-3 h-3" />
+                        <span>Buscar Foto</span>
+                      </button>
+
+                      {imagemUrlPai && (
+                        <button
+                          type="button"
+                          onClick={() => setImagemUrlPai(null)}
+                          className="px-2 py-1 rounded-lg bg-slate-200 hover:bg-rose-100 dark:bg-slate-800 dark:hover:bg-rose-950/50 text-black hover:text-rose-700 dark:text-slate-200 dark:hover:text-rose-300 border border-slate-300 dark:border-slate-700 text-[11px] font-bold inline-flex items-center gap-1 transition cursor-pointer"
+                          title="Remover foto"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>Remover</span>
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                </div>
+                <input
+                  type="url"
+                  value={imagemUrlPai || ''}
+                  onChange={(e) => setImagemUrlPai(e.target.value || null)}
+                  placeholder="Ou cole a URL da imagem (opcional)..."
+                  className="w-full bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 text-black dark:text-white placeholder-slate-400 rounded-xl px-3 py-1.5 text-xs focus:border-emerald-600 dark:focus:border-emerald-500 focus:outline-none"
+                />
               </div>
-            ) : (
+            )}
+
+            {/* Seção Reativa: Lista Vertical Limpa de Filhos (Nível 1 -> Subcategorias | Nível 2 -> Grupos 3º Nível) */}
+            {nivelAtualForm < 3 && (
             <div className="space-y-2 pt-1">
               <div className="flex items-center justify-between">
                 <label className="text-sm font-bold text-black dark:text-slate-200 flex items-center gap-1.5">
                   <Tags className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                   <span>
                     {nivelAtualForm === 2
-                      ? 'Grupos / Sub-subcategorias vinculadas (Nível 3 - Opcional)'
+                      ? 'Grupos / 3º Nível (Opcional)'
                       : 'Subcategorias vinculadas (Opcional)'}
                   </span>
                 </label>
                 <span className="text-xs font-medium text-black dark:text-slate-300">
-                  Separe por vírgula ou Enter
+                  {subcategoriasForm.length} {subcategoriasForm.length === 1 ? 'item' : 'itens'}
                 </span>
               </div>
 
               {subcategoriasForm.length > 0 && (
-                <div className="space-y-1.5 p-2 rounded-xl bg-slate-100 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 max-h-44 overflow-y-auto">
+                <div className="space-y-1.5 p-2 rounded-xl bg-slate-100 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 max-h-60 overflow-y-auto">
                   {subcategoriasForm.map((sub, idx) => {
                     const carregandoSub = uploadingFotoAlvo === `sub-${idx}`;
+                    const qtdSubForm = sub.id ? (contagemProdutosPorCat[sub.id] || 0) : 0;
+                    const qtdGruposForm = sub.id
+                      ? categorias.filter((c) => obterCategoriaPaiId(c, loja?.id) === sub.id).length
+                      : 0;
+
                     return (
                       <div
-                        key={`${sub.id || 'novo'}-${sub.nome}-${idx}`}
-                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-white dark:bg-[#050C10] border border-slate-200 dark:border-slate-800"
+                        key={`${sub.id || 'novo'}-${idx}`}
+                        className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-white dark:bg-[#050C10] border border-slate-200 dark:border-slate-800"
                       >
-                        <div className="flex items-center gap-2 min-w-0 flex-1">
-                          <div className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 overflow-hidden flex items-center justify-center shrink-0">
-                            {carregandoSub ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
-                            ) : sub.imagem_url ? (
-                              <img src={sub.imagem_url} alt={sub.nome} className="w-full h-full object-cover" />
-                            ) : (
-                              <ImageIcon className="w-3.5 h-3.5 text-slate-400" />
-                            )}
-                          </div>
+                        <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                          {nivelAtualForm === 1 && (
+                            <div className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-900 overflow-hidden flex items-center justify-center shrink-0">
+                              {carregandoSub ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-600" />
+                              ) : sub.imagem_url ? (
+                                <img src={sub.imagem_url} alt={sub.nome} className="w-full h-full object-cover" />
+                              ) : (
+                                <ImageIcon className="w-3.5 h-3.5 text-slate-400" />
+                              )}
+                            </div>
+                          )}
                           <div className="min-w-0 flex-1">
-                            <span className="text-xs font-bold text-black dark:text-slate-100 truncate block">
-                              {sub.nome}
-                            </span>
+                            {nivelAtualForm === 2 ? (
+                              <input
+                                type="text"
+                                value={sub.nome}
+                                onChange={(e) => {
+                                  const val = e.target.value;
+                                  setSubcategoriasForm((prev) =>
+                                    prev.map((item, i) => (i === idx ? { ...item, nome: val } : item))
+                                  );
+                                }}
+                                className="w-full bg-transparent text-xs font-bold text-black dark:text-slate-100 focus:outline-none"
+                              />
+                            ) : (
+                              <>
+                                <span className="text-xs font-bold text-black dark:text-slate-100 block break-words">
+                                  {sub.nome}
+                                </span>
+                                {sub.id && (
+                                  <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400 block">
+                                    {qtdGruposForm} {qtdGruposForm === 1 ? 'grupo' : 'grupos'} • {qtdSubForm}{' '}
+                                    {qtdSubForm === 1 ? 'item' : 'itens'}
+                                  </span>
+                                )}
+                              </>
+                            )}
                             {sub.existenteVinculada && (
                               <span className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-400 block">
                                 Existente vinculada (mantém itens)
@@ -1019,62 +1094,65 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
                         </div>
 
                         <div className="flex items-center gap-1 shrink-0">
-                          <label
-                            className="p-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-black dark:text-white border border-slate-300 dark:border-slate-700 transition cursor-pointer"
-                            title="Enviar foto da subcategoria"
-                          >
-                            <Upload className="w-3 h-3" />
-                            <input
-                              type="file"
-                              accept="image/*"
-                              disabled={carregandoSub}
-                              onChange={(e) => {
-                                const file = e.target.files?.[0];
-                                if (file) void handleUploadFotoLocal(idx, file);
-                                e.target.value = '';
-                              }}
-                              className="hidden"
-                            />
-                          </label>
+                          {nivelAtualForm === 1 && (
+                            <>
+                              <label
+                                className="p-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-black dark:text-white border border-slate-300 dark:border-slate-700 transition cursor-pointer"
+                                title="Enviar foto da subcategoria"
+                              >
+                                <Upload className="w-3 h-3" />
+                                <input
+                                  type="file"
+                                  accept="image/*"
+                                  disabled={carregandoSub}
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0];
+                                    if (file) void handleUploadFotoLocal(idx, file);
+                                    e.target.value = '';
+                                  }}
+                                  className="hidden"
+                                />
+                              </label>
 
-                          <button
-                            type="button"
-                            disabled={carregandoSub}
-                            onClick={() =>
-                              setModalFotoInternetAlvo({
-                                tipo: 'subcategoria',
-                                index: idx,
-                                termo: sub.nome
-                              })
-                            }
-                            className="p-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-black dark:text-white border border-slate-300 dark:border-slate-700 transition cursor-pointer disabled:opacity-50"
-                            title="Buscar foto na internet (Serper.dev)"
-                          >
-                            <Globe className="w-3 h-3" />
-                          </button>
+                              <button
+                                type="button"
+                                disabled={carregandoSub}
+                                onClick={() =>
+                                  setModalFotoInternetAlvo({
+                                    tipo: 'subcategoria',
+                                    index: idx,
+                                    termo: sub.nome
+                                  })
+                                }
+                                className="p-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-black dark:text-white border border-slate-300 dark:border-slate-700 transition cursor-pointer disabled:opacity-50"
+                                title="Buscar foto na internet (Serper.dev)"
+                              >
+                                <Globe className="w-3 h-3" />
+                              </button>
 
-                          {sub.imagem_url && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setSubcategoriasForm((prev) =>
-                                  prev.map((item, i) => (i === idx ? { ...item, imagem_url: null } : item))
-                                )
-                              }
-                              className="p-1.5 rounded-lg bg-slate-200 hover:bg-rose-100 dark:bg-slate-800 dark:hover:bg-rose-950/50 text-black hover:text-rose-700 dark:text-slate-200 dark:hover:text-rose-300 border border-slate-300 dark:border-slate-700 transition cursor-pointer"
-                              title="Remover foto desta subcategoria"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
+                              {sub.id && (
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    const subObj = categorias.find((c) => c.id === sub.id);
+                                    if (subObj) iniciarEdicaoCategoria(subObj);
+                                  }}
+                                  className="p-1.5 rounded-lg bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-black dark:text-white border border-slate-300 dark:border-slate-700 transition cursor-pointer"
+                                  title="Editar subcategoria e seus grupos"
+                                >
+                                  <Edit2 className="w-3 h-3" />
+                                </button>
+                              )}
+                            </>
                           )}
 
                           <button
                             type="button"
                             onClick={() => removerChipSubcategoria(idx)}
                             className="p-1.5 rounded-lg text-slate-600 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 transition cursor-pointer"
-                            title={sub.existenteVinculada ? 'Desvincular do formulário' : 'Remover subcategoria'}
+                            title={sub.existenteVinculada ? 'Desvincular do formulário' : 'Excluir item'}
                           >
-                            <X className="w-3.5 h-3.5" />
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>
@@ -1086,7 +1164,11 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
               <div className="flex gap-2">
                 <input
                   type="text"
-                  placeholder="Ex: Cortes, Depilação, Manicure..."
+                  placeholder={
+                    nivelAtualForm === 2
+                      ? 'Ex: Corte Masculino, Corte Feminino, Corte Infantil...'
+                      : 'Ex: Cortes, Depilação, Manicure...'
+                  }
                   value={inputSubcategoria}
                   onChange={(e) => setInputSubcategoria(e.target.value)}
                   onKeyDown={(e) => {
@@ -1103,12 +1185,12 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
                   className="hubi-btn-neutral px-3 py-1.5 rounded-xl bg-slate-200 hover:bg-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 text-black dark:text-white border border-slate-300 dark:border-slate-700 font-bold text-xs flex items-center gap-1 transition cursor-pointer shrink-0"
                 >
                   <Plus className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                  <span>Adicionar</span>
+                  <span>{nivelAtualForm === 2 ? 'Adicionar Grupo' : 'Adicionar Subcategoria'}</span>
                 </button>
               </div>
 
               {/* Vincular categoria já existente como subcategoria sem perder itens */}
-              {categoriasDisponiveisParaVincular.length > 0 && (
+              {categoriasDisponiveisParaVincular.length > 0 && nivelAtualForm === 1 && (
                 <div className="pt-1 space-y-1">
                   <div className="flex gap-2">
                     <select
@@ -1155,22 +1237,22 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
                 {categoriaEditando
                   ? 'Salvar Alterações'
                   : nivelAtualForm === 3
-                  ? 'Salvar Grupo (Nível 3)'
+                  ? 'Salvar Grupo(s)'
                   : nivelAtualForm === 2
-                  ? 'Salvar Subcategoria (Nível 2)'
+                  ? 'Salvar Subcategoria'
                   : 'Salvar Categoria'}
               </span>
             </button>
           </form>
 
-          {/* Lista Geral de Categorias e Subcategorias */}
-          <div className="space-y-2 pt-1">
+          {/* Lista em Blocos Horizontais por Categoria Raiz + Cards Visuais */}
+          <div className="space-y-3 pt-1">
             <div className="flex items-center justify-between text-sm text-black dark:text-slate-300 font-bold">
-              <span>Categorias Cadastradas:</span>
+              <span>Categorias por Departamento:</span>
               <span>{arvoreCategorias.length} principais ({categorias.length} total)</span>
             </div>
 
-            <div className="space-y-2 pr-0.5">
+            <div className="space-y-4 pr-0.5">
               {arvoreCategorias.length === 0 ? (
                 <div className="text-center py-6 text-sm text-black dark:text-slate-300 font-semibold">
                   Nenhuma categoria criada ainda.
@@ -1179,36 +1261,54 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
                 arvoreCategorias.map((cat) => {
                   const subcategorias = cat.subcategorias || [];
                   const totalPai = contagemProdutosPorCat[cat.id] || 0;
+                  const totalGruposPai = subcategorias.reduce(
+                    (acc, s) => acc + (s.subcategorias || []).length,
+                    0
+                  );
 
                   return (
-                    <div
+                    <section
                       key={cat.id}
-                      className="bg-white dark:bg-[#000000] border-2 border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-xs space-y-2 transition"
+                      className="bg-white dark:bg-[#000000] border border-slate-200 dark:border-slate-700 rounded-2xl overflow-hidden shadow-xs"
                     >
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="flex items-center gap-2.5 flex-1 min-w-0 text-left">
-                          {cat.imagem_url && (
+                      {/* Cabeçalho do Bloco */}
+                      <div className="px-4 py-3 border-b border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-900/70 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                        <div className="flex items-center gap-3 min-w-0">
+                          {cat.imagem_url ? (
                             <img
                               src={cat.imagem_url}
                               alt={cat.nome}
-                              className="w-8 h-8 rounded-lg object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                              className="w-10 h-10 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
                             />
+                          ) : (
+                            <div className="w-10 h-10 rounded-xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/15 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
+                              {renderIconeCategoria(cat.nome, 'w-5 h-5 text-emerald-700 dark:text-emerald-400')}
+                            </div>
                           )}
-                          <div className="flex items-baseline gap-2 flex-wrap min-w-0">
-                            <span className="font-extrabold text-sm text-black dark:text-white line-clamp-2 break-words" title={cat.nome}>
+                          <div className="min-w-0">
+                            <h4 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white leading-tight break-words">
                               {cat.nome}
-                            </span>
-                            <span className="px-2 py-0.5 rounded-full text-xs font-bold bg-slate-100 dark:bg-slate-800 text-black dark:text-slate-200 border border-slate-300 dark:border-slate-700 shrink-0">
-                              {totalPai} {totalPai === 1 ? 'item' : 'itens'}
+                            </h4>
+                            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
+                              {subcategorias.length} {subcategorias.length === 1 ? 'subcategoria' : 'subcategorias'} • {totalGruposPai}{' '}
+                              {totalGruposPai === 1 ? 'grupo' : 'grupos'} • {totalPai} {totalPai === 1 ? 'item' : 'itens'}
                             </span>
                           </div>
                         </div>
 
-                        <div className="flex items-center gap-1 shrink-0 pt-0.5">
+                        <div className="flex items-center gap-1.5 shrink-0 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => iniciarNovaSubcategoriaParaPai(cat)}
+                            className="px-2.5 py-1.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Nova Subcategoria</span>
+                          </button>
                           <button
                             type="button"
                             onClick={() => iniciarEdicaoCategoria(cat)}
-                            className="p-1.5 text-slate-600 hover:text-emerald-700 dark:text-slate-400 dark:hover:text-emerald-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-900 transition cursor-pointer"
+                            className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-black dark:text-slate-200 border border-slate-300 dark:border-slate-700 transition cursor-pointer"
                             title="Editar Categoria e Subcategorias"
                           >
                             <Edit2 className="w-3.5 h-3.5" />
@@ -1217,7 +1317,7 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
                             type="button"
                             disabled={excluindoId === cat.id}
                             onClick={() => abrirModalExclusao(cat)}
-                            className="p-1.5 text-slate-600 hover:text-rose-600 dark:text-slate-400 dark:hover:text-rose-400 rounded-lg hover:bg-slate-100 dark:hover:bg-slate-900 transition disabled:opacity-50 cursor-pointer"
+                            className="p-1.5 rounded-xl bg-slate-100 hover:bg-rose-50 dark:bg-slate-800 dark:hover:bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-slate-300 dark:border-slate-700 transition disabled:opacity-50 cursor-pointer"
                             title="Excluir Categoria"
                           >
                             {excluindoId === cat.id ? (
@@ -1229,116 +1329,110 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
                         </div>
                       </div>
 
-                      {/* Subcategorias Indentadas Abaixo da Categoria Mãe (Nível 2 + Nível 3) */}
-                      {subcategorias.length > 0 && (
-                        <div className="pl-3 border-l-2 border-emerald-500/40 space-y-1.5 pt-1">
-                          {subcategorias.map((sub) => {
-                            const qtdSub = contagemProdutosPorCat[sub.id] || 0;
-                            const gruposNivel3 = sub.subcategorias || [];
-                            return (
-                              <div key={sub.id} className="space-y-1">
-                                <div className="flex items-center justify-between py-1.5 px-2.5 rounded-lg bg-slate-50 dark:bg-slate-900/70 text-sm">
-                                  <div className="flex items-center gap-1.5 min-w-0">
-                                    <CornerDownRight className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                    {sub.imagem_url && (
-                                      <img
-                                        src={sub.imagem_url}
-                                        alt={sub.nome}
-                                        className="w-6 h-6 rounded-md object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                                      />
+                      {/* Grid de Cards Visuais de Subcategorias ou Faixa Vazia */}
+                      <div className="p-3.5">
+                        {subcategorias.length === 0 ? (
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-900/40 text-xs font-semibold text-slate-800 dark:text-slate-300">
+                            <span>Nenhuma subcategoria cadastrada em {cat.nome}.</span>
+                            <button
+                              type="button"
+                              onClick={() => iniciarNovaSubcategoriaParaPai(cat)}
+                              className="px-2.5 py-1 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-xs inline-flex items-center gap-1 transition cursor-pointer self-start sm:self-auto"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Adicionar primeira subcategoria</span>
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                            {subcategorias.map((sub) => {
+                              const qtdSub = contagemProdutosPorCat[sub.id] || 0;
+                              const gruposNivel3 = sub.subcategorias || [];
+                              const fotoSub = sub.imagem_url || cat.imagem_url || null;
+
+                              return (
+                                <div
+                                  key={sub.id}
+                                  className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 p-3 flex flex-col justify-between gap-2.5 transition hover:border-emerald-400"
+                                >
+                                  <div className="space-y-2">
+                                    <div className="flex items-start gap-2.5">
+                                      {fotoSub ? (
+                                        <img
+                                          src={fotoSub}
+                                          alt={sub.nome}
+                                          className="w-12 h-12 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                                        />
+                                      ) : (
+                                        <div className="w-12 h-12 rounded-xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/15 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
+                                          {renderIconeCategoria(sub.nome, 'w-5 h-5 text-emerald-700 dark:text-emerald-400')}
+                                        </div>
+                                      )}
+
+                                      <div className="flex-1 min-w-0">
+                                        <h5 className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white leading-snug line-clamp-2 break-words">
+                                          {sub.nome}
+                                        </h5>
+                                        <div className="flex flex-wrap items-center gap-1 mt-1">
+                                          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200 dark:bg-slate-800 dark:text-emerald-300 dark:border-slate-700">
+                                            {gruposNivel3.length} {gruposNivel3.length === 1 ? 'grupo' : 'grupos'}
+                                          </span>
+                                          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-800 border border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700">
+                                            {qtdSub} {qtdSub === 1 ? 'item' : 'itens'}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    {gruposNivel3.length > 0 && (
+                                      <div className="p-2 rounded-lg bg-slate-50 dark:bg-[#050C10] border border-slate-200 dark:border-slate-800 text-[11px] text-slate-800 dark:text-slate-300 leading-relaxed">
+                                        <span className="font-bold text-emerald-700 dark:text-emerald-400 block">
+                                          Grupos:
+                                        </span>
+                                        <p className="break-words">
+                                          {gruposNivel3.map((g) => g.nome).join(' • ')}
+                                        </p>
+                                      </div>
                                     )}
-                                    <span className="font-semibold text-black dark:text-slate-200 truncate">
-                                      {sub.nome}
-                                    </span>
-                                    <span className="text-xs font-bold text-black dark:text-slate-300 shrink-0">
-                                      ({qtdSub})
-                                    </span>
                                   </div>
-                                  <div className="flex items-center gap-1 shrink-0">
+
+                                  <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-1.5">
                                     <button
                                       type="button"
                                       onClick={() => iniciarNovoGrupoParaSubcategoria(sub)}
-                                      className="px-1.5 py-0.5 text-[10px] font-bold rounded bg-slate-200 hover:bg-emerald-300 text-black dark:bg-slate-800 dark:hover:bg-emerald-600 dark:text-slate-200 dark:hover:text-white border border-slate-300 dark:border-slate-700 transition cursor-pointer"
+                                      className="px-2 py-1 rounded-lg bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-[11px] flex items-center gap-1 transition cursor-pointer"
                                       title="Adicionar Grupo / Sub-nível (Nível 3)"
                                     >
-                                      + Grupo
+                                      <Plus className="w-3 h-3" />
+                                      <span>Grupo</span>
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => iniciarEdicaoCategoria(sub)}
-                                      className="p-1 text-slate-500 hover:text-emerald-700 dark:hover:text-emerald-400 rounded transition cursor-pointer"
-                                      title="Editar subcategoria e seus grupos"
-                                    >
-                                      <Edit2 className="w-3 h-3" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      disabled={excluindoId === sub.id}
-                                      onClick={() => abrirModalExclusao(sub)}
-                                      className="p-1 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 rounded transition cursor-pointer"
-                                      title="Excluir Subcategoria"
-                                    >
-                                      <Trash2 className="w-3 h-3" />
-                                    </button>
+                                    <div className="flex items-center gap-1">
+                                      <button
+                                        type="button"
+                                        onClick={() => iniciarEdicaoCategoria(sub)}
+                                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-black dark:text-slate-200 border border-slate-300 dark:border-slate-700 transition cursor-pointer"
+                                        title="Editar subcategoria, foto e grupos"
+                                      >
+                                        <Edit2 className="w-3 h-3" />
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={excluindoId === sub.id}
+                                        onClick={() => abrirModalExclusao(sub)}
+                                        className="p-1.5 rounded-lg bg-slate-100 hover:bg-rose-50 dark:bg-slate-800 dark:hover:bg-rose-500/15 text-rose-600 dark:text-rose-400 border border-slate-300 dark:border-slate-700 transition cursor-pointer"
+                                        title="Excluir Subcategoria"
+                                      >
+                                        <Trash2 className="w-3 h-3" />
+                                      </button>
+                                    </div>
                                   </div>
                                 </div>
-
-                                {/* Nível 3: Grupos / Sub-subcategorias */}
-                                {gruposNivel3.length > 0 && (
-                                  <div className="pl-4 ml-3 border-l-2 border-slate-300 dark:border-slate-700 space-y-1">
-                                    {gruposNivel3.map((grupo) => {
-                                      const qtdGrupo = contagemProdutosPorCat[grupo.id] || 0;
-                                      return (
-                                        <div
-                                          key={grupo.id}
-                                          className="flex items-center justify-between py-1 px-2 rounded-lg bg-slate-100/80 dark:bg-slate-900/40 text-xs"
-                                        >
-                                          <div className="flex items-center gap-1.5 min-w-0">
-                                            <CornerDownRight className="w-3 h-3 text-slate-500 dark:text-slate-400 shrink-0" />
-                                            {grupo.imagem_url && (
-                                              <img
-                                                src={grupo.imagem_url}
-                                                alt={grupo.nome}
-                                                className="w-5 h-5 rounded object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                                              />
-                                            )}
-                                            <span className="font-semibold text-black dark:text-slate-300 truncate">
-                                              {grupo.nome}
-                                            </span>
-                                            <span className="text-[11px] font-bold text-black dark:text-slate-400 shrink-0">
-                                              ({qtdGrupo})
-                                            </span>
-                                          </div>
-                                          <div className="flex items-center gap-1 shrink-0">
-                                            <button
-                                              type="button"
-                                              onClick={() => iniciarEdicaoCategoria(grupo)}
-                                              className="p-1 text-slate-500 hover:text-emerald-700 dark:hover:text-emerald-400 rounded transition cursor-pointer"
-                                              title="Editar Grupo"
-                                            >
-                                              <Edit2 className="w-3 h-3" />
-                                            </button>
-                                            <button
-                                              type="button"
-                                              disabled={excluindoId === grupo.id}
-                                              onClick={() => abrirModalExclusao(grupo)}
-                                              className="p-1 text-slate-500 hover:text-rose-600 dark:hover:text-rose-400 rounded transition cursor-pointer"
-                                              title="Excluir Grupo"
-                                            >
-                                              <Trash2 className="w-3 h-3" />
-                                            </button>
-                                          </div>
-                                        </div>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    </section>
                   );
                 })
               )}
