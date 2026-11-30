@@ -94,7 +94,7 @@ import { CardConexaoMercadoLivre } from './mercadolivre/CardConexaoMercadoLivre'
 import { CardConexaoShopee } from './shopee/CardConexaoShopee';
 import { CardParametrosHubiAdmin } from './configuracoes/CardParametrosHubiAdmin';
 import { ModalComoObterGeminiApiKey } from './configuracoes/ModalComoObterGeminiApiKey';
-import { comprimirFotoProduto } from '../utils/imageCompressor';
+import { comprimirLogoComTransparencia } from '../utils/imageCompressor';
 import { useLojaProntidao } from '../hooks/useLojaProntidao';
 import {
   notificarConfiguracaoSalvaParaOnboarding,
@@ -1997,31 +1997,33 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
     if (!file || !loja?.id) return;
     let previewUrlParaRevogar: string | undefined;
     try {
-      const comprimido = await comprimirFotoProduto(file, {
-        maxDimension: 512,
-        quality: 0.82,
-        mimeType: 'image/jpeg'
+      const comprimido = await comprimirLogoComTransparencia(file, {
+        maxDimension: 600,
+        quality: 0.92
       });
       previewUrlParaRevogar = comprimido.previewUrl;
 
-      const fileName = `logos/${loja.id}_${Date.now()}.jpg`;
+      const timestamp = Date.now();
+      const ext = comprimido.mimeType === 'image/webp' ? 'webp' : 'png';
+      const fileName = `logos/${loja.id}_${timestamp}.${ext}`;
 
       let bucketEscolhido = 'produtos';
       let uploadRes = await supabase.storage
         .from(bucketEscolhido)
-        .upload(fileName, comprimido.blob, { upsert: true, contentType: 'image/jpeg' });
+        .upload(fileName, comprimido.blob, { upsert: true, contentType: comprimido.mimeType });
 
       if (uploadRes.error) {
         bucketEscolhido = 'fotos';
         uploadRes = await supabase.storage
           .from(bucketEscolhido)
-          .upload(fileName, comprimido.blob, { upsert: true, contentType: 'image/jpeg' });
+          .upload(fileName, comprimido.blob, { upsert: true, contentType: comprimido.mimeType });
       }
 
       if (!uploadRes.error) {
         const { data } = supabase.storage.from(bucketEscolhido).getPublicUrl(fileName);
         if (data?.publicUrl) {
-          setUrlLogo(data.publicUrl);
+          const separador = data.publicUrl.includes('?') ? '&' : '?';
+          setUrlLogo(`${data.publicUrl}${separador}t=${timestamp}`);
           marcarInteracaoFisica();
           return;
         }

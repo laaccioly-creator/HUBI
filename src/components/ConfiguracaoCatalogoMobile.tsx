@@ -47,6 +47,7 @@ import { MobileHeader } from './layout/MobileHeader';
 import { useTheme } from '../contexts/ThemeContext';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import { notificarConfiguracaoSalvaParaOnboarding } from '../services/onboardingSetupService';
+import { comprimirLogoComTransparencia } from '../utils/imageCompressor';
 
 type SubTelaCatalogoMobile =
   | 'hub'                  // TELA001
@@ -477,27 +478,40 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
   const handleUploadLogo = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !loja?.id) return;
+    let previewUrlParaRevogar: string | undefined;
     try {
-      const ext = file.name.split('.').pop() || 'png';
-      const fileName = `logos/${loja.id}_${Date.now()}.${ext}`;
+      const comprimido = await comprimirLogoComTransparencia(file, {
+        maxDimension: 600,
+        quality: 0.92
+      });
+      previewUrlParaRevogar = comprimido.previewUrl;
 
-      const { data, error } = await supabase.storage.from('produtos').upload(fileName, file, { upsert: true });
+      const timestamp = Date.now();
+      const ext = comprimido.mimeType === 'image/webp' ? 'webp' : 'png';
+      const fileName = `logos/${loja.id}_${timestamp}.${ext}`;
+
+      const { data, error } = await supabase.storage
+        .from('produtos')
+        .upload(fileName, comprimido.blob, { upsert: true, contentType: comprimido.mimeType });
       if (!error && data) {
         const { data: pData } = supabase.storage.from('produtos').getPublicUrl(fileName);
         if (pData?.publicUrl) {
-          setUrlLogo(pData.publicUrl);
+          const separador = pData.publicUrl.includes('?') ? '&' : '?';
+          setUrlLogo(`${pData.publicUrl}${separador}t=${timestamp}`);
           return;
         }
       }
 
-      // Fallback base64
-      const reader = new FileReader();
-      reader.onloadend = () => {
-        if (typeof reader.result === 'string') setUrlLogo(reader.result);
-      };
-      reader.readAsDataURL(file);
+      setUrlLogo(comprimido.dataUrl);
     } catch (err) {
       console.warn('Erro ao enviar logo:', err);
+    } finally {
+      if (previewUrlParaRevogar && previewUrlParaRevogar.startsWith('blob:')) {
+        try {
+          URL.revokeObjectURL(previewUrlParaRevogar);
+        } catch {}
+      }
+      e.target.value = '';
     }
   };
 

@@ -35,11 +35,44 @@ export interface PaginaApresentacaoCatalogoProps {
   onAgendarComProfissional: (profissional: UsuarioLoja) => void;
 }
 
+const PREPOSICOES_TITULO = new Set([
+  'de',
+  'da',
+  'do',
+  'das',
+  'dos',
+  'e',
+  'em',
+  'para',
+  'com',
+  'por',
+  'a',
+  'o',
+  'as',
+  'os'
+]);
+
+function formatarTituloEspecialidade(texto: string): string {
+  const limpo = String(texto || '').trim();
+  if (!limpo) return '';
+  return limpo
+    .toLowerCase()
+    .split(/\s+/)
+    .map((palavra, indice) => {
+      if (indice > 0 && PREPOSICOES_TITULO.has(palavra)) {
+        return palavra;
+      }
+      return palavra.charAt(0).toUpperCase() + palavra.slice(1);
+    })
+    .join(' ');
+}
+
 interface CardEspecialidadeLanding {
   id: string;
   nome: string;
   categoriaPaiNome: string | null;
   descricao: string;
+  descricaoPersonalizada: string | null;
   imagemSubcategoria: string | null;
   imagemPai: string | null;
 }
@@ -48,7 +81,7 @@ interface SlideHeroEspecialidade {
   id: string;
   nome: string;
   categoriaPaiNome: string | null;
-  descricao: string;
+  descricaoPersonalizada: string | null;
   imagemUrl: string;
 }
 
@@ -78,26 +111,29 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
 
       if (subcategoriasAtivas.length > 0) {
         for (const sub of subcategoriasAtivas) {
+          const descPersonalizada = sub.descricao?.trim() || pai.descricao?.trim() || null;
           cards.push({
             id: sub.id,
             nome: sub.nome,
             categoriaPaiNome: pai.nome,
             descricao:
-              sub.descricao?.trim() ||
-              pai.descricao?.trim() ||
+              descPersonalizada ||
               `Veja os procedimentos, valores e horários disponíveis em ${sub.nome}.`,
+            descricaoPersonalizada: descPersonalizada,
             imagemSubcategoria: sub.imagem_url?.trim() || null,
             imagemPai
           });
         }
       } else {
+        const descPersonalizada = pai.descricao?.trim() || null;
         cards.push({
           id: pai.id,
           nome: pai.nome,
           categoriaPaiNome: null,
           descricao:
-            pai.descricao?.trim() ||
+            descPersonalizada ||
             `Veja os procedimentos, valores e horários disponíveis em ${pai.nome}.`,
+          descricaoPersonalizada: descPersonalizada,
           imagemSubcategoria: null,
           imagemPai
         });
@@ -136,7 +172,7 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
           id: card.id,
           nome: card.nome,
           categoriaPaiNome: card.categoriaPaiNome,
-          descricao: card.descricao,
+          descricaoPersonalizada: card.descricaoPersonalizada,
           imagemUrl
         });
       }
@@ -247,37 +283,29 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
             <div className="absolute inset-0 bg-black/45 z-10 pointer-events-none" />
             <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/25 to-black/40 z-10 pointer-events-none" />
 
-            {/* Conteúdo Central Limpo com Tipografia Branca Pura */}
-            <div className="relative z-20 max-w-5xl mx-auto px-12 sm:px-16 py-14 flex flex-col items-center text-center space-y-5 text-white">
-              <div className="space-y-3 max-w-3xl">
-                <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight leading-tight text-white drop-shadow-md">
-                  {slideAtual.nome}
+            {/* Conteúdo Central Discreto e Elegante com Tipografia Branca */}
+            <div className="relative z-20 max-w-4xl mx-auto px-12 sm:px-16 py-14 flex flex-col items-center text-center space-y-5 text-white">
+              <div className="space-y-3 max-w-2xl">
+                <h1 className="text-3xl sm:text-4xl md:text-5xl font-semibold tracking-tight leading-tight text-white drop-shadow-md">
+                  {formatarTituloEspecialidade(slideAtual.nome)}
                 </h1>
+                <div className="w-10 h-0.5 bg-white/75 rounded-full mx-auto" />
 
-                {slideAtual.descricao && (
-                  <p className="text-sm sm:text-lg text-white/95 max-w-2xl mx-auto leading-relaxed font-medium drop-shadow-sm">
-                    {slideAtual.descricao}
+                {slideAtual.descricaoPersonalizada && (
+                  <p className="text-sm sm:text-base text-white/90 max-w-xl mx-auto leading-relaxed font-normal drop-shadow-sm pt-1">
+                    {slideAtual.descricaoPersonalizada}
                   </p>
                 )}
               </div>
 
-              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+              <div className="pt-1">
                 <button
                   type="button"
                   onClick={() => onSelecionarEspecialidade(slideAtual.id)}
-                  className="px-6 py-3.5 rounded-2xl text-sm font-black bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 shadow-lg transition cursor-pointer inline-flex items-center gap-2 active:scale-95"
+                  className="px-6 py-2.5 rounded-full text-xs sm:text-sm font-semibold bg-white/15 hover:bg-emerald-300 text-white hover:text-black border border-white/40 hover:border-emerald-300 backdrop-blur-sm shadow-md transition-all cursor-pointer inline-flex items-center gap-2 active:scale-95"
                 >
-                  <Calendar className="w-4 h-4" />
-                  <span>Agendar Horário / Ver Procedimentos</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onAbrirVitrineCompleta}
-                  className="px-6 py-3.5 rounded-2xl text-sm font-bold bg-white hover:bg-slate-100 text-black border border-white/80 shadow-lg transition cursor-pointer inline-flex items-center gap-2 active:scale-95"
-                >
-                  <Store className="w-4 h-4" />
-                  <span>Ver Vitrine Completa</span>
+                  <Calendar className="w-3.5 h-3.5" />
+                  <span>Ver Procedimentos & Agendar</span>
                 </button>
               </div>
             </div>

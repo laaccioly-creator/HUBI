@@ -99,12 +99,13 @@ async function desenharEComprimirFonte(
   const maxDimension = options?.maxDimension ?? MAX_DIMENSION_PADRAO;
   const quality = options?.quality ?? QUALITY_PADRAO;
   const mimeType = options?.mimeType ?? MIME_TYPE_PADRAO;
+  const preservaTransparencia = mimeType !== 'image/jpeg';
 
   const { width, height } = calcularDimensoesProporcionais(origWidth, origHeight, maxDimension);
 
   let canvas: HTMLCanvasElement | null = document.createElement('canvas');
   let ctx: CanvasRenderingContext2D | null = canvas.getContext('2d', {
-    alpha: false,
+    alpha: preservaTransparencia,
     willReadFrequently: false
   });
 
@@ -117,9 +118,11 @@ async function desenharEComprimirFonte(
     canvas.height = height;
 
     ctx.imageSmoothingEnabled = true;
-    ctx.imageSmoothingQuality = 'medium';
+    ctx.imageSmoothingQuality = preservaTransparencia ? 'high' : 'medium';
 
-    if (mimeType === 'image/jpeg') {
+    if (preservaTransparencia) {
+      ctx.clearRect(0, 0, width, height);
+    } else {
       ctx.fillStyle = '#FFFFFF';
       ctx.fillRect(0, 0, width, height);
     }
@@ -285,4 +288,20 @@ export async function gerarPayloadBase64IA(origem: File | Blob): Promise<Payload
       }
     }
   }
+}
+
+/**
+ * Comprime e redimensiona logos preservando integralmente o canal alfa (PNG/WebP),
+ * sem nunca converter para JPEG nem preencher fundo branco.
+ */
+export async function comprimirLogoComTransparencia(
+  origem: File | Blob,
+  opcoes?: { maxDimension?: number; quality?: number }
+): Promise<CompressResult> {
+  const mimeType = origem.type === 'image/webp' ? 'image/webp' : 'image/png';
+  return comprimirFotoProduto(origem, {
+    maxDimension: opcoes?.maxDimension ?? 600,
+    quality: opcoes?.quality ?? 0.92,
+    mimeType
+  });
 }

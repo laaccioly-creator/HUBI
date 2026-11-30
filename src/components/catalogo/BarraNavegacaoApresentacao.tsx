@@ -47,7 +47,7 @@ export const BarraNavegacaoApresentacao = forwardRef<HTMLElement, BarraNavegacao
               <img
                 src={loja.url_logo}
                 alt={loja.nome_fantasia}
-                className="h-10 w-auto max-w-[180px] object-contain shrink-0"
+                className="h-10 w-auto max-w-[180px] object-contain shrink-0 bg-transparent border-0 p-0"
               />
             ) : (
               <div className="h-10 w-10 rounded-xl flex items-center justify-center font-black text-sm text-white shrink-0 bg-emerald-600 border border-emerald-400/50">
