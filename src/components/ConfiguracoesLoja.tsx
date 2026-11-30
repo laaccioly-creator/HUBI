@@ -1997,40 +1997,76 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
     if (!file || !loja?.id) return;
     let previewUrlParaRevogar: string | undefined;
     try {
-      const comprimido = await comprimirLogoComTransparencia(file, {
-        maxDimension: 600,
-        quality: 0.92
-      });
-      previewUrlParaRevogar = comprimido.previewUrl;
+      const ehPngOriginal = file.type === 'image/png' || /\.png$/i.test(file.name);
+      const ehWebpOriginal = file.type === 'image/webp' || /\.webp$/i.test(file.name);
+
+      let blobFinal: Blob;
+      let mimeFinal: string;
+      let dataUrlFallback: string | null = null;
+
+      if ((ehPngOriginal || ehWebpOriginal) && file.size <= 2 * 1024 * 1024) {
+        blobFinal = file;
+        mimeFinal = ehWebpOriginal ? 'image/webp' : 'image/png';
+      } else {
+        const comprimido = await comprimirLogoComTransparencia(file, {
+          maxDimension: 600,
+          quality: 0.92
+        });
+        previewUrlParaRevogar = comprimido.previewUrl;
+        blobFinal = comprimido.blob;
+        mimeFinal = comprimido.mimeType;
+        dataUrlFallback = comprimido.dataUrl;
+      }
 
       const timestamp = Date.now();
-      const ext = comprimido.mimeType === 'image/webp' ? 'webp' : 'png';
+      const ext = mimeFinal === 'image/webp' ? 'webp' : 'png';
       const fileName = `logos/${loja.id}_${timestamp}.${ext}`;
 
       let bucketEscolhido = 'produtos';
       let uploadRes = await supabase.storage
         .from(bucketEscolhido)
-        .upload(fileName, comprimido.blob, { upsert: true, contentType: comprimido.mimeType });
+        .upload(fileName, blobFinal, { upsert: true, contentType: mimeFinal });
 
       if (uploadRes.error) {
         bucketEscolhido = 'fotos';
         uploadRes = await supabase.storage
           .from(bucketEscolhido)
-          .upload(fileName, comprimido.blob, { upsert: true, contentType: comprimido.mimeType });
+          .upload(fileName, blobFinal, { upsert: true, contentType: mimeFinal });
       }
 
+      let urlFinal = '';
       if (!uploadRes.error) {
         const { data } = supabase.storage.from(bucketEscolhido).getPublicUrl(fileName);
         if (data?.publicUrl) {
           const separador = data.publicUrl.includes('?') ? '&' : '?';
-          setUrlLogo(`${data.publicUrl}${separador}t=${timestamp}`);
-          marcarInteracaoFisica();
-          return;
+          urlFinal = `${data.publicUrl}${separador}t=${timestamp}`;
         }
       }
 
-      setUrlLogo(comprimido.dataUrl);
-      marcarInteracaoFisica();
+      if (!urlFinal) {
+        if (dataUrlFallback) {
+          urlFinal = dataUrlFallback;
+        } else {
+          urlFinal = await new Promise<string>((resolve) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+            reader.onerror = () => resolve('');
+            reader.readAsDataURL(blobFinal);
+          });
+        }
+      }
+
+      if (urlFinal) {
+        setUrlLogo(urlFinal);
+        marcarInteracaoFisica();
+        const { error: erroUpdateLogo } = await supabase
+          .from('lojas')
+          .update({ url_logo: urlFinal })
+          .eq('id', loja.id);
+        if (!erroUpdateLogo) {
+          setLoja({ ...loja, url_logo: urlFinal });
+        }
+      }
     } catch (err) {
       console.error('Erro no upload logo:', err);
     } finally {
@@ -2775,8 +2811,8 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                 >
                   {urlLogo ? (
                     <div className="flex flex-col items-center gap-2.5">
-                      <div className="w-24 h-24 rounded-2xl overflow-hidden border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900">
-                        <img src={urlLogo} alt="Logo da Loja" className="w-full h-full object-contain p-2" />
+                      <div className="h-20 w-auto max-w-[220px] px-4 rounded-2xl overflow-hidden border border-slate-700 bg-neutral-900 flex items-center justify-center">
+                        <img src={urlLogo} alt="Logo da Loja" className="h-14 w-auto max-w-full object-contain bg-transparent border-0 p-0" />
                       </div>
                       <label className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer active:scale-95 transition shadow-xs">
                         <input type="file" accept="image/*" onChange={handleUploadLogo} className="hidden" />
@@ -5421,8 +5457,8 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
             {/* Logo */}
             <div className="flex flex-col items-center justify-center p-6 bg-slate-50 dark:bg-slate-950 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-3">
               {urlLogo ? (
-                <div className="relative group w-24 h-24 rounded-2xl overflow-hidden border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900">
-                  <img src={urlLogo} alt="Logo" className="w-full h-full object-contain p-2" />
+                <div className="relative group h-24 w-auto max-w-[260px] px-5 rounded-2xl overflow-hidden border border-slate-700 bg-neutral-900 flex items-center justify-center">
+                  <img src={urlLogo} alt="Logo" className="h-16 w-auto max-w-full object-contain bg-transparent border-0 p-0" />
                   <label className="absolute inset-0 bg-black/70 opacity-0 group-hover:opacity-100 transition flex items-center justify-center text-[10px] font-bold text-white cursor-pointer">
                     <input type="file" accept="image/*" onChange={handleUploadLogo} className="hidden" />
                     Trocar Logo

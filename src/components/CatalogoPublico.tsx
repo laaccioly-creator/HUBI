@@ -3106,7 +3106,7 @@ Fico no aguardo da confirmação! ✨`;
             <button
               type="button"
               onClick={voltarInicioCatalogo}
-              className="shrink-0 rounded-full cursor-pointer"
+              className="shrink-0 bg-transparent border-0 p-0 cursor-pointer"
               title={loja?.nome_fantasia || 'Catálogo Online'}
               aria-label="Início do catálogo"
             >
@@ -3114,7 +3114,7 @@ Fico no aguardo da confirmação! ✨`;
                 <img
                   src={loja.url_logo}
                   alt={loja.nome_fantasia}
-                  className="h-8 w-auto max-w-[130px] object-contain shrink-0"
+                  className="h-8 w-auto max-w-[130px] object-contain shrink-0 bg-transparent border-0 p-0"
                 />
               ) : (
                 <div
@@ -3246,7 +3246,7 @@ Fico no aguardo da confirmação! ✨`;
           {/* Identidade da Loja e Mensagem Institucional (Esquerda) */}
           <div className="flex items-center gap-3 min-w-0 max-w-[50%] lg:max-w-[45%]">
             {loja?.url_logo ? (
-              <img src={loja.url_logo} alt={loja.nome_fantasia} className="h-10 w-auto max-w-[180px] object-contain shrink-0" />
+              <img src={loja.url_logo} alt={loja.nome_fantasia} className="h-10 w-auto max-w-[180px] object-contain shrink-0 bg-transparent border-0 p-0" />
             ) : (
               <div
                 className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-white shadow text-base shrink-0 ${
@@ -5296,7 +5296,7 @@ Fico no aguardo da confirmação! ✨`;
                     <img
                       src={loja.url_logo}
                       alt={loja.nome_fantasia}
-                      className="h-10 w-auto max-w-[160px] object-contain shrink-0"
+                      className="h-10 w-auto max-w-[160px] object-contain shrink-0 bg-transparent border-0 p-0"
                     />
                   ) : (
                     <div

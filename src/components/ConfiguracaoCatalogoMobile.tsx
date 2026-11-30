@@ -480,29 +480,67 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
     if (!file || !loja?.id) return;
     let previewUrlParaRevogar: string | undefined;
     try {
-      const comprimido = await comprimirLogoComTransparencia(file, {
-        maxDimension: 600,
-        quality: 0.92
-      });
-      previewUrlParaRevogar = comprimido.previewUrl;
+      const ehPngOriginal = file.type === 'image/png' || /\.png$/i.test(file.name);
+      const ehWebpOriginal = file.type === 'image/webp' || /\.webp$/i.test(file.name);
+
+      let blobFinal: Blob;
+      let mimeFinal: string;
+      let dataUrlFallback: string | null = null;
+
+      if ((ehPngOriginal || ehWebpOriginal) && file.size <= 2 * 1024 * 1024) {
+        blobFinal = file;
+        mimeFinal = ehWebpOriginal ? 'image/webp' : 'image/png';
+      } else {
+        const comprimido = await comprimirLogoComTransparencia(file, {
+          maxDimension: 600,
+          quality: 0.92
+        });
+        previewUrlParaRevogar = comprimido.previewUrl;
+        blobFinal = comprimido.blob;
+        mimeFinal = comprimido.mimeType;
+        dataUrlFallback = comprimido.dataUrl;
+      }
 
       const timestamp = Date.now();
-      const ext = comprimido.mimeType === 'image/webp' ? 'webp' : 'png';
+      const ext = mimeFinal === 'image/webp' ? 'webp' : 'png';
       const fileName = `logos/${loja.id}_${timestamp}.${ext}`;
 
       const { data, error } = await supabase.storage
         .from('produtos')
-        .upload(fileName, comprimido.blob, { upsert: true, contentType: comprimido.mimeType });
+        .upload(fileName, blobFinal, { upsert: true, contentType: mimeFinal });
+
+      let urlFinal = '';
       if (!error && data) {
         const { data: pData } = supabase.storage.from('produtos').getPublicUrl(fileName);
         if (pData?.publicUrl) {
           const separador = pData.publicUrl.includes('?') ? '&' : '?';
-          setUrlLogo(`${pData.publicUrl}${separador}t=${timestamp}`);
-          return;
+          urlFinal = `${pData.publicUrl}${separador}t=${timestamp}`;
         }
       }
 
-      setUrlLogo(comprimido.dataUrl);
+      if (!urlFinal) {
+        if (dataUrlFallback) {
+          urlFinal = dataUrlFallback;
+        } else {
+          urlFinal = await new Promise<string>((resolve) => {
+            const reader = new FileReader();
+            reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+            reader.onerror = () => resolve('');
+            reader.readAsDataURL(blobFinal);
+          });
+        }
+      }
+
+      if (urlFinal) {
+        setUrlLogo(urlFinal);
+        const { error: erroUpdateLogo } = await supabase
+          .from('lojas')
+          .update({ url_logo: urlFinal })
+          .eq('id', loja.id);
+        if (!erroUpdateLogo) {
+          await recarregarDadosLoja();
+        }
+      }
     } catch (err) {
       console.warn('Erro ao enviar logo:', err);
     } finally {
