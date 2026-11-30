@@ -11,10 +11,14 @@ import {
   Calendar,
   CalendarOff,
   ListChecks,
-  Camera
+  Camera,
+  Edit2,
+  Trash2,
+  Phone
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
+import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { usePermissions } from '../hooks/usePermissions';
 import { UsuarioLoja, MetricasUsuario } from '../types';
 import { ModalUsuarioDrawer } from './ModalUsuarioDrawer';
@@ -99,6 +103,7 @@ export const UsuariosGestao: React.FC = () => {
   const { loja } = useAuth();
   const { isDark } = useTheme();
   const permissions = usePermissions();
+  const { confirmar, mostrarSucesso, mostrarErro } = useFeedbackModal();
 
   useEffect(() => {
     if (!permissions.podeAcessarUsuarios) {
@@ -113,6 +118,7 @@ export const UsuariosGestao: React.FC = () => {
   const [usuarioExpediente, setUsuarioExpediente] = useState<UsuarioLoja | null>(null);
   const [usuarioServicos, setUsuarioServicos] = useState<UsuarioLoja | null>(null);
   const [usuarioBloqueioAgenda, setUsuarioBloqueioAgenda] = useState<UsuarioLoja | null>(null);
+  const [excluindoId, setExcluindoId] = useState<string | null>(null);
   const [contagemServicos, setContagemServicos] = useState<Record<string, number>>({});
   const [hoveredUserId, setHoveredUserId] = useState<string | null>(null);
   const [usuarioFotoAlvo, setUsuarioFotoAlvo] = useState<UsuarioLoja | null>(null);
@@ -351,6 +357,37 @@ export const UsuariosGestao: React.FC = () => {
       return;
     }
     await processarNovaFotoColaborador(file);
+  };
+
+  const obterContatoColaborador = (u: UsuarioLoja): string => {
+    if (u.whatsapp_atendimento) return formatarTelefone(u.whatsapp_atendimento);
+    if (u.email?.includes('@hubi.app') || u.email?.includes('@hubi.internal')) {
+      return formatarTelefone(u.email.split('@')[0]);
+    }
+    return u.email || '';
+  };
+
+  const handleExcluirColaborador = (u: UsuarioLoja) => {
+    if (!loja?.id || u.perfil === 'owner') return;
+    confirmar({
+      titulo: 'Excluir Colaborador?',
+      mensagem: `Tem certeza que deseja remover "${u.nome_completo}" da equipe desta loja?`,
+      textoConfirmar: 'Excluir Colaborador',
+      textoCancelar: 'Cancelar',
+      onConfirmar: async () => {
+        try {
+          setExcluindoId(u.id);
+          await usuarioService.excluirOperador(u.id, loja.id);
+          mostrarSucesso('Colaborador removido da equipe com sucesso.');
+          await carregarUsuariosEMetricas();
+        } catch (err: unknown) {
+          const msg = err instanceof Error ? err.message : 'Não foi possível excluir o colaborador.';
+          mostrarErro(msg);
+        } finally {
+          setExcluindoId(null);
+        }
+      }
+    });
   };
 
   // Renderizar Gráfico Donut/Pizza Interativo
@@ -602,7 +639,11 @@ export const UsuariosGestao: React.FC = () => {
                           iniciarTrocaFotoRapida(u, true);
                         }}
                         disabled={salvandoFotoId === u.id}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold bg-slate-200 hover:bg-slate-300 text-black border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-white dark:border-slate-700 active:scale-95 cursor-pointer disabled:opacity-60"
+                        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium active:scale-95 cursor-pointer disabled:opacity-60 ${
+                          isDark
+                            ? 'bg-slate-800 hover:bg-slate-700 text-white border border-slate-700 transition-colors'
+                            : 'bg-transparent border border-slate-200 text-slate-700 hover:bg-emerald-300 hover:border-emerald-400 hover:text-black transition-colors'
+                        }`}
                         title={u.url_foto ? 'Atualizar foto do colaborador' : 'Inserir foto do colaborador'}
                       >
                         {salvandoFotoId === u.id ? (
@@ -610,7 +651,7 @@ export const UsuariosGestao: React.FC = () => {
                         ) : (
                           <Camera className="w-3 h-3" />
                         )}
-                        <span>{u.url_foto ? 'Atualizar Foto' : 'Inserir Foto'}</span>
+                        <span>{u.url_foto ? 'Foto' : 'Inserir'}</span>
                       </button>
                       {u.presta_servicos && (
                         <>
@@ -620,7 +661,11 @@ export const UsuariosGestao: React.FC = () => {
                               e.stopPropagation();
                               setUsuarioExpediente(u);
                             }}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 active:scale-95 cursor-pointer"
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium active:scale-95 cursor-pointer ${
+                              isDark
+                                ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 hover:bg-emerald-500/20 transition-colors'
+                                : 'bg-transparent border border-slate-200 text-slate-700 hover:bg-emerald-300 hover:border-emerald-400 hover:text-black transition-colors'
+                            }`}
                             title="Configurar Expediente de Atendimento"
                           >
                             <Calendar className="w-3 h-3" />
@@ -633,7 +678,11 @@ export const UsuariosGestao: React.FC = () => {
                               e.stopPropagation();
                               setUsuarioServicos(u);
                             }}
-                            className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold bg-sky-500/10 text-sky-600 dark:text-sky-400 border border-sky-500/20 active:scale-95 cursor-pointer"
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium active:scale-95 cursor-pointer ${
+                              isDark
+                                ? 'bg-sky-500/10 text-sky-400 border border-sky-500/20 hover:bg-sky-500/20 transition-colors'
+                                : 'bg-transparent border border-slate-200 text-slate-700 hover:bg-emerald-300 hover:border-emerald-400 hover:text-black transition-colors'
+                            }`}
                             title="Atribuir Serviços Habilitados"
                           >
                             <ListChecks className="w-3 h-3" />
@@ -649,15 +698,15 @@ export const UsuariosGestao: React.FC = () => {
                                 e.stopPropagation();
                                 setUsuarioBloqueioAgenda(u);
                               }}
-                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold active:scale-95 cursor-pointer ${
+                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium active:scale-95 cursor-pointer ${
                                 isDark
                                   ? 'bg-transparent text-amber-300 border border-slate-700 hover:bg-amber-500/20 hover:border-amber-500/40 transition-colors'
-                                  : 'bg-transparent text-slate-700 border border-slate-200 hover:bg-emerald-300 hover:border-emerald-400 hover:text-black transition-colors'
+                                  : 'bg-transparent border border-slate-200 text-slate-700 hover:bg-emerald-300 hover:border-emerald-400 hover:text-black transition-colors'
                               }`}
-                              title="Registrar Férias, Ausência ou Remanejar Agenda"
+                              title="Registrar Férias, Ausência, Desligamento ou Remanejar Agenda"
                             >
                               <CalendarOff className="w-3 h-3" />
-                              <span>Férias / Ausência</span>
+                              <span>Ausência</span>
                             </button>
                           )}
                         </>
@@ -746,17 +795,12 @@ export const UsuariosGestao: React.FC = () => {
           <div className={`border rounded-3xl p-5 sm:p-6 shadow-sm space-y-4 ${isDark ? 'bg-[#000000] border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`}>
             
             {/* Título da Tabela */}
-            <div className={`flex items-center justify-between border-b pb-3.5 text-xs font-black uppercase tracking-wider px-3 ${isDark ? 'border-slate-800 text-slate-400' : 'border-slate-200 text-slate-700'}`}>
-              <div className="flex-1 min-w-[180px] sm:min-w-[210px] pr-3">Nome</div>
-              <div className="w-28 shrink-0">Foto</div>
-              <div className="w-28 shrink-0">Expediente</div>
-              <div className="w-28 shrink-0">Serviços</div>
-              {permissions.podeGerenciarAgendaEquipe && (
-                <div className="w-32 shrink-0">Ausências</div>
-              )}
-              <div className="w-24 text-right">Faturamento</div>
-              <div className="w-16 text-right">Vendas</div>
-              <div className="w-14 text-right">%</div>
+            <div className={`flex items-center justify-between border-b pb-3 text-xs font-black uppercase tracking-wider px-3 ${isDark ? 'border-slate-800 text-slate-400' : 'border-slate-200 text-slate-700'}`}>
+              <div>Colaborador</div>
+              <div className="flex items-center gap-6">
+                <span>Ações</span>
+                <span className="min-w-[80px] text-right">Vendas</span>
+              </div>
             </div>
 
             {/* Linhas da Tabela */}
@@ -778,6 +822,10 @@ export const UsuariosGestao: React.FC = () => {
                   const perc = Number(user.percentual_participacao_30d) || 0;
                   const corUser = dadosGraficoUsuarios.find(d => d.id === user.id)?.cor || '#64748B';
                   const isHovered = hoveredUserId === user.id;
+                  const contatoTexto = obterContatoColaborador(user);
+                  const classeBotaoSecundario = isDark
+                    ? 'bg-transparent border border-slate-700 text-slate-200 hover:bg-slate-800 hover:border-slate-500 transition-colors'
+                    : 'bg-transparent border border-slate-200 text-slate-700 hover:bg-emerald-300 hover:border-emerald-400 hover:text-black transition-colors';
 
                   return (
                     <div
@@ -785,41 +833,43 @@ export const UsuariosGestao: React.FC = () => {
                       onClick={() => handleAbrirEdicao(user)}
                       onMouseEnter={() => setHoveredUserId(user.id)}
                       onMouseLeave={() => setHoveredUserId(null)}
-                      className={`py-4 px-3 flex items-center justify-between rounded-2xl transition cursor-pointer group ${
-                        isHovered 
-                          ? (isDark ? 'bg-slate-900 ring-1 ring-emerald-500/40 shadow-sm' : 'bg-slate-100 ring-2 ring-emerald-500/40 shadow-sm') 
-                          : (isDark ? 'hover:bg-slate-900/60' : 'hover:bg-slate-50')
+                      className={`py-3.5 px-3 flex items-start gap-3.5 rounded-2xl transition cursor-pointer group ${
+                        isHovered
+                          ? (isDark ? 'bg-slate-900 ring-1 ring-emerald-500/40 shadow-sm' : 'bg-slate-50 ring-1 ring-emerald-500/40 shadow-sm')
+                          : (isDark ? 'hover:bg-slate-900/60' : 'hover:bg-slate-50/80')
                       }`}
                     >
-                      {/* Nome e Badge de Perfil */}
-                      <div className="flex items-center gap-3.5 flex-1 min-w-[180px] sm:min-w-[210px] pr-3">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            iniciarTrocaFotoRapida(user, false);
-                          }}
-                          title={user.url_foto ? 'Clique para atualizar a foto' : 'Clique para inserir foto'}
-                          className={`w-11 h-11 rounded-xl border font-black text-xs flex items-center justify-center shrink-0 transition overflow-hidden cursor-pointer ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'}`}
-                          style={{ borderColor: isHovered ? corUser : (isDark ? '#475569' : '#CBD5E1') }}
-                        >
-                          {salvandoFotoId === user.id ? (
-                            <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
-                          ) : user.url_foto ? (
-                            <img
-                              src={user.url_foto}
-                              alt={user.nome_completo}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            formatarIniciais(user.nome_completo)
-                          )}
-                        </button>
+                      {/* Avatar à esquerda */}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          iniciarTrocaFotoRapida(user, false);
+                        }}
+                        title={user.url_foto ? 'Clique para atualizar a foto' : 'Clique para inserir foto'}
+                        className={`w-11 h-11 rounded-full border font-black text-xs flex items-center justify-center shrink-0 transition overflow-hidden cursor-pointer mt-0.5 ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'}`}
+                        style={{ borderColor: isHovered ? corUser : (isDark ? '#475569' : '#CBD5E1') }}
+                      >
+                        {salvandoFotoId === user.id ? (
+                          <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
+                        ) : user.url_foto ? (
+                          <img
+                            src={user.url_foto}
+                            alt={user.nome_completo}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          formatarIniciais(user.nome_completo)
+                        )}
+                      </button>
 
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
+                      {/* Bloco flexível à direita em 2 linhas */}
+                      <div className="flex-1 min-w-0 space-y-1.5">
+                        {/* Linha 1: Nome + Botões de ação na mesma linha */}
+                        <div className="flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
                             <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: corUser }} />
-                            <span className={`font-black text-sm truncate transition ${isDark ? 'text-white group-hover:text-emerald-400' : 'text-black group-hover:text-emerald-600'}`}>
+                            <span className={`font-bold text-base truncate transition ${isDark ? 'text-white group-hover:text-emerald-400' : 'text-slate-900 group-hover:text-emerald-700'}`}>
                               {user.nome_completo}
                             </span>
 
@@ -830,112 +880,139 @@ export const UsuariosGestao: React.FC = () => {
                             )}
                           </div>
 
-                          <div className="flex items-center gap-2 mt-1 min-w-0">
-                            {renderBadgePerfilColaborador(user)}
-
-                            <span className={`text-sm leading-relaxed truncate font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                              {user.whatsapp_atendimento ? formatarTelefone(user.whatsapp_atendimento) : ((user.email?.includes('@hubi.app') || user.email?.includes('@hubi.internal')) ? formatarTelefone(user.email.split('@')[0]) : user.email)}
-                            </span>
-                          </div>
-                        </div>
-                      </div>
-
-                      {/* Coluna FOTO RÁPIDA */}
-                      <div className="w-28 shrink-0 flex justify-start">
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            iniciarTrocaFotoRapida(user, false);
-                          }}
-                          disabled={salvandoFotoId === user.id}
-                          className="inline-flex items-center gap-1.5 text-[10px] bg-slate-200 hover:bg-slate-300 text-black border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-white dark:border-slate-700 px-2.5 py-1 rounded-full font-black uppercase tracking-wider transition cursor-pointer disabled:opacity-60"
-                          title={user.url_foto ? 'Atualizar foto do colaborador' : 'Inserir foto do colaborador'}
-                        >
-                          {salvandoFotoId === user.id ? (
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                          ) : (
-                            <Camera className="w-3 h-3" />
-                          )}
-                          <span>{user.url_foto ? 'Foto' : 'Inserir'}</span>
-                        </button>
-                      </div>
-
-                      {/* Coluna EXPEDIENTE */}
-                      <div className="w-28 shrink-0 flex justify-start">
-                        {user.presta_servicos && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setUsuarioExpediente(user);
-                            }}
-                            className="inline-flex items-center gap-1.5 text-[10px] bg-emerald-500/15 text-emerald-800 dark:text-emerald-400 border border-emerald-500/30 px-2.5 py-1 rounded-full font-black uppercase tracking-wider hover:bg-emerald-500/25 transition cursor-pointer"
-                            title="Configurar Grade de Expediente / Agenda deste Colaborador"
-                          >
-                            <Calendar className="w-3 h-3" />
-                            <span>EXPEDIENTE</span>
-                          </button>
-                        )}
-                      </div>
-
-                      {/* Coluna SERVIÇOS */}
-                      <div className="w-28 shrink-0 flex justify-start">
-                        {user.presta_servicos && (
-                          <button
-                            type="button"
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              setUsuarioServicos(user);
-                            }}
-                            className="inline-flex items-center gap-1.5 text-[10px] bg-sky-500/15 text-sky-800 dark:text-sky-400 border border-sky-500/30 px-2.5 py-1 rounded-full font-black uppercase tracking-wider hover:bg-sky-500/25 transition cursor-pointer"
-                            title="Atribuir Serviços Habilitados em Lote"
-                          >
-                            <ListChecks className="w-3 h-3" />
-                            <span>
-                              SERVIÇOS{(contagemServicos[user.id] || 0) > 0 ? ` (${contagemServicos[user.id]})` : ''}
-                            </span>
-                          </button>
-                        )}
-                      </div>
-
-                      {/* Coluna AUSÊNCIAS / FÉRIAS */}
-                      {permissions.podeGerenciarAgendaEquipe && (
-                        <div className="w-32 shrink-0 flex justify-start">
-                          {user.presta_servicos && (
+                          <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                setUsuarioBloqueioAgenda(user);
+                                iniciarTrocaFotoRapida(user, false);
                               }}
-                              className={`inline-flex items-center gap-1 text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-wider cursor-pointer ${
-                                isDark
-                                  ? 'bg-transparent text-amber-300 border border-slate-700 hover:bg-amber-500/20 hover:border-amber-500/40 transition-colors'
-                                  : 'bg-transparent text-slate-700 border border-slate-200 hover:bg-emerald-300 hover:border-emerald-400 hover:text-black transition-colors'
-                              }`}
-                              title="Registrar Férias, Atestado, Ausência ou Remanejar Agenda"
+                              disabled={salvandoFotoId === user.id}
+                              className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer disabled:opacity-60 ${classeBotaoSecundario}`}
+                              title={user.url_foto ? 'Atualizar foto do colaborador' : 'Inserir foto do colaborador'}
                             >
-                              <CalendarOff className="w-3 h-3" />
-                              <span>Férias / Ausência</span>
+                              {salvandoFotoId === user.id ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                              ) : (
+                                <Camera className="w-3.5 h-3.5" />
+                              )}
+                              <span>{user.url_foto ? 'Foto' : 'Inserir'}</span>
                             </button>
-                          )}
+
+                            {user.presta_servicos && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setUsuarioExpediente(user);
+                                  }}
+                                  className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${classeBotaoSecundario}`}
+                                  title="Configurar Grade de Expediente / Agenda deste Colaborador"
+                                >
+                                  <Calendar className="w-3.5 h-3.5" />
+                                  <span>Expediente</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setUsuarioServicos(user);
+                                  }}
+                                  className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${classeBotaoSecundario}`}
+                                  title="Atribuir Serviços Habilitados em Lote"
+                                >
+                                  <ListChecks className="w-3.5 h-3.5" />
+                                  <span>
+                                    Serviços{(contagemServicos[user.id] || 0) > 0 ? ` (${contagemServicos[user.id]})` : ''}
+                                  </span>
+                                </button>
+
+                                {permissions.podeGerenciarAgendaEquipe && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setUsuarioBloqueioAgenda(user);
+                                    }}
+                                    className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${classeBotaoSecundario}`}
+                                    title="Registrar Férias, Atestado, Folga, Desligamento ou Remanejar Agenda"
+                                  >
+                                    <CalendarOff className="w-3.5 h-3.5" />
+                                    <span>Ausência</span>
+                                  </button>
+                                )}
+                              </>
+                            )}
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                handleAbrirEdicao(user);
+                              }}
+                              className={`h-8 w-8 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer ${classeBotaoSecundario}`}
+                              title="Editar colaborador"
+                            >
+                              <Edit2 className="w-3.5 h-3.5" />
+                            </button>
+
+                            {user.perfil !== 'owner' && (
+                              <button
+                                type="button"
+                                disabled={excluindoId === user.id}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  handleExcluirColaborador(user);
+                                }}
+                                className={`h-8 w-8 rounded-lg inline-flex items-center justify-center shrink-0 cursor-pointer disabled:opacity-50 ${
+                                  isDark
+                                    ? 'bg-transparent border border-slate-700 text-slate-300 hover:bg-rose-500/20 hover:border-rose-500/40 hover:text-rose-300 transition-colors'
+                                    : 'bg-transparent border border-slate-200 text-slate-600 hover:bg-rose-100 hover:border-rose-300 hover:text-rose-700 transition-colors'
+                                }`}
+                                title="Excluir colaborador"
+                              >
+                                {excluindoId === user.id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                )}
+                              </button>
+                            )}
+                          </div>
                         </div>
-                      )}
 
-                      {/* Faturamento */}
-                      <div className={`w-24 text-right text-xs font-mono font-black ${isDark ? 'text-white' : 'text-black'}`}>
-                        {fat > 0 ? formatarMoeda(fat) : '-'}
-                      </div>
+                        {/* Linha 2: Função/Cargo + Telefone completo + Resumo de Vendas */}
+                        <div className="flex items-center justify-between gap-4">
+                          <div className="flex items-center flex-wrap gap-2.5 min-w-0">
+                            {renderBadgePerfilColaborador(user)}
 
-                      {/* Vendas */}
-                      <div className={`w-16 text-right text-xs font-mono font-black ${isDark ? 'text-white' : 'text-black'}`}>
-                        {count > 0 ? count : '-'}
-                      </div>
+                            {contatoTexto && (
+                              <span className={`inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium whitespace-nowrap ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                                <Phone className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-slate-400' : 'text-slate-500'}`} />
+                                <span>{contatoTexto}</span>
+                              </span>
+                            )}
+                          </div>
 
-                      {/* % Participação */}
-                      <div className={`w-14 text-right text-xs font-mono font-black ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>
-                        {perc > 0 ? `${perc.toFixed(1)}%` : '-'}
+                          <div className="shrink-0 text-right whitespace-nowrap text-xs font-mono font-bold">
+                            {count > 0 || fat > 0 ? (
+                              <span className="inline-flex items-center gap-1.5">
+                                <span className={isDark ? 'text-slate-200' : 'text-slate-900'}>
+                                  {count} {count === 1 ? 'venda' : 'vendas'} • {formatarMoeda(fat)}
+                                </span>
+                                {perc > 0 && (
+                                  <span className={isDark ? 'text-emerald-400' : 'text-emerald-700'}>
+                                    ({perc.toFixed(1)}%)
+                                  </span>
+                                )}
+                              </span>
+                            ) : (
+                              <span className={isDark ? 'text-slate-500' : 'text-slate-500'}>-</span>
+                            )}
+                          </div>
+                        </div>
                       </div>
                     </div>
                   );
