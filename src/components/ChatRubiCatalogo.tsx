@@ -203,6 +203,11 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   const perfilNegocio = contexto.loja.configuracoes_extras?.perfil_negocio || {};
   const segmento = perfilNegocio.segmento || 'geral';
   const personaInfo = PERSONAS_SEGMENTO[segmento] || PERSONAS_SEGMENTO.geral;
+  const totalServicosCatalogo = (contexto.produtos || []).filter((p) => p.tipo_item === 'servico').length;
+  const totalItensCatalogo = (contexto.produtos || []).length;
+  const trabalhaComServicos =
+    Boolean(contexto.loja.trabalha_com_agenda) ||
+    (totalItensCatalogo > 0 && totalServicosCatalogo >= Math.ceil(totalItensCatalogo / 2));
 
   // Mensagem inicial acolhedora personalizada
   const [mensagens, setMensagens] = useState<MensagemChat[]>(() => {
@@ -212,7 +217,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
         {
           id: '1',
           remetente: 'rubi',
-          texto: `Olá, **${nomeInicial}**! Sou a **Rubi** da **${nomeLoja}**, o que você gostaria de pedir hoje?`,
+          texto: `Olá, **${nomeInicial}**! Sou a **Rubi** da **${nomeLoja}**. Em que posso lhe ajudar hoje?`,
           data: new Date()
         }
       ];
@@ -221,7 +226,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
       {
         id: '1',
         remetente: 'rubi',
-        texto: `Olá! Bem-vindo à **${nomeLoja}**, sou a **Rubi**! Como posso te chamar e o que você gostaria de pedir hoje?`,
+        texto: `Olá! Sou a **Rubi** da **${nomeLoja}**. Em que posso lhe ajudar hoje?`,
         data: new Date()
       }
     ];
@@ -783,8 +788,14 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   };
 
   // Perguntas Rápidas (Organizadas em 2 Linhas Fixas, sem scroll horizontal)
-  const duvidasRapidas =
-    segmento === 'sexshop'
+  const duvidasRapidas = trabalhaComServicos
+    ? [
+        'Quais serviços vocês oferecem?',
+        'Como agendar um horário?',
+        'Quais profissionais atendem?',
+        'Quais as formas de pagamento?'
+      ]
+    : segmento === 'sexshop'
       ? [
           'A embalagem é discreta?',
           'Quais os produtos mais vendidos?',
@@ -1122,7 +1133,13 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
 
               <input
                 type="text"
-                placeholder={escutandoVoz ? 'Ouvindo... fale à vontade no seu ritmo' : 'Fale ou pergunte sobre produtos, preços, entrega...'}
+                placeholder={
+                  escutandoVoz
+                    ? 'Ouvindo... fale à vontade no seu ritmo'
+                    : trabalhaComServicos
+                      ? 'Fale ou pergunte sobre serviços, valores, horários...'
+                      : 'Fale ou pergunte sobre produtos, preços, entrega...'
+                }
                 value={inputTexto}
                 onChange={(e) => setInputTexto(e.target.value)}
                 disabled={pensando}
