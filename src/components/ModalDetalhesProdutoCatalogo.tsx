@@ -162,14 +162,22 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
         {/* CORPO DO MODAL ROLÁVEL */}
         <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1 custom-scrollbar">
 
-          {/* CONTAINER DA IMAGEM: REDIMENSIONADO PARA H-44 SM:H-52 COM OBJECT-CONTAIN */}
-          <div className="relative h-44 sm:h-52 w-full rounded-2xl overflow-hidden bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 select-none shadow-xs group flex items-center justify-center">
+          {/* CONTAINER DA IMAGEM COM FUNDO AMBIENTE DESFOCADO (AMBIENT BLUR) */}
+          <div className="relative h-72 sm:h-80 w-full rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 select-none shadow-xs group flex items-center justify-center">
             {fotos.length > 0 && fotos[fotoIdx] ? (
-              <img
-                src={fotos[fotoIdx]}
-                alt={`${produto.nome} - Foto ${fotoIdx + 1}`}
-                className="w-full h-full object-contain p-2 transition duration-300"
-              />
+              <>
+                <img
+                  src={fotos[fotoIdx]}
+                  alt=""
+                  aria-hidden="true"
+                  className="absolute inset-0 w-full h-full object-cover scale-110 blur-xl opacity-35 pointer-events-none"
+                />
+                <img
+                  src={fotos[fotoIdx]}
+                  alt={`${produto.nome} - Foto ${fotoIdx + 1}`}
+                  className="relative z-10 h-full w-auto max-w-full object-contain mx-auto transition duration-300"
+                />
+              </>
             ) : (
               <div className="w-full h-full flex items-center justify-center p-2 text-center select-none bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500">
                 <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
@@ -178,13 +186,13 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
 
             {/* TAG DE ESGOTADO OU PROMOÇÃO */}
             {isEsgotado ? (
-              <div className="absolute inset-0 bg-black/75 flex items-center justify-center pointer-events-none">
+              <div className="absolute inset-0 z-20 bg-black/75 flex items-center justify-center pointer-events-none">
                 <span className="bg-rose-600 text-white font-black text-xs px-4 py-1.5 rounded-full shadow-lg">
                   PRODUTO ESGOTADO
                 </span>
               </div>
             ) : temPromocao ? (
-              <span className="absolute top-3 left-3 bg-rose-500 text-white font-black text-[10px] px-2.5 py-1 rounded-full shadow-md tracking-wider">
+              <span className="absolute top-3 left-3 z-20 bg-rose-500 text-white font-black text-[10px] px-2.5 py-1 rounded-full shadow-md tracking-wider">
                 OFERTA ESPECIAL
               </span>
             ) : null}
@@ -196,7 +204,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
                   type="button"
                   onClick={handleFotoAnterior}
                   aria-label="Foto anterior"
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-slate-900/80 hover:bg-slate-900 border border-slate-700 text-white flex items-center justify-center transition shadow-lg cursor-pointer opacity-90 hover:opacity-100 hover:scale-105"
+                  className="absolute left-2.5 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/70 hover:bg-black/85 border border-white/25 text-white flex items-center justify-center transition shadow-lg cursor-pointer opacity-90 hover:opacity-100 hover:scale-105 backdrop-blur-xs"
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
@@ -205,18 +213,18 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
                   type="button"
                   onClick={handleProximaFoto}
                   aria-label="Próxima foto"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-slate-900/80 hover:bg-slate-900 border border-slate-700 text-white flex items-center justify-center transition shadow-lg cursor-pointer opacity-90 hover:opacity-100 hover:scale-105"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/70 hover:bg-black/85 border border-white/25 text-white flex items-center justify-center transition shadow-lg cursor-pointer opacity-90 hover:opacity-100 hover:scale-105 backdrop-blur-xs"
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
 
                 {/* INDICADOR DE FOTOS (1 / N) */}
-                <div className="absolute bottom-2 right-2 bg-black/75 backdrop-blur-sm border border-slate-700/80 text-white text-[10px] font-bold px-2 py-0.5 rounded-full shadow">
+                <div className="absolute bottom-2.5 right-2.5 z-20 bg-black/75 backdrop-blur-sm border border-white/20 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full shadow">
                   {fotoIdx + 1} / {fotos.length}
                 </div>
 
                 {/* MINIATURAS OU PONTOS ABAIXO DA IMAGEM */}
-                <div className="absolute bottom-2 left-1/2 -translate-x-1/2 flex items-center gap-1.5 bg-black/60 backdrop-blur-sm px-2.5 py-1 rounded-full border border-slate-800">
+                <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 bg-black/65 backdrop-blur-sm px-2.5 py-1 rounded-full border border-white/15">
                   {fotos.map((_, idx) => (
                     <button
                       key={idx}
@@ -225,7 +233,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
                       className={`h-1.5 rounded-full transition-all cursor-pointer ${
                         fotoIdx === idx
                           ? 'w-4 bg-emerald-400'
-                          : 'w-1.5 bg-slate-500 hover:bg-slate-300'
+                          : 'w-1.5 bg-white/55 hover:bg-white/90'
                       }`}
                       title={`Ir para foto ${idx + 1}`}
                     />
