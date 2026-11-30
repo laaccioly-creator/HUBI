@@ -69,10 +69,16 @@ import { agendamentoService } from '../services/agendamentoService';
 import {
   obterArvoreCategorias,
   obterSubcategoriasDe,
+  obterSubSubcategorias,
+  obterCaminhoCompletoCategoria,
   obterSubcategoriaIdProduto,
+  obterSubSubcategoriaIdProduto,
+  salvarVinculoCategoriaPaiLocal,
   salvarVinculoSubcategoriaProdutoLocal,
+  salvarVinculoSubSubcategoriaProdutoLocal,
   obterCategoriasPrincipaisFiltro,
   produtoCorrespondeAoFiltroCategorias,
+  produtoPertenceAoFiltroCategoria,
   CategoriaFiltroConsolidada
 } from '../utils/categoriasHierarquia';
 import { audioService } from '../services/audioService';
@@ -277,6 +283,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const [modalCategoriasAberto, setModalCategoriasAberto] = useState<boolean>(false); // TELA016
   const [modalSubcategoriasAberto, setModalSubcategoriasAberto] = useState<boolean>(false); // Seletor Subcategorias
   const [buscaSubcategoria, setBuscaSubcategoria] = useState<string>('');
+  const [modalSubSubcategoriasAberto, setModalSubSubcategoriasAberto] = useState<boolean>(false); // Seletor Nível 3
+  const [buscaSubSubcategoria, setBuscaSubSubcategoria] = useState<string>('');
+  const [criandoGrupoInlineMobile, setCriandoGrupoInlineMobile] = useState<boolean>(false);
+  const [novoGrupoInlineMobile, setNovoGrupoInlineMobile] = useState<string>('');
+  const [salvandoGrupoInlineMobile, setSalvandoGrupoInlineMobile] = useState<boolean>(false);
   const [modalDescricaoAberto, setModalDescricaoAberto] = useState<boolean>(false); // TELA017
   const [modalScannerAberto, setModalScannerAberto] = useState<boolean>(false); // TELA018
   const [modalUnidadeMedidaAberto, setModalUnidadeMedidaAberto] = useState<boolean>(false); // Seletor Unidade de Medida
@@ -588,6 +599,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     qtdMinimaAutoatacado: number;
     categoriaId: string;
     subcategoriaId?: string;
+    subSubcategoriaId?: string;
     descricao: string;
     codigoBarras: string;
     tipoUnidade: TipoUnidade;
@@ -630,6 +642,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     qtdMinimaAutoatacado: 0,
     categoriaId: '',
     subcategoriaId: '',
+    subSubcategoriaId: '',
     descricao: '',
     codigoBarras: '',
     tipoUnidade: 'un',
@@ -1084,7 +1097,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       });
     }
 
-    // Filtros de Categorias com contagem e filtragem consolidada (categoria + subcategorias)
+    // Filtros de Categorias com contagem e filtragem consolidada (Nível 1, 2 e 3)
     if (categoriasFiltro.length > 0) {
       list = list.filter(p =>
         produtoCorrespondeAoFiltroCategorias(
@@ -1092,7 +1105,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           categoriasFiltro,
           categoriasPrincipaisFiltro,
           loja?.id
-        )
+        ) ||
+        categoriasFiltro.some(catId => produtoPertenceAoFiltroCategoria(p, catId, categorias, loja?.id))
       );
     }
 
@@ -1174,6 +1188,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       qtdMinimaAutoatacado: 0,
       categoriaId: '',
       subcategoriaId: '',
+      subSubcategoriaId: '',
       descricao: '',
       codigoBarras: '',
       tipoUnidade: 'un' as TipoUnidade,
@@ -1601,6 +1616,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       qtdMinimaAutoatacado: p.tipo_minimo_autoatacado === 'minimo_sku' && Number(p.qtd_minima_autoatacado) > 0 && Number(p.qtd_minima_autoatacado) !== 24 ? Number(p.qtd_minima_autoatacado) : 0,
       categoriaId: p.categoria_id || '',
       subcategoriaId: obterSubcategoriaIdProduto(p, loja?.id) || '',
+      subSubcategoriaId: obterSubSubcategoriaIdProduto(p, loja?.id) || '',
       descricao: p.descricao || '',
       codigoBarras: p.codigo_barras || '',
       tipoUnidade: p.tipo_unidade || 'un',
@@ -1734,6 +1750,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         fornecedor_id: isServico ? null : (formData.fornecedorId || null),
         categoria_id: formData.categoriaId || null,
         subcategoria_id: formData.subcategoriaId || null,
+        sub_subcategoria_id: formData.subSubcategoriaId || null,
         preco_venda_varejo: precoVendaNum,
         preco_promocional: precoPromoNum,
         promocao_ativa: Boolean(precoPromoNum && precoPromoNum > 0 && precoPromoNum < precoVendaNum),
@@ -1795,6 +1812,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
 
         if (error && (
           error.message?.includes('subcategoria_id') ||
+          error.message?.includes('sub_subcategoria_id') ||
           error.message?.includes('tipo_item') || 
           error.message?.includes('peso_kg') || 
           error.message?.includes('altura_cm') ||
@@ -1803,7 +1821,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           (error as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando atualizar sem elas...');
-          const { subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, ...payloadBase } = payload;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, ...payloadBase } = payload;
           const retry = await supabase
             .from('produtos')
             .update({
@@ -1817,6 +1835,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
 
         if (error) throw error;
         salvarVinculoSubcategoriaProdutoLocal(loja.id, produtoEditando.id, formData.subcategoriaId || null);
+        salvarVinculoSubSubcategoriaProdutoLocal(loja.id, produtoEditando.id, formData.subSubcategoriaId || null);
         await persistirCorProdutoSupabase(produtoEditando.id, formData.corEtiqueta);
         setMensagemFeedback({ texto: 'Produto atualizado com sucesso!', tipo: 'sucesso' });
       } else {
@@ -1833,6 +1852,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
 
         if (error && (
           error.message?.includes('subcategoria_id') ||
+          error.message?.includes('sub_subcategoria_id') ||
           error.message?.includes('tipo_item') || 
           error.message?.includes('peso_kg') || 
           error.message?.includes('altura_cm') ||
@@ -1841,7 +1861,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           (error as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando cadastrar sem elas...');
-          const { subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, ...payloadBase } = payload;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, ...payloadBase } = payload;
           const retry = await supabase
             .from('produtos')
             .insert([{
@@ -1857,7 +1877,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
 
         if (error && (error.message?.includes('tipo_item') || (error as any).details?.includes('tipo_item'))) {
           console.warn('Coluna tipo_item ausente no schema de produtos. Tentando cadastrar sem ela...');
-          const { subcategoria_id, tipo_item, ...payloadSemTipoItem } = payload;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, ...payloadSemTipoItem } = payload;
           const retry = await supabase
             .from('produtos')
             .insert([{
@@ -1875,6 +1895,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         if (prodCriado?.id) {
           produtoSalvoId = prodCriado.id;
           salvarVinculoSubcategoriaProdutoLocal(loja.id, prodCriado.id, formData.subcategoriaId || null);
+          salvarVinculoSubSubcategoriaProdutoLocal(loja.id, prodCriado.id, formData.subSubcategoriaId || null);
           await persistirCorProdutoSupabase(prodCriado.id, formData.corEtiqueta);
         }
         setMensagemFeedback({ texto: 'Produto cadastrado com sucesso!', tipo: 'sucesso' });
@@ -2440,6 +2461,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   useRegisterOverlay(telaAtiva === 'variacoes', () => setTelaAtiva(produtoEditando ? 'detalhes' : 'novo'), 'produtos-variacoes-mobile');
   useRegisterOverlay(modalCategoriasAberto, () => setModalCategoriasAberto(false), 'modal-categorias-mobile');
   useRegisterOverlay(modalSubcategoriasAberto, () => setModalSubcategoriasAberto(false), 'modal-subcategorias-mobile');
+  useRegisterOverlay(modalSubSubcategoriasAberto, () => setModalSubSubcategoriasAberto(false), 'modal-sub-subcategorias-mobile');
   useRegisterOverlay(modalDescricaoAberto, () => setModalDescricaoAberto(false), 'modal-descricao-mobile');
   useRegisterOverlay(modalGaleriaFotosAberto, () => setModalGaleriaFotosAberto(false), 'modal-galeria-mobile');
   useRegisterOverlay(modalEstoqueMinimoAberto, () => setModalEstoqueMinimoAberto(false), 'modal-estoque-minimo-mobile');
@@ -2807,6 +2829,80 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                 );
               })}
             </div>
+
+            {/* Sub-níveis (Nível 2 e Nível 3) para refinamento opcional */}
+            {(() => {
+              const arvore = obterArvoreCategorias(categorias, loja?.id);
+              const nosComFilhos = arvore.filter((c) => c.subcategorias.length > 0);
+              if (nosComFilhos.length === 0) return null;
+              return (
+                <div className="space-y-2 pt-1">
+                  <span className="text-[11px] font-bold uppercase tracking-wider block" style={{ color: temaCores.textoSecundario }}>
+                    Refinar por Subcategoria / Grupo
+                  </span>
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                    {nosComFilhos.map((catPai) => (
+                      <div key={`ref-${catPai.id}`} className="space-y-1">
+                        {catPai.subcategorias.map((sub) => {
+                          const subChecked = categoriasFiltro.includes(sub.id);
+                          return (
+                            <div key={`ref-sub-${sub.id}`} className="space-y-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setCategoriasFiltro(prev =>
+                                    subChecked ? prev.filter(id => id !== sub.id) : [...prev, sub.id]
+                                  );
+                                }}
+                                className={`w-full text-left px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer flex items-center justify-between ${
+                                  subChecked
+                                    ? 'bg-emerald-600 border-emerald-500 text-white font-bold'
+                                    : isDark
+                                    ? 'bg-[#000000] border-slate-800 text-slate-200'
+                                    : 'bg-white border-slate-300 text-slate-800'
+                                }`}
+                              >
+                                <span className="truncate">{catPai.nome} &gt; {sub.nome}</span>
+                                {subChecked && <Check className="w-3.5 h-3.5 shrink-0" />}
+                              </button>
+                              {sub.subcategorias.length > 0 && (
+                                <div className="pl-3 flex flex-wrap gap-1.5">
+                                  {sub.subcategorias.map((grupo) => {
+                                    const gChecked = categoriasFiltro.includes(grupo.id);
+                                    return (
+                                      <button
+                                        key={`ref-grp-${grupo.id}`}
+                                        type="button"
+                                        onClick={() => {
+                                          setCategoriasFiltro(prev =>
+                                            gChecked ? prev.filter(id => id !== grupo.id) : [...prev, grupo.id]
+                                          );
+                                        }}
+                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
+                                          gChecked
+                                            ? isDark
+                                              ? 'bg-emerald-600 border-emerald-500 text-white font-bold'
+                                              : 'bg-emerald-300 border-emerald-400 text-black font-bold'
+                                            : isDark
+                                            ? 'bg-slate-900 border-slate-700 text-slate-300'
+                                            : 'bg-slate-100 border-slate-300 text-slate-800'
+                                        }`}
+                                      >
+                                        {grupo.nome}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* Seção Tipo de Item (Produtos / Serviços) */}
@@ -3403,7 +3499,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           <button
             type="button"
             onClick={() => {
-              setFormData(prev => ({ ...prev, categoriaId: '', subcategoriaId: '' }));
+              setFormData(prev => ({ ...prev, categoriaId: '', subcategoriaId: '', subSubcategoriaId: '' }));
               setModalCategoriasAberto(false);
             }}
             className="w-full px-4 py-3.5 text-left text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200 bg-white dark:bg-[#000000] border border-slate-200 dark:border-[#1E293B] rounded-xl hover:bg-slate-50 dark:hover:bg-[#0D111A] transition flex items-center justify-between cursor-pointer"
@@ -3418,10 +3514,12 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
               type="button"
               onClick={() => {
                 const subcategoriasDaNova = obterSubcategoriasDe(categorias, cat.id, loja?.id);
+                const manteveSub = subcategoriasDaNova.some(s => s.id === formData.subcategoriaId);
                 setFormData(prev => ({
                   ...prev,
                   categoriaId: cat.id,
-                  subcategoriaId: subcategoriasDaNova.some(s => s.id === prev.subcategoriaId) ? prev.subcategoriaId : ''
+                  subcategoriaId: manteveSub ? prev.subcategoriaId : '',
+                  subSubcategoriaId: manteveSub ? prev.subSubcategoriaId : ''
                 }));
                 setModalCategoriasAberto(false);
               }}
@@ -3440,7 +3538,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           produtos={produtos}
           onCategoriasAtualizadas={onRecarregar}
           onCategoriaCriada={(novaCat) => {
-            setFormData(prev => ({ ...prev, categoriaId: novaCat.id, subcategoriaId: '' }));
+            setFormData(prev => ({ ...prev, categoriaId: novaCat.id, subcategoriaId: '', subSubcategoriaId: '' }));
             setModalGerenciarCategoriasMobileAberto(false);
             setModalCategoriasAberto(false);
           }}
@@ -3508,7 +3606,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           <button
             type="button"
             onClick={() => {
-              setFormData(prev => ({ ...prev, subcategoriaId: '' }));
+              setFormData(prev => ({ ...prev, subcategoriaId: '', subSubcategoriaId: '' }));
               setBuscaSubcategoria('');
               setModalSubcategoriasAberto(false);
             }}
@@ -3525,7 +3623,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                 key={sub.id}
                 type="button"
                 onClick={() => {
-                  setFormData(prev => ({ ...prev, subcategoriaId: sub.id }));
+                  setFormData(prev => ({
+                    ...prev,
+                    subcategoriaId: sub.id,
+                    subSubcategoriaId: prev.subcategoriaId === sub.id ? prev.subSubcategoriaId : ''
+                  }));
                   setBuscaSubcategoria('');
                   setModalSubcategoriasAberto(false);
                 }}
@@ -3540,6 +3642,180 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           {subcategoriasFiltradas.length === 0 && buscaSubcategoria && (
             <div className="p-6 text-center text-xs text-slate-400 font-medium">
               Nenhuma subcategoria encontrada para "{buscaSubcategoria}".
+            </div>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  // -------------------------------------------------------------------------
+  // SELETOR DE GRUPO / SUB-SUBCATEGORIA (NÍVEL 3)
+  // -------------------------------------------------------------------------
+  if (modalSubSubcategoriasAberto) {
+    const gruposDisponiveis = obterSubSubcategorias(categorias, formData.subcategoriaId, loja?.id);
+    const gruposFiltrados = gruposDisponiveis.filter(g =>
+      g.nome.toLowerCase().includes(buscaSubSubcategoria.toLowerCase().trim())
+    );
+
+    const criarNovoGrupoMobile = async () => {
+      const nomeLimpo = novoGrupoInlineMobile.trim();
+      if (!loja?.id || !formData.subcategoriaId || !nomeLimpo) return;
+      try {
+        setSalvandoGrupoInlineMobile(true);
+        let { data: novoGrupo, error } = await supabase
+          .from('categorias')
+          .insert([
+            {
+              loja_id: loja.id,
+              nome: nomeLimpo,
+              categoria_pai_id: formData.subcategoriaId,
+              ordem_exibicao: categorias.length + 1,
+              ativo: true
+            }
+          ])
+          .select()
+          .single();
+
+        if (error) {
+          const fallback = await supabase
+            .from('categorias')
+            .insert([
+              {
+                loja_id: loja.id,
+                nome: nomeLimpo,
+                ordem_exibicao: categorias.length + 1,
+                ativo: true
+              }
+            ])
+            .select()
+            .single();
+          novoGrupo = fallback.data;
+          error = fallback.error;
+        }
+
+        if (error || !novoGrupo) throw error;
+        salvarVinculoCategoriaPaiLocal(loja.id, novoGrupo.id, formData.subcategoriaId);
+        setFormData(prev => ({ ...prev, subSubcategoriaId: novoGrupo.id }));
+        setNovoGrupoInlineMobile('');
+        setCriandoGrupoInlineMobile(false);
+        setBuscaSubSubcategoria('');
+        setModalSubSubcategoriasAberto(false);
+        onRecarregar();
+      } catch {
+        setMensagemFeedback({ texto: 'Não foi possível criar o grupo / sub-subcategoria.', tipo: 'erro' });
+      } finally {
+        setSalvandoGrupoInlineMobile(false);
+      }
+    };
+
+    return (
+      <div className="fixed inset-0 z-50 bg-white dark:bg-[#0B0F17] flex flex-col text-slate-900 dark:text-white select-none">
+        <div className="h-16 border-b border-slate-200 dark:border-[#1E293B] px-4 flex items-center justify-between bg-white dark:bg-[#0B0F17] shrink-0">
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => {
+                setBuscaSubSubcategoria('');
+                setCriandoGrupoInlineMobile(false);
+                setModalSubSubcategoriasAberto(false);
+              }}
+              className="p-2 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white"
+            >
+              <ChevronLeft className="w-6 h-6" />
+            </button>
+            <h1 className="font-extrabold text-base sm:text-lg text-slate-800 dark:text-slate-100">
+              Grupos / Sub-nível ({gruposDisponiveis.length})
+            </h1>
+          </div>
+          <button
+            type="button"
+            onClick={() => setCriandoGrupoInlineMobile(prev => !prev)}
+            className="px-3 py-1.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-extrabold transition cursor-pointer"
+          >
+            {criandoGrupoInlineMobile ? 'Cancelar' : '+ Novo Grupo'}
+          </button>
+        </div>
+
+        {criandoGrupoInlineMobile && (
+          <div className="p-3 border-b border-slate-200 dark:border-[#1E293B] bg-slate-50 dark:bg-slate-900/60 flex items-center gap-2 shrink-0">
+            <input
+              type="text"
+              value={novoGrupoInlineMobile}
+              onChange={(e) => setNovoGrupoInlineMobile(e.target.value)}
+              placeholder="Nome do grupo (ex: Spa dos Pés)..."
+              className="flex-1 bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-900 dark:text-white focus:outline-none focus:border-emerald-500"
+            />
+            <button
+              type="button"
+              disabled={salvandoGrupoInlineMobile || !novoGrupoInlineMobile.trim()}
+              onClick={() => void criarNovoGrupoMobile()}
+              className="px-3 py-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-extrabold transition cursor-pointer disabled:opacity-50"
+            >
+              {salvandoGrupoInlineMobile ? 'Salvando...' : 'Salvar'}
+            </button>
+          </div>
+        )}
+
+        <div className="p-3 border-b border-slate-100 dark:border-[#1E293B] bg-white dark:bg-[#0B0F17] shrink-0">
+          <div className="relative flex items-center">
+            <Search className="w-4 h-4 text-slate-400 absolute left-3" />
+            <input
+              type="text"
+              value={buscaSubSubcategoria}
+              onChange={(e) => setBuscaSubSubcategoria(e.target.value)}
+              placeholder="Buscar grupo ou falar..."
+              className="w-full pl-9 pr-10 py-2.5 text-xs sm:text-sm bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-slate-800 rounded-xl text-slate-800 dark:text-white placeholder-slate-400 focus:outline-none focus:border-emerald-500 font-medium"
+            />
+            <button
+              type="button"
+              onClick={() => alternarPesquisaPorVoz(setBuscaSubSubcategoria)}
+              className={`absolute right-2.5 p-1.5 rounded-lg transition ${
+                ouvindoVoz ? 'bg-rose-500 text-white animate-pulse' : 'text-slate-400 hover:text-slate-700 dark:hover:text-slate-200'
+              }`}
+              title="Pesquisar por voz"
+            >
+              {ouvindoVoz ? <Mic className="w-4 h-4 animate-bounce" /> : <Mic className="w-4 h-4" />}
+            </button>
+          </div>
+        </div>
+
+        <div className="flex-1 overflow-y-auto divide-y divide-slate-100 dark:divide-[#1E293B] p-2 space-y-1">
+          <button
+            type="button"
+            onClick={() => {
+              setFormData(prev => ({ ...prev, subSubcategoriaId: '' }));
+              setBuscaSubSubcategoria('');
+              setModalSubSubcategoriasAberto(false);
+            }}
+            className="w-full px-4 py-3.5 text-left text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-700/50 transition flex items-center justify-between cursor-pointer"
+          >
+            <span>Sem Grupo / Sub-subcategoria</span>
+            {!formData.subSubcategoriaId && <Check className="w-5 h-5 text-emerald-500" />}
+          </button>
+
+          {gruposFiltrados.map((grupo) => {
+            const selecionado = formData.subSubcategoriaId === grupo.id;
+            return (
+              <button
+                key={grupo.id}
+                type="button"
+                onClick={() => {
+                  setFormData(prev => ({ ...prev, subSubcategoriaId: grupo.id }));
+                  setBuscaSubSubcategoria('');
+                  setModalSubSubcategoriasAberto(false);
+                }}
+                className="w-full px-4 py-3.5 text-left text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200 uppercase bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-xl hover:bg-slate-50 dark:hover:bg-slate-700/50 transition flex items-center justify-between cursor-pointer"
+              >
+                <span>{grupo.nome}</span>
+                {selecionado && <Check className="w-5 h-5 text-emerald-500" />}
+              </button>
+            );
+          })}
+
+          {gruposFiltrados.length === 0 && buscaSubSubcategoria && (
+            <div className="p-6 text-center text-xs text-slate-400 font-medium">
+              Nenhum grupo encontrado para "{buscaSubSubcategoria}".
             </div>
           )}
         </div>
@@ -3882,7 +4158,15 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
               {formData.nome || 'NOME DO PRODUTO'}
             </h1>
             <p className="text-xs font-bold text-slate-400 dark:text-slate-500 uppercase tracking-wider">
-              {mapaCategorias.get(formData.categoriaId) || 'SEM CATEGORIA'}
+              {obterCaminhoCompletoCategoria(
+                categorias,
+                formData.categoriaId,
+                formData.subcategoriaId,
+                formData.subSubcategoriaId,
+                loja?.id
+              ) ||
+                mapaCategorias.get(formData.categoriaId) ||
+                'SEM CATEGORIA'}
             </p>
           </div>
 
@@ -4473,25 +4757,56 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                       const subcategoriasFilhas = obterSubcategoriasDe(categorias, formData.categoriaId, loja?.id);
                       if (subcategoriasFilhas.length === 0) return null;
                       const subAtual = subcategoriasFilhas.find(s => s.id === formData.subcategoriaId);
+                      const gruposNivel3 = formData.subcategoriaId
+                        ? obterSubSubcategorias(categorias, formData.subcategoriaId, loja?.id)
+                        : [];
+                      const grupoAtual = gruposNivel3.find(g => g.id === formData.subSubcategoriaId);
                       return (
-                        <div
-                          onClick={() => {
-                            setBuscaSubcategoria('');
-                            setModalSubcategoriasAberto(true);
-                          }}
-                          className="p-3.5 rounded-xl border flex items-center justify-between cursor-pointer transition animate-in fade-in"
-                          style={{ backgroundColor: temaCores.bgCard, borderColor: temaCores.bordaCard }}
-                        >
-                          <div>
-                            <span className="text-xs font-semibold uppercase tracking-wider block" style={{ color: temaCores.textoSecundario }}>
-                              Subcategoria (Opcional)
-                            </span>
-                            <span className="text-xs sm:text-sm font-bold uppercase" style={{ color: temaCores.textoPrincipal }}>
-                              {subAtual ? subAtual.nome : 'Selecione uma subcategoria'}
-                            </span>
+                        <>
+                          <div
+                            onClick={() => {
+                              setBuscaSubcategoria('');
+                              setModalSubcategoriasAberto(true);
+                            }}
+                            className="p-3.5 rounded-xl border flex items-center justify-between cursor-pointer transition animate-in fade-in"
+                            style={{ backgroundColor: temaCores.bgCard, borderColor: temaCores.bordaCard }}
+                          >
+                            <div>
+                              <span className="text-xs font-semibold uppercase tracking-wider block" style={{ color: temaCores.textoSecundario }}>
+                                Subcategoria (Opcional)
+                              </span>
+                              <span className="text-xs sm:text-sm font-bold uppercase" style={{ color: temaCores.textoPrincipal }}>
+                                {subAtual ? subAtual.nome : 'Selecione uma subcategoria'}
+                              </span>
+                            </div>
+                            <ChevronRight className="w-5 h-5 text-slate-400" />
                           </div>
-                          <ChevronRight className="w-5 h-5 text-slate-400" />
-                        </div>
+
+                          {formData.subcategoriaId && (
+                            <div
+                              onClick={() => {
+                                setBuscaSubSubcategoria('');
+                                setModalSubSubcategoriasAberto(true);
+                              }}
+                              className="p-3.5 rounded-xl border flex items-center justify-between cursor-pointer transition animate-in fade-in"
+                              style={{ backgroundColor: temaCores.bgCard, borderColor: temaCores.bordaCard }}
+                            >
+                              <div>
+                                <span className="text-xs font-semibold uppercase tracking-wider block" style={{ color: temaCores.textoSecundario }}>
+                                  Grupo / Sub-subcategoria (Opcional)
+                                </span>
+                                <span className="text-xs sm:text-sm font-bold uppercase" style={{ color: temaCores.textoPrincipal }}>
+                                  {grupoAtual
+                                    ? grupoAtual.nome
+                                    : gruposNivel3.length > 0
+                                    ? 'Selecione um grupo'
+                                    : 'Toque para criar grupo (opcional)'}
+                                </span>
+                              </div>
+                              <ChevronRight className="w-5 h-5 text-slate-400" />
+                            </div>
+                          )}
+                        </>
                       );
                     })()}
                   </div>
@@ -6983,6 +7298,33 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
               );
             })}
 
+          {categoriasFiltro
+            .filter(id => !categoriasPrincipaisFiltro.some(cp => cp.todosIds.includes(id)))
+            .map((subIdFiltro) => {
+              const labelCaminho = obterCaminhoCompletoCategoria(categorias, undefined, undefined, subIdFiltro, loja?.id) || mapaCategorias.get(subIdFiltro);
+              if (!labelCaminho) return null;
+              return (
+                <div
+                  key={`chip-sub-${subIdFiltro}`}
+                  className={`text-xs px-2.5 py-1 rounded-xl flex items-center gap-1.5 shrink-0 font-bold ${
+                    isDark
+                      ? 'bg-[#000000] text-emerald-400 border border-emerald-500/50'
+                      : 'bg-white text-emerald-800 border-2 border-emerald-300'
+                  }`}
+                >
+                  <span className="truncate max-w-[180px]">{labelCaminho}</span>
+                  <button
+                    type="button"
+                    onClick={() => setCategoriasFiltro(prev => prev.filter(id => id !== subIdFiltro))}
+                    className="p-0.5 rounded-full hover:opacity-80 transition cursor-pointer"
+                    title={`Remover filtro ${labelCaminho}`}
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                </div>
+              );
+            })}
+
           {filtroSemEstoque && (
             <div className={`text-xs px-2.5 py-1 rounded-xl flex items-center gap-1.5 shrink-0 font-bold ${
               isDark
@@ -7144,7 +7486,16 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         ) : (
           produtosFiltrados.map((p) => {
             const estoque = getEstoqueReal(p);
-            const catNome = (p.categoria_id && mapaCategorias.get(p.categoria_id)) || 'SEM CATEGORIA';
+            const catNome =
+              obterCaminhoCompletoCategoria(
+                categorias,
+                p.categoria_id,
+                obterSubcategoriaIdProduto(p, loja?.id),
+                obterSubSubcategoriaIdProduto(p, loja?.id),
+                loja?.id
+              ) ||
+              (p.categoria_id && mapaCategorias.get(p.categoria_id)) ||
+              'SEM CATEGORIA';
             const temPromocao = Boolean(p.promocao_ativa && p.preco_promocional && Number(p.preco_promocional) > 0);
             const precoExibicao = temPromocao ? Number(p.preco_promocional) : Number(p.preco_venda_varejo || 0);
 

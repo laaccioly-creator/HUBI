@@ -123,6 +123,15 @@ export const ConfiguracoesWhatsAppIA: React.FC<ConfiguracoesWhatsAppIAProps> = (
         throw new Error(res.erro || 'Não foi possível salvar a conexão Meta da loja.');
       }
 
+      if (loja) {
+        setLoja({
+          ...loja,
+          whatsapp_ia_receptiva_ativa: whatsappIaReceptivaAtiva,
+          meta_phone_number_id: metaPhoneNumberId.trim() || null,
+          meta_waba_id: metaWabaId.trim() || null,
+          meta_access_token: metaAccessToken.trim() || null,
+        });
+      }
       await recarregarDadosLoja?.();
       mostrarSucesso(
         'As configurações da Conexão Própria Meta Cloud API foram salvas com sucesso.',
@@ -143,6 +152,8 @@ export const ConfiguracoesWhatsAppIA: React.FC<ConfiguracoesWhatsAppIAProps> = (
     metaPhoneNumberId,
     metaWabaId,
     metaAccessToken,
+    loja,
+    setLoja,
     onSalvandoChange,
     recarregarDadosLoja,
     mostrarSucesso,

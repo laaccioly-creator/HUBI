@@ -54,12 +54,16 @@ export const useProdutos = (lojaId?: string) => {
           const cat = p.categoria || (p.categoria_id ? mapaCats.get(p.categoria_id) : null) || null;
           const subId = p.subcategoria_id || null;
           const sub = subId ? mapaCats.get(subId) : null;
+          const subSubId = p.sub_subcategoria_id || null;
+          const subSub = subSubId ? mapaCats.get(subSubId) : null;
           return {
             ...p,
             categoria: cat,
             categoria_nome: cat?.nome || p.categoria_nome || null,
             subcategoria: sub || null,
-            subcategoria_nome: sub?.nome || p.subcategoria_nome || null
+            subcategoria_nome: sub?.nome || p.subcategoria_nome || null,
+            sub_subcategoria: subSub || null,
+            sub_subcategoria_nome: subSub?.nome || p.sub_subcategoria_nome || null
           };
         });
         setProdutos(normalizados as unknown as Produto[]);

@@ -855,7 +855,7 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
         </div>
 
         {/* STATUS DO MOTOR HÍBRIDO DE WHATSAPP (QUANDO DISPARADO AUTOMATICAMENTE) */}
-        {resultadoHibrido && (resultadoHibrido.modoEnvio === 'auto_janela_24h' || resultadoHibrido.modoEnvio === 'auto_tarifado') && (
+        {resultadoHibrido && (resultadoHibrido.modoEnvio === 'auto_meta_propria' || resultadoHibrido.modoEnvio === 'auto_janela_24h' || resultadoHibrido.modoEnvio === 'auto_tarifado') && (
           <div
             className={`px-3 py-2 border-t shrink-0 ${
               isDark ? 'border-slate-800 bg-slate-900/90' : 'border-slate-200 bg-slate-50'

@@ -6,7 +6,7 @@ import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import {
   obterArvoreCategorias,
   obterCategoriaPaiId,
-  obterSubcategoriaIdProduto,
+  produtoPertenceAoFiltroCategoria,
   CategoriaComFilhas
 } from '../../utils/categoriasHierarquia';
 
@@ -48,6 +48,7 @@ export const SeletorCategoriasHibrido: React.FC<SeletorCategoriasHibridoProps> =
 }) => {
   const [aberto, setAberto] = useState(false);
   const [categoriaHoverId, setCategoriaHoverId] = useState<string | null>(null);
+  const [subcategoriaHoverId, setSubcategoriaHoverId] = useState<string | null>(null);
   const [acordeaoExpandidoIds, setAcordeaoExpandidoIds] = useState<Record<string, boolean>>({});
   const [coordsPortal, setCoordsPortal] = useState<{ top: number; left: number; dropdownWidth: number }>({
     top: 0,
@@ -109,9 +110,10 @@ export const SeletorCategoriasHibrido: React.FC<SeletorCategoriasHibridoProps> =
     return () => document.removeEventListener('mousedown', handleClickFora);
   }, [aberto]);
 
-  // Sempre zera o flyout ao abrir/fechar; na gaveta mobile, expande o acordeão da categoria pai se houver subcategoria selecionada
+  // Sempre zera o flyout ao abrir/fechar; na gaveta mobile, expande o acordeão dos ancestrais da categoria selecionada (até 3 níveis)
   useEffect(() => {
     setCategoriaHoverId(null);
+    setSubcategoriaHoverId(null);
     if (!aberto) {
       return;
     }
@@ -121,31 +123,34 @@ export const SeletorCategoriasHibrido: React.FC<SeletorCategoriasHibridoProps> =
     const catAtual = categorias.find((c) => c.id === valorSelecionado);
     if (catAtual) {
       const paiId = obterCategoriaPaiId(catAtual, lojaId);
-      if (paiId) {
+      const paiObj = paiId ? categorias.find((c) => c.id === paiId) : null;
+      const avoId = paiObj ? obterCategoriaPaiId(paiObj, lojaId) : null;
+
+      if (avoId && paiId) {
+        setAcordeaoExpandidoIds((prev) => ({ ...prev, [avoId]: true, [paiId]: true }));
+        setCategoriaHoverId(avoId);
+        setSubcategoriaHoverId(paiId);
+      } else if (paiId) {
         setAcordeaoExpandidoIds((prev) => ({ ...prev, [paiId]: true }));
         setCategoriaHoverId(paiId);
+        setSubcategoriaHoverId(catAtual.id);
       } else {
         setCategoriaHoverId(catAtual.id);
       }
     }
   }, [aberto, valorSelecionado, categorias, lojaId]);
 
-  const contarProdutosDaCategoria = (cat: CategoriaComFilhas): number => {
-    if (!produtos || produtos.length === 0) return 0;
-    const idsFilhas = new Set(cat.subcategorias.map((s) => s.id));
-    return produtos.filter((p) => {
-      const subId = obterSubcategoriaIdProduto(p, lojaId);
-      return p.categoria_id === cat.id || (subId && idsFilhas.has(subId)) || (p.categoria_id && idsFilhas.has(p.categoria_id));
-    }).length;
-  };
+  const contarProdutosPorNo = useCallback(
+    (noId: string): number => {
+      if (!produtos || produtos.length === 0) return 0;
+      return produtos.filter((p) => produtoPertenceAoFiltroCategoria(p, noId, categorias, lojaId)).length;
+    },
+    [produtos, categorias, lojaId]
+  );
 
-  const contarProdutosDaSubcategoria = (subId: string): number => {
-    if (!produtos || produtos.length === 0) return 0;
-    return produtos.filter((p) => {
-      const sId = obterSubcategoriaIdProduto(p, lojaId);
-      return sId === subId || p.categoria_id === subId;
-    }).length;
-  };
+  const contarProdutosDaCategoria = (cat: CategoriaComFilhas): number => contarProdutosPorNo(cat.id);
+
+  const contarProdutosDaSubcategoria = (subId: string): number => contarProdutosPorNo(subId);
 
   const rotuloAtivo = useMemo(() => {
     if (valorSelecionado === valorTodas) {
@@ -159,12 +164,23 @@ export const SeletorCategoriasHibrido: React.FC<SeletorCategoriasHibridoProps> =
     const catEncontrada = categorias.find((c) => c.id === valorSelecionado);
     if (!catEncontrada) return rotuloTodas;
 
-    const paiId = obterCategoriaPaiId(catEncontrada, lojaId);
-    if (paiId) {
+    const partes: string[] = [catEncontrada.nome];
+    let atual: Categoria | undefined = catEncontrada;
+    const visitados = new Set<string>([catEncontrada.id]);
+    let saltos = 0;
+
+    while (atual && saltos < 2) {
+      const paiId = obterCategoriaPaiId(atual, lojaId);
+      if (!paiId || visitados.has(paiId)) break;
       const pai = categorias.find((c) => c.id === paiId);
-      return pai ? `${pai.nome} › ${catEncontrada.nome}` : catEncontrada.nome;
+      if (!pai) break;
+      visitados.add(pai.id);
+      partes.unshift(pai.nome);
+      atual = pai;
+      saltos += 1;
     }
-    return catEncontrada.nome;
+
+    return partes.join(' › ');
   }, [valorSelecionado, valorTodas, rotuloTodas, opcoesExtrasTopo, categorias, lojaId, exibirContagem, produtos.length]);
 
   const handleSelecionar = (id: string) => {
@@ -182,6 +198,11 @@ export const SeletorCategoriasHibrido: React.FC<SeletorCategoriasHibridoProps> =
   const categoriaHoverObj = useMemo(
     () => arvoreCategorias.find((c) => c.id === categoriaHoverId) || null,
     [arvoreCategorias, categoriaHoverId]
+  );
+
+  const subcategoriaHoverObj = useMemo(
+    () => categoriaHoverObj?.subcategorias.find((s) => s.id === subcategoriaHoverId) || null,
+    [categoriaHoverObj, subcategoriaHoverId]
   );
 
   return (
@@ -302,7 +323,9 @@ export const SeletorCategoriasHibrido: React.FC<SeletorCategoriasHibridoProps> =
                 const temSub = cat.subcategorias.length > 0;
                 const isSelecionada =
                   valorSelecionado === cat.id ||
-                  cat.subcategorias.some((s) => s.id === valorSelecionado);
+                  cat.subcategorias.some(
+                    (s) => s.id === valorSelecionado || s.subcategorias.some((g) => g.id === valorSelecionado)
+                  );
                 const isHovered = categoriaHoverId === cat.id;
                 const qtd = contarProdutosDaCategoria(cat);
 
@@ -313,6 +336,7 @@ export const SeletorCategoriasHibrido: React.FC<SeletorCategoriasHibridoProps> =
                     onMouseEnter={() => {
                       if (Date.now() - openedAtRef.current < 150) return;
                       setCategoriaHoverId(temSub ? cat.id : null);
+                      setSubcategoriaHoverId(null);
                     }}
                     onClick={() => handleSelecionar(cat.id)}
                     className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium opacity-100 transition cursor-pointer ${
@@ -349,81 +373,172 @@ export const SeletorCategoriasHibrido: React.FC<SeletorCategoriasHibridoProps> =
               })}
             </div>
 
-            {/* Flyout Flutuante Lateral Direito (quando a categoria em hover possui subcategorias) */}
+            {/* Flyout Flutuante Lateral Direito (Nível 2 e Nível 3) */}
             {categoriaHoverObj && categoriaHoverObj.subcategorias.length > 0 && (() => {
               const flyoutWidth = 240; // w-60
               const posDireita = coordsPortal.left + coordsPortal.dropdownWidth + 4;
-              const flyoutLeft =
-                posDireita + flyoutWidth <= window.innerWidth - 8
-                  ? posDireita
-                  : Math.max(8, coordsPortal.left - flyoutWidth - 4);
+              const abriuNaEsquerda = posDireita + flyoutWidth > window.innerWidth - 8;
+              const flyoutLeft = !abriuNaEsquerda
+                ? posDireita
+                : Math.max(8, coordsPortal.left - flyoutWidth - 4);
+
+              const flyout3Width = 240;
+              const pos3Direita = flyoutLeft + flyoutWidth + 4;
+              const flyout3Left =
+                !abriuNaEsquerda && pos3Direita + flyout3Width <= window.innerWidth - 8
+                  ? pos3Direita
+                  : Math.max(8, flyoutLeft - flyout3Width - 4);
 
               return (
-                <div
-                  style={{
-                    position: 'fixed',
-                    top: coordsPortal.top,
-                    left: flyoutLeft,
-                    backgroundColor: isDark ? '#0f172a' : '#ffffff',
-                    zIndex: 99999
-                  }}
-                  className={`w-60 max-h-[380px] overflow-y-auto p-1.5 border space-y-0.5 rounded-xl shadow-2xl opacity-100 animate-in fade-in duration-150 ${
-                    isDark
-                      ? 'bg-slate-900 border-slate-700 text-slate-100'
-                      : 'bg-white border-slate-200 text-slate-900'
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => handleSelecionar(categoriaHoverObj.id)}
-                    className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold opacity-100 transition cursor-pointer ${
-                      valorSelecionado === categoriaHoverObj.id
-                        ? 'bg-emerald-600 text-white'
-                        : isDark
-                        ? 'text-emerald-400 hover:bg-slate-800'
-                        : 'text-emerald-700 hover:bg-emerald-50'
+                <>
+                  <div
+                    style={{
+                      position: 'fixed',
+                      top: coordsPortal.top,
+                      left: flyoutLeft,
+                      backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                      zIndex: 99999
+                    }}
+                    className={`w-60 max-h-[380px] overflow-y-auto p-1.5 border space-y-0.5 rounded-xl shadow-2xl opacity-100 animate-in fade-in duration-150 ${
+                      isDark
+                        ? 'bg-slate-900 border-slate-700 text-slate-100'
+                        : 'bg-white border-slate-200 text-slate-900'
                     }`}
                   >
-                    <span className="truncate">Todas de {categoriaHoverObj.nome}</span>
-                    {valorSelecionado === categoriaHoverObj.id && <Check className="w-3.5 h-3.5 shrink-0" />}
-                  </button>
+                    <button
+                      type="button"
+                      onMouseEnter={() => setSubcategoriaHoverId(null)}
+                      onClick={() => handleSelecionar(categoriaHoverObj.id)}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold opacity-100 transition cursor-pointer ${
+                        valorSelecionado === categoriaHoverObj.id
+                          ? 'bg-emerald-600 text-white'
+                          : isDark
+                          ? 'text-emerald-400 hover:bg-slate-800'
+                          : 'text-emerald-700 hover:bg-emerald-50'
+                      }`}
+                    >
+                      <span className="truncate">Todas de {categoriaHoverObj.nome}</span>
+                      {valorSelecionado === categoriaHoverObj.id && <Check className="w-3.5 h-3.5 shrink-0" />}
+                    </button>
 
-                  <div className={`my-1 border-t ${isDark ? 'border-slate-700' : 'border-slate-200'}`} />
+                    <div className={`my-1 border-t ${isDark ? 'border-slate-700' : 'border-slate-200'}`} />
 
-                  {categoriaHoverObj.subcategorias.map((sub) => {
-                    const subAtiva = valorSelecionado === sub.id;
-                    const qtdSub = contarProdutosDaSubcategoria(sub.id);
-                    return (
+                    {categoriaHoverObj.subcategorias.map((sub) => {
+                      const temGrupos = sub.subcategorias.length > 0;
+                      const subAtiva =
+                        valorSelecionado === sub.id ||
+                        sub.subcategorias.some((g) => g.id === valorSelecionado);
+                      const subHovered = subcategoriaHoverId === sub.id;
+                      const qtdSub = contarProdutosDaSubcategoria(sub.id);
+                      return (
+                        <button
+                          key={sub.id}
+                          type="button"
+                          onMouseEnter={() => setSubcategoriaHoverId(temGrupos ? sub.id : null)}
+                          onClick={() => handleSelecionar(sub.id)}
+                          className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium opacity-100 transition cursor-pointer ${
+                            subAtiva
+                              ? 'bg-emerald-600 text-white font-bold'
+                              : subHovered
+                              ? isDark
+                                ? 'bg-slate-800 text-emerald-400'
+                                : 'bg-emerald-50 text-emerald-700'
+                              : isDark
+                              ? 'text-slate-100 hover:bg-slate-800 hover:text-emerald-400'
+                              : 'text-slate-900 hover:bg-emerald-50 hover:text-emerald-700'
+                          }`}
+                        >
+                          <span className="truncate text-left flex-1">{sub.nome}</span>
+                          <div className="flex items-center gap-1.5 shrink-0">
+                            {exibirContagem && (
+                              <span
+                                className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                                  subAtiva
+                                    ? 'bg-white/20 text-white'
+                                    : isDark
+                                    ? 'bg-slate-800 text-slate-300'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {qtdSub}
+                              </span>
+                            )}
+                            {temGrupos && <ChevronRight className="w-3.5 h-3.5 opacity-80" />}
+                          </div>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {/* Coluna 3: Grupos / Sub-subcategorias (Nível 3) */}
+                  {subcategoriaHoverObj && subcategoriaHoverObj.subcategorias.length > 0 && (
+                    <div
+                      style={{
+                        position: 'fixed',
+                        top: coordsPortal.top,
+                        left: flyout3Left,
+                        backgroundColor: isDark ? '#0f172a' : '#ffffff',
+                        zIndex: 99999
+                      }}
+                      className={`w-60 max-h-[380px] overflow-y-auto p-1.5 border space-y-0.5 rounded-xl shadow-2xl opacity-100 animate-in fade-in duration-150 ${
+                        isDark
+                          ? 'bg-slate-900 border-slate-700 text-slate-100'
+                          : 'bg-white border-slate-200 text-slate-900'
+                      }`}
+                    >
                       <button
-                        key={sub.id}
                         type="button"
-                        onClick={() => handleSelecionar(sub.id)}
-                        className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium opacity-100 transition cursor-pointer ${
-                          subAtiva
-                            ? 'bg-emerald-600 text-white font-bold'
+                        onClick={() => handleSelecionar(subcategoriaHoverObj.id)}
+                        className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold opacity-100 transition cursor-pointer ${
+                          valorSelecionado === subcategoriaHoverObj.id
+                            ? 'bg-emerald-600 text-white'
                             : isDark
-                            ? 'text-slate-100 hover:bg-slate-800 hover:text-emerald-400'
-                            : 'text-slate-900 hover:bg-emerald-50 hover:text-emerald-700'
+                            ? 'text-emerald-400 hover:bg-slate-800'
+                            : 'text-emerald-700 hover:bg-emerald-50'
                         }`}
                       >
-                        <span className="truncate text-left flex-1">{sub.nome}</span>
-                        {exibirContagem && (
-                          <span
-                            className={`text-[10px] px-1.5 py-0.5 rounded-full ${
-                              subAtiva
-                                ? 'bg-white/20 text-white'
+                        <span className="truncate">Todas de {subcategoriaHoverObj.nome}</span>
+                        {valorSelecionado === subcategoriaHoverObj.id && <Check className="w-3.5 h-3.5 shrink-0" />}
+                      </button>
+
+                      <div className={`my-1 border-t ${isDark ? 'border-slate-700' : 'border-slate-200'}`} />
+
+                      {subcategoriaHoverObj.subcategorias.map((grupo) => {
+                        const grupoAtivo = valorSelecionado === grupo.id;
+                        const qtdGrupo = contarProdutosPorNo(grupo.id);
+                        return (
+                          <button
+                            key={grupo.id}
+                            type="button"
+                            onClick={() => handleSelecionar(grupo.id)}
+                            className={`w-full flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs font-medium opacity-100 transition cursor-pointer ${
+                              grupoAtivo
+                                ? 'bg-emerald-600 text-white font-bold'
                                 : isDark
-                                ? 'bg-slate-800 text-slate-300'
-                                : 'bg-slate-100 text-slate-700'
+                                ? 'text-slate-100 hover:bg-slate-800 hover:text-emerald-400'
+                                : 'text-slate-900 hover:bg-emerald-50 hover:text-emerald-700'
                             }`}
                           >
-                            {qtdSub}
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+                            <span className="truncate text-left flex-1">{grupo.nome}</span>
+                            {exibirContagem && (
+                              <span
+                                className={`text-[10px] px-1.5 py-0.5 rounded-full ${
+                                  grupoAtivo
+                                    ? 'bg-white/20 text-white'
+                                    : isDark
+                                    ? 'bg-slate-800 text-slate-300'
+                                    : 'bg-slate-100 text-slate-700'
+                                }`}
+                              >
+                                {qtdGrupo}
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
               );
             })()}
           </div>,
@@ -505,7 +620,9 @@ export const SeletorCategoriasHibrido: React.FC<SeletorCategoriasHibridoProps> =
                 const temSub = cat.subcategorias.length > 0;
                 const expandido = Boolean(acordeaoExpandidoIds[cat.id]);
                 const isCatAtiva = valorSelecionado === cat.id;
-                const temSubAtiva = cat.subcategorias.some((s) => s.id === valorSelecionado);
+                const temSubAtiva = cat.subcategorias.some(
+                  (s) => s.id === valorSelecionado || s.subcategorias.some((g) => g.id === valorSelecionado)
+                );
 
                 return (
                   <div key={cat.id} className="space-y-1">
@@ -536,7 +653,7 @@ export const SeletorCategoriasHibrido: React.FC<SeletorCategoriasHibridoProps> =
                       ) : null}
                     </button>
 
-                    {/* Subcategorias Recuadas (Acordeão) */}
+                    {/* Subcategorias Recuadas (Acordeão Nível 2 + Nível 3) */}
                     {temSub && expandido && (
                       <div className="ml-3.5 pl-3 border-l-2 border-emerald-500/30 space-y-1 py-0.5 animate-in fade-in duration-150">
                         <button
@@ -553,21 +670,79 @@ export const SeletorCategoriasHibrido: React.FC<SeletorCategoriasHibridoProps> =
                         </button>
 
                         {cat.subcategorias.map((sub) => {
+                          const temGrupos = sub.subcategorias.length > 0;
+                          const subExpandido = Boolean(acordeaoExpandidoIds[sub.id]);
                           const subAtiva = valorSelecionado === sub.id;
+                          const temGrupoAtivo = sub.subcategorias.some((g) => g.id === valorSelecionado);
+
                           return (
-                            <button
-                              key={sub.id}
-                              type="button"
-                              onClick={() => handleSelecionar(sub.id)}
-                              className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition cursor-pointer ${
-                                subAtiva
-                                  ? 'bg-emerald-600 text-white font-bold'
-                                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60 font-medium'
-                              }`}
-                            >
-                              <span className="truncate text-left flex-1">{sub.nome}</span>
-                              {subAtiva && <Check className="w-3.5 h-3.5 shrink-0" />}
-                            </button>
+                            <div key={sub.id} className="space-y-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (temGrupos) {
+                                    toggleAcordeaoMobile(sub.id);
+                                  } else {
+                                    handleSelecionar(sub.id);
+                                  }
+                                }}
+                                className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs transition cursor-pointer ${
+                                  subAtiva
+                                    ? 'bg-emerald-600 text-white font-bold'
+                                    : temGrupoAtivo
+                                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 font-bold'
+                                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60 font-medium'
+                                }`}
+                              >
+                                <span className="truncate text-left flex-1">{sub.nome}</span>
+                                {temGrupos ? (
+                                  subExpandido ? (
+                                    <ChevronDown className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                  ) : (
+                                    <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                  )
+                                ) : subAtiva ? (
+                                  <Check className="w-3.5 h-3.5 shrink-0" />
+                                ) : null}
+                              </button>
+
+                              {/* Nível 3: Grupos / Sub-subcategorias */}
+                              {temGrupos && subExpandido && (
+                                <div className="ml-3 pl-2.5 border-l-2 border-slate-300 dark:border-slate-700 space-y-1 py-0.5 animate-in fade-in duration-150">
+                                  <button
+                                    type="button"
+                                    onClick={() => handleSelecionar(sub.id)}
+                                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                                      subAtiva
+                                        ? 'bg-emerald-600 text-white'
+                                        : 'text-emerald-600 dark:text-emerald-400 hover:bg-emerald-500/10'
+                                    }`}
+                                  >
+                                    <span className="truncate">Todas de {sub.nome}</span>
+                                    {subAtiva && <Check className="w-3.5 h-3.5 shrink-0" />}
+                                  </button>
+
+                                  {sub.subcategorias.map((grupo) => {
+                                    const grupoAtivo = valorSelecionado === grupo.id;
+                                    return (
+                                      <button
+                                        key={grupo.id}
+                                        type="button"
+                                        onClick={() => handleSelecionar(grupo.id)}
+                                        className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg text-xs transition cursor-pointer ${
+                                          grupoAtivo
+                                            ? 'bg-emerald-600 text-white font-bold'
+                                            : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800/60 font-medium'
+                                        }`}
+                                      >
+                                        <span className="truncate text-left flex-1">{grupo.nome}</span>
+                                        {grupoAtivo && <Check className="w-3.5 h-3.5 shrink-0" />}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
                           );
                         })}
                       </div>

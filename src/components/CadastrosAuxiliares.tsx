@@ -45,8 +45,10 @@ import { Categoria, Fornecedor, UnidadeMedida, FormaPagamento, TipoPagamento, Fo
 import {
   obterArvoreCategorias,
   obterCategoriaPaiId,
+  obterNivelCategoria,
   salvarVinculoCategoriaPaiLocal,
-  obterSubcategoriaIdProduto
+  obterSubcategoriaIdProduto,
+  obterSubSubcategoriaIdProduto
 } from '../utils/categoriasHierarquia';
 import { AppEntrega, Transportadora } from '../types/shipping';
 import { ShippingOrchestrator } from '../services/shippingOrchestrator';
@@ -153,6 +155,7 @@ export const CadastrosAuxiliares: React.FC = () => {
   // Modais de Cadastro / Edição
   const [modalCategoriaAberta, setModalCategoriaAberta] = useState<boolean>(false);
   const [catEditando, setCatEditando] = useState<Categoria | null>(null);
+  const [catPaiSelecionadaId, setCatPaiSelecionadaId] = useState<string>('');
   const [catNome, setCatNome] = useState<string>('');
   const [catIcone, setCatIcone] = useState<string>('📦');
   const [inputSubcategoria, setInputSubcategoria] = useState<string>('');
@@ -263,31 +266,63 @@ export const CadastrosAuxiliares: React.FC = () => {
         if (dados.formasPagamento) setFormasPagamento(dados.formasPagamento);
       }
 
-      // Contagem de produtos por categoria e subcategoria
+      // Contagem deduplicada de produtos nos 3 níveis (Categoria > Subcategoria > Grupo)
       let prods: any[] | null = null;
       try {
         const resProds = await supabase
           .from('produtos')
-          .select('id, categoria_id, subcategoria_id')
+          .select('id, categoria_id, subcategoria_id, sub_subcategoria_id')
           .eq('loja_id', loja.id);
+        if (resProds.error) throw resProds.error;
         prods = resProds.data;
       } catch {
-        const resProdsFallback = await supabase
-          .from('produtos')
-          .select('id, categoria_id')
-          .eq('loja_id', loja.id);
-        prods = resProdsFallback.data;
+        try {
+          const resProds2 = await supabase
+            .from('produtos')
+            .select('id, categoria_id, subcategoria_id')
+            .eq('loja_id', loja.id);
+          if (resProds2.error) throw resProds2.error;
+          prods = resProds2.data;
+        } catch {
+          const resProdsFallback = await supabase
+            .from('produtos')
+            .select('id, categoria_id')
+            .eq('loja_id', loja.id);
+          prods = resProdsFallback.data;
+        }
       }
       if (prods) {
-        const contagem: Record<string, number> = {};
-        prods.forEach((p) => {
-          if (p.categoria_id) {
-            contagem[p.categoria_id] = (contagem[p.categoria_id] || 0) + 1;
+        const catsBase = (catData || categorias) as Categoria[];
+        const mapaPai = new Map<string, string | null>();
+        catsBase.forEach((c) => {
+          mapaPai.set(c.id, obterCategoriaPaiId(c, loja.id));
+        });
+        const conjuntos: Record<string, Set<string>> = {};
+        const marcarComAncestrais = (catId: string | null | undefined, prodKey: string) => {
+          let atual = catId || null;
+          const visitados = new Set<string>();
+          let passos = 0;
+          while (atual && !visitados.has(atual) && passos < 4) {
+            visitados.add(atual);
+            if (!conjuntos[atual]) conjuntos[atual] = new Set<string>();
+            conjuntos[atual].add(prodKey);
+            atual = mapaPai.get(atual) || null;
+            passos += 1;
           }
+        };
+
+        prods.forEach((p, idx) => {
+          const prodKey = p.id || `idx-${idx}`;
+          marcarComAncestrais(p.categoria_id, prodKey);
           const subId = p.subcategoria_id || (loja?.id ? obterSubcategoriaIdProduto(p as Produto, loja.id) : null);
-          if (subId && subId !== p.categoria_id) {
-            contagem[subId] = (contagem[subId] || 0) + 1;
-          }
+          marcarComAncestrais(subId, prodKey);
+          const subSubId = p.sub_subcategoria_id || (loja?.id ? obterSubSubcategoriaIdProduto(p as Produto, loja.id) : null);
+          marcarComAncestrais(subSubId, prodKey);
+        });
+
+        const contagem: Record<string, number> = {};
+        Object.entries(conjuntos).forEach(([catId, setIds]) => {
+          contagem[catId] = setIds.size;
         });
         setContagemProdutosCat(contagem);
       }
@@ -477,8 +512,49 @@ export const CadastrosAuxiliares: React.FC = () => {
   };
 
   // ============================================================================
-  // FUNÇÕES DE CATEGORIAS & SUBCATEGORIAS
+  // FUNÇÕES DE CATEGORIAS & SUBCATEGORIAS (3 NÍVEIS)
   // ============================================================================
+  const arvoreCategorias = useMemo(
+    () => obterArvoreCategorias(categorias, loja?.id),
+    [categorias, loja?.id]
+  );
+
+  const nivelAtualModalCat = useMemo<1 | 2 | 3>(() => {
+    if (!catPaiSelecionadaId) return 1;
+    const nivelPai = obterNivelCategoria(catPaiSelecionadaId, categorias, loja?.id);
+    return nivelPai >= 2 ? 3 : 2;
+  }, [catPaiSelecionadaId, categorias, loja?.id]);
+
+  const opcoesPaisModalCat = useMemo(() => {
+    const lista: Array<{ id: string; label: string; nivel: 1 | 2 }> = [];
+    const editandoNoArvore = catEditando
+      ? arvoreCategorias.find((c) => c.id === catEditando.id)
+      : undefined;
+    const editandoTemNetas = Boolean(
+      editandoNoArvore?.subcategorias.some((s) => (s.subcategorias || []).length > 0)
+    );
+    const editandoTemFilhas = Boolean(
+      catEditando &&
+        (editandoNoArvore?.subcategorias.length ||
+          categorias.some((c) => obterCategoriaPaiId(c, loja?.id) === catEditando.id))
+    );
+
+    for (const cat of arvoreCategorias) {
+      if (cat.id !== catEditando?.id && !editandoTemNetas) {
+        lista.push({ id: cat.id, label: cat.nome, nivel: 1 });
+      }
+      for (const sub of cat.subcategorias || []) {
+        if (sub.id !== catEditando?.id && !editandoTemFilhas) {
+          const ehFilhoDoEditado = catEditando && obterCategoriaPaiId(sub, loja?.id) === catEditando.id;
+          if (!ehFilhoDoEditado) {
+            lista.push({ id: sub.id, label: `${cat.nome} > ${sub.nome}`, nivel: 2 });
+          }
+        }
+      }
+    }
+    return lista;
+  }, [arvoreCategorias, catEditando, categorias, loja?.id]);
+
   const adicionarSubcategoriaChip = (e?: React.MouseEvent | React.KeyboardEvent) => {
     if (e) e.preventDefault();
     const raw = inputSubcategoria.trim();
@@ -508,6 +584,18 @@ export const CadastrosAuxiliares: React.FC = () => {
 
   const abrirModalNovaCategoria = () => {
     setCatEditando(null);
+    setCatPaiSelecionadaId('');
+    setCatNome('');
+    setCatIcone('📦');
+    setSubcategoriasForm([]);
+    setInputSubcategoria('');
+    setIdsSubcategoriasExcluidas([]);
+    setModalCategoriaAberta(true);
+  };
+
+  const abrirModalNovoGrupo = (subcategoria: Categoria) => {
+    setCatEditando(null);
+    setCatPaiSelecionadaId(subcategoria.id);
     setCatNome('');
     setCatIcone('📦');
     setSubcategoriasForm([]);
@@ -517,7 +605,9 @@ export const CadastrosAuxiliares: React.FC = () => {
   };
 
   const abrirModalEditarCategoria = (cat: Categoria) => {
+    const paiId = obterCategoriaPaiId(cat, loja?.id) || '';
     setCatEditando(cat);
+    setCatPaiSelecionadaId(paiId);
     setCatNome(cat.nome);
     setCatIcone(cat.icone || '📦');
     const filhas = categorias.filter(
@@ -533,9 +623,22 @@ export const CadastrosAuxiliares: React.FC = () => {
     e.preventDefault();
     if (!catNome.trim() || !loja?.id) return;
 
+    // Bloqueio explícito contra criação de Nível 4
+    if (catPaiSelecionadaId) {
+      const nivelPai = obterNivelCategoria(catPaiSelecionadaId, categorias, loja.id);
+      if (nivelPai >= 3) {
+        mostrarAviso(
+          'Não é possível criar um 4º nível. O limite máximo da hierarquia é de 3 níveis (Categoria > Subcategoria > Grupo).',
+          'Limite de Hierarquia'
+        );
+        return;
+      }
+    }
+
     try {
       setSalvando(true);
-      let categoriaPaiId = catEditando?.id;
+      let categoriaSalvaId = catEditando?.id;
+      const paiIdFinal = catPaiSelecionadaId || null;
 
       if (catEditando) {
         const { error } = await supabase
@@ -543,16 +646,27 @@ export const CadastrosAuxiliares: React.FC = () => {
           .update({
             nome: catNome.trim().toUpperCase(),
             icone: catEditando.icone || null,
-            categoria_pai_id: null
+            categoria_pai_id: paiIdFinal
           })
           .eq('id', catEditando.id)
           .eq('loja_id', loja.id);
-        if (error) throw error;
+        if (error) {
+          const fallbackUpd = await supabase
+            .from('categorias')
+            .update({
+              nome: catNome.trim().toUpperCase(),
+              icone: catEditando.icone || null
+            })
+            .eq('id', catEditando.id)
+            .eq('loja_id', loja.id);
+          if (fallbackUpd.error) throw fallbackUpd.error;
+        }
+        salvarVinculoCategoriaPaiLocal(loja.id, catEditando.id, paiIdFinal);
         sessionStorage.setItem('hubi_recem_criado_categoria', catEditando.id);
         exibirAlertaSucesso('Categoria atualizada com sucesso!');
       } else {
         const maxOrdem = categorias.length > 0 ? Math.max(...categorias.map(c => c.ordem_exibicao || 0)) + 1 : 1;
-        const { data: novaCat, error } = await supabase
+        let { data: novaCat, error } = await supabase
           .from('categorias')
           .insert([{
             loja_id: loja.id,
@@ -560,53 +674,91 @@ export const CadastrosAuxiliares: React.FC = () => {
             icone: null,
             ordem_exibicao: maxOrdem,
             ativo: true,
-            categoria_pai_id: null
+            categoria_pai_id: paiIdFinal
           }])
           .select()
           .single();
+        if (error) {
+          const fallbackIns = await supabase
+            .from('categorias')
+            .insert([{
+              loja_id: loja.id,
+              nome: catNome.trim().toUpperCase(),
+              icone: null,
+              ordem_exibicao: maxOrdem,
+              ativo: true
+            }])
+            .select()
+            .single();
+          novaCat = fallbackIns.data;
+          error = fallbackIns.error;
+        }
         if (error) throw error;
         if (novaCat?.id) {
-          categoriaPaiId = novaCat.id;
+          categoriaSalvaId = novaCat.id;
+          salvarVinculoCategoriaPaiLocal(loja.id, novaCat.id, paiIdFinal);
           sessionStorage.setItem('hubi_recem_criado_categoria', novaCat.id);
         }
-        exibirAlertaSucesso('Nova categoria criada com sucesso!');
+        exibirAlertaSucesso(
+          nivelAtualModalCat === 3
+            ? 'Novo grupo criado com sucesso!'
+            : nivelAtualModalCat === 2
+            ? 'Nova subcategoria criada com sucesso!'
+            : 'Nova categoria criada com sucesso!'
+        );
       }
 
-      // Deletar do banco as subcategorias que foram excluídas dos chips durante edição
+      // Deletar do banco os filhos removidos durante edição (e seus eventuais descendentes)
       if (idsSubcategoriasExcluidas.length > 0) {
+        const idsNetosRemovidos = categorias
+          .filter((c) => {
+            const p = obterCategoriaPaiId(c, loja.id);
+            return Boolean(p && idsSubcategoriasExcluidas.includes(p));
+          })
+          .map((c) => c.id);
+        if (idsNetosRemovidos.length > 0) {
+          await supabase
+            .from('categorias')
+            .delete()
+            .in('id', idsNetosRemovidos)
+            .eq('loja_id', loja.id);
+          idsNetosRemovidos.forEach((idN) => salvarVinculoCategoriaPaiLocal(loja.id, idN, null));
+        }
+
         await supabase
           .from('categorias')
           .delete()
           .in('id', idsSubcategoriasExcluidas)
           .eq('loja_id', loja.id);
+        idsSubcategoriasExcluidas.forEach((idF) => salvarVinculoCategoriaPaiLocal(loja.id, idF, null));
       }
 
-      // Salvar subcategorias vinculadas à categoria pai (incluindo texto ainda no input)
-      let listaSubsParaSalvar = [...subcategoriasForm];
-      if (inputSubcategoria.trim()) {
-        const nomesExtras = inputSubcategoria
-          .split(',')
-          .map((s) => s.trim().toUpperCase())
-          .filter(Boolean);
-        for (const n of nomesExtras) {
-          if (!listaSubsParaSalvar.some((item) => item.nome.toUpperCase() === n)) {
-            listaSubsParaSalvar.push({ nome: n });
+      // Salvar filhas vinculadas apenas para Nível 1 e Nível 2 (Nível 4 bloqueado)
+      if (nivelAtualModalCat < 3 && categoriaSalvaId) {
+        const listaSubsParaSalvar = [...subcategoriasForm];
+        if (inputSubcategoria.trim()) {
+          const nomesExtras = inputSubcategoria
+            .split(',')
+            .map((s) => s.trim().toUpperCase())
+            .filter(Boolean);
+          for (const n of nomesExtras) {
+            if (!listaSubsParaSalvar.some((item) => item.nome.toUpperCase() === n)) {
+              listaSubsParaSalvar.push({ nome: n });
+            }
           }
         }
-      }
 
-      if (categoriaPaiId && listaSubsParaSalvar.length > 0) {
         for (const sub of listaSubsParaSalvar) {
           if (sub.id) {
             await supabase
               .from('categorias')
               .update({
                 nome: sub.nome.trim().toUpperCase(),
-                categoria_pai_id: categoriaPaiId
+                categoria_pai_id: categoriaSalvaId
               })
               .eq('id', sub.id)
               .eq('loja_id', loja.id);
-            if (loja?.id) salvarVinculoCategoriaPaiLocal(loja.id, sub.id, categoriaPaiId);
+            salvarVinculoCategoriaPaiLocal(loja.id, sub.id, categoriaSalvaId);
           } else {
             const { data: subCriada } = await supabase
               .from('categorias')
@@ -614,13 +766,13 @@ export const CadastrosAuxiliares: React.FC = () => {
                 loja_id: loja.id,
                 nome: sub.nome.trim().toUpperCase(),
                 icone: null,
-                categoria_pai_id: categoriaPaiId,
+                categoria_pai_id: categoriaSalvaId,
                 ativo: true
               }])
               .select()
               .single();
-            if (subCriada?.id && loja?.id) {
-              salvarVinculoCategoriaPaiLocal(loja.id, subCriada.id, categoriaPaiId);
+            if (subCriada?.id) {
+              salvarVinculoCategoriaPaiLocal(loja.id, subCriada.id, categoriaSalvaId);
             }
           }
         }
@@ -628,6 +780,7 @@ export const CadastrosAuxiliares: React.FC = () => {
 
       setModalCategoriaAberta(false);
       setCatEditando(null);
+      setCatPaiSelecionadaId('');
       setCatNome('');
       setCatIcone('📦');
       setSubcategoriasForm([]);
@@ -648,13 +801,16 @@ export const CadastrosAuxiliares: React.FC = () => {
     const filhas = categorias.filter(
       (c) => c.categoria_pai_id === cat.id || (loja?.id ? obterCategoriaPaiId(c, loja.id) === cat.id : false)
     );
-    const totalProdsProprios = contagemProdutosCat[cat.id] || 0;
-    const totalProdsFilhas = filhas.reduce((sum, f) => sum + (contagemProdutosCat[f.id] || 0), 0);
-    const totalProds = totalProdsProprios + totalProdsFilhas;
+    const idsFilhas = filhas.map((f) => f.id);
+    const netas = categorias.filter((c) => {
+      const p = obterCategoriaPaiId(c, loja.id);
+      return Boolean(p && idsFilhas.includes(p));
+    });
+    const totalProds = contagemProdutosCat[cat.id] || 0;
 
     if (totalProds > 0) {
       mostrarAviso(
-        `Não é possível excluir a categoria "${cat.nome}" pois ela ou suas subcategorias possuem ${totalProds} produto(s) vinculado(s). Reclassifique os produtos antes de excluir.`,
+        `Não é possível excluir a categoria "${cat.nome}" pois ela ou suas subcategorias/grupos possuem ${totalProds} produto(s) vinculado(s). Reclassifique os produtos antes de excluir.`,
         'Categoria em Uso'
       );
       return;
@@ -662,21 +818,40 @@ export const CadastrosAuxiliares: React.FC = () => {
 
     setModalExclusaoConfig({
       aberto: true,
-      titulo: filhas.length > 0 ? 'Excluir Categoria e Subcategorias' : 'Excluir Categoria',
+      titulo: filhas.length > 0 ? 'Excluir Categoria e Subníveis' : 'Excluir Categoria',
       itemNome: cat.nome,
-      mensagem: `Deseja realmente excluir a categoria "${cat.nome}"${filhas.length > 0 ? ` e suas ${filhas.length} subcategoria(s)?` : '?' }`,
+      mensagem: `Deseja realmente excluir a categoria "${cat.nome}"${filhas.length > 0 ? ` e seus ${filhas.length + netas.length} subnível(eis)?` : '?' }`,
       descricao: 'Esta ação removerá a categoria do catálogo. Esta operação não poderá ser desfeita.',
       carregando: false,
       onConfirmar: async () => {
         try {
           setModalExclusaoConfig(prev => ({ ...prev, carregando: true }));
-          const idsParaExcluir = [cat.id, ...filhas.map(f => f.id)];
+          const idsNetas = netas.map((n) => n.id);
+          if (idsNetas.length > 0) {
+            const { error: errNetas } = await supabase
+              .from('categorias')
+              .delete()
+              .in('id', idsNetas)
+              .eq('loja_id', loja.id);
+            if (errNetas) throw errNetas;
+          }
+          if (idsFilhas.length > 0) {
+            const { error: errFilhas } = await supabase
+              .from('categorias')
+              .delete()
+              .in('id', idsFilhas)
+              .eq('loja_id', loja.id);
+            if (errFilhas) throw errFilhas;
+          }
           const { error } = await supabase
             .from('categorias')
             .delete()
-            .in('id', idsParaExcluir)
+            .eq('id', cat.id)
             .eq('loja_id', loja.id);
           if (error) throw error;
+
+          const idsParaExcluir = [cat.id, ...idsFilhas, ...idsNetas];
+          idsParaExcluir.forEach((idEx) => salvarVinculoCategoriaPaiLocal(loja.id, idEx, null));
           exibirAlertaSucesso('Categoria removida com sucesso.');
           setCategorias(prev => prev.filter(c => !idsParaExcluir.includes(c.id)));
           fecharModalExclusao();
@@ -691,33 +866,47 @@ export const CadastrosAuxiliares: React.FC = () => {
 
   const excluirSubcategoriaIndividual = (sub: Categoria, nomePai: string) => {
     if (!loja?.id) return;
+    const gruposFilhos = categorias.filter(
+      (c) => obterCategoriaPaiId(c, loja.id) === sub.id
+    );
     const totalProds = contagemProdutosCat[sub.id] || 0;
     if (totalProds > 0) {
       mostrarAviso(
-        `Não é possível excluir a subcategoria "${sub.nome}" pois ela possui ${totalProds} produto(s) vinculado(s). Reclassifique os produtos antes de excluir.`,
-        'Subcategoria em Uso'
+        `Não é possível excluir "${sub.nome}" pois possui ${totalProds} produto(s) vinculado(s). Reclassifique os produtos antes de excluir.`,
+        'Subnível em Uso'
       );
       return;
     }
 
     setModalExclusaoConfig({
       aberto: true,
-      titulo: 'Excluir Subcategoria',
+      titulo: gruposFilhos.length > 0 ? 'Excluir Subcategoria e Grupos' : 'Excluir Subnível',
       itemNome: sub.nome,
-      mensagem: `Deseja realmente excluir a subcategoria "${sub.nome}" vinculada a "${nomePai}"?`,
-      descricao: 'Esta ação desvinculará a subcategoria do catálogo permanentemente.',
+      mensagem: `Deseja realmente excluir "${sub.nome}" vinculado a "${nomePai}"${gruposFilhos.length > 0 ? ` e seus ${gruposFilhos.length} grupo(s)` : ''}?`,
+      descricao: 'Esta ação removerá este subnível do catálogo permanentemente.',
       carregando: false,
       onConfirmar: async () => {
         try {
           setModalExclusaoConfig(prev => ({ ...prev, carregando: true }));
+          const idsFilhos = gruposFilhos.map((g) => g.id);
+          if (idsFilhos.length > 0) {
+            const { error: errFilhos } = await supabase
+              .from('categorias')
+              .delete()
+              .in('id', idsFilhos)
+              .eq('loja_id', loja.id);
+            if (errFilhos) throw errFilhos;
+          }
           const { error } = await supabase
             .from('categorias')
             .delete()
             .eq('id', sub.id)
             .eq('loja_id', loja.id);
           if (error) throw error;
-          exibirAlertaSucesso('Subcategoria removida com sucesso.');
-          setCategorias(prev => prev.filter(c => c.id !== sub.id));
+          const idsExcluidos = [sub.id, ...idsFilhos];
+          idsExcluidos.forEach((idEx) => salvarVinculoCategoriaPaiLocal(loja.id, idEx, null));
+          exibirAlertaSucesso('Item removido com sucesso.');
+          setCategorias(prev => prev.filter(c => !idsExcluidos.includes(c.id)));
           fecharModalExclusao();
           setModalSecaoAberta('categorias');
         } catch (err: any) {
@@ -1498,6 +1687,7 @@ export const CadastrosAuxiliares: React.FC = () => {
     const fechar = () => {
       setModalCategoriaAberta(false);
       setCatEditando(null);
+      setCatPaiSelecionadaId('');
       setCatNome('');
       setCatIcone('📦');
       setSubcategoriasForm([]);
@@ -1672,20 +1862,21 @@ export const CadastrosAuxiliares: React.FC = () => {
     isDirtyPrecificacao
   ]);
 
-  // Registro na pilha global apenas do modal da seção
+  // Registro na pilha global do modal da seção e do modal de categorias
   useRegisterOverlay(Boolean(modalSecaoAberta && !temModalFilhoAberto), fecharModalSecao, 'modal-secao-aux');
+  useRegisterOverlay(modalCategoriaAberta, fecharModalCategoria, 'modal-categoria-aux', 'modal');
 
-  // Filtros de busca
-  const arvoreCategorias = useMemo(
-    () => obterArvoreCategorias(categorias, loja?.id),
-    [categorias, loja?.id]
-  );
+  // Filtros de busca (inclui Nível 1, Nível 2 e Nível 3)
   const categoriasPrincipaisFiltradas = useMemo(() => {
     const q = busca.trim().toLowerCase();
     if (!q) return arvoreCategorias;
     return arvoreCategorias.filter((pai) => {
       const matchPai = pai.nome.toLowerCase().includes(q);
-      const matchFilhas = (pai.subcategorias || []).some((f) => f.nome.toLowerCase().includes(q));
+      const matchFilhas = (pai.subcategorias || []).some(
+        (f) =>
+          f.nome.toLowerCase().includes(q) ||
+          (f.subcategorias || []).some((g) => g.nome.toLowerCase().includes(q))
+      );
       return matchPai || matchFilhas;
     });
   }, [arvoreCategorias, busca]);
@@ -2149,12 +2340,11 @@ export const CadastrosAuxiliares: React.FC = () => {
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                     {categoriasPrincipaisFiltradas.map((cat) => {
-                      const qtdProdsProprios = contagemProdutosCat[cat.id] || 0;
-                      const qtdProdsFilhas = (cat.subcategorias || []).reduce(
-                        (sum, f) => sum + (contagemProdutosCat[f.id] || 0),
+                      const qtdProdsTotal = contagemProdutosCat[cat.id] || 0;
+                      const qtdGruposNivel3 = (cat.subcategorias || []).reduce(
+                        (acc, sub) => acc + (sub.subcategorias || []).length,
                         0
                       );
-                      const qtdProdsTotal = qtdProdsProprios + qtdProdsFilhas;
 
                       return (
                         <div
@@ -2179,6 +2369,7 @@ export const CadastrosAuxiliares: React.FC = () => {
                                 {(cat.subcategorias || []).length > 0 && (
                                   <span className="text-xs text-emerald-600 dark:text-emerald-400 font-bold ml-1.5">
                                     • {(cat.subcategorias || []).length} subcat(s)
+                                    {qtdGruposNivel3 > 0 ? ` • ${qtdGruposNivel3} grupo(s)` : ''}
                                   </span>
                                 )}
                               </span>
@@ -2208,50 +2399,110 @@ export const CadastrosAuxiliares: React.FC = () => {
                             </div>
                           </div>
 
-                          {/* SUBCATEGORIAS ANINHADAS/RECUADAS */}
+                          {/* SUBCATEGORIAS (NÍVEL 2) E GRUPOS (NÍVEL 3) ANINHADOS/RECUADOS */}
                           {cat.subcategorias && cat.subcategorias.length > 0 && (
                             <div className={`mt-3 pt-2.5 border-t ${isDark ? 'border-slate-800' : 'border-slate-100'} space-y-1.5`}>
                               <span className="text-xs font-black uppercase tracking-wider text-black dark:text-slate-300 block px-0.5">
-                                Subcategorias:
+                                Subcategorias &amp; Grupos:
                               </span>
-                              <div className="space-y-1 pl-2 border-l-2 border-emerald-500/40">
+                              <div className="space-y-1.5 pl-2 border-l-2 border-emerald-500/40">
                                 {cat.subcategorias.map((sub) => {
                                   const qtdSub = contagemProdutosCat[sub.id] || 0;
+                                  const gruposNivel3 = sub.subcategorias || [];
                                   return (
-                                    <div
-                                      key={sub.id}
-                                      className={`flex items-center justify-between px-2.5 py-1.5 rounded-xl text-xs transition ${
-                                        isDark ? 'bg-slate-900/60 hover:bg-slate-800/80' : 'bg-slate-50 hover:bg-slate-100'
-                                      }`}
-                                    >
-                                      <div className="flex items-center gap-1.5 min-w-0">
-                                        <CornerDownRight className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                                        <span className={`font-semibold truncate ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
-                                          {sub.nome}
-                                        </span>
-                                        <span className="text-xs font-semibold text-black dark:text-slate-300 shrink-0">
-                                          ({qtdSub})
-                                        </span>
+                                    <div key={sub.id} className="space-y-1">
+                                      <div
+                                        className={`flex items-center justify-between gap-1.5 px-2.5 py-1.5 rounded-xl text-xs transition ${
+                                          isDark ? 'bg-slate-900/60 hover:bg-slate-800/80' : 'bg-slate-50 hover:bg-slate-100'
+                                        }`}
+                                      >
+                                        <div className="flex items-center gap-1.5 min-w-0">
+                                          <CornerDownRight className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                                          <span className={`font-semibold truncate ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
+                                            {sub.nome}
+                                          </span>
+                                          <span className="text-xs font-semibold text-black dark:text-slate-300 shrink-0">
+                                            ({qtdSub})
+                                          </span>
+                                        </div>
+
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          <button
+                                            type="button"
+                                            onClick={() => abrirModalNovoGrupo(sub)}
+                                            className={`px-1.5 py-0.5 rounded text-[10px] font-bold border transition cursor-pointer ${
+                                              isDark
+                                                ? 'bg-slate-800 hover:bg-emerald-600 text-slate-200 hover:text-white border-slate-700'
+                                                : 'bg-slate-200 hover:bg-emerald-300 text-black border-slate-300'
+                                            }`}
+                                            title={`Adicionar Grupo (3º nível) em "${sub.nome}"`}
+                                          >
+                                            + Grupo
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => abrirModalEditarCategoria(sub)}
+                                            className="p-1 rounded text-slate-400 hover:text-emerald-400 transition cursor-pointer"
+                                            title={`Editar subcategoria "${sub.nome}" e seus grupos`}
+                                          >
+                                            <Edit2 className="w-3 h-3" />
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => excluirSubcategoriaIndividual(sub, cat.nome)}
+                                            className="p-1 rounded text-slate-400 hover:text-rose-500 transition cursor-pointer"
+                                            title={`Excluir subcategoria "${sub.nome}"`}
+                                          >
+                                            <Trash2 className="w-3 h-3" />
+                                          </button>
+                                        </div>
                                       </div>
 
-                                      <div className="flex items-center gap-1 shrink-0">
-                                        <button
-                                          type="button"
-                                          onClick={() => abrirModalEditarCategoria(cat)}
-                                          className="p-1 rounded text-slate-400 hover:text-emerald-400 transition cursor-pointer"
-                                          title={`Editar subcategoria em "${cat.nome}"`}
-                                        >
-                                          <Edit2 className="w-3 h-3" />
-                                        </button>
-                                        <button
-                                          type="button"
-                                          onClick={() => excluirSubcategoriaIndividual(sub, cat.nome)}
-                                          className="p-1 rounded text-slate-400 hover:text-rose-500 transition cursor-pointer"
-                                          title={`Excluir subcategoria "${sub.nome}"`}
-                                        >
-                                          <Trash2 className="w-3 h-3" />
-                                        </button>
-                                      </div>
+                                      {/* NÍVEL 3: Grupos / Sub-subcategorias */}
+                                      {gruposNivel3.length > 0 && (
+                                        <div className="pl-3 ml-2.5 border-l-2 border-slate-300 dark:border-slate-700 space-y-1">
+                                          {gruposNivel3.map((grupo) => {
+                                            const qtdGrupo = contagemProdutosCat[grupo.id] || 0;
+                                            return (
+                                              <div
+                                                key={grupo.id}
+                                                className={`flex items-center justify-between gap-1.5 px-2 py-1 rounded-lg text-xs transition ${
+                                                  isDark ? 'bg-slate-900/35 hover:bg-slate-800/60' : 'bg-slate-100/80 hover:bg-slate-200/70'
+                                                }`}
+                                              >
+                                                <div className="flex items-center gap-1.5 min-w-0">
+                                                  <CornerDownRight className="w-3 h-3 text-slate-500 dark:text-slate-400 shrink-0" />
+                                                  <span className={`font-medium truncate ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                                                    {grupo.nome}
+                                                  </span>
+                                                  <span className="text-[11px] font-semibold text-black dark:text-slate-400 shrink-0">
+                                                    ({qtdGrupo})
+                                                  </span>
+                                                </div>
+
+                                                <div className="flex items-center gap-1 shrink-0">
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => abrirModalEditarCategoria(grupo)}
+                                                    className="p-1 rounded text-slate-400 hover:text-emerald-400 transition cursor-pointer"
+                                                    title={`Editar grupo "${grupo.nome}"`}
+                                                  >
+                                                    <Edit2 className="w-3 h-3" />
+                                                  </button>
+                                                  <button
+                                                    type="button"
+                                                    onClick={() => excluirSubcategoriaIndividual(grupo, sub.nome)}
+                                                    className="p-1 rounded text-slate-400 hover:text-rose-500 transition cursor-pointer"
+                                                    title={`Excluir grupo "${grupo.nome}"`}
+                                                  >
+                                                    <Trash2 className="w-3 h-3" />
+                                                  </button>
+                                                </div>
+                                              </div>
+                                            );
+                                          })}
+                                        </div>
+                                      )}
                                     </div>
                                   );
                                 })}
@@ -3313,12 +3564,18 @@ export const CadastrosAuxiliares: React.FC = () => {
           }`}>
             <div className={`flex items-center justify-between border-b pb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
               <h3 className={`font-black text-base ${isDark ? 'text-white' : 'text-black'}`}>
-                {catEditando ? 'Editar Categoria' : 'Nova Categoria'}
+                {catEditando
+                  ? `Editar Nível ${nivelAtualModalCat}`
+                  : nivelAtualModalCat === 3
+                  ? 'Novo Grupo (Nível 3)'
+                  : nivelAtualModalCat === 2
+                  ? 'Nova Subcategoria (Nível 2)'
+                  : 'Nova Categoria (Nível 1)'}
               </h3>
               <button
                 type="button"
                 onClick={fecharModalCategoria}
-                className={`p-1 rounded-lg transition ${
+                className={`p-1 rounded-lg transition cursor-pointer ${
                   isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'
                 }`}
               >
@@ -3328,10 +3585,22 @@ export const CadastrosAuxiliares: React.FC = () => {
 
             <form onSubmit={salvarCategoria} className="space-y-4">
               <div>
-                <label className={`text-sm font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>Nome da Categoria:*</label>
+                <label className={`text-sm font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                  {nivelAtualModalCat === 3
+                    ? 'Nome do Grupo / Sub-subcategoria:*'
+                    : nivelAtualModalCat === 2
+                    ? 'Nome da Subcategoria:*'
+                    : 'Nome da Categoria:*'}
+                </label>
                 <input
                   type="text"
-                  placeholder="Ex: BEBIDAS, ROUPAS..."
+                  placeholder={
+                    nivelAtualModalCat === 3
+                      ? 'Ex: SPA DOS PÉS, ESMALTAÇÃO EM GEL...'
+                      : nivelAtualModalCat === 2
+                      ? 'Ex: PEDICURE, MANICURE...'
+                      : 'Ex: BEBIDAS, ROUPAS, SERVIÇOS...'
+                  }
                   value={catNome}
                   onChange={(e) => setCatNome(e.target.value)}
                   className={`w-full rounded-xl px-3.5 py-2.5 text-xs font-bold uppercase focus:outline-none transition border ${
@@ -3343,80 +3612,129 @@ export const CadastrosAuxiliares: React.FC = () => {
                 />
               </div>
 
-              {/* SEÇÃO DE SUBCATEGORIAS VINCULADAS (OPCIONAL) */}
-              <div className={`pt-3 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-                <div className="flex items-center justify-between mb-1.5">
-                  <label className={`text-sm font-bold flex items-center gap-1.5 ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                    <Tags className="w-4 h-4 text-emerald-500" />
-                    <span>Subcategorias vinculadas (Opcional)</span>
-                  </label>
-                  <span className={`text-xs font-semibold ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                    {subcategoriasForm.length} vinculada(s)
+              <div>
+                <label className={`text-sm font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                  Vincular dentro de (Nível Hierárquico):
+                </label>
+                <select
+                  value={catPaiSelecionadaId}
+                  onChange={(e) => setCatPaiSelecionadaId(e.target.value)}
+                  className={`w-full rounded-xl px-3 py-2 text-xs font-bold focus:outline-none transition border ${
+                    isDark
+                      ? 'bg-[#08131A] border-slate-700 text-white focus:border-emerald-500'
+                      : 'bg-white border-2 border-slate-300 text-black focus:border-emerald-500'
+                  }`}
+                >
+                  <option value="">Categoria Principal (Nível 1 — Raiz)</option>
+                  {opcoesPaisModalCat.map((op) => (
+                    <option key={op.id} value={op.id}>
+                      {op.nivel === 1 ? `↳ Subcategoria de: ${op.label} (Nível 2)` : `↳↳ Grupo de: ${op.label} (Nível 3)`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {/* SEÇÃO DE FILHOS VINCULADOS (NÍVEL 2 OU NÍVEL 3) OU BLOQUEIO DE NÍVEL 4 */}
+              {nivelAtualModalCat >= 3 ? (
+                <div
+                  className={`p-3 rounded-xl border flex items-start gap-2 text-xs font-semibold ${
+                    isDark
+                      ? 'bg-amber-500/10 border-amber-500/30 text-amber-300'
+                      : 'bg-amber-50 border-amber-300 text-amber-900'
+                  }`}
+                >
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+                  <span>
+                    Nível 3 (Grupo / Sub-subcategoria) — limite máximo da hierarquia atingido. Não é possível criar um 4º nível.
                   </span>
                 </div>
-
-                <div className="flex gap-1.5">
-                  <input
-                    type="text"
-                    value={inputSubcategoria}
-                    onChange={(e) => setInputSubcategoria(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter') {
-                        e.preventDefault();
-                        adicionarSubcategoriaChip();
-                      }
-                    }}
-                    placeholder="Ex: Cervejas, Destilados, Águas..."
-                    className={`flex-1 rounded-xl px-3 py-2 text-xs font-medium uppercase focus:outline-none transition border ${
-                      isDark
-                        ? 'bg-[#08131A] border-slate-700 text-white placeholder:text-slate-500 focus:border-emerald-500'
-                        : 'bg-white border-2 border-slate-300 text-black placeholder:text-slate-400 focus:border-emerald-500'
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    onClick={adicionarSubcategoriaChip}
-                    className="hubi-btn-cta px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition flex items-center gap-1 cursor-pointer shrink-0"
-                    title="Adicionar subcategoria à lista"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>Adicionar</span>
-                  </button>
-                </div>
-
-                {/* Lista de tags/chips com botão X */}
-                {subcategoriasForm.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 mt-2.5 max-h-28 overflow-y-auto p-1">
-                    {subcategoriasForm.map((sub, idx) => (
-                      <span
-                        key={sub.id || `chip_${idx}_${sub.nome}`}
-                        className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border animate-in zoom-in-95 duration-150 ${
-                          isDark
-                            ? 'bg-slate-800/90 text-emerald-300 border-emerald-500/30'
-                            : 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                        }`}
-                      >
-                        <span className="truncate max-w-[140px]">{sub.nome}</span>
-                        <button
-                          type="button"
-                          onClick={() => removerSubcategoriaChip(idx)}
-                          className="hover:text-rose-400 p-0.5 rounded transition cursor-pointer"
-                          title={`Remover subcategoria "${sub.nome}"`}
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
+              ) : (
+                <div className={`pt-3 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+                  <div className="flex items-center justify-between mb-1.5">
+                    <label className={`text-sm font-bold flex items-center gap-1.5 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                      <Tags className="w-4 h-4 text-emerald-500" />
+                      <span>
+                        {nivelAtualModalCat === 2
+                          ? 'Grupos / Sub-subcategorias (Nível 3 - Opcional)'
+                          : 'Subcategorias vinculadas (Nível 2 - Opcional)'}
                       </span>
-                    ))}
+                    </label>
+                    <span className={`text-xs font-semibold ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                      {subcategoriasForm.length} vinculada(s)
+                    </span>
                   </div>
-                )}
-              </div>
+
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={inputSubcategoria}
+                      onChange={(e) => setInputSubcategoria(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          adicionarSubcategoriaChip();
+                        }
+                      }}
+                      placeholder={
+                        nivelAtualModalCat === 2
+                          ? 'Ex: Spa dos Pés, Esmaltação em Gel...'
+                          : 'Ex: Pedicure, Manicure, Cabelos...'
+                      }
+                      className={`flex-1 rounded-xl px-3 py-2 text-xs font-medium uppercase focus:outline-none transition border ${
+                        isDark
+                          ? 'bg-[#08131A] border-slate-700 text-white placeholder:text-slate-500 focus:border-emerald-500'
+                          : 'bg-white border-2 border-slate-300 text-black placeholder:text-slate-400 focus:border-emerald-500'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={adicionarSubcategoriaChip}
+                      className={`px-3 py-2 rounded-xl text-xs font-bold transition flex items-center gap-1 cursor-pointer shrink-0 ${
+                        isDark
+                          ? 'hubi-btn-cta bg-emerald-600 hover:bg-emerald-700 text-white'
+                          : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
+                      }`}
+                      title="Adicionar à lista"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Adicionar</span>
+                    </button>
+                  </div>
+
+                  {/* Lista de tags/chips com botão X */}
+                  {subcategoriasForm.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 mt-2.5 max-h-28 overflow-y-auto p-1">
+                      {subcategoriasForm.map((sub, idx) => (
+                        <span
+                          key={sub.id || `chip_${idx}_${sub.nome}`}
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-semibold border animate-in zoom-in-95 duration-150 ${
+                            isDark
+                              ? 'bg-slate-800/90 text-emerald-300 border-emerald-500/30'
+                              : 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                          }`}
+                        >
+                          <span className="truncate max-w-[140px]">{sub.nome}</span>
+                          <button
+                            type="button"
+                            onClick={() => removerSubcategoriaChip(idx)}
+                            className="hover:text-rose-500 p-0.5 rounded transition cursor-pointer"
+                            title={`Remover "${sub.nome}"`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
 
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
                   onClick={fecharModalCategoria}
                   className={`flex-1 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
-                    isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-800 text-white' : 'bg-white border-slate-300 hover:bg-slate-100 text-black'
+                    isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-800 text-white' : 'bg-slate-200 border-slate-300 hover:bg-slate-300 text-black'
                   }`}
                 >
                   Cancelar
@@ -3424,9 +3742,19 @@ export const CadastrosAuxiliares: React.FC = () => {
                 <button
                   type="submit"
                   disabled={salvando}
-                  className="hubi-btn-cta flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-md shadow-emerald-500/20 border border-emerald-500 transition cursor-pointer disabled:opacity-50"
+                  className={`flex-1 py-2.5 rounded-xl text-xs font-black transition cursor-pointer disabled:opacity-50 border ${
+                    isDark
+                      ? 'hubi-btn-cta bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 border-emerald-500'
+                      : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 shadow-xs'
+                  }`}
                 >
-                  {salvando ? 'Salvando...' : 'Salvar Categoria'}
+                  {salvando
+                    ? 'Salvando...'
+                    : nivelAtualModalCat === 3
+                    ? 'Salvar Grupo'
+                    : nivelAtualModalCat === 2
+                    ? 'Salvar Subcategoria'
+                    : 'Salvar Categoria'}
                 </button>
               </div>
             </form>

@@ -3,11 +3,13 @@ import {
   AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   Gift,
   History,
+  Info,
   Loader2,
   MessageSquare,
   PlusCircle,
@@ -17,7 +19,10 @@ import {
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
 import { Loja, LojaWhatsappTransacao } from '../../types';
-import { whatsappWalletService } from '../../services/whatsappWalletService';
+import {
+  possuiCredenciaisMetaProprias,
+  whatsappWalletService,
+} from '../../services/whatsappWalletService';
 import { formatarMoeda as formatCurrency } from '../../utils/formatters';
 import { ModalRecargaWhatsapp } from './ModalRecargaWhatsapp';
 import { PainelGatilhosWhatsapp } from './PainelGatilhosWhatsapp';
@@ -39,6 +44,7 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
   aoAtualizarLoja,
 }) => {
   const { isDark } = useTheme();
+  const temMetaPropria = possuiCredenciaisMetaProprias(loja);
   const [saldo, setSaldo] = useState<number>(Number(loja.whatsapp_saldo ?? 2.0));
   const [autoAtivo, setAutoAtivo] = useState<boolean>(
     Boolean(loja.whatsapp_auto_ativo ?? false)
@@ -66,15 +72,7 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
       if (!loja?.id) return;
       setCarregando(true);
       try {
-        const [resumo, extrato] = await Promise.all([
-          whatsappWalletService.obterResumoCarteiraLoja(loja.id),
-          whatsappWalletService.listarExtratoCarteira(
-            loja.id,
-            pagAtual,
-            ITENS_POR_PAGINA
-          ),
-        ]);
-
+        const resumo = await whatsappWalletService.obterResumoCarteiraLoja(loja.id);
         setSaldo(resumo.saldo);
         setAutoAtivo(resumo.autoAtivo);
         setBonusExpiraEm(resumo.bonusExpiraEm);
@@ -83,14 +81,28 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
         setValorMinimoRecarga(resumo.valorMinimoRecarga);
         setTemRecargaPaga(resumo.temRecargaPaga);
 
-        setTransacoes(extrato.transacoes);
-        setTotalTransacoes(extrato.total);
+        if (!temMetaPropria && resumo.autoAtivo) {
+          const extrato = await whatsappWalletService.listarExtratoCarteira(
+            loja.id,
+            pagAtual,
+            ITENS_POR_PAGINA
+          );
+          setTransacoes(extrato.transacoes);
+          setTotalTransacoes(extrato.total);
+        } else {
+          setTransacoes([]);
+          setTotalTransacoes(0);
+        }
       } finally {
         setCarregando(false);
       }
     },
-    [loja?.id, pagina]
+    [loja?.id, pagina, temMetaPropria]
   );
+
+  useEffect(() => {
+    setAutoAtivo(Boolean(loja.whatsapp_auto_ativo ?? false));
+  }, [loja.whatsapp_auto_ativo]);
 
   useEffect(() => {
     carregarDadosCarteira(pagina);
@@ -175,6 +187,9 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
       aoAtualizarLoja?.({ whatsapp_auto_ativo: novoEstado });
       if (novoEstado) {
         notificarConfiguracaoSalvaParaOnboarding('whatsapp_auto');
+        if (!temMetaPropria) {
+          void carregarDadosCarteira(1);
+        }
       }
       setMensagemFeedback(
         novoEstado
@@ -278,10 +293,12 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
           <div>
             <div className="flex items-center gap-2 flex-wrap">
               <h3 className={`text-base font-black uppercase tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                Carteira Pré-Paga & Motor Híbrido WhatsApp
+                {temMetaPropria
+                  ? 'Disparos Automáticos WhatsApp'
+                  : 'Carteira Pré-Paga & Motor Híbrido WhatsApp'}
               </h3>
               <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
-                Cloud API + Fallback Gratuito
+                {temMetaPropria ? 'API Própria da Meta' : 'Cloud API + Fallback Gratuito'}
               </span>
             </div>
             <p className={`text-sm leading-relaxed font-medium mt-0.5 ${isDark ? 'text-slate-300' : 'text-black'}`}>
@@ -329,52 +346,126 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
         </div>
       )}
 
-      {/* Painel de Controle de Disparos Automáticos (Quais avisos enviar automaticamente com seu saldo?) */}
+      {/* CENÁRIO 3: Com Chaves Meta + whatsapp_auto_ativo = false */}
+      {temMetaPropria && !autoAtivo && (
+        <div
+          className={`rounded-2xl border p-4 flex items-start gap-3 ${
+            isDark
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-100'
+              : 'bg-emerald-50 border-emerald-300 text-black'
+          }`}
+        >
+          <CheckCircle2
+            size={20}
+            className={`shrink-0 mt-0.5 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}
+          />
+          <div className="space-y-1">
+            <h4 className={`text-sm font-black ${isDark ? 'text-emerald-300' : 'text-black'}`}>
+              API Oficial Própria da Meta Conectada (Modo Robô Receptivo / Manual)
+            </h4>
+            <p className={`text-sm leading-relaxed font-medium ${isDark ? 'text-emerald-100/90' : 'text-black'}`}>
+              Suas chaves da Meta estão configuradas sem cobrança de saldo no Rubi. Como o Envio Automático Geral acima está desligado, nenhum aviso automático será disparado (apenas o robô receptivo e envios manuais). Ative a chave acima caso queira automatizar os avisos abaixo usando sua conta Meta.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* CENÁRIO 4: Com Chaves Meta + whatsapp_auto_ativo = true */}
+      {temMetaPropria && autoAtivo && (
+        <div
+          className={`rounded-2xl border p-4 flex items-start gap-3 ${
+            isDark
+              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-100'
+              : 'bg-emerald-50 border-emerald-300 text-black'
+          }`}
+        >
+          <CheckCircle2
+            size={20}
+            className={`shrink-0 mt-0.5 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}
+          />
+          <div className="space-y-1">
+            <h4 className={`text-sm font-black ${isDark ? 'text-emerald-300' : 'text-black'}`}>
+              API Oficial Própria da Meta Conectada — Disparos Ativos
+            </h4>
+            <p className={`text-sm leading-relaxed font-medium ${isDark ? 'text-emerald-100/90' : 'text-black'}`}>
+              Os avisos habilitados abaixo serão enviados automaticamente utilizando suas credenciais próprias da Meta e faturados diretamente pela Meta, sem consumo de saldo e sem necessidade de recarga no Rubi.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {/* CENÁRIO 2: Sem Chaves Meta + whatsapp_auto_ativo = true (aviso canal compartilhado) */}
+      {!temMetaPropria && autoAtivo && (
+        <div
+          className={`rounded-2xl border p-3.5 flex items-start gap-2.5 text-sm leading-relaxed font-medium ${
+            isDark
+              ? 'bg-sky-500/10 border-sky-500/30 text-sky-200'
+              : 'bg-slate-50 border-slate-300 text-black'
+          }`}
+        >
+          <Info
+            size={18}
+            className={`shrink-0 mt-0.5 ${isDark ? 'text-sky-400' : 'text-emerald-700'}`}
+          />
+          <span>
+            Você está utilizando o canal compartilhado do Rubi (tarifa por disparo fora da janela de 24h). A recarga só é necessária enquanto você não cadastrar suas próprias chaves da API Oficial da Meta abaixo.
+          </span>
+        </div>
+      )}
+
+      {/* Painel de Controle de Disparos Automáticos */}
       <PainelGatilhosWhatsapp
         loja={loja}
         autoAtivoGeral={autoAtivo}
         aoAtualizarLoja={aoAtualizarLoja}
       />
 
-      {/* Cards de Métricas da Carteira */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        {/* Card 1: Saldo Disponível */}
-        <div className={`rounded-2xl border p-4 flex flex-col justify-between ${
-          isDark ? 'bg-slate-800/90 border-slate-700' : 'bg-slate-50 border-slate-200'
-        }`}>
-          <div className="flex items-center justify-between">
-            <span className={`text-xs font-bold uppercase tracking-wider ${
-              isDark ? 'text-slate-300' : 'text-black'
+      {/* CARTEIRA PRÉ-PAGA E EXTRATO: Exibidos EXCLUSIVAMENTE no Cenário 2 (!temMetaPropria && autoAtivo) */}
+      {!temMetaPropria && autoAtivo && (
+        <>
+          {/* Cards de Métricas da Carteira */}
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            {/* Card 1: Saldo Disponível */}
+            <div className={`rounded-2xl border p-4 flex flex-col justify-between ${
+              isDark ? 'bg-slate-800/90 border-slate-700' : 'bg-slate-50 border-slate-200'
             }`}>
-              Saldo Disponível
-            </span>
-            {saldo <= alertaSaldoBaixo && (
-              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-300 text-[10px] font-bold">
-                <AlertTriangle size={11} />
-                Saldo Baixo
-              </span>
-            )}
-          </div>
-          <div className="my-2">
-            <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight">
-              {formatCurrency(saldo)}
-            </div>
-            {infoBonusTrial && (
-              <div className="flex items-center gap-1.5 text-sm leading-relaxed text-amber-700 dark:text-amber-300/90 mt-1 font-semibold">
-                <Gift size={14} className="shrink-0" />
-                <span>{infoBonusTrial.texto}</span>
+              <div className="flex items-center justify-between">
+                <span className={`text-xs font-bold uppercase tracking-wider ${
+                  isDark ? 'text-slate-300' : 'text-black'
+                }`}>
+                  Saldo Disponível
+                </span>
+                {saldo <= alertaSaldoBaixo && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-300 text-[10px] font-bold">
+                    <AlertTriangle size={11} />
+                    Saldo Baixo
+                  </span>
+                )}
               </div>
-            )}
-          </div>
-          <button
-            type="button"
-            onClick={() => setModalRecargaAberto(true)}
-            className="hubi-btn-neutral w-full mt-2 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all shadow-sm cursor-pointer"
-          >
-            <PlusCircle size={15} />
-            Recarregar Saldo
-          </button>
-        </div>
+              <div className="my-2">
+                <div className="text-2xl font-black text-emerald-600 dark:text-emerald-400 tracking-tight">
+                  {formatCurrency(saldo)}
+                </div>
+                {infoBonusTrial && (
+                  <div className="flex items-center gap-1.5 text-sm leading-relaxed text-amber-700 dark:text-amber-300/90 mt-1 font-semibold">
+                    <Gift size={14} className="shrink-0" />
+                    <span>{infoBonusTrial.texto}</span>
+                  </div>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalRecargaAberto(true)}
+                className={`w-full mt-2 py-2.5 px-3 rounded-xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-1.5 transition-all shadow-sm cursor-pointer ${
+                  isDark
+                    ? 'hubi-btn-neutral bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
+                }`}
+              >
+                <PlusCircle size={15} />
+                Recarregar via Pix
+              </button>
+            </div>
 
         {/* Card 2: Estimativa de Disparos Restantes */}
         <div className={`rounded-2xl border p-4 flex flex-col justify-between ${
@@ -598,26 +689,30 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
           )}
         </div>
       </div>
+        </>
+      )}
 
-      {/* Modal de Recarga via Pix */}
-      <ModalRecargaWhatsapp
-        aberto={modalRecargaAberto}
-        aoFechar={() => setModalRecargaAberto(false)}
-        loja={loja}
-        usuarioId={usuarioId}
-        custoDisparo={custoDisparo}
-        valorMinimoRecarga={valorMinimoRecarga}
-        aoConcluirRecarga={(novoSaldo) => {
-          setSaldo(novoSaldo);
-          setAutoAtivo(true);
-          setTemRecargaPaga(true);
-          aoAtualizarLoja?.({
-            whatsapp_saldo: novoSaldo,
-            whatsapp_auto_ativo: true,
-          });
-          carregarDadosCarteira(1);
-        }}
-      />
+      {/* Modal de Recarga via Pix (apenas sem Meta própria) */}
+      {!temMetaPropria && (
+        <ModalRecargaWhatsapp
+          aberto={modalRecargaAberto}
+          aoFechar={() => setModalRecargaAberto(false)}
+          loja={loja}
+          usuarioId={usuarioId}
+          custoDisparo={custoDisparo}
+          valorMinimoRecarga={valorMinimoRecarga}
+          aoConcluirRecarga={(novoSaldo) => {
+            setSaldo(novoSaldo);
+            setAutoAtivo(true);
+            setTemRecargaPaga(true);
+            aoAtualizarLoja?.({
+              whatsapp_saldo: novoSaldo,
+              whatsapp_auto_ativo: true,
+            });
+            carregarDadosCarteira(1);
+          }}
+        />
+      )}
     </div>
   );
 };

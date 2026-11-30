@@ -175,7 +175,7 @@ export const ModalExtratoCadernetaCliente: React.FC<ModalExtratoCadernetaCliente
       usuarioId: usuario?.id || null,
     });
 
-    if (resHibrido.modoEnvio === 'auto_janela_24h' || resHibrido.modoEnvio === 'auto_tarifado') {
+    if (resHibrido.modoEnvio === 'auto_meta_propria' || resHibrido.modoEnvio === 'auto_janela_24h' || resHibrido.modoEnvio === 'auto_tarifado') {
       mostrarSucesso('✓ Resumo da Caderneta enviado automaticamente no WhatsApp do cliente!');
       return;
     }

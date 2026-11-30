@@ -580,8 +580,10 @@ export interface Produto {
   loja_id: string;
   categoria_id?: string | null;
   subcategoria_id?: string | null;
+  sub_subcategoria_id?: string | null;
   categoria_nome?: string | null;
   subcategoria_nome?: string | null;
+  sub_subcategoria_nome?: string | null;
   fornecedor_id?: string | null;
   nome: string;
   tipo_item?: TipoItem;
@@ -632,6 +634,7 @@ export interface Produto {
   variacoes?: VariacaoProduto[];
   categoria?: Categoria | null;
   subcategoria?: Categoria | null;
+  sub_subcategoria?: Categoria | null;
 }
 
 export interface VariacaoProduto {

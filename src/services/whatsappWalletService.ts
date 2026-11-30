@@ -8,7 +8,23 @@ import {
 } from '../types';
 import { configuracoesPlataformaService } from './configuracoesPlataformaService';
 
-export type ModoEnvioWhatsappHibrido = 'auto_janela_24h' | 'auto_tarifado' | 'manual_link';
+export type ModoEnvioWhatsappHibrido =
+  | 'auto_meta_propria'
+  | 'auto_janela_24h'
+  | 'auto_tarifado'
+  | 'manual_link';
+
+/**
+ * Helper canônico: retorna true somente quando a loja possui ambas as credenciais
+ * próprias da API Oficial da Meta preenchidas (`meta_phone_number_id` e `meta_access_token`).
+ */
+export function possuiCredenciaisMetaProprias(
+  loja: Partial<Loja> | null | undefined
+): boolean {
+  return Boolean(
+    loja?.meta_phone_number_id?.trim() && loja?.meta_access_token?.trim()
+  );
+}
 
 export interface DisparoHibridoParams {
   lojaId: string;
@@ -176,6 +192,10 @@ export function verificarPermissaoGatilhoWhatsapp(
       return loja.wpp_auto_vencimento_caderneta ?? true;
     case 'lembrete_vencimento_fiado':
       return loja.wpp_auto_vencimento_fiado ?? true;
+    case 'agendamento_criado':
+      return loja.wpp_auto_agendamento_criado ?? true;
+    case 'lembrete_agendamento':
+      return loja.wpp_auto_lembrete_agendamento ?? true;
     default:
       return true;
   }
@@ -311,53 +331,71 @@ export const whatsappWalletService = {
       };
     }
 
-    // Passo 1 (Disjuntor Geral): Se a loja estiver com a automação desativada, retorna manual_link imediatamente
-    if (params.loja && !params.loja.whatsapp_auto_ativo) {
-      return {
-        sucesso: true,
-        modoEnvio: 'manual_link',
-        custoAplicado: 0,
-        saldoAtual: Number(params.loja.whatsapp_saldo ?? 0),
-        manualUrl: manualUrlPadrao,
-        motivoFallback: 'Envio automático via WhatsApp desativado nas configurações da loja.',
-      };
-    }
-
-    // Pré-checagem local em memória: evita cold-start da Edge Function quando gatilho está desligado ou saldo zerado fora da janela de 24h
+    // Passo 1 (Chave Mestra + Gatilho Granular — obrigatório em TODOS os cenários, inclusive com Meta própria)
     if (params.loja) {
-      const temSaldoEmMemoria = params.loja.whatsapp_saldo !== undefined && params.loja.whatsapp_saldo !== null;
-      const saldoEmMemoria = Number(params.loja.whatsapp_saldo ?? 0);
+      if (!params.loja.whatsapp_auto_ativo) {
+        return {
+          sucesso: true,
+          modoEnvio: 'manual_link',
+          custoAplicado: 0,
+          saldoAtual: Number(params.loja.whatsapp_saldo ?? 0),
+          manualUrl: manualUrlPadrao,
+          motivoFallback: 'Envio automático via WhatsApp desativado nas configurações da loja.',
+        };
+      }
+
       const gatilhoAutorizado = verificarPermissaoGatilhoWhatsapp(params.loja, params.eventoGatilho);
+      if (!gatilhoAutorizado) {
+        return {
+          sucesso: true,
+          modoEnvio: 'manual_link',
+          custoAplicado: 0,
+          saldoAtual: Number(params.loja.whatsapp_saldo ?? 0),
+          manualUrl: manualUrlPadrao,
+          motivoFallback: `Disparo automático para o gatilho '${params.eventoGatilho}' desativado pelo lojista.`,
+        };
+      }
 
-      if (!gatilhoAutorizado || (temSaldoEmMemoria && saldoEmMemoria <= 0)) {
-        try {
-          const janela24hAtiva = await verificarJanela24hClienteAtiva({
-            lojaId: params.lojaId,
-            clienteId: params.clienteId,
-            pedidoId: params.pedidoId,
-            telefoneNormalizado: fone,
-          });
+      // Passo 2 (Meta Própria): sem validação de bônus de 7 dias nem exigência de saldo na carteira
+      if (!possuiCredenciaisMetaProprias(params.loja)) {
+        // Passo 3 (Canal Compartilhado Rubi): pré-checagem leve em memória quando saldo zerado fora da janela de 24h
+        const temSaldoEmMemoria = params.loja.whatsapp_saldo !== undefined && params.loja.whatsapp_saldo !== null;
+        const saldoEmMemoria = Number(params.loja.whatsapp_saldo ?? 0);
 
-          if (!janela24hAtiva) {
-            return {
-              sucesso: true,
-              modoEnvio: 'manual_link',
-              custoAplicado: 0,
-              saldoAtual: saldoEmMemoria,
-              manualUrl: manualUrlPadrao,
-              motivoFallback: !gatilhoAutorizado
-                ? `Disparo automático para o gatilho '${params.eventoGatilho}' desativado pelo lojista.`
-                : 'Saldo insuficiente na carteira pré-paga de WhatsApp.',
-            };
+        if (temSaldoEmMemoria && saldoEmMemoria <= 0) {
+          try {
+            const janela24hAtiva = await verificarJanela24hClienteAtiva({
+              lojaId: params.lojaId,
+              clienteId: params.clienteId,
+              pedidoId: params.pedidoId,
+              telefoneNormalizado: fone,
+            });
+
+            if (!janela24hAtiva) {
+              return {
+                sucesso: true,
+                modoEnvio: 'manual_link',
+                custoAplicado: 0,
+                saldoAtual: saldoEmMemoria,
+                manualUrl: manualUrlPadrao,
+                motivoFallback: 'Saldo insuficiente na carteira pré-paga de WhatsApp.',
+              };
+            }
+          } catch {
+            // Em caso de falha na pré-checagem leve, segue para avaliação segura
           }
-        } catch {
-          // Em caso de falha na pré-checagem leve, segue para avaliação segura
         }
       }
     }
 
     try {
-      const { data, error } = await supabase.functions.invoke<ResultadoDisparoHibrido>(
+      const { data, error } = await supabase.functions.invoke<ResultadoDisparoHibrido & {
+        urlManual?: string | null;
+        custoDebitado?: number;
+        saldoRestante?: number;
+        messageIdMeta?: string | null;
+        motivo?: string | null;
+      }>(
         'whatsapp-outbound-dispatch',
         {
           body: {
@@ -378,20 +416,24 @@ export const whatsappWalletService = {
       if (!error && data && data.modoEnvio) {
         return {
           ...data,
-          manualUrl: data.manualUrl || manualUrlPadrao,
+          custoAplicado: data.custoAplicado ?? data.custoDebitado ?? 0,
+          saldoAtual: data.saldoAtual ?? data.saldoRestante ?? 0,
+          metaMessageId: data.metaMessageId ?? data.messageIdMeta ?? null,
+          manualUrl: data.manualUrl || data.urlManual || manualUrlPadrao,
+          motivoFallback: data.motivoFallback ?? data.motivo ?? null,
         };
       }
     } catch {
       // Continua para avaliação local segura caso a Edge Function esteja indisponível
     }
 
-    // Fallback de avaliação local (mesma árvore de decisão de 4 passos)
+    // Fallback de avaliação local (mesma árvore de decisão)
     try {
       const [resLojaInicial, configPlataforma] = await Promise.all([
         supabase
           .from('lojas')
           .select(
-            'id, whatsapp_auto_ativo, whatsapp_saldo, whatsapp_bonus_expira_em, wpp_auto_pedido_confirmado, wpp_auto_pesagem_concluida, wpp_auto_status_separacao, wpp_auto_pronto_retirada, wpp_auto_despacho_rastreio, wpp_auto_pedido_entregue, wpp_auto_recibo_venda, wpp_auto_comprovante_fiado, wpp_auto_vencimento_caderneta, wpp_auto_vencimento_fiado'
+            'id, whatsapp_auto_ativo, whatsapp_saldo, whatsapp_bonus_expira_em, meta_phone_number_id, meta_access_token, wpp_auto_pedido_confirmado, wpp_auto_pesagem_concluida, wpp_auto_status_separacao, wpp_auto_pronto_retirada, wpp_auto_despacho_rastreio, wpp_auto_pedido_entregue, wpp_auto_recibo_venda, wpp_auto_comprovante_fiado, wpp_auto_vencimento_caderneta, wpp_auto_vencimento_fiado, wpp_auto_agendamento_criado, wpp_auto_lembrete_agendamento'
           )
           .eq('id', params.lojaId)
           .maybeSingle(),
@@ -403,12 +445,12 @@ export const whatsappWalletService = {
         resLojaInicial.error &&
         (resLojaInicial.error.code === '42703' ||
           resLojaInicial.error.code === 'PGRST204' ||
-          String(resLojaInicial.error.message || '').includes('wpp_auto_vencimento_'))
+          String(resLojaInicial.error.message || '').includes('wpp_auto_'))
       ) {
         const resLojaLegada = await supabase
           .from('lojas')
           .select(
-            'id, whatsapp_auto_ativo, whatsapp_saldo, whatsapp_bonus_expira_em, wpp_auto_pedido_confirmado, wpp_auto_pesagem_concluida, wpp_auto_status_separacao, wpp_auto_pronto_retirada, wpp_auto_despacho_rastreio, wpp_auto_pedido_entregue, wpp_auto_recibo_venda, wpp_auto_comprovante_fiado'
+            'id, whatsapp_auto_ativo, whatsapp_saldo, whatsapp_bonus_expira_em, meta_phone_number_id, meta_access_token, wpp_auto_pedido_confirmado, wpp_auto_pesagem_concluida, wpp_auto_status_separacao, wpp_auto_pronto_retirada, wpp_auto_despacho_rastreio, wpp_auto_pedido_entregue, wpp_auto_recibo_venda, wpp_auto_comprovante_fiado'
           )
           .eq('id', params.lojaId)
           .maybeSingle();
@@ -428,7 +470,7 @@ export const whatsappWalletService = {
       let saldoAtual = Number(lojaRow.whatsapp_saldo ?? 0);
       const autoAtivo = Boolean(lojaRow.whatsapp_auto_ativo);
 
-      // PASSO 1: Disjuntor Geral da Loja
+      // PASSO 1: Chave Mestra + Gatilho Granular
       if (!autoAtivo) {
         return {
           sucesso: true,
@@ -440,12 +482,36 @@ export const whatsappWalletService = {
         };
       }
 
+      const flagAutorizada = verificarPermissaoGatilhoWhatsapp(lojaRow as unknown as Loja, params.eventoGatilho);
+      if (!flagAutorizada) {
+        return {
+          sucesso: true,
+          modoEnvio: 'manual_link',
+          custoAplicado: 0,
+          saldoAtual,
+          manualUrl: manualUrlPadrao,
+          motivoFallback: `Disparo automático para o gatilho '${params.eventoGatilho}' desativado pelo lojista.`,
+        };
+      }
+
+      // PASSO 2: Meta Própria (sem expiração de bônus de 7 dias e sem exigir saldo)
+      if (possuiCredenciaisMetaProprias(lojaRow as unknown as Partial<Loja>)) {
+        return {
+          sucesso: true,
+          modoEnvio: 'manual_link',
+          custoAplicado: 0,
+          saldoAtual,
+          manualUrl: manualUrlPadrao,
+          motivoFallback: 'API própria da Meta configurada; link manual gerado como contingência de rede.',
+        };
+      }
+
       const bonusExpiraEm = lojaRow.whatsapp_bonus_expira_em
         ? new Date(String(lojaRow.whatsapp_bonus_expira_em))
         : null;
       const tarifaDisparo = Number(configPlataforma.custo_disparo_whatsapp ?? 0.15);
 
-      // Expiração do Bônus de 7 Dias
+      // Expiração do Bônus de 7 Dias (apenas para canal compartilhado Rubi)
       if (saldoAtual > 0 && bonusExpiraEm && new Date() > bonusExpiraEm) {
         const { data: recargasPagas } = await supabase
           .from('loja_whatsapp_transacoes')
@@ -470,7 +536,7 @@ export const whatsappWalletService = {
         }
       }
 
-      // PASSO 2: Validação da Janela Gratuita de 24 Horas
+      // PASSO 3: Validação da Janela Gratuita de 24 Horas
       const dentroDaJanela24h = await verificarJanela24hClienteAtiva({
         lojaId: params.lojaId,
         clienteId: params.clienteId,
@@ -478,31 +544,15 @@ export const whatsappWalletService = {
         telefoneNormalizado: fone,
       });
 
-      // PASSO 3: Fora da Janela de 24h (Disparo Tarifado)
-      // Se a janela estiver fechada, aplica as travas de economia de saldo
-      if (!dentroDaJanela24h) {
-        const flagAutorizada = verificarPermissaoGatilhoWhatsapp(lojaRow as unknown as Loja, params.eventoGatilho);
-        if (!flagAutorizada) {
-          return {
-            sucesso: true,
-            modoEnvio: 'manual_link',
-            custoAplicado: 0,
-            saldoAtual,
-            manualUrl: manualUrlPadrao,
-            motivoFallback: `Disparo automático para o gatilho '${params.eventoGatilho}' desativado pelo lojista.`,
-          };
-        }
-
-        if (saldoAtual < tarifaDisparo) {
-          return {
-            sucesso: true,
-            modoEnvio: 'manual_link',
-            custoAplicado: 0,
-            saldoAtual,
-            manualUrl: manualUrlPadrao,
-            motivoFallback: 'Saldo insuficiente na carteira pré-paga de WhatsApp.',
-          };
-        }
+      if (!dentroDaJanela24h && saldoAtual < tarifaDisparo) {
+        return {
+          sucesso: true,
+          modoEnvio: 'manual_link',
+          custoAplicado: 0,
+          saldoAtual,
+          manualUrl: manualUrlPadrao,
+          motivoFallback: 'Saldo insuficiente na carteira pré-paga de WhatsApp.',
+        };
       }
 
       // Se a Edge Function da Meta Cloud API não respondeu, retornamos manual_link como contingência
@@ -558,7 +608,7 @@ export const whatsappWalletService = {
     const [resLoja, configPlataforma, resRecargaPaga] = await Promise.all([
       supabase
         .from('lojas')
-        .select('whatsapp_auto_ativo, whatsapp_saldo, whatsapp_bonus_expira_em, whatsapp_alerta_saldo_baixo')
+        .select('whatsapp_auto_ativo, whatsapp_saldo, whatsapp_bonus_expira_em, whatsapp_alerta_saldo_baixo, meta_phone_number_id, meta_access_token')
         .eq('id', lojaId)
         .maybeSingle(),
       configuracoesPlataformaService.obterParametros(),

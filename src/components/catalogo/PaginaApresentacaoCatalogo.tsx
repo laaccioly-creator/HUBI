@@ -73,6 +73,7 @@ interface CardEspecialidadeLanding {
   descricaoPersonalizada: string | null;
   imagemSubcategoria: string | null;
   imagemPai: string | null;
+  gruposNomes: string[];
 }
 
 interface SlideHeroEspecialidade {
@@ -109,6 +110,9 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
       if (subcategoriasAtivas.length > 0) {
         for (const sub of subcategoriasAtivas) {
           const descPersonalizada = sub.descricao?.trim() || pai.descricao?.trim() || null;
+          const gruposNomes = (sub.subcategorias || [])
+            .filter((g) => g.ativo !== false)
+            .map((g) => g.nome);
           cards.push({
             id: sub.id,
             nome: sub.nome,
@@ -118,7 +122,8 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
               `Veja os procedimentos, valores e horários disponíveis em ${sub.nome}.`,
             descricaoPersonalizada: descPersonalizada,
             imagemSubcategoria: sub.imagem_url?.trim() || null,
-            imagemPai
+            imagemPai,
+            gruposNomes
           });
         }
       } else {
@@ -132,7 +137,8 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
             `Veja os procedimentos, valores e horários disponíveis em ${pai.nome}.`,
           descricaoPersonalizada: descPersonalizada,
           imagemSubcategoria: null,
-          imagemPai
+          imagemPai,
+          gruposNomes: []
         });
       }
     }
@@ -570,6 +576,33 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
                         <p className={`text-xs sm:text-sm leading-relaxed line-clamp-3 ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
                           {card.descricao}
                         </p>
+                        {card.gruposNomes.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {card.gruposNomes.slice(0, 3).map((grupoNome) => (
+                              <span
+                                key={grupoNome}
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                  isDark
+                                    ? 'bg-slate-800/90 text-emerald-300 border-slate-700'
+                                    : 'bg-slate-100 text-slate-800 border-slate-300'
+                                }`}
+                              >
+                                {grupoNome}
+                              </span>
+                            ))}
+                            {card.gruposNomes.length > 3 && (
+                              <span
+                                className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                  isDark
+                                    ? 'bg-slate-800/90 text-slate-300 border-slate-700'
+                                    : 'bg-slate-100 text-slate-700 border-slate-300'
+                                }`}
+                              >
+                                +{card.gruposNomes.length - 3}
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
 
                       <div className="pt-1">

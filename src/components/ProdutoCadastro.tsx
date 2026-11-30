@@ -70,9 +70,13 @@ import {
 import {
   obterArvoreCategorias,
   obterSubcategoriasDe,
+  obterSubSubcategorias,
   obterCategoriaPaiId,
   obterSubcategoriaIdProduto,
-  salvarVinculoSubcategoriaProdutoLocal
+  obterSubSubcategoriaIdProduto,
+  salvarVinculoCategoriaPaiLocal,
+  salvarVinculoSubcategoriaProdutoLocal,
+  salvarVinculoSubSubcategoriaProdutoLocal
 } from '../utils/categoriasHierarquia';
 import { UNIDADES_PADRAO } from './CadastrosAuxiliares';
 import { MobileHeader } from './layout/MobileHeader';
@@ -724,6 +728,10 @@ export const ProdutoCadastro: React.FC = () => {
   const [codigoBarras, setCodigoBarras] = useState<string>(() => rascunhoSalvo?.codigoBarras || '');
   const [categoriaId, setCategoriaId] = useState<string>(() => rascunhoSalvo?.categoriaId || '');
   const [subcategoriaId, setSubcategoriaId] = useState<string>(() => rascunhoSalvo?.subcategoriaId || '');
+  const [subSubcategoriaId, setSubSubcategoriaId] = useState<string>(() => (rascunhoSalvo as any)?.subSubcategoriaId || '');
+  const [criandoGrupoInline, setCriandoGrupoInline] = useState<boolean>(false);
+  const [novoGrupoInlineNome, setNovoGrupoInlineNome] = useState<string>('');
+  const [salvandoGrupoInline, setSalvandoGrupoInline] = useState<boolean>(false);
   const [fornecedorId, setFornecedorId] = useState<string>(() => rascunhoSalvo?.fornecedorId || '');
 
   // Estados do Módulo de Agendamento de Serviços
@@ -758,6 +766,11 @@ export const ProdutoCadastro: React.FC = () => {
       .filter(c => c.categoria_pai_id === categoriaId || (loja?.id ? obterCategoriaPaiId(c, loja.id) === categoriaId : false))
       .sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   }, [categorias, categoriaId, loja?.id]);
+
+  // Grupos / Sub-subcategorias (Nível 3) disponíveis da subcategoria selecionada
+  const subSubcategoriasDisponiveis = useMemo(() => {
+    return obterSubSubcategorias(categorias, subcategoriaId, loja?.id);
+  }, [categorias, subcategoriaId, loja?.id]);
   const [descricao, setDescricao] = useState<string>(() => rascunhoSalvo?.descricao || '');
   const [tipoUnidade, setTipoUnidade] = useState<string>(() => rascunhoSalvo?.tipoUnidade || 'un');
   const [vendaPorPeso, setVendaPorPeso] = useState<boolean>(() => Boolean((rascunhoSalvo as any)?.vendaPorPeso || false));
@@ -859,6 +872,7 @@ export const ProdutoCadastro: React.FC = () => {
       codigoBarras: (dados.codigoBarras || '').trim(),
       categoriaId: dados.categoriaId || '',
       subcategoriaId: dados.subcategoriaId || '',
+      subSubcategoriaId: dados.subSubcategoriaId || '',
       fornecedorId: dados.fornecedorId || '',
       descricao: (dados.descricao || '').trim(),
       tipoUnidade: dados.tipoUnidade || 'un',
@@ -907,6 +921,7 @@ export const ProdutoCadastro: React.FC = () => {
       codigoBarras,
       categoriaId,
       subcategoriaId,
+      subSubcategoriaId,
       fornecedorId,
       descricao,
       tipoUnidade,
@@ -944,6 +959,7 @@ export const ProdutoCadastro: React.FC = () => {
     codigoBarras,
     categoriaId,
     subcategoriaId,
+    subSubcategoriaId,
     fornecedorId,
     descricao,
     tipoUnidade,
@@ -1024,6 +1040,9 @@ export const ProdutoCadastro: React.FC = () => {
     setCodigoBarras('');
     setCategoriaId('');
     setSubcategoriaId('');
+    setSubSubcategoriaId('');
+    setCriandoGrupoInline(false);
+    setNovoGrupoInlineNome('');
     setFornecedorId('');
     setDescricao('');
     setTipoUnidade('un');
@@ -1147,6 +1166,8 @@ export const ProdutoCadastro: React.FC = () => {
         codigoInterno,
         codigoBarras,
         categoriaId,
+        subcategoriaId,
+        subSubcategoriaId,
         fornecedorId,
         descricao,
         tipoUnidade,
@@ -1220,6 +1241,7 @@ export const ProdutoCadastro: React.FC = () => {
     codigoBarras,
     categoriaId,
     subcategoriaId,
+    subSubcategoriaId,
     fornecedorId,
     descricao,
     tipoUnidade,
@@ -1434,7 +1456,10 @@ export const ProdutoCadastro: React.FC = () => {
           setCodigoInterno(prod.codigo_interno || '');
           setCodigoBarras(prod.codigo_barras || '');
           setCategoriaId(prod.categoria_id || '');
-          setSubcategoriaId(prod.subcategoria_id || (loja?.id ? obterSubcategoriaIdProduto(prod as any, loja.id) : '') || '');
+          const subLoaded = prod.subcategoria_id || (loja?.id ? obterSubcategoriaIdProduto(prod as any, loja.id) : '') || '';
+          const subSubLoaded = (prod as any).sub_subcategoria_id || (loja?.id ? obterSubSubcategoriaIdProduto(prod as any, loja.id) : '') || '';
+          setSubcategoriaId(subLoaded);
+          setSubSubcategoriaId(subSubLoaded);
           setFornecedorId(prod.fornecedor_id || '');
           setDescricao(prod.descricao || '');
           setTipoUnidade(prod.tipo_unidade || 'un');
@@ -1552,6 +1577,8 @@ export const ProdutoCadastro: React.FC = () => {
             codigoInterno: prod.codigo_interno || '',
             codigoBarras: prod.codigo_barras || '',
             categoriaId: prod.categoria_id || '',
+            subcategoriaId: subLoaded,
+            subSubcategoriaId: subSubLoaded,
             fornecedorId: prod.fornecedor_id || '',
             descricao: prod.descricao || '',
             tipoUnidade: prod.tipo_unidade || 'un',
@@ -1657,9 +1684,69 @@ export const ProdutoCadastro: React.FC = () => {
     );
     if (!filhasDaNovaCat.some(sub => sub.id === subcategoriaId)) {
       setSubcategoriaId('');
+      setSubSubcategoriaId('');
+      setCriandoGrupoInline(false);
+      setNovoGrupoInlineNome('');
     }
     if (catId) {
       gerarCodigoInternoSugerido(catId);
+    }
+  };
+
+  const handleSelecionarSubcategoria = (subId: string) => {
+    setSubcategoriaId(subId);
+    setSubSubcategoriaId('');
+    setCriandoGrupoInline(false);
+    setNovoGrupoInlineNome('');
+  };
+
+  const handleCriarGrupoInline = async () => {
+    const nomeLimpo = novoGrupoInlineNome.trim();
+    if (!loja?.id || !subcategoriaId || !nomeLimpo) return;
+    try {
+      setSalvandoGrupoInline(true);
+      let { data: novoGrupo, error } = await supabase
+        .from('categorias')
+        .insert([
+          {
+            loja_id: loja.id,
+            nome: nomeLimpo,
+            categoria_pai_id: subcategoriaId,
+            ordem_exibicao: categorias.length + 1,
+            ativo: true
+          }
+        ])
+        .select()
+        .single();
+
+      if (error) {
+        const fallback = await supabase
+          .from('categorias')
+          .insert([
+            {
+              loja_id: loja.id,
+              nome: nomeLimpo,
+              ordem_exibicao: categorias.length + 1,
+              ativo: true
+            }
+          ])
+          .select()
+          .single();
+        novoGrupo = fallback.data;
+        error = fallback.error;
+      }
+
+      if (error || !novoGrupo) throw error;
+
+      salvarVinculoCategoriaPaiLocal(loja.id, novoGrupo.id, subcategoriaId);
+      setCategorias((prev) => [...prev, { ...novoGrupo, categoria_pai_id: subcategoriaId } as Categoria]);
+      setSubSubcategoriaId(novoGrupo.id);
+      setNovoGrupoInlineNome('');
+      setCriandoGrupoInline(false);
+    } catch {
+      mostrarErro('Não foi possível criar o grupo / sub-subcategoria.');
+    } finally {
+      setSalvandoGrupoInline(false);
     }
   };
 
@@ -2349,6 +2436,7 @@ export const ProdutoCadastro: React.FC = () => {
         codigo_barras: tipoItem === 'servico' ? null : (codigoBarras || null),
         categoria_id: categoriaId || null,
         subcategoria_id: subcategoriaId || null,
+        sub_subcategoria_id: subSubcategoriaId || null,
         fornecedor_id: tipoItem === 'servico' ? null : (fornecedorId || null),
         descricao,
         tipo_unidade: tipoItem === 'servico' ? 'un' : tipoUnidade,
@@ -2409,9 +2497,10 @@ export const ProdutoCadastro: React.FC = () => {
           .eq('id', id)
           .eq('loja_id', loja.id);
 
-        // Fallback caso colunas de dimensões, subcategoria_id ou tipo_item ainda não existam no schema do banco
+        // Fallback caso colunas de dimensões, subcategoria_id, sub_subcategoria_id ou tipo_item ainda não existam no schema do banco
         if (erroUpdate && (
           erroUpdate.message?.includes('subcategoria_id') ||
+          erroUpdate.message?.includes('sub_subcategoria_id') ||
           erroUpdate.message?.includes('tipo_item') || 
           erroUpdate.message?.includes('peso_kg') || 
           erroUpdate.message?.includes('altura_cm') ||
@@ -2419,7 +2508,7 @@ export const ProdutoCadastro: React.FC = () => {
           (erroUpdate as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando atualizar com payload base...');
-          const { subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, ...dadosSemNovasColunas } = novoProduto;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, ...dadosSemNovasColunas } = novoProduto;
           const retry = await supabase
             .from('produtos')
             .update(dadosSemNovasColunas)
@@ -2431,6 +2520,7 @@ export const ProdutoCadastro: React.FC = () => {
         if (erroUpdate) throw erroUpdate;
         if (id) {
           salvarVinculoSubcategoriaProdutoLocal(loja.id, id, subcategoriaId || null);
+          salvarVinculoSubSubcategoriaProdutoLocal(loja.id, id, subSubcategoriaId || null);
         }
 
         const variacoesDelta = opcoesVariacao.map(v => ({
@@ -2452,9 +2542,10 @@ export const ProdutoCadastro: React.FC = () => {
           .select()
           .single();
 
-        // Fallback caso colunas de dimensões, subcategoria_id ou tipo_item ainda não existam no schema do banco
+        // Fallback caso colunas de dimensões, subcategoria_id, sub_subcategoria_id ou tipo_item ainda não existam no schema do banco
         if (erroProd && (
           erroProd.message?.includes('subcategoria_id') ||
+          erroProd.message?.includes('sub_subcategoria_id') ||
           erroProd.message?.includes('tipo_item') || 
           erroProd.message?.includes('peso_kg') || 
           erroProd.message?.includes('altura_cm') ||
@@ -2462,7 +2553,7 @@ export const ProdutoCadastro: React.FC = () => {
           (erroProd as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando cadastrar com payload base...');
-          const { subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, ...dadosSemNovasColunas } = novoProduto;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, ...dadosSemNovasColunas } = novoProduto;
           const retry = await supabase
             .from('produtos')
             .insert([dadosSemNovasColunas])
@@ -2475,6 +2566,7 @@ export const ProdutoCadastro: React.FC = () => {
         if (erroProd || !prodCriado) throw erroProd;
         produtoIdSalvo = prodCriado.id;
         salvarVinculoSubcategoriaProdutoLocal(loja.id, prodCriado.id, subcategoriaId || null);
+        salvarVinculoSubSubcategoriaProdutoLocal(loja.id, prodCriado.id, subSubcategoriaId || null);
 
         if (temVariacoes && opcoesVariacao.length > 0) {
           const variacoesDelta = opcoesVariacao.map(v => ({
@@ -3035,7 +3127,7 @@ export const ProdutoCadastro: React.FC = () => {
                   </label>
                   <select
                     value={subcategoriaId}
-                    onChange={(e) => setSubcategoriaId(e.target.value)}
+                    onChange={(e) => handleSelecionarSubcategoria(e.target.value)}
                     className="w-full bg-white dark:bg-[#000000] border border-emerald-500/40 dark:border-emerald-500/40 text-slate-900 dark:text-white rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
                   >
                     <option value="">[ Nenhuma subcategoria selecionada ]</option>
@@ -3043,6 +3135,63 @@ export const ProdutoCadastro: React.FC = () => {
                       <option key={sub.id} value={sub.id}>{sub.nome}</option>
                     ))}
                   </select>
+                </div>
+              )}
+
+              {/* NÍVEL 3: Grupo / Sub-subcategoria (exibido quando há subcategoria selecionada) */}
+              {subcategoriaId && (
+                <div className={`space-y-1.5 animate-in fade-in ${tipoItem === 'servico' ? '' : 'md:col-span-2'}`}>
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="text-sm font-semibold text-black dark:text-slate-200">
+                      Grupo / Sub-subcategoria (Opcional)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => setCriandoGrupoInline((prev) => !prev)}
+                      className="text-xs font-bold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
+                    >
+                      {criandoGrupoInline ? 'Cancelar novo grupo' : '+ Novo Grupo'}
+                    </button>
+                  </div>
+
+                  {subSubcategoriasDisponiveis.length > 0 && (
+                    <select
+                      value={subSubcategoriaId}
+                      onChange={(e) => setSubSubcategoriaId(e.target.value)}
+                      className="w-full bg-white dark:bg-[#000000] border border-emerald-500/40 dark:border-emerald-500/40 text-slate-900 dark:text-white rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
+                    >
+                      <option value="">[ Nenhum grupo / sub-subcategoria selecionado ]</option>
+                      {subSubcategoriasDisponiveis.map((grupo) => (
+                        <option key={grupo.id} value={grupo.id}>{grupo.nome}</option>
+                      ))}
+                    </select>
+                  )}
+
+                  {criandoGrupoInline && (
+                    <div className="flex items-center gap-2 pt-0.5">
+                      <input
+                        type="text"
+                        value={novoGrupoInlineNome}
+                        onChange={(e) => setNovoGrupoInlineNome(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            void handleCriarGrupoInline();
+                          }
+                        }}
+                        placeholder="Nome do novo grupo (ex: Spa dos Pés)..."
+                        className="flex-1 bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-white rounded-xl px-3 py-1.5 text-xs focus:outline-none focus:border-emerald-500"
+                      />
+                      <button
+                        type="button"
+                        disabled={salvandoGrupoInline || !novoGrupoInlineNome.trim()}
+                        onClick={() => void handleCriarGrupoInline()}
+                        className="px-3 py-1.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-xs transition cursor-pointer disabled:opacity-50 shrink-0"
+                      >
+                        {salvandoGrupoInline ? 'Salvando...' : 'Salvar Grupo'}
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
 

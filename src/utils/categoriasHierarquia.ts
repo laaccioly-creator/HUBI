@@ -2,6 +2,7 @@ import { Categoria, Produto } from '../types';
 
 const CHAVE_VINCULOS_SUBCATS = (lojaId: string) => `hubi_subcategorias_pai_map_${lojaId}`;
 const CHAVE_PRODUTO_SUBCATS = (lojaId: string) => `hubi_produtos_subcategoria_map_${lojaId}`;
+const CHAVE_PRODUTO_SUB_SUBCATS = (lojaId: string) => `hubi_produtos_sub_subcategoria_map_${lojaId}`;
 
 export function lerMapaCategoriaPaiLocal(lojaId?: string | null): Record<string, string> {
   if (!lojaId) return {};
@@ -53,8 +54,37 @@ export function salvarVinculoSubcategoriaProdutoLocal(lojaId: string, produtoId:
   }
 }
 
-export interface CategoriaComFilhas extends Categoria {
+export function lerMapaSubSubcategoriaProdutoLocal(lojaId?: string | null): Record<string, string> {
+  if (!lojaId) return {};
+  try {
+    const raw = localStorage.getItem(CHAVE_PRODUTO_SUB_SUBCATS(lojaId));
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+export function salvarVinculoSubSubcategoriaProdutoLocal(lojaId: string, produtoId: string, subSubcategoriaId: string | null) {
+  if (!lojaId || !produtoId) return;
+  try {
+    const atual = lerMapaSubSubcategoriaProdutoLocal(lojaId);
+    if (subSubcategoriaId) {
+      atual[produtoId] = subSubcategoriaId;
+    } else {
+      delete atual[produtoId];
+    }
+    localStorage.setItem(CHAVE_PRODUTO_SUB_SUBCATS(lojaId), JSON.stringify(atual));
+  } catch {
+    // ignore
+  }
+}
+
+export interface SubcategoriaComFilhas extends Categoria {
   subcategorias: Categoria[];
+}
+
+export interface CategoriaComFilhas extends Categoria {
+  subcategorias: SubcategoriaComFilhas[];
 }
 
 export function obterCategoriaPaiId(cat: Categoria, lojaId?: string | null): string | null {
@@ -82,30 +112,74 @@ export function normalizarCategoriasComHierarquia(categorias: Categoria[], lojaI
   });
 }
 
+function ordenarCategorias(lista: Categoria[]): Categoria[] {
+  return [...lista].sort(
+    (a, b) =>
+      ((a.ordem_exibicao || 0) - (b.ordem_exibicao || 0)) ||
+      (a.nome || '').localeCompare(b.nome || '', 'pt-BR')
+  );
+}
+
 /**
- * Retorna apenas as categorias principais (sem pai), cada uma com seu array `subcategorias`.
+ * Retorna apenas as categorias principais (sem pai), cada uma com seu array `subcategorias` (Nível 2)
+ * e cada subcategoria com seu array `subcategorias` (Nível 3).
  */
 export function obterArvoreCategorias(categorias: Categoria[], lojaId?: string | null): CategoriaComFilhas[] {
   const normalizadas = normalizarCategoriasComHierarquia(categorias, lojaId);
   const idsExistentes = new Set(normalizadas.map((c) => c.id));
 
-  const principais = normalizadas.filter(
-    (c) => !c.categoria_pai_id || !idsExistentes.has(c.categoria_pai_id)
+  const principais = ordenarCategorias(
+    normalizadas.filter((c) => !c.categoria_pai_id || !idsExistentes.has(c.categoria_pai_id))
   );
 
-  return principais.map((pai) => ({
-    ...pai,
-    subcategorias: normalizadas.filter((filha) => filha.categoria_pai_id === pai.id),
-  }));
+  return principais.map((pai) => {
+    const nivel2 = ordenarCategorias(normalizadas.filter((filha) => filha.categoria_pai_id === pai.id));
+    return {
+      ...pai,
+      subcategorias: nivel2.map((sub) => ({
+        ...sub,
+        subcategorias: ordenarCategorias(normalizadas.filter((neta) => neta.categoria_pai_id === sub.id)),
+      })),
+    };
+  });
 }
 
 /**
- * Retorna as subcategorias filhas diretas de uma categoria pai.
+ * Retorna as subcategorias filhas diretas de uma categoria pai, ordenadas por ordem_exibicao e nome.
  */
 export function obterSubcategoriasDe(categorias: Categoria[], categoriaPaiId?: string | null, lojaId?: string | null): Categoria[] {
   if (!categoriaPaiId) return [];
   const normalizadas = normalizarCategoriasComHierarquia(categorias, lojaId);
-  return normalizadas.filter((c) => c.categoria_pai_id === categoriaPaiId);
+  return ordenarCategorias(normalizadas.filter((c) => c.categoria_pai_id === categoriaPaiId));
+}
+
+/**
+ * Retorna os grupos / sub-subcategorias (Nível 3) filhos diretos de uma subcategoria (Nível 2).
+ */
+export function obterSubSubcategorias(categorias: Categoria[], subcategoriaId?: string | null, lojaId?: string | null): Categoria[] {
+  return obterSubcategoriasDe(categorias, subcategoriaId, lojaId);
+}
+
+/**
+ * Determina o nível hierárquico (1, 2 ou 3) de uma categoria com proteção contra ciclos.
+ */
+export function obterNivelCategoria(categoriaId: string, categorias: Categoria[], lojaId?: string | null): 1 | 2 | 3 {
+  const normalizadas = normalizarCategoriasComHierarquia(categorias, lojaId);
+  const mapa = new Map<string, Categoria>();
+  normalizadas.forEach((c) => mapa.set(c.id, c));
+
+  let atual = mapa.get(categoriaId);
+  let profundidade = 1;
+  const visitados = new Set<string>([categoriaId]);
+
+  while (atual?.categoria_pai_id && mapa.has(atual.categoria_pai_id) && !visitados.has(atual.categoria_pai_id)) {
+    visitados.add(atual.categoria_pai_id);
+    atual = mapa.get(atual.categoria_pai_id);
+    profundidade += 1;
+    if (profundidade >= 3) return 3;
+  }
+
+  return profundidade === 2 ? 2 : 1;
 }
 
 /**
@@ -118,14 +192,74 @@ export function obterSubcategoriaIdProduto(produto: Produto, lojaId?: string | n
 }
 
 /**
+ * Resolve o ID da sub-subcategoria (Nível 3) de um produto (do banco ou fallback local).
+ */
+export function obterSubSubcategoriaIdProduto(produto: Produto, lojaId?: string | null): string | null {
+  if (produto.sub_subcategoria_id) return produto.sub_subcategoria_id;
+  const mapa = lerMapaSubSubcategoriaProdutoLocal(lojaId || produto.loja_id);
+  return mapa[produto.id] || null;
+}
+
+/**
+ * Retorna a trilha hierárquica completa (ex: "Serviços > Pedicure > Spa dos Pés").
+ */
+export function obterCaminhoCompletoCategoria(
+  categorias: Categoria[],
+  categoriaId?: string | null,
+  subcategoriaId?: string | null,
+  subSubcategoriaId?: string | null,
+  lojaId?: string | null
+): string | null {
+  const normalizadas = normalizarCategoriasComHierarquia(categorias, lojaId);
+  const mapa = new Map<string, Categoria>();
+  normalizadas.forEach((c) => mapa.set(c.id, c));
+
+  const partes: string[] = [];
+  const idsUsados = new Set<string>();
+
+  const catObj = categoriaId ? mapa.get(categoriaId) : undefined;
+  const subObj = subcategoriaId ? mapa.get(subcategoriaId) : undefined;
+  const subSubObj = subSubcategoriaId ? mapa.get(subSubcategoriaId) : undefined;
+
+  // Se apenas subSubObj ou subObj estiver presente, reconstrói ancestrais ausentes
+  let nivel1 = catObj;
+  let nivel2 = subObj;
+  const nivel3 = subSubObj;
+
+  if (!nivel2 && nivel3?.categoria_pai_id) {
+    nivel2 = mapa.get(nivel3.categoria_pai_id);
+  }
+  if (!nivel1 && nivel2?.categoria_pai_id) {
+    nivel1 = mapa.get(nivel2.categoria_pai_id);
+  }
+
+  for (const item of [nivel1, nivel2, nivel3]) {
+    if (item && !idsUsados.has(item.id) && item.nome?.trim()) {
+      idsUsados.add(item.id);
+      partes.push(item.nome.trim());
+    }
+  }
+
+  return partes.length > 0 ? partes.join(' > ') : null;
+}
+
+/**
  * Retorna o texto do badge superior esquerdo do card de produto:
- * Prioriza o nome da Subcategoria (se houver), ou o nome da Categoria principal.
+ * Prioriza Nível 3 (Sub-subcategoria), depois Subcategoria (Nível 2), ou Categoria principal (Nível 1).
  */
 export function obterTextoBadgeCategoriaProduto(
   produto: Produto,
   categorias: Categoria[],
   lojaId?: string | null
 ): string | null {
+  const subSubId = obterSubSubcategoriaIdProduto(produto, lojaId);
+  if (subSubId) {
+    const subSub = categorias.find((c) => c.id === subSubId);
+    if (subSub?.nome) return subSub.nome;
+  }
+  if (produto.sub_subcategoria_nome) return produto.sub_subcategoria_nome;
+  if (produto.sub_subcategoria?.nome) return produto.sub_subcategoria.nome;
+
   const subId = obterSubcategoriaIdProduto(produto, lojaId);
   if (subId) {
     const sub = categorias.find((c) => c.id === subId);
@@ -145,7 +279,7 @@ export function obterTextoBadgeCategoriaProduto(
 }
 
 /**
- * Verifica se um produto pertence à categoria ou subcategoria selecionada no filtro.
+ * Verifica se um produto pertence à categoria, subcategoria ou grupo (3º nível) selecionado no filtro.
  */
 export function produtoPertenceAoFiltroCategoria(
   produto: Produto,
@@ -158,17 +292,34 @@ export function produtoPertenceAoFiltroCategoria(
   }
 
   const subId = obterSubcategoriaIdProduto(produto, lojaId);
+  const subSubId = obterSubSubcategoriaIdProduto(produto, lojaId);
 
-  // Match direto na categoria ou subcategoria do produto
-  if (produto.categoria_id === filtroCategoriaId || subId === filtroCategoriaId) {
+  // Match direto em qualquer um dos 3 níveis do produto
+  if (
+    produto.categoria_id === filtroCategoriaId ||
+    subId === filtroCategoriaId ||
+    subSubId === filtroCategoriaId
+  ) {
     return true;
   }
 
-  // Se o filtro for uma categoria Pai, verifica se o produto está vinculado a alguma subcategoria filha dessa categoria Pai
-  const subcategoriasFilhas = obterSubcategoriasDe(categorias, filtroCategoriaId, lojaId);
-  if (subcategoriasFilhas.length > 0) {
-    const idsFilhas = new Set(subcategoriasFilhas.map((s) => s.id));
-    if ((produto.categoria_id && idsFilhas.has(produto.categoria_id)) || (subId && idsFilhas.has(subId))) {
+  // Coleta descendentes diretos (Nível 2) e netos (Nível 3) do filtro selecionado
+  const filhas = obterSubcategoriasDe(categorias, filtroCategoriaId, lojaId);
+  if (filhas.length > 0) {
+    const idsDescendentes = new Set<string>();
+    for (const f of filhas) {
+      idsDescendentes.add(f.id);
+      const netas = obterSubcategoriasDe(categorias, f.id, lojaId);
+      for (const n of netas) {
+        idsDescendentes.add(n.id);
+      }
+    }
+
+    if (
+      (produto.categoria_id && idsDescendentes.has(produto.categoria_id)) ||
+      (subId && idsDescendentes.has(subId)) ||
+      (subSubId && idsDescendentes.has(subSubId))
+    ) {
       return true;
     }
   }
@@ -241,16 +392,22 @@ export function agruparProdutosPorBlocosDeCategoria(
   for (const prod of produtos) {
     let catPaiId: string | null = null;
 
-    if (prod.categoria_id && mapaCategoriaPorId.has(prod.categoria_id)) {
-      const catObj = mapaCategoriaPorId.get(prod.categoria_id)!;
-      catPaiId = catObj.categoria_pai_id || catObj.id;
-    } else {
-      const subId = obterSubcategoriaIdProduto(prod, lojaId);
-      if (subId && mapaCategoriaPorId.has(subId)) {
-        const subObj = mapaCategoriaPorId.get(subId)!;
-        catPaiId = subObj.categoria_pai_id || subObj.id;
+    const resolverRaiz = (idInicial: string | null | undefined): string | null => {
+      if (!idInicial || !mapaCategoriaPorId.has(idInicial)) return null;
+      let atual = mapaCategoriaPorId.get(idInicial)!;
+      const visitados = new Set<string>([atual.id]);
+      let saltos = 0;
+      while (atual.categoria_pai_id && mapaCategoriaPorId.has(atual.categoria_pai_id) && !visitados.has(atual.categoria_pai_id) && saltos < 3) {
+        visitados.add(atual.categoria_pai_id);
+        atual = mapaCategoriaPorId.get(atual.categoria_pai_id)!;
+        saltos += 1;
       }
-    }
+      return atual.id;
+    };
+
+    const subId = obterSubcategoriaIdProduto(prod, lojaId);
+    const subSubId = obterSubSubcategoriaIdProduto(prod, lojaId);
+    catPaiId = resolverRaiz(prod.categoria_id) || resolverRaiz(subId) || resolverRaiz(subSubId);
 
     if (catPaiId) {
       const lista = grupos.get(catPaiId) || [];
@@ -371,6 +528,10 @@ export function obterCategoriasPrincipaisFiltro(
     todosIds.forEach(id => {
       const filhas = filhasPorPai.get(id) || [];
       subcategoriasIds.push(...filhas);
+      filhas.forEach(filhaId => {
+        const netas = filhasPorPai.get(filhaId) || [];
+        subcategoriasIds.push(...netas);
+      });
     });
 
     const todosIdsComFilhas = new Set<string>([...todosIds, ...subcategoriasIds]);
@@ -378,8 +539,11 @@ export function obterCategoriasPrincipaisFiltro(
     const qtdProdutos = produtos.filter(p => {
       if (p.categoria_id && todosIdsComFilhas.has(p.categoria_id)) return true;
       if (p.subcategoria_id && todosIdsComFilhas.has(p.subcategoria_id)) return true;
+      if (p.sub_subcategoria_id && todosIdsComFilhas.has(p.sub_subcategoria_id)) return true;
       const subIdLocal = obterSubcategoriaIdProduto(p, lojaId);
       if (subIdLocal && todosIdsComFilhas.has(subIdLocal)) return true;
+      const subSubIdLocal = obterSubSubcategoriaIdProduto(p, lojaId);
+      if (subSubIdLocal && todosIdsComFilhas.has(subSubIdLocal)) return true;
       if (p.categoria_nome && p.categoria_nome.trim().toLowerCase() === chaveNome) return true;
       return false;
     }).length;
@@ -425,9 +589,13 @@ export function produtoCorrespondeAoFiltroCategorias(
 
   if (produto.categoria_id && idsPermitidos.has(produto.categoria_id)) return true;
   if (produto.subcategoria_id && idsPermitidos.has(produto.subcategoria_id)) return true;
+  if (produto.sub_subcategoria_id && idsPermitidos.has(produto.sub_subcategoria_id)) return true;
 
   const subIdLocal = obterSubcategoriaIdProduto(produto, lojaId);
   if (subIdLocal && idsPermitidos.has(subIdLocal)) return true;
+
+  const subSubIdLocal = obterSubSubcategoriaIdProduto(produto, lojaId);
+  if (subSubIdLocal && idsPermitidos.has(subSubIdLocal)) return true;
 
   if (produto.categoria_nome && nomesPermitidos.has(produto.categoria_nome.trim().toLowerCase())) return true;
 

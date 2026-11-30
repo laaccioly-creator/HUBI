@@ -61,7 +61,10 @@ import { ErrorBoundary } from '../common/ErrorBoundary';
 import { logger } from '../../services/loggerService';
 import { UsuarioLoja } from '../../types';
 import { ModalRecargaWhatsapp } from '../configuracoes/ModalRecargaWhatsapp';
-import { whatsappWalletService } from '../../services/whatsappWalletService';
+import {
+  possuiCredenciaisMetaProprias,
+  whatsappWalletService,
+} from '../../services/whatsappWalletService';
 import { formatarMoeda as formatCurrency } from '../../utils/formatters';
 import { ModalQuestionarioOnboarding } from '../onboarding/ModalQuestionarioOnboarding';
 import {
@@ -1208,6 +1211,7 @@ export const AppLayout: React.FC = () => {
       {/* BANNER DISCRETO DE ALERTA DE SALDO BAIXO DA CARTEIRA WHATSAPP */}
       {!bannerSaldoWhatsappDispensado &&
         loja?.whatsapp_auto_ativo === true &&
+        !possuiCredenciaisMetaProprias(loja) &&
         Number(loja?.whatsapp_saldo ?? 2.0) <= Number(loja?.whatsapp_alerta_saldo_baixo ?? 5.0) && (
           <>
             {/* Mobile: estritamente 1 única linha compacta */}

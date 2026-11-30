@@ -86,7 +86,10 @@ import { SeletorCategoriasHibrido } from './ui/SeletorCategoriasHibrido';
 import {
   produtoPertenceAoFiltroCategoria,
   agruparProdutosPorBlocosDeCategoria,
-  obterTextoBadgeCategoriaProduto
+  obterTextoBadgeCategoriaProduto,
+  obterSubSubcategorias,
+  obterCategoriaPaiId,
+  obterNivelCategoria
 } from '../utils/categoriasHierarquia';
 
 interface ItemCarrinhoPublico {
@@ -3591,6 +3594,71 @@ Fico no aguardo da confirmação! ✨`;
             </div>
           </div>
         )}
+
+        {/* PÍLULAS DE GRUPOS (NÍVEL 3) QUANDO SUBCATEGORIA OU GRUPO ATIVO */}
+        {categoriaSelecionada !== 'todas' && (() => {
+          const catAtivaObj = categoriasOrdenadas.find((c) => c.id === categoriaSelecionada);
+          if (!catAtivaObj) return null;
+          const nivelAtual = obterNivelCategoria(catAtivaObj.id, categoriasOrdenadas, loja?.id);
+          let subcategoriaRef: Categoria | undefined;
+          if (nivelAtual === 2) {
+            subcategoriaRef = catAtivaObj;
+          } else if (nivelAtual === 3) {
+            const paiId = obterCategoriaPaiId(catAtivaObj, loja?.id);
+            subcategoriaRef = paiId ? categoriasOrdenadas.find((c) => c.id === paiId) : undefined;
+          }
+          if (!subcategoriaRef) return null;
+          const gruposNivel3 = obterSubSubcategorias(categoriasOrdenadas, subcategoriaRef.id, loja?.id);
+          if (gruposNivel3.length === 0) return null;
+
+          const totalSub = produtos.filter((p) =>
+            produtoPertenceAoFiltroCategoria(p, subcategoriaRef!.id, categorias, loja?.id)
+          ).length;
+
+          return (
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+              <button
+                type="button"
+                onClick={() => setCategoriaSelecionada(subcategoriaRef!.id)}
+                className={`px-3.5 py-1.5 rounded-full text-xs shrink-0 transition cursor-pointer ${
+                  categoriaSelecionada === subcategoriaRef.id
+                    ? isDark
+                      ? 'bg-emerald-600 text-white border border-emerald-500 font-bold shadow-xs'
+                      : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold shadow-xs'
+                    : isDark
+                    ? 'bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold'
+                    : 'bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 font-semibold'
+                }`}
+              >
+                Todos de {subcategoriaRef.nome} ({totalSub})
+              </button>
+              {gruposNivel3.map((grupo) => {
+                const ativo = categoriaSelecionada === grupo.id;
+                const qtdGrupo = produtos.filter((p) =>
+                  produtoPertenceAoFiltroCategoria(p, grupo.id, categorias, loja?.id)
+                ).length;
+                return (
+                  <button
+                    key={grupo.id}
+                    type="button"
+                    onClick={() => setCategoriaSelecionada(grupo.id)}
+                    className={`px-3.5 py-1.5 rounded-full text-xs shrink-0 transition cursor-pointer ${
+                      ativo
+                        ? isDark
+                          ? 'bg-emerald-600 text-white border border-emerald-500 font-bold shadow-xs'
+                          : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold shadow-xs'
+                        : isDark
+                        ? 'bg-slate-900 hover:bg-slate-800 text-slate-200 border border-slate-700 font-semibold'
+                        : 'bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 font-semibold'
+                    }`}
+                  >
+                    {grupo.nome} ({qtdGrupo})
+                  </button>
+                );
+              })}
+            </div>
+          );
+        })()}
 
         {/* LISTAGEM DE PRODUTOS NOS 3 MODOS (COM AGRUPAMENTO EM BLOCOS) */}
         {carregando ? (

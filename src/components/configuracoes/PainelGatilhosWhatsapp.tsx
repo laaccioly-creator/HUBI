@@ -20,6 +20,7 @@ import { supabase } from '../../lib/supabase';
 import { Loja } from '../../types';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useAuth } from '../../contexts/AuthContext';
+import { possuiCredenciaisMetaProprias } from '../../services/whatsappWalletService';
 
 export interface PainelGatilhosWhatsappProps {
   loja: Loja;
@@ -58,6 +59,7 @@ export const PainelGatilhosWhatsapp: React.FC<PainelGatilhosWhatsappProps> = ({
 }) => {
   const { isDark } = useTheme();
   const { recarregarDadosLoja } = useAuth();
+  const usaMetaPropria = possuiCredenciaisMetaProprias(loja);
 
   const [flags, setFlags] = useState<Record<ChaveFlagWhatsapp, boolean>>({
     wpp_auto_pesagem_concluida: loja.wpp_auto_pesagem_concluida ?? true,
@@ -381,7 +383,7 @@ export const PainelGatilhosWhatsapp: React.FC<PainelGatilhosWhatsappProps> = ({
       titulo: 'Avisos Intermediários (Em Separação / Em Produção)',
       descricao: 'Notifica mudanças internas de etapa na preparação.',
       badge: 'opcional',
-      badgeTexto: 'Opcional · Consome Saldo',
+      badgeTexto: usaMetaPropria ? 'Opcional' : 'Opcional · Consome Saldo',
       icone: Layers,
       defaultVal: false,
     },
@@ -390,7 +392,7 @@ export const PainelGatilhosWhatsapp: React.FC<PainelGatilhosWhatsappProps> = ({
       titulo: 'Aviso de Pedido Entregue / Concluído',
       descricao: 'Envia mensagem de confirmação após a entrega final.',
       badge: 'opcional',
-      badgeTexto: 'Opcional · Consome Saldo',
+      badgeTexto: usaMetaPropria ? 'Opcional' : 'Opcional · Consome Saldo',
       icone: CheckCircle2,
       defaultVal: false,
     },
@@ -447,7 +449,7 @@ export const PainelGatilhosWhatsapp: React.FC<PainelGatilhosWhatsappProps> = ({
       titulo: 'Recibo Digital Automático no PDV',
       descricao: 'Dispara o cupom da venda automaticamente ao finalizar no caixa.',
       badge: 'opcional',
-      badgeTexto: 'Opcional · Consome Saldo',
+      badgeTexto: usaMetaPropria ? 'Opcional' : 'Opcional · Consome Saldo',
       icone: Receipt,
       defaultVal: false,
     },
@@ -488,11 +490,14 @@ export const PainelGatilhosWhatsapp: React.FC<PainelGatilhosWhatsappProps> = ({
           </div>
           <div>
             <h3 className={`text-sm md:text-base font-black tracking-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
-              Quais avisos enviar automaticamente com seu saldo?
+              {usaMetaPropria
+                ? 'Quais avisos enviar automaticamente?'
+                : 'Quais avisos enviar automaticamente com seu saldo?'}
             </h3>
             <p className={`text-sm leading-relaxed font-medium mt-0.5 ${isDark ? 'text-slate-300' : 'text-black'}`}>
-              Escolha exatamente quais eventos devem disparar mensagens automáticas em segundo plano. Eventos desligados
-              abaixo não consumirão seu saldo e usarão o envio manual gratuito.
+              {usaMetaPropria
+                ? 'Escolha exatamente quais eventos devem disparar mensagens automáticas em segundo plano pela sua conta oficial da Meta. Eventos desligados abaixo usarão o envio manual gratuito.'
+                : 'Escolha exatamente quais eventos devem disparar mensagens automáticas em segundo plano. Eventos desligados abaixo não consumirão seu saldo e usarão o envio manual gratuito.'}
             </p>
           </div>
         </div>

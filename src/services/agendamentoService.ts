@@ -1734,7 +1734,7 @@ Esperamos por você!`.trim();
           clienteId: ag.cliente_id
         });
 
-        if (res.modoEnvio === 'auto_janela_24h' || res.modoEnvio === 'auto_tarifado') {
+        if (res.modoEnvio === 'auto_meta_propria' || res.modoEnvio === 'auto_janela_24h' || res.modoEnvio === 'auto_tarifado') {
           await this.marcarLembreteComoEnviado(lojaId, ag.id);
           totalDisparados++;
         } else {

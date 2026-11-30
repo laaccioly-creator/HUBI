@@ -51,6 +51,8 @@ interface LojaPermissaoGatilhos {
   wpp_auto_comprovante_fiado?: boolean | null;
   wpp_auto_vencimento_caderneta?: boolean | null;
   wpp_auto_vencimento_fiado?: boolean | null;
+  wpp_auto_agendamento_criado?: boolean | null;
+  wpp_auto_lembrete_agendamento?: boolean | null;
 }
 
 function verificarPermissaoGatilhoWhatsapp(
@@ -88,6 +90,10 @@ function verificarPermissaoGatilhoWhatsapp(
       return loja.wpp_auto_vencimento_caderneta ?? true;
     case 'lembrete_vencimento_fiado':
       return loja.wpp_auto_vencimento_fiado ?? true;
+    case 'agendamento_criado':
+      return loja.wpp_auto_agendamento_criado ?? true;
+    case 'lembrete_agendamento':
+      return loja.wpp_auto_lembrete_agendamento ?? true;
     default:
       return true;
   }
@@ -141,7 +147,7 @@ serve(async (req: Request) => {
       supabaseAdmin
         .from("lojas")
         .select(
-          "id, nome_fantasia, whatsapp_auto_ativo, whatsapp_saldo, whatsapp_bonus_expira_em, meta_phone_number_id, meta_access_token, wpp_auto_pedido_confirmado, wpp_auto_pesagem_concluida, wpp_auto_status_separacao, wpp_auto_pronto_retirada, wpp_auto_despacho_rastreio, wpp_auto_pedido_entregue, wpp_auto_recibo_venda, wpp_auto_comprovante_fiado, wpp_auto_vencimento_caderneta, wpp_auto_vencimento_fiado"
+          "id, nome_fantasia, whatsapp_auto_ativo, whatsapp_saldo, whatsapp_bonus_expira_em, meta_phone_number_id, meta_access_token, wpp_auto_pedido_confirmado, wpp_auto_pesagem_concluida, wpp_auto_status_separacao, wpp_auto_pronto_retirada, wpp_auto_despacho_rastreio, wpp_auto_pedido_entregue, wpp_auto_recibo_venda, wpp_auto_comprovante_fiado, wpp_auto_vencimento_caderneta, wpp_auto_vencimento_fiado, wpp_auto_agendamento_criado, wpp_auto_lembrete_agendamento"
         )
         .eq("id", loja_id)
         .maybeSingle(),
@@ -168,8 +174,8 @@ serve(async (req: Request) => {
     const tarifaDisparo = Number(configPlat?.custo_disparo_whatsapp ?? 0.15);
     let saldoAtual = Number(loja.whatsapp_saldo ?? 0);
 
-    // PASSO 1: Disjuntor Geral da Loja (whatsapp_auto_ativo)
-    // Se a automação estiver desligada, retorna fallback manual gratuito imediatamente
+    // PASSO 1: Chave Mestra (whatsapp_auto_ativo) + Gatilho Granular (wpp_auto_*)
+    // Obrigatório em TODOS os cenários (inclusive com Meta própria).
     if (!loja.whatsapp_auto_ativo) {
       return new Response(
         JSON.stringify({
@@ -184,7 +190,105 @@ serve(async (req: Request) => {
       );
     }
 
-    // Expiração do Bônus de 7 Dias
+    const flagGatilhoAutorizada = verificarPermissaoGatilhoWhatsapp(loja, evento_gatilho);
+    if (!flagGatilhoAutorizada) {
+      return new Response(
+        JSON.stringify({
+          sucesso: true,
+          modoEnvio: "manual_link",
+          motivo: "gatilho_desativado",
+          custoDebitado: 0,
+          saldoRestante: saldoAtual,
+          urlManual,
+        }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    const payloadMeta = template_nome
+      ? {
+          messaging_product: "whatsapp",
+          to: foneMeta,
+          type: "template",
+          template: {
+            name: template_nome,
+            language: { code: template_idioma },
+            components:
+              template_parametros.length > 0
+                ? [
+                    {
+                      type: "body",
+                      parameters: template_parametros.map((p) => ({
+                        type: "text",
+                        text: p,
+                      })),
+                    },
+                  ]
+                : [],
+          },
+        }
+      : {
+          messaging_product: "whatsapp",
+          recipient_type: "individual",
+          to: foneMeta,
+          type: "text",
+          text: { preview_url: false, body: mensagemTextoEfetiva },
+        };
+
+    // PASSO 2: Credenciais Próprias da Meta (sem cobrança de saldo nem expiração de bônus no Rubi)
+    const lojaPhoneId = (loja.meta_phone_number_id || "").trim();
+    const lojaToken = (loja.meta_access_token || "").trim();
+    const usaMetaPropria = Boolean(lojaPhoneId && lojaToken);
+
+    if (usaMetaPropria) {
+      const metaResPropria = await fetch(
+        `https://graph.facebook.com/v21.0/${lojaPhoneId}/messages`,
+        {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${lojaToken}`,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify(payloadMeta),
+        }
+      );
+
+      if (metaResPropria.ok) {
+        const metaJson = await metaResPropria.json();
+        return new Response(
+          JSON.stringify({
+            sucesso: true,
+            modoEnvio: "auto_meta_propria",
+            motivo: "disparo_meta_propria",
+            custoDebitado: 0,
+            custoAplicado: 0,
+            saldoRestante: saldoAtual,
+            saldoAtual,
+            messageIdMeta: metaJson?.messages?.[0]?.id || null,
+            urlManual,
+            manualUrl: urlManual,
+          }),
+          { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      return new Response(
+        JSON.stringify({
+          sucesso: true,
+          modoEnvio: "manual_link",
+          motivo: "erro_meta_propria",
+          custoDebitado: 0,
+          custoAplicado: 0,
+          saldoRestante: saldoAtual,
+          saldoAtual,
+          urlManual,
+          manualUrl: urlManual,
+        }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // PASSO 3 (Canal Compartilhado Rubi): Expiração do Bônus de 7 Dias
     if (loja.whatsapp_bonus_expira_em && saldoAtual > 0) {
       const expiraTimestamp = new Date(loja.whatsapp_bonus_expira_em).getTime();
       if (Date.now() > expiraTimestamp) {
@@ -222,8 +326,7 @@ serve(async (req: Request) => {
     const { phoneNumberId, accessToken: metaAccessToken } = resolverCredenciaisMetaSaida(loja, configPlat);
     const possuiCredenciaisCloudApi = Boolean(phoneNumberId && metaAccessToken);
 
-    // PASSO 2: Validação da Janela Gratuita de 24 Horas
-    // Verifica a última interação do cliente armazenada na coluna relacional clientes.whatsapp_ultima_interacao_cliente_em
+    // Validação da Janela Gratuita de 24 Horas (Infraestrutura Compartilhada Rubi)
     let janela24hAberta = false;
     let clienteIdConsultar = cliente_id;
 
@@ -267,8 +370,6 @@ serve(async (req: Request) => {
     }
 
     // ROTA 1: Janela de 24 Horas Aberta (Custo Zero via Service Conversation)
-    // SE dentroDaJanela24h for true: LIBERA O DISPARO AUTOMÁTICO em 2º plano sem cobrar tarifa da carteira,
-    // mesmo se alguma flag individual wpp_auto_* estiver desligada (pois o envio é gratuito para a loja dentro dessa janela).
     if (janela24hAberta && possuiCredenciaisCloudApi) {
       const metaRes = await fetch(
         `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`,
@@ -305,26 +406,7 @@ serve(async (req: Request) => {
       }
     }
 
-    // PASSO 3: Fora da Janela de 24h (Disparo Tarifado)
-    // SE a janela de 24h estiver fechada:
-    // 1. Verifica se a flag específica do gatilho está autorizada na tabela lojas
-    // 2. Verifica se a loja possui saldo suficiente (saldoAtual >= tarifaDisparo)
-    const flagGatilhoAutorizada = verificarPermissaoGatilhoWhatsapp(loja, evento_gatilho);
-
-    if (!flagGatilhoAutorizada) {
-      return new Response(
-        JSON.stringify({
-          sucesso: true,
-          modoEnvio: "manual_link",
-          motivo: "gatilho_desativado",
-          custoDebitado: 0,
-          saldoRestante: saldoAtual,
-          urlManual,
-        }),
-        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
+    // Fora da Janela de 24h (Disparo Tarifado na Carteira Pré-Paga)
     if (saldoAtual < tarifaDisparo) {
       return new Response(
         JSON.stringify({
@@ -339,37 +421,8 @@ serve(async (req: Request) => {
       );
     }
 
-    // ROTA 2: Disparo Tarifado via Meta Cloud API
+    // ROTA 2: Disparo Tarifado via Meta Cloud API (Infraestrutura Compartilhada Rubi)
     if (possuiCredenciaisCloudApi) {
-      const payloadMeta = template_nome
-        ? {
-            messaging_product: "whatsapp",
-            to: foneMeta,
-            type: "template",
-            template: {
-              name: template_nome,
-              language: { code: template_idioma },
-              components:
-                template_parametros.length > 0
-                  ? [
-                      {
-                        type: "body",
-                        parameters: template_parametros.map((p) => ({
-                          type: "text",
-                          text: p,
-                        })),
-                      },
-                    ]
-                  : [],
-            },
-          }
-        : {
-            messaging_product: "whatsapp",
-            recipient_type: "individual",
-            to: foneMeta,
-            type: "text",
-            text: { preview_url: false, body: mensagemTextoEfetiva },
-          };
 
       const metaRes = await fetch(
         `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`,
