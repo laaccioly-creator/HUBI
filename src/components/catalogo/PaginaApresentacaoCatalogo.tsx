@@ -247,22 +247,9 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
             <div className="absolute inset-0 bg-black/45 z-10 pointer-events-none" />
             <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/25 to-black/40 z-10 pointer-events-none" />
 
-            {/* Conteúdo Central com Tipografia Branca Pura */}
+            {/* Conteúdo Central Limpo com Tipografia Branca Pura */}
             <div className="relative z-20 max-w-5xl mx-auto px-12 sm:px-16 py-14 flex flex-col items-center text-center space-y-5 text-white">
-              {loja.url_logo && (
-                <img
-                  src={loja.url_logo}
-                  alt={loja.nome_fantasia}
-                  className="h-16 w-auto max-w-[260px] object-contain mx-auto drop-shadow-lg"
-                />
-              )}
-
               <div className="space-y-3 max-w-3xl">
-                <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-black uppercase tracking-widest bg-white/15 text-white border border-white/30 backdrop-blur-xs shadow-sm">
-                  <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
-                  <span>{slideAtual.categoriaPaiNome || loja.nome_fantasia}</span>
-                </span>
-
                 <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight leading-tight text-white drop-shadow-md">
                   {slideAtual.nome}
                 </h1>
@@ -348,14 +335,6 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
             />
 
             <div className="relative z-10 max-w-5xl mx-auto px-4 py-14 sm:py-20 flex flex-col items-center text-center space-y-5">
-              {loja.url_logo && (
-                <img
-                  src={loja.url_logo}
-                  alt={loja.nome_fantasia}
-                  className="h-16 w-auto max-w-[260px] object-contain mx-auto"
-                />
-              )}
-
               <div className="space-y-3 max-w-3xl">
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
                   <Sparkles className="w-3.5 h-3.5" />

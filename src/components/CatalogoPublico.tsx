@@ -3066,7 +3066,11 @@ Fico no aguardo da confirmação! ✨`;
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col selection:bg-emerald-500 selection:text-white transition-colors duration-200">
+    <div
+      className={`min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col selection:bg-emerald-500 selection:text-white transition-colors duration-200 ${
+        modoApresentacaoAtivo ? 'pt-16' : ''
+      }`}
+    >
       {/* MENU SUPERIOR FIXO E PERSISTENTE NO MODO PÁGINA DE APRESENTAÇÃO */}
       {modoApresentacaoAtivo && loja && (
         <BarraNavegacaoApresentacao

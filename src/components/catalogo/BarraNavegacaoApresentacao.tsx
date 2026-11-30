@@ -27,21 +27,16 @@ export const BarraNavegacaoApresentacao = forwardRef<HTMLElement, BarraNavegacao
     },
     ref
   ) => {
-    const linkClass = `transition cursor-pointer whitespace-nowrap ${
-      isDark ? 'text-slate-200 hover:text-emerald-400' : 'text-slate-800 hover:text-emerald-600'
-    }`;
+    const linkClass =
+      'text-white/90 hover:text-emerald-300 transition cursor-pointer whitespace-nowrap';
 
     return (
       <nav
         ref={ref}
-        className={`sticky top-0 z-50 border-b backdrop-blur-md shadow-xs px-3 sm:px-4 pt-[max(10px,env(safe-area-inset-top))] pb-2.5 md:py-2.5 ${
-          isDark
-            ? 'bg-[#0B1120]/95 border-slate-800 text-white'
-            : 'bg-white/95 border-slate-200 text-slate-900'
-        }`}
+        className="fixed top-0 left-0 right-0 z-50 bg-neutral-950/95 backdrop-blur-md text-white border-b border-white/10 shadow-md px-3 sm:px-4 pt-[max(10px,env(safe-area-inset-top))] pb-2.5 md:py-3"
       >
         <div className="max-w-6xl mx-auto flex items-center justify-between gap-3">
-          {/* Logo sem recorte quadrado + Nome da Loja */}
+          {/* Logo sem caixa branca ou recorte + Nome da Loja */}
           <button
             type="button"
             onClick={() => onNavegarSecao('lp-inicio')}
@@ -55,15 +50,11 @@ export const BarraNavegacaoApresentacao = forwardRef<HTMLElement, BarraNavegacao
                 className="h-10 w-auto max-w-[180px] object-contain shrink-0"
               />
             ) : (
-              <div
-                className={`h-10 w-10 rounded-xl flex items-center justify-center font-black text-sm text-white shrink-0 shadow-xs ${
-                  isDark ? 'bg-slate-800 border border-slate-700' : 'bg-emerald-600 border border-emerald-500'
-                }`}
-              >
+              <div className="h-10 w-10 rounded-xl flex items-center justify-center font-black text-sm text-white shrink-0 bg-emerald-600 border border-emerald-400/50">
                 {loja.nome_fantasia ? loja.nome_fantasia.slice(0, 2).toUpperCase() : 'HB'}
               </div>
             )}
-            <span className="font-black text-sm truncate group-hover:text-emerald-600 dark:group-hover:text-emerald-400 transition">
+            <span className="font-black text-sm truncate text-white group-hover:text-emerald-300 transition">
               {loja.nome_fantasia}
             </span>
           </button>
@@ -100,7 +91,7 @@ export const BarraNavegacaoApresentacao = forwardRef<HTMLElement, BarraNavegacao
               <button
                 type="button"
                 onClick={onVoltarApresentacao}
-                className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-200 hover:bg-slate-300 text-black border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-white dark:border-slate-700 transition cursor-pointer inline-flex items-center gap-1.5"
+                className="px-3 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-white border border-white/15 transition cursor-pointer inline-flex items-center gap-1.5"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Apresentação</span>
@@ -110,7 +101,7 @@ export const BarraNavegacaoApresentacao = forwardRef<HTMLElement, BarraNavegacao
               <button
                 type="button"
                 onClick={onAbrirVitrineCompleta}
-                className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-200 hover:bg-slate-300 text-black border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-white dark:border-slate-700 transition cursor-pointer inline-flex items-center gap-1.5"
+                className="px-3 py-2 rounded-xl text-xs font-bold bg-white/10 hover:bg-white/20 text-white border border-white/15 transition cursor-pointer inline-flex items-center gap-1.5"
               >
                 <Store className="w-3.5 h-3.5 hidden sm:inline" />
                 <span>Ver Vitrine</span>
