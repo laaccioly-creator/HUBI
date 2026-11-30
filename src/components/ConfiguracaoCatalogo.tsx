@@ -680,6 +680,22 @@ export const ConfiguracaoCatalogo: React.FC = () => {
             </div>
 
             {/* 4. BANNER DA LOJA */}
+            {modoPaginaInicial === 'apresentacao' ? (
+              <div className={`rounded-3xl p-6 shadow-xs space-y-2 border ${
+                isDark ? 'bg-[#000000] border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'
+              }`}>
+                <h3 className={`font-black text-base ${isDark ? 'text-white' : 'text-black'}`}>
+                  Fundo da Página Inicial (Carrossel Automático)
+                </h3>
+                <div className={`p-4 rounded-2xl border text-sm leading-relaxed font-medium ${
+                  isDark
+                    ? 'bg-[#08131A] border-emerald-500/30 text-slate-200'
+                    : 'bg-emerald-50/70 border-emerald-200 text-black'
+                }`}>
+                  No modo <strong>Página de Apresentação</strong>, o fundo da tela inicial gira automaticamente com as fotos cadastradas nas suas <strong>Especialidades / Categorias</strong>.
+                </div>
+              </div>
+            ) : (
             <div className={`rounded-3xl p-6 shadow-xs space-y-4 border ${
               isDark ? 'bg-[#000000] border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'
             }`}>
@@ -740,6 +756,8 @@ export const ConfiguracaoCatalogo: React.FC = () => {
                 </div>
               )}
             </div>
+
+            )}
 
             {/* 5. PRODUTOS SEM ESTOQUE */}
             <div className={`rounded-3xl p-6 shadow-xs space-y-4 border ${

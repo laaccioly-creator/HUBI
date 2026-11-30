@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   Sparkles,
@@ -10,6 +10,8 @@ import {
   MessageCircle,
   Instagram,
   Info,
+  ChevronLeft,
+  ChevronRight,
   X,
   Image as ImageIcon,
   Scissors,
@@ -42,6 +44,14 @@ interface CardEspecialidadeLanding {
   imagemPai: string | null;
 }
 
+interface SlideHeroEspecialidade {
+  id: string;
+  nome: string;
+  categoriaPaiNome: string | null;
+  descricao: string;
+  imagemUrl: string;
+}
+
 export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProps> = ({
   loja,
   categorias,
@@ -55,6 +65,7 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
   const [profissionalCurriculo, setProfissionalCurriculo] = useState<UsuarioLoja | null>(null);
   const [fotoAmpliada, setFotoAmpliada] = useState<string | null>(null);
   const [imagensComErro, setImagensComErro] = useState<Record<string, boolean>>({});
+  const [slideAtivo, setSlideAtivo] = useState<number>(0);
 
   const especialidadesCards = useMemo<CardEspecialidadeLanding[]>(() => {
     const ativas = categorias.filter((c) => c.ativo !== false);
@@ -110,6 +121,46 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
     return mapa;
   }, [especialidadesCards, produtos, categorias, loja.id]);
 
+  const slidesHero = useMemo<SlideHeroEspecialidade[]>(() => {
+    const lista: SlideHeroEspecialidade[] = [];
+    for (const card of especialidadesCards) {
+      const subValida =
+        card.imagemSubcategoria && !imagensComErro[card.imagemSubcategoria]
+          ? card.imagemSubcategoria
+          : null;
+      const paiValida =
+        card.imagemPai && !imagensComErro[card.imagemPai] ? card.imagemPai : null;
+      const imagemUrl = subValida || paiValida;
+      if (imagemUrl) {
+        lista.push({
+          id: card.id,
+          nome: card.nome,
+          categoriaPaiNome: card.categoriaPaiNome,
+          descricao: card.descricao,
+          imagemUrl
+        });
+      }
+    }
+    return lista;
+  }, [especialidadesCards, imagensComErro]);
+
+  useEffect(() => {
+    if (slideAtivo >= slidesHero.length) {
+      setSlideAtivo(0);
+    }
+  }, [slideAtivo, slidesHero.length]);
+
+  useEffect(() => {
+    if (slidesHero.length <= 1) return;
+    const timer = window.setInterval(() => {
+      setSlideAtivo((prev) => (prev + 1) % slidesHero.length);
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [slidesHero.length]);
+
+  const slidesInvertidos = useMemo(() => [...slidesHero].reverse(), [slidesHero]);
+  const slideAtual = slidesHero[slideAtivo] || null;
+
   const galeriaUrls = useMemo(() => {
     return Array.isArray(loja.lp_galeria_urls)
       ? loja.lp_galeria_urls.filter((u): u is string => typeof u === 'string' && u.trim().length > 0)
@@ -154,157 +205,200 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
 
   return (
     <div className={`w-full flex-1 flex flex-col ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-50 text-slate-900'}`}>
-      {/* 1. MENU ÂNCORA INSTITUCIONAL LIMPO */}
-      <nav
-        className={`border-b py-3 px-4 ${
-          isDark ? 'bg-[#0F172A]/90 border-slate-800' : 'bg-white border-slate-200'
-        }`}
+      {/* 1. HERO FULLSCREEN COM CARROSSEL VERTICAL AUTOMÁTICO DAS ESPECIALIDADES */}
+      <section
+        id="lp-inicio"
+        className="relative overflow-hidden border-b border-slate-200 dark:border-slate-800 min-h-[85vh] md:min-h-[calc(100vh-64px)] flex items-center justify-center scroll-mt-20"
       >
-        <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            {loja.url_logo && (
-              <img
-                src={loja.url_logo}
-                alt={loja.nome_fantasia}
-                className="w-8 h-8 rounded-lg object-cover border border-slate-300 dark:border-slate-700 shrink-0"
-              />
-            )}
-            <span className="font-black text-sm truncate">{loja.nome_fantasia}</span>
-          </div>
-
-          <div className="hidden md:flex items-center gap-5 text-xs font-bold">
-            <button
-              type="button"
-              onClick={() => rolarParaSecao('lp-sobre')}
-              className="hover:text-emerald-500 transition cursor-pointer"
-            >
-              Sobre / Metodologia
-            </button>
-            <button
-              type="button"
-              onClick={() => rolarParaSecao('lp-especialidades')}
-              className="hover:text-emerald-500 transition cursor-pointer"
-            >
-              Especialidades
-            </button>
-            {mostrarEquipe && (
-              <button
-                type="button"
-                onClick={() => rolarParaSecao('lp-profissionais')}
-                className="hover:text-emerald-500 transition cursor-pointer"
-              >
-                Nossos Profissionais
-              </button>
-            )}
-            {galeriaUrls.length > 0 && (
-              <button
-                type="button"
-                onClick={() => rolarParaSecao('lp-galeria')}
-                className="hover:text-emerald-500 transition cursor-pointer"
-              >
-                Galeria
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => rolarParaSecao('lp-contato')}
-              className="hover:text-emerald-500 transition cursor-pointer"
-            >
-              Contato
-            </button>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onAbrirVitrineCompleta}
-              className="px-3 py-2 rounded-xl text-xs font-bold bg-slate-200 hover:bg-slate-300 text-black border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-white dark:border-slate-700 transition cursor-pointer"
-            >
-              Ver Vitrine
-            </button>
-            <button
-              type="button"
-              onClick={() => rolarParaSecao('lp-especialidades')}
-              className="px-3.5 py-2 rounded-xl text-xs font-black bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 transition cursor-pointer inline-flex items-center gap-1.5 shadow-sm active:scale-95"
-            >
-              <Calendar className="w-3.5 h-3.5" />
-              <span>Agendar Horário</span>
-            </button>
-          </div>
-        </div>
-      </nav>
-
-      {/* 2. HERO SECTION */}
-      <section className="relative overflow-hidden border-b border-slate-200 dark:border-slate-800">
-        {loja.url_banner ? (
+        {slidesHero.length > 0 && slideAtual ? (
           <>
-            <img
-              src={loja.url_banner}
-              alt={loja.nome_fantasia}
-              className="absolute inset-0 w-full h-full object-cover"
-            />
-            <div className="absolute inset-0 bg-gradient-to-r from-slate-950/90 via-slate-950/75 to-slate-950/55" />
+            {/* Trilha vertical com transição de cima para baixo (translateY) a cada 5s */}
+            <div className="absolute inset-0 overflow-hidden">
+              <div
+                className="absolute inset-x-0 top-0 w-full transition-transform duration-700 ease-in-out"
+                style={{
+                  height: `${slidesHero.length * 100}%`,
+                  transform: `translateY(-${((slidesHero.length - 1 - slideAtivo) * 100) / slidesHero.length}%)`
+                }}
+              >
+                {slidesInvertidos.map((slide) => (
+                  <div
+                    key={slide.id}
+                    className="w-full relative overflow-hidden"
+                    style={{ height: `${100 / slidesHero.length}%` }}
+                  >
+                    <img
+                      src={slide.imagemUrl}
+                      alt={slide.nome}
+                      onError={() =>
+                        setImagensComErro((prev) => ({
+                          ...prev,
+                          [slide.imagemUrl]: true
+                        }))
+                      }
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Overlay escuro sutil para alto contraste do texto branco */}
+            <div className="absolute inset-0 bg-black/45 z-10 pointer-events-none" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/25 to-black/40 z-10 pointer-events-none" />
+
+            {/* Conteúdo Central com Tipografia Branca Pura */}
+            <div className="relative z-20 max-w-5xl mx-auto px-12 sm:px-16 py-14 flex flex-col items-center text-center space-y-5 text-white">
+              {loja.url_logo && (
+                <img
+                  src={loja.url_logo}
+                  alt={loja.nome_fantasia}
+                  className="h-16 w-auto max-w-[260px] object-contain mx-auto drop-shadow-lg"
+                />
+              )}
+
+              <div className="space-y-3 max-w-3xl">
+                <span className="inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-[11px] font-black uppercase tracking-widest bg-white/15 text-white border border-white/30 backdrop-blur-xs shadow-sm">
+                  <Sparkles className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>{slideAtual.categoriaPaiNome || loja.nome_fantasia}</span>
+                </span>
+
+                <h1 className="text-3xl sm:text-5xl lg:text-6xl font-black tracking-tight leading-tight text-white drop-shadow-md">
+                  {slideAtual.nome}
+                </h1>
+
+                {slideAtual.descricao && (
+                  <p className="text-sm sm:text-lg text-white/95 max-w-2xl mx-auto leading-relaxed font-medium drop-shadow-sm">
+                    {slideAtual.descricao}
+                  </p>
+                )}
+              </div>
+
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => onSelecionarEspecialidade(slideAtual.id)}
+                  className="px-6 py-3.5 rounded-2xl text-sm font-black bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 shadow-lg transition cursor-pointer inline-flex items-center gap-2 active:scale-95"
+                >
+                  <Calendar className="w-4 h-4" />
+                  <span>Agendar Horário / Ver Procedimentos</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onAbrirVitrineCompleta}
+                  className="px-6 py-3.5 rounded-2xl text-sm font-bold bg-white hover:bg-slate-100 text-black border border-white/80 shadow-lg transition cursor-pointer inline-flex items-center gap-2 active:scale-95"
+                >
+                  <Store className="w-4 h-4" />
+                  <span>Ver Vitrine Completa</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Setas Laterais Discretas + Indicadores de Slide */}
+            {slidesHero.length > 1 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSlideAtivo((prev) => (prev - 1 + slidesHero.length) % slidesHero.length)
+                  }
+                  className="absolute left-3 sm:left-5 top-1/2 -translate-y-1/2 z-20 p-2.5 rounded-full bg-black/35 hover:bg-black/60 text-white border border-white/25 backdrop-blur-xs transition cursor-pointer"
+                  title="Especialidade anterior"
+                  aria-label="Especialidade anterior"
+                >
+                  <ChevronLeft className="w-5 h-5" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSlideAtivo((prev) => (prev + 1) % slidesHero.length)}
+                  className="absolute right-3 sm:right-5 top-1/2 -translate-y-1/2 z-20 p-2.5 rounded-full bg-black/35 hover:bg-black/60 text-white border border-white/25 backdrop-blur-xs transition cursor-pointer"
+                  title="Próxima especialidade"
+                  aria-label="Próxima especialidade"
+                >
+                  <ChevronRight className="w-5 h-5" />
+                </button>
+
+                <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-2 px-3 py-1.5 rounded-full bg-black/35 backdrop-blur-xs border border-white/15">
+                  {slidesHero.map((s, idx) => (
+                    <button
+                      key={s.id}
+                      type="button"
+                      onClick={() => setSlideAtivo(idx)}
+                      className={`h-2 rounded-full transition-all cursor-pointer ${
+                        idx === slideAtivo ? 'w-6 bg-emerald-300' : 'w-2 bg-white/55 hover:bg-white/85'
+                      }`}
+                      title={s.nome}
+                      aria-label={`Ir para ${s.nome}`}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
           </>
         ) : (
-          <div
-            className={`absolute inset-0 ${
-              isDark
-                ? 'bg-gradient-to-br from-[#0B1120] via-[#0F172A] to-emerald-950/40'
-                : 'bg-gradient-to-br from-slate-900 via-slate-800 to-emerald-950'
-            }`}
-          />
-        )}
-
-        <div className="relative max-w-6xl mx-auto px-4 py-14 sm:py-20 flex flex-col items-center text-center space-y-5 text-white">
-          {loja.url_logo && (
-            <img
-              src={loja.url_logo}
-              alt={loja.nome_fantasia}
-              className="w-20 h-20 sm:w-24 sm:h-24 rounded-2xl object-cover border-2 border-white/25 shadow-xl bg-white/10"
+          <>
+            {/* Fallback Claro/Neutro Elegante quando nenhuma especialidade possui foto */}
+            <div
+              className={`absolute inset-0 ${
+                isDark
+                  ? 'bg-gradient-to-br from-[#0B1120] via-[#0F172A] to-emerald-950/40'
+                  : 'bg-gradient-to-br from-slate-100 via-white to-emerald-50'
+              }`}
             />
-          )}
 
-          <div className="space-y-3 max-w-3xl">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider bg-emerald-400/15 text-emerald-300 border border-emerald-400/30">
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>Atendimento Especializado</span>
-            </span>
+            <div className="relative z-10 max-w-5xl mx-auto px-4 py-14 sm:py-20 flex flex-col items-center text-center space-y-5">
+              {loja.url_logo && (
+                <img
+                  src={loja.url_logo}
+                  alt={loja.nome_fantasia}
+                  className="h-16 w-auto max-w-[260px] object-contain mx-auto"
+                />
+              )}
 
-            <h1 className="text-2xl sm:text-4xl lg:text-5xl font-black tracking-tight leading-tight text-white">
-              {tituloHero}
-            </h1>
+              <div className="space-y-3 max-w-3xl">
+                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-black uppercase tracking-wider bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Atendimento Especializado</span>
+                </span>
 
-            <p className="text-sm sm:text-base text-slate-200 max-w-2xl mx-auto leading-relaxed font-medium">
-              {subtituloHero}
-            </p>
-          </div>
+                <h1 className={`text-3xl sm:text-5xl font-black tracking-tight leading-tight ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                  {tituloHero}
+                </h1>
 
-          <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
-            <button
-              type="button"
-              onClick={() => rolarParaSecao('lp-especialidades')}
-              className="px-6 py-3 rounded-2xl text-sm font-black bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 shadow-lg transition cursor-pointer inline-flex items-center gap-2 active:scale-95"
-            >
-              <Calendar className="w-4 h-4" />
-              <span>Agendar Horário</span>
-            </button>
+                <p className={`text-sm sm:text-base max-w-2xl mx-auto leading-relaxed font-medium ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                  {subtituloHero}
+                </p>
+              </div>
 
-            <button
-              type="button"
-              onClick={onAbrirVitrineCompleta}
-              className="px-6 py-3 rounded-2xl text-sm font-bold bg-slate-200 hover:bg-slate-300 text-black border border-slate-300 shadow-sm transition cursor-pointer inline-flex items-center gap-2"
-            >
-              <Store className="w-4 h-4" />
-              <span>Ver Vitrine Completa</span>
-            </button>
-          </div>
-        </div>
+              <div className="flex flex-wrap items-center justify-center gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={() => rolarParaSecao('lp-especialidades')}
+                  className="px-6 py-3 rounded-2xl text-sm font-black bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 shadow-lg transition cursor-pointer inline-flex items-center gap-2 active:scale-95"
+                >
+                  <Calendar className="w-4 h-4" />
+                  <span>Agendar Horário</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={onAbrirVitrineCompleta}
+                  className="px-6 py-3 rounded-2xl text-sm font-bold bg-slate-200 hover:bg-slate-300 text-black border border-slate-300 shadow-sm transition cursor-pointer inline-flex items-center gap-2"
+                >
+                  <Store className="w-4 h-4" />
+                  <span>Ver Vitrine Completa</span>
+                </button>
+              </div>
+            </div>
+          </>
+        )}
       </section>
 
       {/* 3. SEÇÃO SOBRE / METODOLOGIA EM PILARES */}
       <section
         id="lp-sobre"
-        className={`py-12 sm:py-16 px-4 border-b ${
+        className={`scroll-mt-20 py-12 sm:py-16 px-4 border-b ${
           isDark ? 'bg-[#0B1120] border-slate-800/80' : 'bg-white border-slate-200'
         }`}
       >
@@ -362,7 +456,7 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
       {/* 4. GRADE VISUAL DE ESPECIALIDADES (CATEGORIAS ATIVAS DA LOJA) */}
       <section
         id="lp-especialidades"
-        className={`py-12 sm:py-16 px-4 border-b ${
+        className={`scroll-mt-20 py-12 sm:py-16 px-4 border-b ${
           isDark ? 'bg-[#08131A] border-slate-800/80' : 'bg-slate-50 border-slate-200'
         }`}
       >
@@ -493,7 +587,7 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
       {mostrarEquipe && (
         <section
           id="lp-profissionais"
-          className={`py-12 sm:py-16 px-4 border-b ${
+          className={`scroll-mt-20 py-12 sm:py-16 px-4 border-b ${
             isDark ? 'bg-[#0B1120] border-slate-800/80' : 'bg-white border-slate-200'
           }`}
         >
@@ -593,7 +687,7 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
       {galeriaUrls.length > 0 && (
         <section
           id="lp-galeria"
-          className={`py-12 sm:py-16 px-4 border-b ${
+          className={`scroll-mt-20 py-12 sm:py-16 px-4 border-b ${
             isDark ? 'bg-[#08131A] border-slate-800/80' : 'bg-slate-50 border-slate-200'
           }`}
         >
@@ -629,7 +723,7 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
       {/* 7. RODAPÉ COMPLETO COM ENDEREÇO, TELEFONE E WHATSAPP */}
       <footer
         id="lp-contato"
-        className={`py-10 px-4 ${
+        className={`scroll-mt-20 py-10 px-4 ${
           isDark ? 'bg-[#0F172A] text-slate-200' : 'bg-white text-slate-800'
         }`}
       >
@@ -640,7 +734,7 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
                 <img
                   src={loja.url_logo}
                   alt={loja.nome_fantasia}
-                  className="w-9 h-9 rounded-xl object-cover border border-slate-300 dark:border-slate-700"
+                  className="h-10 w-auto max-w-[180px] object-contain shrink-0"
                 />
               )}
               <span className="font-black text-base">{loja.nome_fantasia}</span>

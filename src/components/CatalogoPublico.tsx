@@ -50,6 +50,7 @@ import { ModalPagamentoFechamentoCatalogo } from './catalogo/ModalPagamentoFecha
 import { ModalMeusDadosCliente } from './catalogo/ModalMeusDadosCliente';
 import { ModalAgendarServicoCatalogo } from './catalogo/ModalAgendarServicoCatalogo';
 import { PaginaApresentacaoCatalogo } from './catalogo/PaginaApresentacaoCatalogo';
+import { BarraNavegacaoApresentacao } from './catalogo/BarraNavegacaoApresentacao';
 import { agendamentoService, formatarDataPtBr } from '../services/agendamentoService';
 import { whatsappWalletService } from '../services/whatsappWalletService';
 import type { ItemAgendamentoInfo } from '../types/agendamento';
@@ -3020,13 +3021,80 @@ Fico no aguardo da confirmação! ✨`;
     );
   };
 
+  const modoApresentacaoAtivo = loja?.modo_exibicao_catalogo === 'apresentacao';
+  const exibindoPaginaApresentacao =
+    modoApresentacaoAtivo &&
+    !forcarVitrineCompleta &&
+    categoriaSelecionada === 'todas' &&
+    !busca.trim();
+  const equipeApresentacaoAtiva =
+    loja?.lp_mostrar_equipe !== false && profissionaisEquipe.length > 0;
+  const galeriaApresentacaoAtiva =
+    Array.isArray(loja?.lp_galeria_urls) &&
+    loja.lp_galeria_urls.some((u) => typeof u === 'string' && u.trim().length > 0);
+
+  const voltarParaApresentacaoInicial = () => {
+    setCategoriaSelecionada('todas');
+    setBusca('');
+    setForcarVitrineCompleta(false);
+    setProfissionalPreSelecionado(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const navegarSecaoApresentacao = (idSecao: string) => {
+    if (exibindoPaginaApresentacao) {
+      if (idSecao === 'lp-inicio') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        document.getElementById(idSecao)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+      return;
+    }
+
+    setCategoriaSelecionada('todas');
+    setBusca('');
+    setForcarVitrineCompleta(false);
+    setProfissionalPreSelecionado(null);
+
+    window.setTimeout(() => {
+      if (idSecao === 'lp-inicio') {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      } else {
+        document.getElementById(idSecao)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    }, 80);
+  };
+
   return (
     <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col selection:bg-emerald-500 selection:text-white transition-colors duration-200">
-      {/* HEADER PRINCIPAL DO CATÁLOGO COM SAFE AREA MOBILE E COR DO TEMA */}
-      <header
-        ref={headerRef}
-        className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-4 pt-[max(14px,env(safe-area-inset-top))] pb-2.5 md:py-3 shadow-xs"
-      >
+      {/* MENU SUPERIOR FIXO E PERSISTENTE NO MODO PÁGINA DE APRESENTAÇÃO */}
+      {modoApresentacaoAtivo && loja && (
+        <BarraNavegacaoApresentacao
+          ref={headerRef}
+          loja={loja}
+          isDark={isDark}
+          mostrarEquipe={equipeApresentacaoAtiva}
+          mostrarGaleria={galeriaApresentacaoAtiva}
+          estaNaVitrine={!exibindoPaginaApresentacao}
+          onNavegarSecao={navegarSecaoApresentacao}
+          onAbrirVitrineCompleta={() => {
+            setForcarVitrineCompleta(true);
+            window.scrollTo({ top: 0, behavior: 'smooth' });
+          }}
+          onVoltarApresentacao={voltarParaApresentacaoInicial}
+        />
+      )}
+
+      {/* HEADER PRINCIPAL DO CATÁLOGO (EXIBIDO NA VITRINE COMPLETA OU MODO VITRINE PADRÃO) */}
+      {(!modoApresentacaoAtivo || !exibindoPaginaApresentacao) && (
+        <header
+          ref={modoApresentacaoAtivo ? undefined : headerRef}
+          className={
+            modoApresentacaoAtivo
+              ? 'bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-4 py-2.5 shadow-xs'
+              : 'sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-4 pt-[max(14px,env(safe-area-inset-top))] pb-2.5 md:py-3 shadow-xs'
+          }
+        >
         {/* VERSÃO MOBILE: ÍCONES NAS EXTREMIDADES + HAMBÚRGUER + CENTRO PROTEGIDO (CÂMERA PUNCH-HOLE) */}
         <div className="flex md:hidden w-full items-center justify-between gap-1.5">
           {/* Grupo Esquerdo: Logo Loja + Hambúrguer + Pedidos + Favoritos + Caderneta */}
@@ -3042,7 +3110,7 @@ Fico no aguardo da confirmação! ✨`;
                 <img
                   src={loja.url_logo}
                   alt={loja.nome_fantasia}
-                  className="w-8 h-8 rounded-full object-contain bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shadow-xs"
+                  className="h-8 w-auto max-w-[130px] object-contain shrink-0"
                 />
               ) : (
                 <div
@@ -3174,7 +3242,7 @@ Fico no aguardo da confirmação! ✨`;
           {/* Identidade da Loja e Mensagem Institucional (Esquerda) */}
           <div className="flex items-center gap-3 min-w-0 max-w-[50%] lg:max-w-[45%]">
             {loja?.url_logo ? (
-              <img src={loja.url_logo} alt={loja.nome_fantasia} className="w-10 h-10 rounded-full object-contain bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-white shrink-0 shadow-xs" />
+              <img src={loja.url_logo} alt={loja.nome_fantasia} className="h-10 w-auto max-w-[180px] object-contain shrink-0" />
             ) : (
               <div
                 className={`w-10 h-10 rounded-full flex items-center justify-center font-bold text-white shadow text-base shrink-0 ${
@@ -3335,13 +3403,11 @@ Fico no aguardo da confirmação! ✨`;
             )}
           </div>
         </div>
-      </header>
+        </header>
+      )}
 
       {/* CONTEÚDO PRINCIPAL: PÁGINA DE APRESENTAÇÃO OPCIONAL OU VITRINE PADRÃO */}
-      {loja?.modo_exibicao_catalogo === 'apresentacao' &&
-      !forcarVitrineCompleta &&
-      categoriaSelecionada === 'todas' &&
-      !busca.trim() ? (
+      {exibindoPaginaApresentacao ? (
         <PaginaApresentacaoCatalogo
           loja={loja}
           categorias={categoriasOrdenadas}
@@ -5226,7 +5292,7 @@ Fico no aguardo da confirmação! ✨`;
                     <img
                       src={loja.url_logo}
                       alt={loja.nome_fantasia}
-                      className="w-10 h-10 rounded-full object-contain bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 shrink-0 shadow-xs"
+                      className="h-10 w-auto max-w-[160px] object-contain shrink-0"
                     />
                   ) : (
                     <div

@@ -994,16 +994,28 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               <ChevronRight className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
             </button>
 
-            <button
-              type="button"
-              onClick={() => setSubTela('banner')}
-              className={`w-full p-4 flex items-center justify-between text-left transition cursor-pointer ${
-                isDark ? 'hover:bg-slate-900/60 active:bg-slate-800' : 'hover:bg-slate-200/60 active:bg-slate-300'
-              }`}
-            >
-              <span className={`text-sm font-bold ${isDark ? 'text-white' : 'text-black'}`}>Banner</span>
-              <ChevronRight className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
-            </button>
+            {modoPaginaInicial === 'apresentacao' ? (
+              <div className="p-4">
+                <div className={`p-3.5 rounded-2xl border text-xs leading-relaxed font-medium ${
+                  isDark
+                    ? 'bg-[#08131A] border-emerald-500/30 text-slate-200'
+                    : 'bg-emerald-50/70 border-emerald-200 text-black'
+                }`}>
+                  No modo <strong>Página de Apresentação</strong>, o fundo da tela inicial gira automaticamente com as fotos cadastradas nas suas <strong>Especialidades / Categorias</strong>.
+                </div>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setSubTela('banner')}
+                className={`w-full p-4 flex items-center justify-between text-left transition cursor-pointer ${
+                  isDark ? 'hover:bg-slate-900/60 active:bg-slate-800' : 'hover:bg-slate-200/60 active:bg-slate-300'
+                }`}
+              >
+                <span className={`text-sm font-bold ${isDark ? 'text-white' : 'text-black'}`}>Banner</span>
+                <ChevronRight className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
+              </button>
+            )}
 
             <div className={`w-full p-4 flex items-center justify-between ${isDark ? 'bg-[#000000]/40' : 'bg-white'}`}>
               <div>
@@ -1325,7 +1337,17 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-6">
-            {/* Ilustração Circular no Topo */}
+            {modoPaginaInicial === 'apresentacao' ? (
+              <div className={`p-4 rounded-2xl border text-sm leading-relaxed font-medium ${
+                isDark
+                  ? 'bg-[#08131A] border-emerald-500/30 text-slate-200'
+                  : 'bg-emerald-50/70 border-emerald-200 text-black'
+              }`}>
+                No modo <strong>Página de Apresentação</strong>, o fundo da tela inicial gira automaticamente com as fotos cadastradas nas suas <strong>Especialidades / Categorias</strong>.
+              </div>
+            ) : (
+              <>
+                {/* Ilustração Circular no Topo */}
             <div className="flex flex-col items-center text-center space-y-2">
               <div className={`w-32 h-32 rounded-full flex items-center justify-center shadow-inner overflow-hidden border ${
                 isDark ? 'bg-[#000000] border-slate-700' : 'bg-emerald-50 border-emerald-200'
@@ -1390,26 +1412,30 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
                 </button>
               </div>
             )}
+              </>
+            )}
           </div>
 
-          <div className={rodapeFixoClass}>
-            <div className="space-y-2">
-              <label className="hubi-btn-cta w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-black shadow-md flex items-center justify-center gap-2 border border-emerald-500 cursor-pointer transition">
-                <Upload className="w-4 h-4" />
-                <span>{uploadingBanner ? 'Enviando banner...' : 'Fazer upload do banner'}</span>
-                <input type="file" accept="image/*" onChange={handleUploadBanner} className="hidden" />
-              </label>
+          {modoPaginaInicial !== 'apresentacao' && (
+            <div className={rodapeFixoClass}>
+              <div className="space-y-2">
+                <label className="hubi-btn-cta w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-black shadow-md flex items-center justify-center gap-2 border border-emerald-500 cursor-pointer transition">
+                  <Upload className="w-4 h-4" />
+                  <span>{uploadingBanner ? 'Enviando banner...' : 'Fazer upload do banner'}</span>
+                  <input type="file" accept="image/*" onChange={handleUploadBanner} className="hidden" />
+                </label>
 
-              <button
-                type="button"
-                disabled={salvando}
-                onClick={() => salvarDadosGerais('Banner salvo com sucesso!', true)}
-                className={btnSecundarioClass}
-              >
-                Concluir
-              </button>
+                <button
+                  type="button"
+                  disabled={salvando}
+                  onClick={() => salvarDadosGerais('Banner salvo com sucesso!', true)}
+                  className={btnSecundarioClass}
+                >
+                  Concluir
+                </button>
+              </div>
             </div>
-          </div>
+          )}
         </div>
       )}
 
