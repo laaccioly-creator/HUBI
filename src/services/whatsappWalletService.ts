@@ -196,6 +196,8 @@ export function verificarPermissaoGatilhoWhatsapp(
       return loja.wpp_auto_agendamento_criado ?? true;
     case 'lembrete_agendamento':
       return loja.wpp_auto_lembrete_agendamento ?? true;
+    case 'remanejamento_agenda':
+      return loja.wpp_auto_remanejamento_agenda ?? true;
     default:
       return true;
   }

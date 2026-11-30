@@ -296,6 +296,7 @@ export type EventoGatilhoWhatsapp =
   | 'expiracao_trial_7d'
   | 'agendamento_criado'
   | 'lembrete_agendamento'
+  | 'remanejamento_agenda'
   | 'lembrete_vencimento_caderneta'
   | 'lembrete_vencimento_fiado';
 
@@ -430,6 +431,7 @@ export interface Loja {
   wpp_auto_comprovante_fiado?: boolean;
   wpp_auto_agendamento_criado?: boolean;
   wpp_auto_lembrete_agendamento?: boolean;
+  wpp_auto_remanejamento_agenda?: boolean;
   wpp_auto_vencimento_caderneta?: boolean;
   wpp_auto_vencimento_fiado?: boolean;
   antecedencia_lembrete_horas?: number;
@@ -525,6 +527,7 @@ export interface UsuarioLoja {
   pode_exportar_relatorios?: boolean;
   pode_editar_vendas_passadas?: boolean;
   pode_abrir_fechar_caixa?: boolean;
+  pode_gerenciar_agenda_equipe?: boolean;
   senha_hash?: string | null;
   ultimo_login?: string | null;
   ativo: boolean;

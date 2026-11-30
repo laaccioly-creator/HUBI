@@ -20,6 +20,7 @@ export interface PermissionsState {
   podeExportarRelatorios: boolean;
   podeEditarVendasPassadas: boolean;
   podeAbrirFecharCaixa: boolean;
+  podeGerenciarAgendaEquipe: boolean;
 
   // Acessos aos módulos do sistema
   podeAcessarDashboard: boolean;
@@ -67,6 +68,7 @@ export const usePermissions = (): PermissionsState => {
   const podeExportarRelatorios = ehAdmin || (usuario?.pode_exportar_relatorios ?? false);
   const podeEditarVendasPassadas = ehAdmin || (usuario?.pode_editar_vendas_passadas ?? false);
   const podeAbrirFecharCaixa = ehAdmin || (usuario?.pode_abrir_fechar_caixa ?? false);
+  const podeGerenciarAgendaEquipe = ehGerente || Boolean(usuario?.pode_gerenciar_agenda_equipe);
 
   // Módulos
   const podeAcessarDashboard = ehGerente; // Gestores (Owner, Admin e Gerente)
@@ -111,6 +113,7 @@ export const usePermissions = (): PermissionsState => {
     podeExportarRelatorios,
     podeEditarVendasPassadas,
     podeAbrirFecharCaixa,
+    podeGerenciarAgendaEquipe,
     podeAcessarDashboard,
     podeAcessarPdv,
     podeAcessarPedidos,

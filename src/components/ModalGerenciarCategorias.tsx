@@ -1401,7 +1401,7 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
                                     <button
                                       type="button"
                                       onClick={() => iniciarNovoGrupoParaSubcategoria(sub)}
-                                      className="px-2 py-1 rounded-lg bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-[11px] flex items-center gap-1 transition cursor-pointer"
+                                      className="px-2 py-1 rounded-lg bg-transparent text-slate-700 border border-slate-200 hover:bg-emerald-300 hover:border-emerald-400 hover:text-black dark:bg-slate-800 dark:hover:bg-emerald-600 dark:text-emerald-300 dark:hover:text-white dark:border-slate-700 font-bold text-[11px] flex items-center gap-1 transition-colors cursor-pointer"
                                       title="Adicionar Grupo / Sub-nível (Nível 3)"
                                     >
                                       <Plus className="w-3 h-3" />

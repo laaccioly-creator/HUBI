@@ -2725,7 +2725,7 @@ export const CadastrosAuxiliares: React.FC = () => {
                                           className={`px-2.5 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1 transition cursor-pointer ${
                                             isDark
                                               ? 'bg-slate-800 hover:bg-emerald-600 text-emerald-300 hover:text-white border border-slate-700'
-                                              : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
+                                              : 'bg-transparent text-slate-700 border border-slate-200 hover:bg-emerald-300 hover:border-emerald-400 hover:text-black transition-colors'
                                           }`}
                                           title={`Adicionar Grupo (3º nível) em "${sub.nome}"`}
                                         >

@@ -14,6 +14,7 @@ import {
   Loader2,
   LucideIcon,
   Calendar,
+  CalendarClock,
   BellRing,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
@@ -39,6 +40,7 @@ type ChaveFlagWhatsapp =
   | 'wpp_auto_recibo_venda'
   | 'wpp_auto_agendamento_criado'
   | 'wpp_auto_lembrete_agendamento'
+  | 'wpp_auto_remanejamento_agenda'
   | 'wpp_auto_vencimento_caderneta'
   | 'wpp_auto_vencimento_fiado';
 
@@ -72,6 +74,7 @@ export const PainelGatilhosWhatsapp: React.FC<PainelGatilhosWhatsappProps> = ({
     wpp_auto_recibo_venda: loja.wpp_auto_recibo_venda ?? false,
     wpp_auto_agendamento_criado: loja.wpp_auto_agendamento_criado ?? true,
     wpp_auto_lembrete_agendamento: loja.wpp_auto_lembrete_agendamento ?? true,
+    wpp_auto_remanejamento_agenda: loja.wpp_auto_remanejamento_agenda ?? true,
     wpp_auto_vencimento_caderneta: loja.wpp_auto_vencimento_caderneta ?? true,
     wpp_auto_vencimento_fiado: loja.wpp_auto_vencimento_fiado ?? true,
   });
@@ -102,6 +105,7 @@ export const PainelGatilhosWhatsapp: React.FC<PainelGatilhosWhatsappProps> = ({
       wpp_auto_recibo_venda: loja.wpp_auto_recibo_venda ?? false,
       wpp_auto_agendamento_criado: loja.wpp_auto_agendamento_criado ?? true,
       wpp_auto_lembrete_agendamento: loja.wpp_auto_lembrete_agendamento ?? true,
+      wpp_auto_remanejamento_agenda: loja.wpp_auto_remanejamento_agenda ?? true,
       wpp_auto_vencimento_caderneta: loja.wpp_auto_vencimento_caderneta ?? true,
       wpp_auto_vencimento_fiado: loja.wpp_auto_vencimento_fiado ?? true,
     });
@@ -119,6 +123,7 @@ export const PainelGatilhosWhatsapp: React.FC<PainelGatilhosWhatsappProps> = ({
     loja.wpp_auto_recibo_venda,
     loja.wpp_auto_agendamento_criado,
     loja.wpp_auto_lembrete_agendamento,
+    loja.wpp_auto_remanejamento_agenda,
     loja.wpp_auto_vencimento_caderneta,
     loja.wpp_auto_vencimento_fiado,
     loja.caderneta_ativa,
@@ -472,6 +477,16 @@ export const PainelGatilhosWhatsapp: React.FC<PainelGatilhosWhatsappProps> = ({
       badge: 'recomendado',
       badgeTexto: 'Recomendado',
       icone: BellRing,
+      defaultVal: true,
+    },
+    {
+      chave: 'wpp_auto_remanejamento_agenda',
+      titulo: 'Aviso de Remanejamento / Alteração de Agenda',
+      descricao:
+        'Notifica automaticamente o cliente via WhatsApp quando seu horário for transferido para outro profissional, remarcado ou cancelado por ausência/férias.',
+      badge: 'recomendado',
+      badgeTexto: 'Recomendado',
+      icone: CalendarClock,
       defaultVal: true,
     },
   ];

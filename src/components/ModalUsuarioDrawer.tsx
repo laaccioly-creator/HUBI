@@ -23,7 +23,8 @@ import {
   Camera,
   Trash2,
   FileText,
-  Sparkles
+  Sparkles,
+  CalendarClock
 } from 'lucide-react';
 import { usePermissions } from '../hooks/usePermissions';
 import { supabase } from '../lib/supabase';
@@ -75,6 +76,7 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
   const [podeEstoque, setPodeEstoque] = useState<boolean>(false);
   const [podeFiado, setPodeFiado] = useState<boolean>(false);
   const [podeCaixa, setPodeCaixa] = useState<boolean>(false);
+  const [podeGerenciarAgendaEquipe, setPodeGerenciarAgendaEquipe] = useState<boolean>(false);
   const [podeTrocarLoja, setPodeTrocarLoja] = useState<boolean>(false);
   const [prestaServicos, setPrestaServicos] = useState<boolean>(false);
   const [especialidadeCargo, setEspecialidadeCargo] = useState<string>('');
@@ -111,6 +113,9 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
       podeEstoque: usuarioEdicao ? (isAdmin ? true : (usuarioEdicao.pode_gerenciar_estoque ?? false)) : false,
       podeFiado: usuarioEdicao ? (isAdmin ? true : (usuarioEdicao.pode_ativar_fiado ?? false)) : false,
       podeCaixa: usuarioEdicao ? (isAdmin ? true : (usuarioEdicao.pode_abrir_fechar_caixa ?? false)) : false,
+      podeGerenciarAgendaEquipe: usuarioEdicao
+        ? (ehGestor ? true : Boolean(usuarioEdicao.pode_gerenciar_agenda_equipe))
+        : false,
       podeTrocarLoja: usuarioEdicao ? (isAdmin ? Boolean(usuarioEdicao.pode_trocar_loja) : false) : false,
       prestaServicos: usuarioEdicao ? Boolean(usuarioEdicao.presta_servicos) : false,
       especialidadeCargo: usuarioEdicao?.especialidade_cargo || '',
@@ -136,6 +141,7 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
       podeEstoque,
       podeFiado,
       podeCaixa,
+      podeGerenciarAgendaEquipe,
       podeTrocarLoja,
       prestaServicos,
       especialidadeCargo,
@@ -158,6 +164,7 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
     podeEstoque,
     podeFiado,
     podeCaixa,
+    podeGerenciarAgendaEquipe,
     podeTrocarLoja,
     prestaServicos,
     especialidadeCargo,
@@ -219,8 +226,10 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
         setPodeEstoque(true);
         setPodeFiado(true);
         setPodeCaixa(true);
+        setPodeGerenciarAgendaEquipe(true);
       } else {
         const isAdmin = p === 'admin';
+        const ehGestor = isAdmin || p === 'gerente';
         setEhAdmin(isAdmin);
         setPodeCelular(isAdmin ? true : (usuarioEdicao.pode_uso_celular_pessoal ?? true));
         setPodeVerOutros(isAdmin ? true : (usuarioEdicao.pode_ver_transacoes_outros ?? false));
@@ -229,6 +238,7 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
         setPodeEstoque(isAdmin ? true : (usuarioEdicao.pode_gerenciar_estoque ?? false));
         setPodeFiado(isAdmin ? true : (usuarioEdicao.pode_ativar_fiado ?? false));
         setPodeCaixa(isAdmin ? true : (usuarioEdicao.pode_abrir_fechar_caixa ?? false));
+        setPodeGerenciarAgendaEquipe(ehGestor ? true : Boolean(usuarioEdicao.pode_gerenciar_agenda_equipe));
       }
       setPodeTrocarLoja(Boolean(usuarioEdicao.pode_trocar_loja));
       setPrestaServicos(Boolean(usuarioEdicao.presta_servicos));
@@ -255,6 +265,7 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
       setPodeEstoque(false);
       setPodeFiado(false);
       setPodeCaixa(false);
+      setPodeGerenciarAgendaEquipe(false);
       setPodeTrocarLoja(false);
       setPrestaServicos(false);
       setEspecialidadeCargo('');
@@ -279,6 +290,7 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
       setPodeEstoque(true);
       setPodeFiado(true);
       setPodeCaixa(true);
+      setPodeGerenciarAgendaEquipe(true);
       if (telaInicial === 'pos') setTelaInicial('dashboard');
     } else if (novoPerfil === 'gerente') {
       setEhAdmin(false);
@@ -289,6 +301,7 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
       setPodeEstoque(true);
       setPodeFiado(true);
       setPodeCaixa(true);
+      setPodeGerenciarAgendaEquipe(true);
       if (telaInicial === 'pos') setTelaInicial('dashboard');
     } else if (novoPerfil === 'vendedor') {
       setEhAdmin(false);
@@ -299,6 +312,7 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
       setPodeEstoque(false);
       setPodeFiado(false);
       setPodeCaixa(false);
+      setPodeGerenciarAgendaEquipe(false);
       if (telaInicial === 'dashboard') setTelaInicial('pos');
     } else if (novoPerfil === 'profissional' || novoPerfil === 'comum') {
       setEhAdmin(false);
@@ -309,6 +323,7 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
       setPodeEstoque(false);
       setPodeFiado(false);
       setPodeCaixa(false);
+      setPodeGerenciarAgendaEquipe(false);
       setPrestaServicos(true);
       if (telaInicial === 'dashboard' || telaInicial === 'pos') setTelaInicial('agenda');
     }
@@ -327,6 +342,7 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
       setPodeEstoque(true);
       setPodeFiado(true);
       setPodeCaixa(true);
+      setPodeGerenciarAgendaEquipe(true);
     } else {
       setPerfil('vendedor');
     }
@@ -408,6 +424,7 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
         podeGerenciarEstoque: ehOwner ? true : (ehAdmin ? true : podeEstoque),
         podeAtivarFiado: ehOwner ? true : (ehAdmin ? true : podeFiado),
         podeAbrirFecharCaixa: ehOwner ? true : (ehAdmin ? true : podeCaixa),
+        podeGerenciarAgendaEquipe: ehOwner || ehAdmin || perfilFinal === 'gerente' ? true : podeGerenciarAgendaEquipe,
         podeTrocarLoja: ehOwner ? true : (ehAdmin ? podeTrocarLoja : false),
         podeVerPrecoCusto: ehOwner || ehAdmin,
         podeExportarRelatorios: ehOwner || ehAdmin,
@@ -1207,6 +1224,29 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
                     className="sr-only peer"
                   />
                   <div className={`w-9 h-5 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500 ${isDark ? 'bg-slate-700' : 'bg-slate-300'} ${(ehOwner || ehAdmin) ? 'opacity-80 cursor-not-allowed' : ''}`}></div>
+                </label>
+              </div>
+
+              {/* 9. Gerenciar Férias, Ausências e Remanejar Agenda da Equipe */}
+              <div className={`flex items-start justify-between gap-3 p-3.5 rounded-2xl transition border ${isDark ? 'bg-[#000000] border-slate-800 hover:border-slate-700' : 'bg-slate-50 border-2 border-slate-200 hover:border-slate-300'}`}>
+                <div className="space-y-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <CalendarClock className="w-3.5 h-3.5 text-emerald-500" />
+                    <span className={`text-sm font-black ${isDark ? 'text-white' : 'text-black'}`}>Gerenciar Férias, Ausências e Remanejar Agenda da Equipe</span>
+                  </div>
+                  <p className={`text-sm leading-relaxed font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                    Permite registrar férias, atestados, ausências ou desligamento de profissionais e remanejar clientes agendados.
+                  </p>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
+                  <input
+                    type="checkbox"
+                    checked={ehOwner || ehAdmin || perfil === 'gerente' ? true : podeGerenciarAgendaEquipe}
+                    onChange={(e) => setPodeGerenciarAgendaEquipe(e.target.checked)}
+                    disabled={ehOwner || ehAdmin || perfil === 'gerente'}
+                    className="sr-only peer"
+                  />
+                  <div className={`w-9 h-5 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500 ${isDark ? 'bg-slate-700' : 'bg-slate-300'} ${(ehOwner || ehAdmin || perfil === 'gerente') ? 'opacity-80 cursor-not-allowed' : ''}`}></div>
                 </label>
               </div>
 

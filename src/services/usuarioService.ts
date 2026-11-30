@@ -41,6 +41,7 @@ export interface SalvarOperadorParams {
   podeVerPrecoCusto?: boolean;
   podeExportarRelatorios?: boolean;
   podeEditarVendasPassadas?: boolean;
+  podeGerenciarAgendaEquipe?: boolean;
   podeTrocarLoja?: boolean;
   prestaServicos?: boolean;
   especialidadeCargo?: string | null;
@@ -143,7 +144,10 @@ export const usuarioService = {
     const temCamposPerfilPublico =
       params.urlFoto !== undefined ||
       params.miniCurriculo !== undefined ||
-      params.curriculoAprovado !== undefined;
+      params.curriculoAprovado !== undefined ||
+      params.podeGerenciarAgendaEquipe !== undefined;
+    const podeGerenciarAgendaEfetivo =
+      ehAdmin || params.perfil === 'gerente' ? true : Boolean(params.podeGerenciarAgendaEquipe);
 
     const persistirCamposPerfilPublico = async (usuarioBase: UsuarioLoja): Promise<UsuarioLoja> => {
       if (!temCamposPerfilPublico || !usuarioBase?.id) return usuarioBase;
@@ -151,6 +155,9 @@ export const usuarioService = {
       if (params.urlFoto !== undefined) patchPerfil.url_foto = params.urlFoto?.trim() || null;
       if (params.miniCurriculo !== undefined) patchPerfil.mini_curriculo = params.miniCurriculo?.trim() || null;
       if (params.curriculoAprovado !== undefined) patchPerfil.curriculo_aprovado = Boolean(params.curriculoAprovado);
+      if (params.podeGerenciarAgendaEquipe !== undefined || ehAdmin || params.perfil === 'gerente') {
+        patchPerfil.pode_gerenciar_agenda_equipe = podeGerenciarAgendaEfetivo;
+      }
 
       const { data: atualizado, error: errPatch } = await supabase
         .from('usuarios_loja')
@@ -199,6 +206,7 @@ export const usuarioService = {
           pode_ver_preco_custo: ehAdmin || Boolean(params.podeVerPrecoCusto),
           pode_exportar_relatorios: ehAdmin || Boolean(params.podeExportarRelatorios),
           pode_editar_vendas_passadas: ehAdmin || Boolean(params.podeEditarVendasPassadas),
+          pode_gerenciar_agenda_equipe: podeGerenciarAgendaEfetivo,
           presta_servicos: Boolean(params.prestaServicos),
           especialidade_cargo: params.especialidadeCargo?.trim() || null,
           url_foto: params.urlFoto !== undefined ? (params.urlFoto?.trim() || null) : undefined,
@@ -288,6 +296,7 @@ export const usuarioService = {
       pode_ver_preco_custo: ehAdmin || (params.podeVerPrecoCusto ?? false),
       pode_exportar_relatorios: ehAdmin || (params.podeExportarRelatorios ?? false),
       pode_editar_vendas_passadas: ehAdmin || (params.podeEditarVendasPassadas ?? false),
+      pode_gerenciar_agenda_equipe: podeGerenciarAgendaEfetivo,
       presta_servicos: Boolean(params.prestaServicos),
       especialidade_cargo: params.especialidadeCargo?.trim() || null,
       ...(params.urlFoto !== undefined ? { url_foto: params.urlFoto?.trim() || null } : {}),

@@ -9,6 +9,7 @@ import {
   Crown,
   ArrowLeft,
   Calendar,
+  CalendarOff,
   ListChecks,
   Camera
 } from 'lucide-react';
@@ -19,6 +20,7 @@ import { UsuarioLoja, MetricasUsuario } from '../types';
 import { ModalUsuarioDrawer } from './ModalUsuarioDrawer';
 import { ModalExpedienteProfissional } from './agendamento/ModalExpedienteProfissional';
 import { ModalServicosProfissional } from './agendamento/ModalServicosProfissional';
+import { ModalBloqueioERemanejamentoAgenda } from './agendamento/ModalBloqueioERemanejamentoAgenda';
 import { ModalCameraCapturaMobile } from './ui/ModalCameraCapturaMobile';
 import { agendamentoService } from '../services/agendamentoService';
 import { usuarioService } from '../services/usuarioService';
@@ -110,6 +112,7 @@ export const UsuariosGestao: React.FC = () => {
   const [usuarioSelecionadoEdicao, setUsuarioSelecionadoEdicao] = useState<UsuarioLoja | null>(null);
   const [usuarioExpediente, setUsuarioExpediente] = useState<UsuarioLoja | null>(null);
   const [usuarioServicos, setUsuarioServicos] = useState<UsuarioLoja | null>(null);
+  const [usuarioBloqueioAgenda, setUsuarioBloqueioAgenda] = useState<UsuarioLoja | null>(null);
   const [contagemServicos, setContagemServicos] = useState<Record<string, number>>({});
   const [hoveredUserId, setHoveredUserId] = useState<string | null>(null);
   const [usuarioFotoAlvo, setUsuarioFotoAlvo] = useState<UsuarioLoja | null>(null);
@@ -638,6 +641,25 @@ export const UsuariosGestao: React.FC = () => {
                               Serviços{(contagemServicos[u.id] || 0) > 0 ? ` (${contagemServicos[u.id]})` : ''}
                             </span>
                           </button>
+
+                          {permissions.podeGerenciarAgendaEquipe && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setUsuarioBloqueioAgenda(u);
+                              }}
+                              className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] font-bold active:scale-95 cursor-pointer ${
+                                isDark
+                                  ? 'bg-transparent text-amber-300 border border-slate-700 hover:bg-amber-500/20 hover:border-amber-500/40 transition-colors'
+                                  : 'bg-transparent text-slate-700 border border-slate-200 hover:bg-emerald-300 hover:border-emerald-400 hover:text-black transition-colors'
+                              }`}
+                              title="Registrar Férias, Ausência ou Remanejar Agenda"
+                            >
+                              <CalendarOff className="w-3 h-3" />
+                              <span>Férias / Ausência</span>
+                            </button>
+                          )}
                         </>
                       )}
                     </div>
@@ -725,10 +747,13 @@ export const UsuariosGestao: React.FC = () => {
             
             {/* Título da Tabela */}
             <div className={`flex items-center justify-between border-b pb-3.5 text-xs font-black uppercase tracking-wider px-3 ${isDark ? 'border-slate-800 text-slate-400' : 'border-slate-200 text-slate-700'}`}>
-              <div className="flex-1 min-w-[220px] sm:min-w-[250px] pr-3">Nome</div>
-              <div className="w-32 shrink-0">Foto</div>
+              <div className="flex-1 min-w-[180px] sm:min-w-[210px] pr-3">Nome</div>
+              <div className="w-28 shrink-0">Foto</div>
               <div className="w-28 shrink-0">Expediente</div>
-              <div className="w-32 shrink-0">Serviços</div>
+              <div className="w-28 shrink-0">Serviços</div>
+              {permissions.podeGerenciarAgendaEquipe && (
+                <div className="w-32 shrink-0">Ausências</div>
+              )}
               <div className="w-24 text-right">Faturamento</div>
               <div className="w-16 text-right">Vendas</div>
               <div className="w-14 text-right">%</div>
@@ -767,7 +792,7 @@ export const UsuariosGestao: React.FC = () => {
                       }`}
                     >
                       {/* Nome e Badge de Perfil */}
-                      <div className="flex items-center gap-3.5 flex-1 min-w-[220px] sm:min-w-[250px] pr-3">
+                      <div className="flex items-center gap-3.5 flex-1 min-w-[180px] sm:min-w-[210px] pr-3">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -816,7 +841,7 @@ export const UsuariosGestao: React.FC = () => {
                       </div>
 
                       {/* Coluna FOTO RÁPIDA */}
-                      <div className="w-32 shrink-0 flex justify-start">
+                      <div className="w-28 shrink-0 flex justify-start">
                         <button
                           type="button"
                           onClick={(e) => {
@@ -832,7 +857,7 @@ export const UsuariosGestao: React.FC = () => {
                           ) : (
                             <Camera className="w-3 h-3" />
                           )}
-                          <span>{user.url_foto ? 'Atualizar Foto' : 'Inserir Foto'}</span>
+                          <span>{user.url_foto ? 'Foto' : 'Inserir'}</span>
                         </button>
                       </div>
 
@@ -855,7 +880,7 @@ export const UsuariosGestao: React.FC = () => {
                       </div>
 
                       {/* Coluna SERVIÇOS */}
-                      <div className="w-32 shrink-0 flex justify-start">
+                      <div className="w-28 shrink-0 flex justify-start">
                         {user.presta_servicos && (
                           <button
                             type="button"
@@ -873,6 +898,30 @@ export const UsuariosGestao: React.FC = () => {
                           </button>
                         )}
                       </div>
+
+                      {/* Coluna AUSÊNCIAS / FÉRIAS */}
+                      {permissions.podeGerenciarAgendaEquipe && (
+                        <div className="w-32 shrink-0 flex justify-start">
+                          {user.presta_servicos && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                setUsuarioBloqueioAgenda(user);
+                              }}
+                              className={`inline-flex items-center gap-1 text-[10px] px-2.5 py-1 rounded-full font-black uppercase tracking-wider cursor-pointer ${
+                                isDark
+                                  ? 'bg-transparent text-amber-300 border border-slate-700 hover:bg-amber-500/20 hover:border-amber-500/40 transition-colors'
+                                  : 'bg-transparent text-slate-700 border border-slate-200 hover:bg-emerald-300 hover:border-emerald-400 hover:text-black transition-colors'
+                              }`}
+                              title="Registrar Férias, Atestado, Ausência ou Remanejar Agenda"
+                            >
+                              <CalendarOff className="w-3 h-3" />
+                              <span>Férias / Ausência</span>
+                            </button>
+                          )}
+                        </div>
+                      )}
 
                       {/* Faturamento */}
                       <div className={`w-24 text-right text-xs font-mono font-black ${isDark ? 'text-white' : 'text-black'}`}>
@@ -927,6 +976,18 @@ export const UsuariosGestao: React.FC = () => {
           lojaId={loja.id}
           usuario={usuarioServicos}
           onSalvo={carregarUsuariosEMetricas}
+        />
+      )}
+
+      {/* MODAL DE FÉRIAS, AUSÊNCIAS E REMANEJAMENTO DE AGENDA */}
+      {usuarioBloqueioAgenda && loja && (
+        <ModalBloqueioERemanejamentoAgenda
+          isOpen={Boolean(usuarioBloqueioAgenda)}
+          onClose={() => setUsuarioBloqueioAgenda(null)}
+          loja={loja}
+          profissionais={usuarios.filter((u) => u.presta_servicos && u.ativo !== false)}
+          profissionalInicialId={usuarioBloqueioAgenda.id}
+          onConcluido={carregarUsuariosEMetricas}
         />
       )}
 

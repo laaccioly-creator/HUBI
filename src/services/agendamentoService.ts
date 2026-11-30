@@ -19,7 +19,14 @@ import type {
   AgendamentoPublicoDetalhes,
   ParametrosProcessarAcaoAgendamento,
   ResultadoAcaoAgendamento,
-  ItemAgendamentoInfo
+  ItemAgendamentoInfo,
+  MotivoBloqueioAgenda,
+  ProfissionalBloqueioAgenda,
+  AgendamentoAfetadoBloqueio,
+  TipoAcaoRemanejamento,
+  ItemAcaoRemanejamento,
+  ResultadoItemRemanejamento,
+  ResultadoRemanejamentoEmLote
 } from '../types/agendamento';
 import type { UsuarioLoja, Loja, Produto } from '../types';
 
@@ -724,6 +731,34 @@ export const agendamentoService = {
       };
     }
 
+    // 2.5. Verificar bloqueios ativos de férias, atestado, folga ou desligamento do profissional na data
+    let faixasBloqueioManual: Array<{ inicio: number; fim: number; motivo: string }> = [];
+    try {
+      const { data: bloqueiosData, error: bloqErr } = await supabase
+        .from('profissional_bloqueios_agenda')
+        .select('id, dia_inteiro, hora_inicio, hora_fim, motivo')
+        .eq('loja_id', lojaId)
+        .eq('usuario_id', profissionalId)
+        .eq('ativo', true)
+        .lte('data_inicio', dataStr)
+        .gte('data_fim', dataStr);
+
+      if (!bloqErr && Array.isArray(bloqueiosData) && bloqueiosData.length > 0) {
+        if (bloqueiosData.some((b: any) => b.dia_inteiro === true)) {
+          return [];
+        }
+        faixasBloqueioManual = bloqueiosData
+          .filter((b: any) => b.dia_inteiro === false && b.hora_inicio && b.hora_fim)
+          .map((b: any) => ({
+            inicio: timeStringToMinutes(String(b.hora_inicio)),
+            fim: timeStringToMinutes(String(b.hora_fim)),
+            motivo: 'Profissional ausente/bloqueado'
+          }));
+      }
+    } catch (err) {
+      console.warn('Aviso ao consultar bloqueios de agenda do profissional:', err);
+    }
+
     // 3. Obter agendamentos existentes na data para evitar conflitos
     let ocupados: HorarioOcupado[] = [];
     try {
@@ -808,6 +843,14 @@ export const agendamentoService = {
           slotInicioMs <= agoraMs ||
           (horasAntecedencia > 0 && slotInicioMs < limiteAntecedenciaMs)
         ) {
+          continue;
+        }
+
+        // Descarta slots que colidam com bloqueio parcial de ausência/saída antecipada
+        const bloqueioParcial = faixasBloqueioManual.find(
+          (bloq) => slotInicio < bloq.fim && slotFim > bloq.inicio
+        );
+        if (bloqueioParcial) {
           continue;
         }
 
@@ -1788,5 +1831,560 @@ Esperamos por você!`.trim();
       data as Array<AgendamentoServico & AgendamentoVigenteFiltroInput>,
       itensPedido
     );
+  },
+
+  // ===========================================================================
+  // MÓDULO DE FÉRIAS, BLOQUEIOS DE AGENDA E REMANEJAMENTO INTELIGENTE
+  // ===========================================================================
+
+  /**
+   * Lista bloqueios e férias da loja (opcionalmente filtrados por colaborador)
+   */
+  async listarBloqueiosAgendaProfissional(
+    lojaId: string,
+    usuarioId?: string,
+    apenasAtivos = true
+  ): Promise<ProfissionalBloqueioAgenda[]> {
+    if (!lojaId) return [];
+
+    let query = supabase
+      .from('profissional_bloqueios_agenda')
+      .select('*')
+      .eq('loja_id', lojaId)
+      .order('data_inicio', { ascending: true });
+
+    if (usuarioId) {
+      query = query.eq('usuario_id', usuarioId);
+    }
+    if (apenasAtivos) {
+      query = query.eq('ativo', true);
+    }
+
+    const { data, error } = await query;
+    if (error) {
+      logger.error('agendamentoService', 'listarBloqueiosAgendaProfissional', error, { loja_id: lojaId });
+      throw new Error('Não foi possível carregar os bloqueios de agenda da equipe.');
+    }
+
+    const lista = (data || []) as ProfissionalBloqueioAgenda[];
+    if (lista.length === 0) return [];
+
+    const userIds = Array.from(new Set(lista.map((b) => b.usuario_id).filter(Boolean)));
+    const { data: profs } = await supabase
+      .from('usuarios_loja')
+      .select(SELECT_PROFISSIONAL_PUBLICO)
+      .eq('loja_id', lojaId)
+      .in('id', userIds);
+
+    const mapProfs = new Map(((profs || []) as UsuarioLoja[]).map((p) => [p.id, p]));
+    return lista.map((b) => ({
+      ...b,
+      usuario: mapProfs.get(b.usuario_id)
+    }));
+  },
+
+  /**
+   * Cria um bloqueio de agenda (férias, atestado, folga imprevista, desligamento ou outro)
+   */
+  async criarBloqueioAgendaProfissional(params: {
+    lojaId: string;
+    usuarioId: string;
+    motivo: MotivoBloqueioAgenda;
+    dataInicio: string;
+    dataFim: string;
+    diaInteiro: boolean;
+    horaInicio?: string | null;
+    horaFim?: string | null;
+    observacoes?: string | null;
+    criadoPorUsuarioId?: string | null;
+  }): Promise<ProfissionalBloqueioAgenda> {
+    if (!params.lojaId || !params.usuarioId) {
+      throw new Error('Loja e colaborador são obrigatórios para registrar o bloqueio.');
+    }
+    if (!params.dataInicio || !params.dataFim) {
+      throw new Error('Informe as datas de início e término do período.');
+    }
+    if (params.dataFim < params.dataInicio) {
+      throw new Error('A data final não pode ser anterior à data inicial.');
+    }
+    if (!params.diaInteiro) {
+      const hi = (params.horaInicio || '').trim();
+      const hf = (params.horaFim || '').trim();
+      if (!hi || !hf || timeStringToMinutes(hf) <= timeStringToMinutes(hi)) {
+        throw new Error('Para bloqueio parcial, informe hora de início e fim válidas.');
+      }
+    }
+
+    const payload = {
+      loja_id: params.lojaId,
+      usuario_id: params.usuarioId,
+      motivo: params.motivo,
+      data_inicio: params.dataInicio,
+      data_fim: params.dataFim,
+      dia_inteiro: params.diaInteiro,
+      hora_inicio: params.diaInteiro ? null : (params.horaInicio || '').slice(0, 5),
+      hora_fim: params.diaInteiro ? null : (params.horaFim || '').slice(0, 5),
+      observacoes: params.observacoes?.trim() || null,
+      ativo: true,
+      criado_por_usuario_id: params.criadoPorUsuarioId || null
+    };
+
+    const { data, error } = await supabase
+      .from('profissional_bloqueios_agenda')
+      .insert([payload])
+      .select()
+      .single();
+
+    if (error || !data) {
+      logger.error('agendamentoService', 'criarBloqueioAgendaProfissional', error, { loja_id: params.lojaId });
+      throw new Error('Não foi possível registrar o bloqueio de agenda. Verifique os dados e tente novamente.');
+    }
+
+    return data as ProfissionalBloqueioAgenda;
+  },
+
+  /**
+   * Encerra/cancela um bloqueio de agenda ativo
+   */
+  async encerrarBloqueioAgendaProfissional(lojaId: string, bloqueioId: string): Promise<void> {
+    if (!lojaId || !bloqueioId) return;
+    const { error } = await supabase
+      .from('profissional_bloqueios_agenda')
+      .update({
+        ativo: false,
+        atualizado_em: new Date().toISOString()
+      })
+      .eq('id', bloqueioId)
+      .eq('loja_id', lojaId);
+
+    if (error) {
+      logger.error('agendamentoService', 'encerrarBloqueioAgendaProfissional', error, { loja_id: lojaId });
+      throw new Error('Não foi possível encerrar este bloqueio de agenda.');
+    }
+  },
+
+  /**
+   * Desativa prestação de serviços (e opcionalmente o acesso) após desligamento do colaborador
+   */
+  async desativarPrestadorAposDesligamento(
+    lojaId: string,
+    usuarioId: string,
+    desativarConta = false
+  ): Promise<void> {
+    if (!lojaId || !usuarioId) return;
+    const patch: Record<string, unknown> = {
+      presta_servicos: false
+    };
+    if (desativarConta) {
+      patch.ativo = false;
+    }
+
+    const { error } = await supabase
+      .from('usuarios_loja')
+      .update(patch)
+      .eq('id', usuarioId)
+      .eq('loja_id', lojaId);
+
+    if (error) {
+      logger.error('agendamentoService', 'desativarPrestadorAposDesligamento', error, { loja_id: lojaId });
+      throw new Error('Não foi possível atualizar o status do colaborador desligado.');
+    }
+  },
+
+  /**
+   * Busca agendamentos ativos afetados no período e sugere automaticamente outros profissionais
+   * habilitados para o serviço que estejam livres na mesma data e horário.
+   */
+  async buscarAgendamentosAfetadosEAlternativas(params: {
+    lojaId: string;
+    profissionalId: string;
+    dataInicio: string;
+    dataFim: string;
+    diaInteiro?: boolean;
+    horaInicio?: string | null;
+    horaFim?: string | null;
+  }): Promise<AgendamentoAfetadoBloqueio[]> {
+    const { lojaId, profissionalId, dataInicio, dataFim, diaInteiro = true, horaInicio, horaFim } = params;
+    if (!lojaId || !profissionalId || !dataInicio || !dataFim) return [];
+
+    const { data: agsRaw, error } = await supabase
+      .from('agendamentos_servicos')
+      .select('*')
+      .eq('loja_id', lojaId)
+      .eq('profissional_id', profissionalId)
+      .in('status_agendamento', ['agendado', 'confirmado'])
+      .gte('data_agendamento', dataInicio)
+      .lte('data_agendamento', dataFim)
+      .order('data_agendamento', { ascending: true })
+      .order('hora_inicio', { ascending: true });
+
+    if (error) {
+      logger.error('agendamentoService', 'buscarAgendamentosAfetadosEAlternativas', error, { loja_id: lojaId });
+      throw new Error('Não foi possível consultar os agendamentos afetados pelo bloqueio.');
+    }
+
+    let agsHidratados = await this.hidratarAgendamentosEmMemoria(
+      (agsRaw || []) as Array<Record<string, unknown>>,
+      lojaId
+    );
+
+    // Quando bloqueio parcial, filtra apenas agendamentos que colidem com a faixa de horário
+    if (!diaInteiro && horaInicio && horaFim) {
+      const bloqIni = timeStringToMinutes(horaInicio);
+      const bloqFim = timeStringToMinutes(horaFim);
+      agsHidratados = agsHidratados.filter((ag) => {
+        const agIni = timeStringToMinutes(ag.hora_inicio);
+        const agFim = timeStringToMinutes(ag.hora_fim);
+        return agIni < bloqFim && agFim > bloqIni;
+      });
+    }
+
+    if (agsHidratados.length === 0) return [];
+
+    // Cache de profissionais habilitados por serviço para evitar múltiplas queries repetidas
+    const cacheProfissionaisPorServico = new Map<string, UsuarioLoja[]>();
+    const cacheDuracaoServico = new Map<string, number>();
+
+    const servicoIdsUnicos = Array.from(new Set(agsHidratados.map((a) => a.produto_id).filter(Boolean)));
+    if (servicoIdsUnicos.length > 0) {
+      const { data: servsData } = await supabase
+        .from('produtos')
+        .select('id, duracao_estimada_minutos')
+        .eq('loja_id', lojaId)
+        .in('id', servicoIdsUnicos);
+
+      (servsData || []).forEach((s: { id: string; duracao_estimada_minutos?: number | null }) => {
+        cacheDuracaoServico.set(s.id, Number(s.duracao_estimada_minutos || 30));
+      });
+    }
+
+    const resultados: AgendamentoAfetadoBloqueio[] = [];
+
+    for (const ag of agsHidratados) {
+      let candidatos = cacheProfissionaisPorServico.get(ag.produto_id);
+      if (!candidatos) {
+        candidatos = await this.listarProfissionaisHabilitadosPorServico(lojaId, ag.produto_id);
+        cacheProfissionaisPorServico.set(ag.produto_id, candidatos);
+      }
+
+      const outrosCandidatos = candidatos.filter((u) => u.id !== profissionalId && u.ativo !== false);
+      const duracaoMin =
+        ag.duracao_minutos ||
+        Math.max(timeStringToMinutes(ag.hora_fim) - timeStringToMinutes(ag.hora_inicio), cacheDuracaoServico.get(ag.produto_id) || 30);
+      const horaAlvo = (ag.hora_inicio || '').slice(0, 5);
+
+      const substitutosLivres: UsuarioLoja[] = [];
+      for (const cand of outrosCandidatos) {
+        try {
+          const slotsCand = await this.calcularSlotsDisponiveis(
+            lojaId,
+            ag.produto_id,
+            cand.id,
+            ag.data_agendamento,
+            duracaoMin,
+            undefined,
+            0
+          );
+          const livreNoHorario = slotsCand.some(
+            (slot) => slot.hora_inicio === horaAlvo && slot.disponivel
+          );
+          if (livreNoHorario) {
+            substitutosLivres.push(cand);
+          }
+        } catch {
+          // Ignora falha individual de candidato
+        }
+      }
+
+      resultados.push({
+        agendamento: ag,
+        substitutosLivres
+      });
+    }
+
+    return resultados;
+  },
+
+  /**
+   * Gera a mensagem personalizada em pt-BR para notificação de remanejamento/cancelamento
+   */
+  gerarMensagemWhatsappRemanejamento(params: {
+    agendamento: AgendamentoServico;
+    loja: Partial<Loja>;
+    acao: TipoAcaoRemanejamento;
+    motivoAusenciaTexto?: string;
+    novoProfissionalNome?: string;
+    novaData?: string;
+    novaHoraInicio?: string;
+    motivoCancelamento?: string;
+  }): string {
+    const { agendamento, loja, acao } = params;
+    const nomeLoja = loja.nome_fantasia || 'Nossa Loja';
+    const nomeServico = agendamento.produto?.nome || 'Serviço Agendado';
+    const dataFmt = formatarDataPtBr(params.novaData || agendamento.data_agendamento);
+    const horaFmt = (params.novaHoraInicio || agendamento.hora_inicio || '').slice(0, 5);
+    const profNome =
+      params.novoProfissionalNome ||
+      agendamento.profissional?.nome_completo ||
+      'Profissional Designado';
+    const linkPublico = `${obterUrlBasePublica()}/confirmar-agendamento/${agendamento.token_confirmacao}`;
+
+    if (acao === 'transferir_profissional') {
+      return `🔄 *Atualização do seu Agendamento - ${nomeLoja}*
+
+Olá, *${agendamento.cliente_nome}*! Informamos que precisamos ajustar o profissional do seu atendimento${params.motivoAusenciaTexto ? ` (${params.motivoAusenciaTexto})` : ''}, mantendo a mesma data e horário:
+
+📅 *Data:* ${dataFmt}
+⏰ *Horário:* ${horaFmt}
+✂️ *Serviço:* ${nomeServico}
+👤 *Novo Profissional:* ${profNome}
+
+📲 *Confirme ou ajuste pelo link abaixo:*
+${linkPublico}
+
+Agradecemos pela compreensão!`.trim();
+    }
+
+    if (acao === 'remarcar_horario') {
+      return `📆 *Remarcação do seu Agendamento - ${nomeLoja}*
+
+Olá, *${agendamento.cliente_nome}*! Precisamos reagendar o seu horário${params.motivoAusenciaTexto ? ` (${params.motivoAusenciaTexto})` : ''}. Veja os novos detalhes:
+
+📅 *Nova Data:* ${dataFmt}
+⏰ *Novo Horário:* ${horaFmt}
+✂️ *Serviço:* ${nomeServico}
+👤 *Profissional:* ${profNome}
+
+📲 *Confirme ou escolha outro horário pelo link abaixo:*
+${linkPublico}
+
+Qualquer dúvida, estamos à disposição!`.trim();
+    }
+
+    return `⚠️ *Aviso de Cancelamento de Horário - ${nomeLoja}*
+
+Olá, *${agendamento.cliente_nome}*. Infelizmente precisamos cancelar seu agendamento de *${nomeServico}* em *${formatarDataPtBr(agendamento.data_agendamento)}* às *${(agendamento.hora_inicio || '').slice(0, 5)}*${params.motivoCancelamento ? ` (${params.motivoCancelamento})` : ''}.
+
+Caso queira reagendar em um novo horário disponível, responda esta mensagem ou acesse nosso catálogo online. Pedimos desculpas pelo transtorno!`.trim();
+  },
+
+  /**
+   * Executa o remanejamento em lote (transferência, remarcação ou cancelamento),
+   * registra auditoria em public.historico_pedidos e aciona notificação híbrida no WhatsApp.
+   */
+  async executarRemanejamentoEmLote(params: {
+    lojaId: string;
+    loja: Partial<Loja>;
+    operadorUsuarioId?: string | null;
+    motivoAusenciaTexto?: string;
+    itens: ItemAcaoRemanejamento[];
+  }): Promise<ResultadoRemanejamentoEmLote> {
+    const resultados: ResultadoItemRemanejamento[] = [];
+    let totalSucesso = 0;
+    let totalDisparadosAuto = 0;
+    const agoraIso = new Date().toISOString();
+
+    for (const item of params.itens) {
+      const ag = item.agendamento;
+      try {
+        let novoStatus: StatusAgendamento = ag.status_agendamento;
+        let descricaoHist = '';
+        let mensagemTexto = '';
+
+        if (item.acao === 'transferir_profissional') {
+          if (!item.novoProfissionalId) {
+            throw new Error('Selecione um profissional substituto para transferir.');
+          }
+          const { error: updErr } = await supabase
+            .from('agendamentos_servicos')
+            .update({
+              profissional_id: item.novoProfissionalId,
+              atualizado_em: agoraIso
+            })
+            .eq('id', ag.id)
+            .eq('loja_id', params.lojaId);
+
+          if (updErr) throw updErr;
+
+          descricaoHist = `Agenda remanejada: profissional alterado para ${item.novoProfissionalNome || 'substituto'} (${formatarDataPtBr(ag.data_agendamento)} às ${(ag.hora_inicio || '').slice(0, 5)}).`;
+          mensagemTexto = this.gerarMensagemWhatsappRemanejamento({
+            agendamento: ag,
+            loja: params.loja,
+            acao: 'transferir_profissional',
+            motivoAusenciaTexto: params.motivoAusenciaTexto,
+            novoProfissionalNome: item.novoProfissionalNome
+          });
+        } else if (item.acao === 'remarcar_horario') {
+          if (!item.novaData || !item.novaHoraInicio) {
+            throw new Error('Informe nova data e horário para remarcação.');
+          }
+          const horaIniFmt = item.novaHoraInicio.slice(0, 5);
+          const duracaoMin = Math.max(
+            ag.duracao_minutos ||
+              timeStringToMinutes(ag.hora_fim) - timeStringToMinutes(ag.hora_inicio) ||
+              30,
+            10
+          );
+          const horaFimFmt = item.novaHoraFim
+            ? item.novaHoraFim.slice(0, 5)
+            : minutesToTimeString(timeStringToMinutes(horaIniFmt) + duracaoMin);
+
+          const dataHoraIniIso = new Date(`${item.novaData}T${horaIniFmt}:00-03:00`).toISOString();
+          const dataHoraFimIso = new Date(`${item.novaData}T${horaFimFmt}:00-03:00`).toISOString();
+
+          const { error: updErr } = await supabase
+            .from('agendamentos_servicos')
+            .update({
+              ...(item.novoProfissionalId ? { profissional_id: item.novoProfissionalId } : {}),
+              data_agendamento: item.novaData,
+              hora_inicio: horaIniFmt,
+              hora_fim: horaFimFmt,
+              data_hora_inicio: dataHoraIniIso,
+              data_hora_fim: dataHoraFimIso,
+              qtd_remarcacoes: (ag.qtd_remarcacoes || 0) + 1,
+              data_hora_anterior: ag.data_hora_inicio,
+              remarcado_em: agoraIso,
+              atualizado_em: agoraIso
+            })
+            .eq('id', ag.id)
+            .eq('loja_id', params.lojaId);
+
+          if (updErr) throw updErr;
+
+          descricaoHist = `Agenda remarcada pela equipe para ${formatarDataPtBr(item.novaData)} às ${horaIniFmt}${item.novoProfissionalNome ? ` com ${item.novoProfissionalNome}` : ''}.`;
+          mensagemTexto = this.gerarMensagemWhatsappRemanejamento({
+            agendamento: ag,
+            loja: params.loja,
+            acao: 'remarcar_horario',
+            motivoAusenciaTexto: params.motivoAusenciaTexto,
+            novoProfissionalNome: item.novoProfissionalNome,
+            novaData: item.novaData,
+            novaHoraInicio: horaIniFmt
+          });
+        } else {
+          novoStatus = 'cancelado';
+          const motivoCancel =
+            item.motivoCancelamento?.trim() ||
+            params.motivoAusenciaTexto ||
+            'Cancelamento por indisponibilidade do profissional';
+
+          const { error: updErr } = await supabase
+            .from('agendamentos_servicos')
+            .update({
+              status_agendamento: 'cancelado',
+              cancelado_em: agoraIso,
+              motivo_cancelamento: motivoCancel,
+              atualizado_em: agoraIso
+            })
+            .eq('id', ag.id)
+            .eq('loja_id', params.lojaId);
+
+          if (updErr) throw updErr;
+
+          descricaoHist = `Agendamento cancelado pela equipe (${motivoCancel}).`;
+          mensagemTexto = this.gerarMensagemWhatsappRemanejamento({
+            agendamento: ag,
+            loja: params.loja,
+            acao: 'cancelar',
+            motivoAusenciaTexto: params.motivoAusenciaTexto,
+            motivoCancelamento: motivoCancel
+          });
+        }
+
+        // Trilha auditável em public.historico_pedidos quando houver pedido vinculado
+        if (ag.pedido_id) {
+          try {
+            await supabase.from('historico_pedidos').insert({
+              loja_id: params.lojaId,
+              pedido_id: ag.pedido_id,
+              usuario_id: params.operadorUsuarioId || null,
+              tipo_evento: 'remanejamento_agenda',
+              status_anterior: ag.status_agendamento,
+              status_novo: novoStatus,
+              descricao: descricaoHist,
+              motivo: params.motivoAusenciaTexto || 'Remanejamento de agenda da equipe'
+            });
+          } catch (errHist) {
+            console.warn('[agendamentoService] Falha secundária ao gravar historico_pedidos:', errHist);
+          }
+        }
+
+        totalSucesso++;
+
+        // Disparo híbrido respeitando chave mestra + wpp_auto_remanejamento_agenda
+        let envioAutomatico = false;
+        let modoEnvio = 'manual_link';
+        let manualUrl: string | null = whatsappWalletService.construirLinkManualWhatsApp(
+          ag.cliente_whatsapp,
+          mensagemTexto
+        );
+
+        if (ag.cliente_whatsapp) {
+          try {
+            const resWpp = await whatsappWalletService.dispararNotificacaoHibrida({
+              lojaId: params.lojaId,
+              loja: params.loja,
+              telefoneDestino: ag.cliente_whatsapp,
+              mensagem: mensagemTexto,
+              eventoGatilho: 'remanejamento_agenda',
+              pedidoId: ag.pedido_id,
+              clienteId: ag.cliente_id,
+              usuarioId: params.operadorUsuarioId || null
+            });
+            modoEnvio = resWpp.modoEnvio;
+            envioAutomatico = resWpp.sucesso && resWpp.modoEnvio !== 'manual_link';
+            if (envioAutomatico) {
+              totalDisparadosAuto++;
+            } else if (resWpp.manualUrl) {
+              manualUrl = resWpp.manualUrl;
+            }
+          } catch (errWpp) {
+            console.warn('[agendamentoService] Falha no disparo híbrido de remanejamento:', errWpp);
+          }
+        }
+
+        resultados.push({
+          agendamento: ag,
+          acao: item.acao,
+          sucesso: true,
+          modoEnvio,
+          envioAutomatico,
+          manualUrl,
+          mensagemTexto
+        });
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Erro ao processar remanejamento.';
+        resultados.push({
+          agendamento: ag,
+          acao: item.acao,
+          sucesso: false,
+          mensagemErro: msg,
+          envioAutomatico: false,
+          manualUrl: ag.cliente_whatsapp
+            ? whatsappWalletService.construirLinkManualWhatsApp(
+                ag.cliente_whatsapp,
+                this.gerarMensagemWhatsappRemanejamento({
+                  agendamento: ag,
+                  loja: params.loja,
+                  acao: item.acao,
+                  motivoAusenciaTexto: params.motivoAusenciaTexto,
+                  novoProfissionalNome: item.novoProfissionalNome,
+                  novaData: item.novaData,
+                  novaHoraInicio: item.novaHoraInicio,
+                  motivoCancelamento: item.motivoCancelamento
+                })
+              )
+            : null,
+          mensagemTexto: ''
+        });
+      }
+    }
+
+    return {
+      totalProcessados: params.itens.length,
+      totalSucesso,
+      totalDisparadosAuto,
+      itens: resultados
+    };
   }
 };

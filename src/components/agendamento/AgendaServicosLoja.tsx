@@ -34,6 +34,7 @@ import {
   ExternalLink,
   Loader2,
   CalendarClock,
+  CalendarOff,
   Sparkles,
   Scissors,
   Bell,
@@ -41,6 +42,7 @@ import {
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
+import { usePermissions } from '../../hooks/usePermissions';
 import { useFeedbackModal } from '../../contexts/FeedbackContext';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { agendamentoService, formatarDataPtBr, timeStringToMinutes } from '../../services/agendamentoService';
@@ -49,6 +51,7 @@ import { whatsappWalletService } from '../../services/whatsappWalletService';
 import { supabase } from '../../lib/supabase';
 import { ModalLembretesPendentesAgenda } from './ModalLembretesPendentesAgenda';
 import { ModalMiniCurriculoProfissional } from './ModalMiniCurriculoProfissional';
+import { ModalBloqueioERemanejamentoAgenda } from './ModalBloqueioERemanejamentoAgenda';
 import { ReciboPedidoModal } from '../pedidos/ReciboPedidoModal';
 import { obterDataLocalYYYYMMDD } from '../../utils/dateTime';
 import type {
@@ -62,6 +65,7 @@ import type { Produto, UsuarioLoja, Cliente, Pedido } from '../../types';
 export const AgendaServicosLoja: React.FC = () => {
   const { loja, usuario } = useAuth();
   const { isDark } = useTheme();
+  const { podeGerenciarAgendaEquipe } = usePermissions();
   const { mostrarSucesso, mostrarAviso, mostrarErro, mostrarToast } = useFeedbackModal();
   const navigate = useNavigate();
 
@@ -82,6 +86,7 @@ export const AgendaServicosLoja: React.FC = () => {
   // 3. Estados de Modais
   const [modalNovoAberto, setModalNovoAberto] = useState<boolean>(false);
   const [modalLembretesAberto, setModalLembretesAberto] = useState<boolean>(false);
+  const [modalBloqueiosAberto, setModalBloqueiosAberto] = useState<boolean>(false);
   const [totalLembretesPendentes, setTotalLembretesPendentes] = useState<number>(0);
   const [agendamentoParaRemarcar, setAgendamentoParaRemarcar] = useState<AgendamentoServico | null>(null);
   const [agendamentoParaCancelar, setAgendamentoParaCancelar] = useState<AgendamentoServico | null>(null);
@@ -557,6 +562,22 @@ export const AgendaServicosLoja: React.FC = () => {
                 </span>
               ) : null}
             </button>
+
+            {podeGerenciarAgendaEquipe && (
+              <button
+                type="button"
+                onClick={() => setModalBloqueiosAberto(true)}
+                className={`h-10 px-3.5 rounded-xl border text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer shadow-xs ${
+                  isDark
+                    ? 'border-slate-800/80 bg-[#05080f] hover:bg-slate-900 text-amber-300'
+                    : 'border-slate-200 bg-white hover:bg-emerald-300 hover:border-emerald-400 text-slate-900 hover:text-black'
+                }`}
+                title="Registrar férias, atestados, ausências ou desligamento e remanejar clientes"
+              >
+                <CalendarOff className="w-4 h-4" />
+                <span>Férias / Ausência e Remanejar</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -1271,6 +1292,22 @@ export const AgendaServicosLoja: React.FC = () => {
         loja={loja}
         onClose={() => setPedidoParaRecibo(null)}
       />
+
+      {/* 11. MODAL DE FÉRIAS, AUSÊNCIAS E REMANEJAMENTO DE AGENDA */}
+      {modalBloqueiosAberto && loja && (
+        <ModalBloqueioERemanejamentoAgenda
+          isOpen={modalBloqueiosAberto}
+          onClose={() => setModalBloqueiosAberto(false)}
+          loja={loja}
+          operadorUsuarioId={usuario?.id || null}
+          profissionais={profissionais}
+          profissionalInicialId={profissionalFiltro !== 'todos' ? profissionalFiltro : undefined}
+          onConcluido={() => {
+            carregarAgendamentos();
+            carregarProfissionais();
+          }}
+        />
+      )}
     </div>
   );
 };

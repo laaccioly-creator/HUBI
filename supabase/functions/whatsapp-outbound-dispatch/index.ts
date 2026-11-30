@@ -53,6 +53,7 @@ interface LojaPermissaoGatilhos {
   wpp_auto_vencimento_fiado?: boolean | null;
   wpp_auto_agendamento_criado?: boolean | null;
   wpp_auto_lembrete_agendamento?: boolean | null;
+  wpp_auto_remanejamento_agenda?: boolean | null;
 }
 
 function verificarPermissaoGatilhoWhatsapp(
@@ -94,6 +95,8 @@ function verificarPermissaoGatilhoWhatsapp(
       return loja.wpp_auto_agendamento_criado ?? true;
     case 'lembrete_agendamento':
       return loja.wpp_auto_lembrete_agendamento ?? true;
+    case 'remanejamento_agenda':
+      return loja.wpp_auto_remanejamento_agenda ?? true;
     default:
       return true;
   }
@@ -147,7 +150,7 @@ serve(async (req: Request) => {
       supabaseAdmin
         .from("lojas")
         .select(
-          "id, nome_fantasia, whatsapp_auto_ativo, whatsapp_saldo, whatsapp_bonus_expira_em, meta_phone_number_id, meta_access_token, wpp_auto_pedido_confirmado, wpp_auto_pesagem_concluida, wpp_auto_status_separacao, wpp_auto_pronto_retirada, wpp_auto_despacho_rastreio, wpp_auto_pedido_entregue, wpp_auto_recibo_venda, wpp_auto_comprovante_fiado, wpp_auto_vencimento_caderneta, wpp_auto_vencimento_fiado, wpp_auto_agendamento_criado, wpp_auto_lembrete_agendamento"
+          "id, nome_fantasia, whatsapp_auto_ativo, whatsapp_saldo, whatsapp_bonus_expira_em, meta_phone_number_id, meta_access_token, wpp_auto_pedido_confirmado, wpp_auto_pesagem_concluida, wpp_auto_status_separacao, wpp_auto_pronto_retirada, wpp_auto_despacho_rastreio, wpp_auto_pedido_entregue, wpp_auto_recibo_venda, wpp_auto_comprovante_fiado, wpp_auto_vencimento_caderneta, wpp_auto_vencimento_fiado, wpp_auto_agendamento_criado, wpp_auto_lembrete_agendamento, wpp_auto_remanejamento_agenda"
         )
         .eq("id", loja_id)
         .maybeSingle(),

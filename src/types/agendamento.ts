@@ -229,9 +229,82 @@ export interface ResultadoAcaoAgendamento {
 export interface ConfiguracaoAgendaLoja {
   wpp_auto_agendamento_criado: boolean;
   wpp_auto_lembrete_agendamento: boolean;
+  wpp_auto_remanejamento_agenda?: boolean;
   antecedencia_lembrete_horas: number;
   limite_remarcacoes_cliente: number;
   antecedencia_minima_remarcacao_horas: number;
+}
+
+/**
+ * Motivos padronizados para férias, ausências ou desligamento na agenda
+ */
+export type MotivoBloqueioAgenda =
+  | 'ferias'
+  | 'atestado_doenca'
+  | 'folga_imprevista'
+  | 'desligamento'
+  | 'outro';
+
+/**
+ * Registro de bloqueio de agenda do profissional (public.profissional_bloqueios_agenda)
+ */
+export interface ProfissionalBloqueioAgenda {
+  id: string;
+  loja_id: string;
+  usuario_id: string;
+  motivo: MotivoBloqueioAgenda;
+  data_inicio: string; // 'YYYY-MM-DD'
+  data_fim: string; // 'YYYY-MM-DD'
+  dia_inteiro: boolean;
+  hora_inicio?: string | null; // 'HH:MM' ou 'HH:MM:SS'
+  hora_fim?: string | null;
+  observacoes?: string | null;
+  ativo: boolean;
+  criado_por_usuario_id?: string | null;
+  criado_em?: string;
+  atualizado_em?: string;
+
+  // Relação opcional
+  usuario?: UsuarioLoja;
+}
+
+/**
+ * Agendamento impactado por um período de bloqueio + profissionais substitutos livres no mesmo horário
+ */
+export interface AgendamentoAfetadoBloqueio {
+  agendamento: AgendamentoServico;
+  substitutosLivres: UsuarioLoja[];
+}
+
+export type TipoAcaoRemanejamento = 'transferir_profissional' | 'remarcar_horario' | 'cancelar';
+
+export interface ItemAcaoRemanejamento {
+  agendamento: AgendamentoServico;
+  acao: TipoAcaoRemanejamento;
+  novoProfissionalId?: string;
+  novoProfissionalNome?: string;
+  novaData?: string; // 'YYYY-MM-DD'
+  novaHoraInicio?: string; // 'HH:MM'
+  novaHoraFim?: string; // 'HH:MM'
+  motivoCancelamento?: string;
+}
+
+export interface ResultadoItemRemanejamento {
+  agendamento: AgendamentoServico;
+  acao: TipoAcaoRemanejamento;
+  sucesso: boolean;
+  mensagemErro?: string;
+  modoEnvio?: string;
+  envioAutomatico: boolean;
+  manualUrl?: string | null;
+  mensagemTexto: string;
+}
+
+export interface ResultadoRemanejamentoEmLote {
+  totalProcessados: number;
+  totalSucesso: number;
+  totalDisparadosAuto: number;
+  itens: ResultadoItemRemanejamento[];
 }
 
 /**
