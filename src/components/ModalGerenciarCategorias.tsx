@@ -101,6 +101,7 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
   const [categoriaPaiSelecionadaId, setCategoriaPaiSelecionadaId] = useState<string>('');
   const [imagemUrlPai, setImagemUrlPai] = useState<string | null>(null);
   const formRef = React.useRef<HTMLFormElement>(null);
+  const inputGruposRef = React.useRef<HTMLInputElement>(null);
   const [inputSubcategoria, setInputSubcategoria] = useState('');
   const [subcategoriasForm, setSubcategoriasForm] = useState<SubcategoriaChip[]>([]);
   const [idsSubcategoriasRemovidas, setIdsSubcategoriasRemovidas] = useState<string[]>([]);
@@ -346,7 +347,7 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
     });
   };
 
-  const iniciarEdicaoCategoria = (catAlvo: Categoria) => {
+  const iniciarEdicaoCategoria = (catAlvo: Categoria, focarGrupos = false) => {
     const paiId = obterCategoriaPaiId(catAlvo, loja?.id) || '';
     const nivelAlvo = obterNivelCategoria(catAlvo.id, categorias, loja?.id);
     setCategoriaEditando(catAlvo);
@@ -369,7 +370,14 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
     }));
     setSubcategoriasForm(filhas);
     setErroMsg(null);
-    formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    if (focarGrupos) {
+      window.setTimeout(() => {
+        inputGruposRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        inputGruposRef.current?.focus();
+      }, 120);
+    } else {
+      formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
   };
 
   const iniciarNovaSubcategoriaParaPai = (catPai: Categoria) => {
@@ -1163,6 +1171,7 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
 
               <div className="flex gap-2">
                 <input
+                  ref={nivelAtualForm === 2 ? inputGruposRef : undefined}
                   type="text"
                   placeholder={
                     nivelAtualForm === 2
@@ -1353,47 +1362,39 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
                               return (
                                 <div
                                   key={sub.id}
-                                  className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 p-3 flex flex-col justify-between gap-2.5 transition hover:border-emerald-400"
+                                  className="h-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900/60 p-3 flex flex-col justify-between gap-2.5 transition hover:border-emerald-400"
                                 >
-                                  <div className="space-y-2">
-                                    <div className="flex items-start gap-2.5">
-                                      {fotoSub ? (
-                                        <img
-                                          src={fotoSub}
-                                          alt={sub.nome}
-                                          className="w-12 h-12 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                                        />
-                                      ) : (
-                                        <div className="w-12 h-12 rounded-xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/15 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
-                                          {renderIconeCategoria(sub.nome, 'w-5 h-5 text-emerald-700 dark:text-emerald-400')}
-                                        </div>
-                                      )}
-
-                                      <div className="flex-1 min-w-0">
-                                        <h5 className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white leading-snug line-clamp-2 break-words">
-                                          {sub.nome}
-                                        </h5>
-                                        <div className="flex flex-wrap items-center gap-1 mt-1">
-                                          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-900 border border-emerald-200 dark:bg-slate-800 dark:text-emerald-300 dark:border-slate-700">
-                                            {gruposNivel3.length} {gruposNivel3.length === 1 ? 'grupo' : 'grupos'}
-                                          </span>
-                                          <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-800 border border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700">
-                                            {qtdSub} {qtdSub === 1 ? 'item' : 'itens'}
-                                          </span>
-                                        </div>
-                                      </div>
-                                    </div>
-
-                                    {gruposNivel3.length > 0 && (
-                                      <div className="p-2 rounded-lg bg-slate-50 dark:bg-[#050C10] border border-slate-200 dark:border-slate-800 text-[11px] text-slate-800 dark:text-slate-300 leading-relaxed">
-                                        <span className="font-bold text-emerald-700 dark:text-emerald-400 block">
-                                          Grupos:
-                                        </span>
-                                        <p className="break-words">
-                                          {gruposNivel3.map((g) => g.nome).join(' • ')}
-                                        </p>
+                                  <div className="flex items-start gap-2.5">
+                                    {fotoSub ? (
+                                      <img
+                                        src={fotoSub}
+                                        alt={sub.nome}
+                                        className="w-12 h-12 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                                      />
+                                    ) : (
+                                      <div className="w-12 h-12 rounded-xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/15 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
+                                        {renderIconeCategoria(sub.nome, 'w-5 h-5 text-emerald-700 dark:text-emerald-400')}
                                       </div>
                                     )}
+
+                                    <div className="flex-1 min-w-0">
+                                      <h5 className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-white leading-snug line-clamp-3 break-normal">
+                                        {sub.nome}
+                                      </h5>
+                                      <div className="flex flex-wrap items-center gap-1 mt-1.5">
+                                        <button
+                                          type="button"
+                                          onClick={() => iniciarEdicaoCategoria(sub, true)}
+                                          title="Ver e gerenciar grupos desta subcategoria"
+                                          className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 hover:border-emerald-400 dark:bg-slate-800 dark:hover:bg-emerald-500/20 dark:text-emerald-300 dark:border-slate-700 dark:hover:border-emerald-500/50 transition cursor-pointer"
+                                        >
+                                          {gruposNivel3.length} {gruposNivel3.length === 1 ? 'grupo' : 'grupos'}
+                                        </button>
+                                        <span className="px-1.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-slate-800 border border-slate-200 dark:bg-slate-800 dark:text-slate-200 dark:border-slate-700">
+                                          {qtdSub} {qtdSub === 1 ? 'item' : 'itens'}
+                                        </span>
+                                      </div>
+                                    </div>
                                   </div>
 
                                   <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-1.5">

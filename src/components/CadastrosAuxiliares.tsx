@@ -174,6 +174,7 @@ export const CadastrosAuxiliares: React.FC = () => {
   const [subcategoriasForm, setSubcategoriasForm] = useState<{ id?: string; nome: string; imagem_url?: string | null }[]>([]);
   const [idsSubcategoriasExcluidas, setIdsSubcategoriasExcluidas] = useState<string[]>([]);
   const [gruposRapidosForm, setGruposRapidosForm] = useState<string[]>([]);
+  const inputGruposRef = React.useRef<HTMLInputElement>(null);
 
   const [modalUnidadeAberta, setModalUnidadeAberta] = useState<boolean>(false);
   const [unidadeEditando, setUnidadeEditando] = useState<UnidadeMedida | null>(null);
@@ -687,7 +688,7 @@ export const CadastrosAuxiliares: React.FC = () => {
     setModalCategoriaAberta(true);
   };
 
-  const abrirModalEditarCategoria = (cat: Categoria) => {
+  const abrirModalEditarCategoria = (cat: Categoria, focarGrupos = false) => {
     const paiId = obterCategoriaPaiId(cat, loja?.id) || '';
     const nivel = obterNivelCategoria(cat.id, categorias, loja?.id);
     setCatEditando(cat);
@@ -706,6 +707,12 @@ export const CadastrosAuxiliares: React.FC = () => {
     setIdsSubcategoriasExcluidas([]);
     setGruposRapidosForm([]);
     setModalCategoriaAberta(true);
+    if (focarGrupos) {
+      window.setTimeout(() => {
+        inputGruposRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        inputGruposRef.current?.focus();
+      }, 120);
+    }
   };
 
   const salvarCategoria = async (e: React.FormEvent) => {
@@ -2642,7 +2649,7 @@ export const CadastrosAuxiliares: React.FC = () => {
                                 </button>
                               </div>
                             ) : (
-                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4">
+                              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                                 {subcategorias.map((sub) => {
                                   const qtdSub = contagemProdutosCat[sub.id] || 0;
                                   const gruposNivel3 = sub.subcategorias || [];
@@ -2651,84 +2658,59 @@ export const CadastrosAuxiliares: React.FC = () => {
                                   return (
                                     <div
                                       key={sub.id}
-                                      className={`rounded-2xl border p-4 flex flex-col justify-between gap-3 transition ${
+                                      className={`h-full rounded-2xl border p-4 flex flex-col justify-between gap-3 transition ${
                                         isDark
                                           ? 'bg-slate-900/60 border-slate-700 hover:border-emerald-500/60'
                                           : 'bg-white border-slate-200 hover:border-emerald-400 shadow-2xs'
                                       }`}
                                     >
-                                      <div className="space-y-3">
-                                        <div className="flex items-start gap-3">
-                                          {fotoSub ? (
-                                            <img
-                                              src={fotoSub}
-                                              alt={sub.nome}
-                                              className="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
-                                            />
-                                          ) : (
-                                            <div className="w-14 h-14 rounded-xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/15 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
-                                              {renderIconeCategoria(sub.nome, 'w-6 h-6 text-emerald-700 dark:text-emerald-400')}
-                                            </div>
-                                          )}
+                                      <div className="flex items-start gap-3">
+                                        {fotoSub ? (
+                                          <img
+                                            src={fotoSub}
+                                            alt={sub.nome}
+                                            className="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                                          />
+                                        ) : (
+                                          <div className="w-14 h-14 rounded-xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/15 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
+                                            {renderIconeCategoria(sub.nome, 'w-6 h-6 text-emerald-700 dark:text-emerald-400')}
+                                          </div>
+                                        )}
 
-                                          <div className="flex-1 min-w-0">
-                                            <h4
-                                              className={`text-sm font-semibold leading-snug line-clamp-2 break-words ${
-                                                isDark ? 'text-white' : 'text-slate-900'
+                                        <div className="flex-1 min-w-0">
+                                          <h4
+                                            className={`text-sm font-semibold leading-snug line-clamp-3 break-normal ${
+                                              isDark ? 'text-white' : 'text-slate-900'
+                                            }`}
+                                            title={sub.nome}
+                                          >
+                                            {sub.nome}
+                                          </h4>
+                                          <div className="flex flex-wrap items-center gap-1.5 mt-2">
+                                            <button
+                                              type="button"
+                                              onClick={() => abrirModalEditarCategoria(sub, true)}
+                                              title="Ver e gerenciar grupos desta subcategoria"
+                                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold border transition cursor-pointer ${
+                                                isDark
+                                                  ? 'bg-slate-800 hover:bg-emerald-500/20 text-emerald-300 border-slate-700 hover:border-emerald-500/50'
+                                                  : 'bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border-emerald-200 hover:border-emerald-400'
                                               }`}
-                                              title={sub.nome}
                                             >
-                                              {sub.nome}
-                                            </h4>
-                                            <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                                              <span
-                                                className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
-                                                  isDark
-                                                    ? 'bg-slate-800 text-emerald-300 border-slate-700'
-                                                    : 'bg-emerald-50 text-emerald-900 border-emerald-200'
-                                                }`}
-                                              >
-                                                {gruposNivel3.length}{' '}
-                                                {gruposNivel3.length === 1 ? 'grupo' : 'grupos'}
-                                              </span>
-                                              <span
-                                                className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
-                                                  isDark
-                                                    ? 'bg-slate-800 text-slate-200 border-slate-700'
-                                                    : 'bg-slate-100 text-slate-800 border-slate-200'
-                                                }`}
-                                              >
-                                                {qtdSub} {qtdSub === 1 ? 'item' : 'itens'}
-                                              </span>
-                                            </div>
+                                              {gruposNivel3.length}{' '}
+                                              {gruposNivel3.length === 1 ? 'grupo' : 'grupos'}
+                                            </button>
+                                            <span
+                                              className={`px-2 py-0.5 rounded-full text-[11px] font-bold border ${
+                                                isDark
+                                                  ? 'bg-slate-800 text-slate-200 border-slate-700'
+                                                  : 'bg-slate-100 text-slate-800 border-slate-200'
+                                              }`}
+                                            >
+                                              {qtdSub} {qtdSub === 1 ? 'item' : 'itens'}
+                                            </span>
                                           </div>
                                         </div>
-
-                                        {/* Resumo legível dos Grupos (3º nível) */}
-                                        {gruposNivel3.length > 0 ? (
-                                          <div
-                                            className={`p-2.5 rounded-xl border text-xs leading-relaxed ${
-                                              isDark
-                                                ? 'bg-[#050C10] border-slate-800 text-slate-300'
-                                                : 'bg-slate-50 border-slate-200 text-slate-800'
-                                            }`}
-                                          >
-                                            <span className="font-bold block text-[11px] uppercase tracking-wider mb-1 text-emerald-700 dark:text-emerald-400">
-                                              Grupos (3º Nível):
-                                            </span>
-                                            <p className="font-medium break-words">
-                                              {gruposNivel3.map((g) => g.nome).join(' • ')}
-                                            </p>
-                                          </div>
-                                        ) : (
-                                          <p
-                                            className={`text-xs font-medium ${
-                                              isDark ? 'text-slate-400' : 'text-slate-500'
-                                            }`}
-                                          >
-                                            Sem grupos de 3º nível (opcional).
-                                          </p>
-                                        )}
                                       </div>
 
                                       {/* Rodapé de Ações do Card */}
@@ -4068,6 +4050,7 @@ export const CadastrosAuxiliares: React.FC = () => {
 
                     <div className="flex gap-1.5">
                       <input
+                        ref={catModoModal === 'nivel2' ? inputGruposRef : undefined}
                         type="text"
                         value={inputSubcategoria}
                         onChange={(e) => setInputSubcategoria(e.target.value)}
