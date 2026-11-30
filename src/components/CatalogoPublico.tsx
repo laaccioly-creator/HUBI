@@ -30,7 +30,7 @@ import {
   avaliarNivelCarrinho,
   calcularPrecoUnitarioPorTabela
 } from '../services/pricingEngine';
-import { LayoutGrid, List, Scale, Smartphone, Info, Copy, QrCode, ExternalLink, Ticket, Check, Loader2, User, Phone, MapPin, UserCheck, Edit2, Banknote, CreditCard, Eye, Store, Bell, Star, Clock, Package, LogOut, ArrowRight, Sun, Moon, FileText, Paperclip, Calendar } from 'lucide-react';
+import { LayoutGrid, List, Scale, Smartphone, Info, Copy, QrCode, ExternalLink, Ticket, Check, Loader2, User, Phone, MapPin, UserCheck, Edit2, Banknote, CreditCard, Eye, Store, Bell, Star, Clock, Package, LogOut, ArrowLeft, ArrowRight, Sun, Moon, FileText, Paperclip, Calendar } from 'lucide-react';
 import { paymentGatewayService, PixDinamicoResponse } from '../services/paymentGatewayService';
 import { CupomService } from '../services/cupomService';
 import { audioService } from '../services/audioService';
@@ -204,7 +204,7 @@ export const CatalogoPublico: React.FC = () => {
       if (resizeObserver) resizeObserver.disconnect();
       window.removeEventListener('resize', updateHeight);
     };
-  }, [loja]);
+  }, [loja, forcarVitrineCompleta, categoriaSelecionada, busca]);
 
   // Modo de exibição
   const [modoExibicaoPublico, setModoExibicaoPublico] = useState<ModoExibicaoCatalogo>('grade');
@@ -3066,20 +3066,16 @@ Fico no aguardo da confirmação! ✨`;
   };
 
   return (
-    <div
-      className={`min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col selection:bg-emerald-500 selection:text-white transition-colors duration-200 ${
-        modoApresentacaoAtivo ? 'pt-16' : ''
-      }`}
-    >
-      {/* MENU SUPERIOR FIXO E PERSISTENTE NO MODO PÁGINA DE APRESENTAÇÃO */}
-      {modoApresentacaoAtivo && loja && (
+    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col selection:bg-emerald-500 selection:text-white transition-colors duration-200">
+      {/* MENU SUPERIOR DA PÁGINA DE APRESENTAÇÃO (OCULTO AO ENTRAR NA VITRINE) */}
+      {exibindoPaginaApresentacao && loja && (
         <BarraNavegacaoApresentacao
           ref={headerRef}
           loja={loja}
           isDark={isDark}
           mostrarEquipe={equipeApresentacaoAtiva}
           mostrarGaleria={galeriaApresentacaoAtiva}
-          estaNaVitrine={!exibindoPaginaApresentacao}
+          estaNaVitrine={false}
           onNavegarSecao={navegarSecaoApresentacao}
           onAbrirVitrineCompleta={() => {
             setForcarVitrineCompleta(true);
@@ -3089,15 +3085,11 @@ Fico no aguardo da confirmação! ✨`;
         />
       )}
 
-      {/* HEADER PRINCIPAL DO CATÁLOGO (EXIBIDO NA VITRINE COMPLETA OU MODO VITRINE PADRÃO) */}
-      {(!modoApresentacaoAtivo || !exibindoPaginaApresentacao) && (
+      {/* HEADER NATIVO DA VITRINE COMPLETA OU CATÁLOGO PADRÃO */}
+      {!exibindoPaginaApresentacao && (
         <header
-          ref={modoApresentacaoAtivo ? undefined : headerRef}
-          className={
-            modoApresentacaoAtivo
-              ? 'bg-white/95 dark:bg-slate-900/95 border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-4 py-2.5 shadow-xs'
-              : 'sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-4 pt-[max(14px,env(safe-area-inset-top))] pb-2.5 md:py-3 shadow-xs'
-          }
+          ref={headerRef}
+          className="sticky top-0 z-30 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border-b border-slate-200 dark:border-slate-800 px-2.5 sm:px-4 pt-[max(14px,env(safe-area-inset-top))] pb-2.5 md:py-3 shadow-xs"
         >
         {/* VERSÃO MOBILE: ÍCONES NAS EXTREMIDADES + HAMBÚRGUER + CENTRO PROTEGIDO (CÂMERA PUNCH-HOLE) */}
         <div className="flex md:hidden w-full items-center justify-between gap-1.5">
@@ -3136,6 +3128,18 @@ Fico no aguardo da confirmação! ✨`;
             >
               <Menu className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
             </button>
+
+            {modoApresentacaoAtivo && (
+              <button
+                type="button"
+                onClick={voltarParaApresentacaoInicial}
+                className="p-1.5 min-[390px]:p-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300/80 text-slate-900 dark:bg-slate-800/80 dark:hover:bg-slate-700/80 dark:text-slate-100 dark:border-2 dark:border-slate-400 font-semibold transition flex items-center justify-center cursor-pointer shadow-xs shrink-0"
+                title="Voltar para Apresentação"
+                aria-label="Voltar para Apresentação"
+              >
+                <ArrowLeft className="w-4 h-4 text-slate-700 dark:text-slate-200" />
+              </button>
+            )}
 
             <button
               type="button"
@@ -3274,6 +3278,18 @@ Fico no aguardo da confirmação! ✨`;
 
           {/* Cluster de Ações da Área do Cliente (Canto Superior Direito) */}
           <div className="flex items-center gap-2 shrink-0">
+            {modoApresentacaoAtivo && (
+              <button
+                type="button"
+                onClick={voltarParaApresentacaoInicial}
+                className="px-2.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300/80 text-slate-900 dark:bg-slate-800/80 dark:hover:bg-slate-700/80 dark:text-slate-100 dark:border-2 dark:border-slate-400 font-semibold transition flex items-center gap-1.5 cursor-pointer text-xs shadow-xs"
+                title="Voltar para a Página de Apresentação"
+              >
+                <ArrowLeft className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
+                <span>Apresentação</span>
+              </button>
+            )}
+
             {/* 1. Compras / Vitrine */}
             <button
               type="button"
@@ -3557,38 +3573,22 @@ Fico no aguardo da confirmação! ✨`;
       </div>
 
       <div className="max-w-6xl mx-auto w-full p-4 space-y-4 flex-1">
-        {loja?.modo_exibicao_catalogo === 'apresentacao' && (
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pb-1">
-            <button
-              type="button"
-              onClick={() => {
-                setCategoriaSelecionada('todas');
-                setBusca('');
-                setForcarVitrineCompleta(false);
-                setProfissionalPreSelecionado(null);
-                window.scrollTo({ top: 0, behavior: 'smooth' });
-              }}
-              className="px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-200 hover:bg-slate-300 text-black border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-white dark:border-slate-700 transition cursor-pointer inline-flex items-center gap-1.5"
-            >
-              <span>← Voltar para Apresentação</span>
-            </button>
-
-            {profissionalPreSelecionado && (
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-300/25 border border-emerald-500/40 text-xs font-bold text-emerald-900 dark:text-emerald-300">
-                <Calendar className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>
-                  Agendando com <strong>{profissionalPreSelecionado.nome_completo}</strong> — escolha o serviço desejado abaixo
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setProfissionalPreSelecionado(null)}
-                  className="ml-1 p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
-                  title="Limpar profissional selecionado"
-                >
-                  <X className="w-3.5 h-3.5" />
-                </button>
-              </div>
-            )}
+        {profissionalPreSelecionado && (
+          <div className="flex items-center justify-between gap-2 pb-1">
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-300/25 border border-emerald-500/40 text-xs font-bold text-emerald-900 dark:text-emerald-300">
+              <Calendar className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>
+                Agendando com <strong>{profissionalPreSelecionado.nome_completo}</strong> — escolha o serviço desejado abaixo
+              </span>
+              <button
+                type="button"
+                onClick={() => setProfissionalPreSelecionado(null)}
+                className="ml-1 p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                title="Limpar profissional selecionado"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
         )}
 
