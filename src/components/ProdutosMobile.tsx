@@ -6854,7 +6854,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           isOpen={modalFotosInternetAberto}
           onClose={() => setModalFotosInternetAberto(false)}
           nomeInicial={formData.nome}
-          codigoBarrasInicial={formData.codigoBarras}
+          codigoBarrasInicial={formData.tipoItem === 'produto' ? formData.codigoBarras : ''}
           fotosAtuaisCount={formData.fotos.length}
           maxFotos={7}
           fotoReferencia={formData.fotos[0] || undefined}

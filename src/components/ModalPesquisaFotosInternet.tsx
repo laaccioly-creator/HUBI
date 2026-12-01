@@ -10,7 +10,6 @@ import {
   SerpApiAuthError
 } from '../services/geminiService';
 import {
-  limparTermoParaBuscaGoogle,
   extrairRamoCurtoLoja,
   montarQueryEnriquecidaComRamo,
   montarQueryFotoServico
@@ -114,6 +113,10 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   const segmentoEfetivo = segmentoLoja || obterNomeSegmentoLoja(loja);
   const ramoCurtoLoja = extrairRamoCurtoLoja(segmentoEfetivo);
   const ehServico = tipoItem === 'servico';
+  const codigoBarrasValido =
+    !ehServico && /^\d{8,14}$/.test(codigoBarrasInicial.trim())
+      ? codigoBarrasInicial.trim()
+      : '';
   const especialidadeLoja = obterEspecialidadeLoja(loja);
   const consultaEnriquecidaPreview =
     (ehServico
@@ -175,7 +178,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
 
   const realizarBusca = useCallback(
     async (termo: string, termoSimplificadoOpcional?: string): Promise<number> => {
-      const termoTratado = limparTermoParaBuscaGoogle(termo) || termo.trim();
+      const termoTratado = termo.trim();
 
       if (!termoTratado && !fotoReferencia) {
         setErro('Digite o nome do produto ou selecione uma foto para pesquisar.');
@@ -194,7 +197,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
         let resultados = (
           await pesquisarFotosProdutoNaInternet(
             termoTratado,
-            codigoBarrasInicial,
+            codigoBarrasValido,
             fotoReferencia,
             segmentoEfetivo,
             loja,
@@ -215,7 +218,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
             resultados = (
               await pesquisarFotosProdutoNaInternet(
                 termoFallback,
-                codigoBarrasInicial,
+                codigoBarrasValido,
                 fotoReferencia,
                 segmentoEfetivo,
                 loja,
@@ -259,7 +262,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
         setCarregando(false);
       }
     },
-    [codigoBarrasInicial, fotoReferencia, loja, segmentoEfetivo, tipoItem]
+    [codigoBarrasValido, fotoReferencia, loja, segmentoEfetivo, tipoItem]
   );
 
   useEffect(() => {
@@ -271,16 +274,19 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
       return;
     }
 
-    const termo = nomeInicial.trim() || codigoBarrasInicial.trim();
-    const termoTratado = limparTermoParaBuscaGoogle(termo) || termo;
-    const chaveAnalise = `${fotoReferencia || ''}::${termoTratado}`;
+    const nomeLimpo = nomeInicial.trim();
+    const termoInicial =
+      nomeLimpo && !ehTermoBuscaGenerico(nomeLimpo)
+        ? nomeLimpo
+        : codigoBarrasValido || nomeLimpo;
+    const chaveAnalise = `${fotoReferencia || ''}::${tipoItem}::${termoInicial}`;
 
     if (analiseIniciadaRef.current === chaveAnalise) {
       return;
     }
     analiseIniciadaRef.current = chaveAnalise;
 
-    setTermoBusca(termoTratado);
+    setTermoBusca(termoInicial);
     setSelecionadas(new Set());
     setErro(null);
     setErroAutenticacao(false);
@@ -291,7 +297,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
 
     const payloadPronto = fotoReferenciaBase64Ref.current;
 
-    if (fotoReferencia && ehTermoBuscaGenerico(termoTratado)) {
+    if (fotoReferencia && ehTermoBuscaGenerico(termoInicial)) {
       if (!payloadPronto && fotoReferencia.startsWith('blob:')) {
         setIdentificandoFotoIA(false);
         setCarregando(false);
@@ -358,16 +364,16 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
 
         void identificarEBuscarPorFoto();
       }
-    } else if (termoTratado) {
+    } else if (termoInicial) {
       // Caso o nome já esteja preenchido, busca imediatamente em paralelo com eventual leitura da foto
-      const buscaInicialPromise = realizarBusca(termoTratado);
+      const buscaInicialPromise = realizarBusca(termoInicial);
 
       if (fotoReferencia && (payloadPronto || !fotoReferencia.startsWith('blob:'))) {
         const identParalelaPromise = identificarTermoBuscaPorFotoIA(
           fotoReferencia,
           segmentoEfetivo,
           loja,
-          termoTratado,
+          termoInicial,
           payloadPronto
         ).catch(() => null);
 
@@ -383,7 +389,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
             if (
               qtdInicial === 0 &&
               ident?.termoCompleto &&
-              ident.termoCompleto.toLowerCase() !== termoTratado.toLowerCase()
+              ident.termoCompleto.toLowerCase() !== termoInicial.toLowerCase()
             ) {
               setTermoBusca(ident.termoCompleto);
               termoSimplificadoIARef.current = ident.termoSimplificado || '';
@@ -395,7 +401,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
     } else {
       setFotosEncontradas([]);
     }
-  }, [isOpen, nomeInicial, codigoBarrasInicial, fotoReferencia, segmentoEfetivo, loja, tipoItem, realizarBusca]);
+  }, [isOpen, nomeInicial, codigoBarrasValido, fotoReferencia, segmentoEfetivo, loja, tipoItem, realizarBusca]);
 
   const toggleSelecao = (foto: FotoResultadoInternet) => {
     if (salvandoGaleria) return;

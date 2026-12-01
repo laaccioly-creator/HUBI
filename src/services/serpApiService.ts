@@ -187,36 +187,12 @@ export const montarQueryFotoServico = (
 };
 
 /**
- * Sanitiza o termo de busca para o Google Imagens:
- * - Remove códigos internos ou numerações de início (ex: "005V - ", "7633 - ")
- * - Remove medidas e dimensões entre parênteses/colchetes (ex: "(15×3cm)", "(15x3cm)", "(200ml)")
- * - Remove variações e tamanhos com hífen (ex: " - Tamanho G", " - Tam P", " - G")
- * - Remove hifens isolados (para o Google não interpretar como operador de exclusão NOT)
+ * Normaliza apenas espaços redundantes preservando integralmente o nome do produto/serviço,
+ * incluindo primeira palavra, códigos no título, hífens de palavras compostas e acentos.
  */
 export const limparTermoParaBuscaGoogle = (termo: string): string => {
   if (!termo) return '';
-  return termo
-    .replace(
-      /^(?:(?:c[oó]d(?:igo)?|sku|ref)\.?\s*[:#-]?\s*[A-Za-z0-9#._-]+\s*[-–—:]?\s*|[\[\(][A-Za-z0-9#._-]+[\]\)]\s*[-–—:]\s*|(?=[A-Za-z0-9#._-]*\d)[A-Za-z0-9#._-]+\s*[-–—:]\s*|[A-Za-z0-9#._-]+\s+[-–—]\s+)/i,
-      ''
-    )
-    .replace(/^[0-9]+\s+/, '')
-    .replace(
-      /\s*[\(\[]\s*\d+(?:[.,]\d+)?(?:\s*[xX×*]\s*\d+(?:[.,]\d+)?)*\s*(?:cm|mm|m|ml|l|g|kg|pol|oz|un)?\s*[\)\]]/gi,
-      ''
-    )
-    .replace(
-      /\b\d+(?:[.,]\d+)?\s*[xX×]\s*\d+(?:[.,]\d+)?(?:\s*[xX×]\s*\d+(?:[.,]\d+)?)?\s*(?:cm|mm|m|pol)\b/gi,
-      ''
-    )
-    .replace(/\s*[-–—(]\s*tamanho\s+[a-z0-9]+\s*\)?/gi, '')
-    .replace(/\s*[-–—(]\s*tam\s+[a-z0-9]+\s*\)?/gi, '')
-    .replace(/\s*[-–—(]\s*(p|m|g|gg|xg|xgg)\b\s*\)?/gi, '')
-    .replace(/\s*[-–—(]\s*(grande|pequeno|medio|médio)\b\s*\)?/gi, '')
-    .replace(/\s*[-–—]\s*/g, ' ')
-    .replace(/[/\\|_-]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return String(termo).replace(/\s+/g, ' ').trim();
 };
 
 /**

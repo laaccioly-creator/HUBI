@@ -4709,7 +4709,7 @@ export const ProdutoCadastro: React.FC = () => {
         isOpen={modalFotosInternetAberto}
         onClose={() => setModalFotosInternetAberto(false)}
         nomeInicial={nome}
-        codigoBarrasInicial={codigoBarras}
+        codigoBarrasInicial={tipoItem === 'produto' ? codigoBarras : ''}
         fotosAtuaisCount={fotosUrls.length}
         maxFotos={7}
         fotoReferencia={fotoPrincipal || fotosUrls[0] || undefined}
