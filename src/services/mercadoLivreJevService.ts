@@ -19,6 +19,8 @@ export interface FichaProdutoMlHubi {
   descricao?: string | null;
   categoriaLocal?: string | null;
   subcategoriaLocal?: string | null;
+  grupoLocal?: string | null;
+  trilhaCategoria?: string | null;
   codigoBarras?: string | null;
   codigoInterno?: string | null;
   variacaoNome?: string | null;
@@ -326,6 +328,23 @@ async function buscarDetalhesEAtributosCategoriaDiretoMl(
   }
 }
 
+function montarTrilhaCategoriaLocalMl(ficha: FichaProdutoMlHubi): string {
+  const trilhaExplicita = (ficha.trilhaCategoria || '').trim();
+  if (trilhaExplicita) return trilhaExplicita;
+
+  const partes: string[] = [];
+  const vistos = new Set<string>();
+  for (const item of [ficha.categoriaLocal, ficha.subcategoriaLocal, ficha.grupoLocal]) {
+    const limpo = (item || '').trim();
+    if (!limpo) continue;
+    const chave = limpo.toLowerCase();
+    if (vistos.has(chave)) continue;
+    vistos.add(chave);
+    partes.push(limpo);
+  }
+  return partes.join(' > ');
+}
+
 async function selecionarCategoriaComJev(
   sugestoes: MlSugestaoCategoria[],
   ficha: FichaProdutoMlHubi
@@ -333,7 +352,8 @@ async function selecionarCategoriaComJev(
   if (sugestoes.length === 0) return null;
   if (sugestoes.length === 1) return sugestoes[0].category_id;
 
-  const chaveCache = `${ficha.produtoId}::${ficha.variacaoId || 'base'}::${sugestoes.map((s) => s.category_id).join(',')}`;
+  const categoriaLocal = montarTrilhaCategoriaLocalMl(ficha) || 'Não informada';
+  const chaveCache = `${ficha.produtoId}::${ficha.variacaoId || 'base'}::${categoriaLocal}::${sugestoes.map((s) => s.category_id).join(',')}`;
   const emCache = obterCacheTtl(cacheEscolhaCategoriaJev, chaveCache);
   if (emCache && sugestoes.some((s) => s.category_id === emCache)) {
     return emCache;
@@ -350,9 +370,6 @@ async function selecionarCategoriaComJev(
       : sug.category_name;
     mapaChaves.set(chave, sug.category_id);
   });
-
-  const categoriaLocal =
-    [ficha.categoriaLocal, ficha.subcategoriaLocal].filter(Boolean).join(' > ') || 'Não informada';
 
   const estado = {
     produto_nome: ficha.nome,
@@ -991,8 +1008,9 @@ export const mercadoLivreJevService = {
       }
     >();
 
+    const categoriaLocalTexto = montarTrilhaCategoriaLocalMl(fichaProduto);
     const textoProdutoNorm = normalizarTextoComparacao(
-      `${fichaProduto.nome} ${fichaProduto.descricao || ''} ${fichaProduto.categoriaLocal || ''} ${fichaProduto.subcategoriaLocal || ''} ${fichaProduto.variacaoNome || ''}`
+      `${fichaProduto.nome} ${fichaProduto.descricao || ''} ${categoriaLocalTexto} ${fichaProduto.variacaoNome || ''}`
     );
 
     const adicionarPergunta = (attr: MlAtributoObrigatorioCategoria) => {
@@ -1050,9 +1068,6 @@ export const mercadoLivreJevService = {
     if (Object.keys(perguntas).length > 0) {
       const marcaContexto = marcaAtual?.trim() || marcaDetectada;
       const modeloContexto = modeloAtual?.trim() || modeloDetectado;
-      const categoriaLocalTexto = [fichaProduto.categoriaLocal, fichaProduto.subcategoriaLocal]
-        .filter(Boolean)
-        .join(' > ');
 
       const estadoFicha: Record<string, unknown> = {
         nome: fichaProduto.nome,
@@ -1174,10 +1189,11 @@ export const mercadoLivreJevService = {
     const emCache = obterCacheTtl(cacheGeminiTextoLivre, chaveCache);
     if (emCache) return emCache;
 
+    const categoriaLocalTexto = montarTrilhaCategoriaLocalMl(fichaProduto);
     const contextoProduto = {
       nome: fichaProduto.nome,
       descricao: (fichaProduto.descricao || '').trim().slice(0, 600) || null,
-      categoria_local: [fichaProduto.categoriaLocal, fichaProduto.subcategoriaLocal].filter(Boolean).join(' > ') || null,
+      categoria_local: categoriaLocalTexto || null,
       marca: marcaAtual?.trim() || fichaProduto.marca || null,
       modelo: modeloAtual?.trim() || fichaProduto.modelo || null,
       codigo_barras: gtinExistenteValido ? gtinExistenteDigitos : null,
@@ -1186,7 +1202,7 @@ export const mercadoLivreJevService = {
     };
 
     const textoNorm = normalizarTextoComparacao(
-      `${fichaProduto.nome} ${fichaProduto.descricao || ''} ${fichaProduto.categoriaLocal || ''} ${fichaProduto.subcategoriaLocal || ''} ${fichaProduto.variacaoNome || ''}`
+      `${fichaProduto.nome} ${fichaProduto.descricao || ''} ${categoriaLocalTexto} ${fichaProduto.variacaoNome || ''}`
     );
 
     const camposSolicitados = atributosPendentes.map((attr) => ({

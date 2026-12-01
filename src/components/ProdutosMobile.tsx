@@ -71,8 +71,10 @@ import {
   obterSubcategoriasDe,
   obterSubSubcategorias,
   obterCaminhoCompletoCategoria,
+  obterTextoBadgeCategoriaProduto,
   obterSubcategoriaIdProduto,
   obterSubSubcategoriaIdProduto,
+  resolverContextoTaxonomiaCategoria,
   salvarVinculoCategoriaPaiLocal,
   salvarVinculoSubcategoriaProdutoLocal,
   salvarVinculoSubSubcategoriaProdutoLocal,
@@ -1307,16 +1309,31 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   };
 
   const tipoItemAtual: 'produto' | 'servico' = formData.tipoItem === 'servico' ? 'servico' : 'produto';
+  const contextoTaxonomia = useMemo(
+    () =>
+      resolverContextoTaxonomiaCategoria(
+        categorias,
+        formData.categoriaId,
+        formData.subcategoriaId,
+        formData.subSubcategoriaId,
+        loja?.id
+      ),
+    [categorias, formData.categoriaId, formData.subcategoriaId, formData.subSubcategoriaId, loja?.id]
+  );
   const contextoRadarTexto = useMemo(
     () =>
       montarTextoContextoRadar({
         tipoItem: tipoItemAtual,
         segmento: segmentoLoja,
         especialidade: especialidadeLoja,
+        categoriaNome: contextoTaxonomia.categoriaNome,
+        subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+        grupoNome: contextoTaxonomia.grupoNome,
+        trilhaCategoria: contextoTaxonomia.trilhaCategoria,
         cidade: localizacaoLoja.cidade,
         estado: localizacaoLoja.estado
       }),
-    [tipoItemAtual, segmentoLoja, especialidadeLoja, localizacaoLoja]
+    [tipoItemAtual, segmentoLoja, especialidadeLoja, contextoTaxonomia, localizacaoLoja]
   );
 
   // Funções do Radar de Preços de Mercado (IA)
@@ -1338,6 +1355,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       tipoItem: tipoItemAtual,
       segmento: segmentoLoja,
       especialidade: especialidadeLoja,
+      categoriaNome: contextoTaxonomia.categoriaNome,
+      subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+      grupoNome: contextoTaxonomia.grupoNome,
+      trilhaCategoria: contextoTaxonomia.trilhaCategoria,
       cidade: localizacaoLoja.cidade,
       estado: localizacaoLoja.estado
     };
@@ -1399,6 +1420,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       tipoItem: tipoItemAtual,
       segmento: segmentoLoja,
       especialidade: especialidadeLoja,
+      categoriaNome: contextoTaxonomia.categoriaNome,
+      subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+      grupoNome: contextoTaxonomia.grupoNome,
+      trilhaCategoria: contextoTaxonomia.trilhaCategoria,
       cidade: localizacaoLoja.cidade,
       estado: localizacaoLoja.estado
     };
@@ -1409,10 +1434,9 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     try {
       setBuscandoMercado(true);
       setErroMercado(null);
-      const catNome = mapaCategorias.get(formData.categoriaId) || 'Geral';
       const resultado = await pesquisarPrecosMercadoIA(
         formData.nome,
-        catNome,
+        contextoTaxonomia.categoriaNome,
         formData.codigoBarras,
         loja,
         segmentoLoja,
@@ -1421,6 +1445,9 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           tipoItem: tipoItemAtual,
           segmento: segmentoLoja,
           especialidade: especialidadeLoja,
+          subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+          grupoNome: contextoTaxonomia.grupoNome,
+          trilhaCategoria: contextoTaxonomia.trilhaCategoria,
           cidade: localizacaoLoja.cidade,
           estado: localizacaoLoja.estado
         }
@@ -1538,7 +1565,6 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     };
 
     try {
-      const catNome = mapaCategorias.get(formData.categoriaId) || 'Geral';
       const especialidadeLoja =
         loja?.configuracoes_extras?.perfil_negocio?.descricao_especialidade ||
         loja?.sobre_loja ||
@@ -1552,7 +1578,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         fotoUrl: !formData.nome?.trim() ? formData.fotos[0] : undefined,
         fotos: formData.fotos,
         possuiImagens: formData.fotos.length > 0,
-        categoriaNome: catNome,
+        categoriaNome: contextoTaxonomia.categoriaNome,
+        subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+        grupoNome: contextoTaxonomia.grupoNome,
+        trilhaCategoria: contextoTaxonomia.trilhaCategoria,
         codigoBarras: formData.codigoBarras,
         precoVendaAtual: Number(formData.precoVenda?.replace(',', '.')) || undefined,
         segmentoLoja,
@@ -2169,7 +2198,6 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
 
     setGerandoDescricaoIA(true);
     try {
-      const catNome = mapaCategorias.get(formData.categoriaId);
       const tipoItemAtual: 'produto' | 'servico' = formData.tipoItem === 'servico' ? 'servico' : 'produto';
       const especialidadeLoja =
         loja?.configuracoes_extras?.perfil_negocio?.descricao_especialidade ||
@@ -2179,7 +2207,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         nome: formData.nome.trim(),
         tipoItem: tipoItemAtual,
         descricaoAtual: formData.descricao,
-        categoriaNome: catNome || undefined,
+        categoriaNome: contextoTaxonomia.categoriaNome,
+        subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+        grupoNome: contextoTaxonomia.grupoNome,
+        trilhaCategoria: contextoTaxonomia.trilhaCategoria,
         duracaoMinutos: tipoItemAtual === 'servico' ? formData.duracaoEstimadaMinutos : undefined,
         localPrestacao: tipoItemAtual === 'servico' ? formData.localPrestacaoServico : undefined,
         segmentoLoja,
@@ -6862,6 +6893,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           segmentoLoja={segmentoLoja}
           loja={loja}
           tipoItem={formData.tipoItem}
+          categoriaNome={contextoTaxonomia.categoriaNome}
+          subcategoriaNome={contextoTaxonomia.subcategoriaNome}
+          grupoNome={contextoTaxonomia.grupoNome}
+          trilhaCategoria={contextoTaxonomia.trilhaCategoria}
           onAbrirConfiguracaoChave={() => setModalOnboardingSerpApiAberto(true)}
           onAdicionarFotos={async (novasFotos) => {
             const urlsValidas: string[] = [];
@@ -7486,7 +7521,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         ) : (
           produtosFiltrados.map((p) => {
             const estoque = getEstoqueReal(p);
-            const catNome =
+            const catCaminhoCompleto =
               obterCaminhoCompletoCategoria(
                 categorias,
                 p.categoria_id,
@@ -7494,6 +7529,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                 obterSubSubcategoriaIdProduto(p, loja?.id),
                 loja?.id
               ) ||
+              (p.categoria_id && mapaCategorias.get(p.categoria_id)) ||
+              'SEM CATEGORIA';
+            const catNome =
+              obterTextoBadgeCategoriaProduto(p, categorias, loja?.id) ||
               (p.categoria_id && mapaCategorias.get(p.categoria_id)) ||
               'SEM CATEGORIA';
             const temPromocao = Boolean(p.promocao_ativa && p.preco_promocional && Number(p.preco_promocional) > 0);
@@ -7524,7 +7563,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {p.destaque && <span className="text-amber-400 font-bold text-xs">⭐</span>}
-                        <h2 className="text-sm font-bold text-black dark:text-white uppercase line-clamp-2 leading-snug">
+                        <h2 className="text-base font-semibold text-black dark:text-white uppercase line-clamp-2 leading-snug">
                           {p.nome}
                         </h2>
                         {p.tipo_item === 'servico' && (
@@ -7598,7 +7637,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                           );
                         })()}
                       </div>
-                      <p className="text-[11px] font-bold text-slate-800 dark:text-slate-400 uppercase tracking-wider mt-0.5 truncate">
+                      <p
+                        className="text-[11px] font-bold text-slate-800 dark:text-slate-400 uppercase tracking-wider mt-0.5 truncate"
+                        title={catCaminhoCompleto}
+                      >
                         {catNome}
                       </p>
                     </div>
@@ -7653,7 +7695,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                   </div>
 
                   {/* Nome com até 2 linhas */}
-                  <h2 className="text-sm font-bold text-black dark:text-white uppercase line-clamp-2 leading-snug">
+                  <h2 className="text-base font-semibold text-black dark:text-white uppercase line-clamp-2 leading-snug">
                     {p.nome}
                   </h2>
                 </div>

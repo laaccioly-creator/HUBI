@@ -243,6 +243,103 @@ export function obterCaminhoCompletoCategoria(
   return partes.length > 0 ? partes.join(' > ') : null;
 }
 
+export interface ContextoTaxonomiaCategoria {
+  categoriaNome?: string;
+  subcategoriaNome?: string;
+  grupoNome?: string;
+  trilhaCategoria?: string;
+}
+
+/**
+ * Resolve de forma centralizada os nomes legíveis de Categoria (nível 1), Subcategoria (nível 2),
+ * Grupo / Sub-subcategoria (nível 3) e a trilha completa a partir dos IDs selecionados.
+ */
+export function resolverContextoTaxonomiaCategoria(
+  categorias: Categoria[],
+  categoriaId?: string | null,
+  subcategoriaId?: string | null,
+  subSubcategoriaId?: string | null,
+  lojaId?: string | null
+): ContextoTaxonomiaCategoria {
+  const normalizadas = normalizarCategoriasComHierarquia(categorias, lojaId);
+  const mapa = new Map<string, Categoria>();
+  normalizadas.forEach((c) => mapa.set(c.id, c));
+
+  const catObj = categoriaId ? mapa.get(categoriaId) : undefined;
+  const subObj = subcategoriaId ? mapa.get(subcategoriaId) : undefined;
+  const subSubObj = subSubcategoriaId ? mapa.get(subSubcategoriaId) : undefined;
+
+  let nivel1 = catObj;
+  let nivel2 = subObj;
+  const nivel3 = subSubObj;
+
+  if (!nivel2 && nivel3?.categoria_pai_id) {
+    nivel2 = mapa.get(nivel3.categoria_pai_id);
+  }
+  if (!nivel1 && nivel2?.categoria_pai_id) {
+    nivel1 = mapa.get(nivel2.categoria_pai_id);
+  }
+
+  const nomesVistos = new Set<string>();
+  const registrarNome = (nomeBruto?: string | null): string | undefined => {
+    const limpo = (nomeBruto || '').trim();
+    if (!limpo) return undefined;
+    const chave = limpo.toLowerCase();
+    if (nomesVistos.has(chave)) return undefined;
+    nomesVistos.add(chave);
+    return limpo;
+  };
+
+  const categoriaNome = registrarNome(nivel1?.nome);
+  const subcategoriaNome = registrarNome(nivel2?.nome);
+  const grupoNome = registrarNome(nivel3?.nome);
+  const partesTrilha = [categoriaNome, subcategoriaNome, grupoNome].filter(Boolean) as string[];
+  const trilhaCategoria = partesTrilha.length > 0 ? partesTrilha.join(' > ') : undefined;
+
+  return {
+    categoriaNome,
+    subcategoriaNome,
+    grupoNome,
+    trilhaCategoria,
+  };
+}
+
+/**
+ * Retorna o termo taxonômico mais específico para refinar buscas externas (Serper / Fotos / Radar).
+ * Prioriza Subcategoria e Grupo; só usa Categoria raiz se não for um rótulo genérico.
+ */
+export function obterTermoEspecificoTaxonomia(
+  ctx?: {
+    categoriaNome?: string | null;
+    subcategoriaNome?: string | null;
+    grupoNome?: string | null;
+    trilhaCategoria?: string | null;
+  } | null
+): string {
+  if (!ctx) return '';
+
+  const especificos: string[] = [];
+  const vistos = new Set<string>();
+  for (const candidato of [ctx.subcategoriaNome, ctx.grupoNome]) {
+    const limpo = (candidato || '').trim();
+    if (!limpo) continue;
+    const chave = limpo.toLowerCase();
+    if (vistos.has(chave)) continue;
+    vistos.add(chave);
+    especificos.push(limpo);
+  }
+
+  if (especificos.length > 0) {
+    return especificos.join(' ');
+  }
+
+  const raiz = (ctx.categoriaNome || '').trim();
+  if (!raiz || /^(geral|servi[cç]os?|produtos?|outros?)$/i.test(raiz)) {
+    return '';
+  }
+  return raiz;
+}
+
 /**
  * Retorna o texto do badge superior esquerdo do card de produto:
  * Prioriza Nível 3 (Sub-subcategoria), depois Subcategoria (Nível 2), ou Categoria principal (Nível 1).

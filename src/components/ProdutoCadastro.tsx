@@ -74,6 +74,7 @@ import {
   obterCategoriaPaiId,
   obterSubcategoriaIdProduto,
   obterSubSubcategoriaIdProduto,
+  resolverContextoTaxonomiaCategoria,
   salvarVinculoCategoriaPaiLocal,
   salvarVinculoSubcategoriaProdutoLocal,
   salvarVinculoSubSubcategoriaProdutoLocal
@@ -361,6 +362,10 @@ export const montarChaveCacheRadar = (
     tipoItem?: 'produto' | 'servico';
     segmento?: string;
     especialidade?: string;
+    categoriaNome?: string;
+    subcategoriaNome?: string;
+    grupoNome?: string;
+    trilhaCategoria?: string;
     cidade?: string;
     estado?: string;
   }
@@ -369,8 +374,14 @@ export const montarChaveCacheRadar = (
   const tipo = contexto?.tipoItem === 'servico' ? 'servico' : 'produto';
   const seg = normalizar(contexto?.segmento);
   const esp = normalizar(contexto?.especialidade);
+  const tax = normalizar(
+    contexto?.trilhaCategoria ||
+      [contexto?.categoriaNome, contexto?.subcategoriaNome, contexto?.grupoNome]
+        .filter(Boolean)
+        .join(' > ')
+  );
   const loc = `${normalizar(contexto?.cidade)}_${normalizar(contexto?.estado)}`;
-  return `hubi_radar_precos_cache_radar_v3_${tipo}_${seg}_${esp}_${loc}_${normalizar(termo)}`;
+  return `hubi_radar_precos_cache_radar_v4_${tipo}_${seg}_${esp}_${tax}_${loc}_${normalizar(termo)}`;
 };
 
 export const obterCacheRadarMercado = (
@@ -379,6 +390,10 @@ export const obterCacheRadarMercado = (
     tipoItem?: 'produto' | 'servico';
     segmento?: string;
     especialidade?: string;
+    categoriaNome?: string;
+    subcategoriaNome?: string;
+    grupoNome?: string;
+    trilhaCategoria?: string;
     cidade?: string;
     estado?: string;
   }
@@ -409,6 +424,10 @@ const salvarCacheRadarMercado = (
     tipoItem?: 'produto' | 'servico';
     segmento?: string;
     especialidade?: string;
+    categoriaNome?: string;
+    subcategoriaNome?: string;
+    grupoNome?: string;
+    trilhaCategoria?: string;
     cidade?: string;
     estado?: string;
   }
@@ -441,6 +460,9 @@ export const pesquisarPrecosMercadoIA = async (
     tipoItem?: 'produto' | 'servico';
     segmento?: string;
     especialidade?: string;
+    subcategoriaNome?: string;
+    grupoNome?: string;
+    trilhaCategoria?: string;
     cidade?: string;
     estado?: string;
   }
@@ -453,11 +475,19 @@ export const pesquisarPrecosMercadoIA = async (
   const locLoja = obterLocalizacaoLoja(loja);
   const cidade = (opcoesExtras?.cidade ?? locLoja.cidade).trim();
   const estado = (opcoesExtras?.estado ?? locLoja.estado).trim().toUpperCase();
+  const trilhaCategoria = (
+    opcoesExtras?.trilhaCategoria ||
+    [categoriaNome, opcoesExtras?.subcategoriaNome, opcoesExtras?.grupoNome].filter(Boolean).join(' > ')
+  ).trim();
 
   const contextoCache = {
     tipoItem: tipoItemAtual,
     segmento,
     especialidade,
+    categoriaNome: categoriaNome?.trim() || undefined,
+    subcategoriaNome: opcoesExtras?.subcategoriaNome?.trim() || undefined,
+    grupoNome: opcoesExtras?.grupoNome?.trim() || undefined,
+    trilhaCategoria: trilhaCategoria || undefined,
     cidade,
     estado
   };
@@ -499,6 +529,9 @@ export const pesquisarPrecosMercadoIA = async (
     nomeItem: nomeOriginal,
     tipoItem: tipoItemAtual,
     categoriaNome,
+    subcategoriaNome: opcoesExtras?.subcategoriaNome,
+    grupoNome: opcoesExtras?.grupoNome,
+    trilhaCategoria: trilhaCategoria || undefined,
     segmento,
     especialidade,
     cidade,
@@ -771,6 +804,11 @@ export const ProdutoCadastro: React.FC = () => {
   const subSubcategoriasDisponiveis = useMemo(() => {
     return obterSubSubcategorias(categorias, subcategoriaId, loja?.id);
   }, [categorias, subcategoriaId, loja?.id]);
+
+  const contextoTaxonomia = useMemo(
+    () => resolverContextoTaxonomiaCategoria(categorias, categoriaId, subcategoriaId, subSubcategoriaId, loja?.id),
+    [categorias, categoriaId, subcategoriaId, subSubcategoriaId, loja?.id]
+  );
   const [descricao, setDescricao] = useState<string>(() => rascunhoSalvo?.descricao || '');
   const [tipoUnidade, setTipoUnidade] = useState<string>(() => rascunhoSalvo?.tipoUnidade || 'un');
   const [vendaPorPeso, setVendaPorPeso] = useState<boolean>(() => Boolean((rascunhoSalvo as any)?.vendaPorPeso || false));
@@ -2108,7 +2146,6 @@ export const ProdutoCadastro: React.FC = () => {
       // - NUNCA envia as imagens da galeria na requisição para o Gemini (reduz drasticamente a latência)
       // - NUNCA sobrescreve o Nome do Produto digitado pelo usuário
       // - Opera em 2 estágios progressivos: Estágio 1 (Preços/Categoria) destrava a tela; Estágio 2 (Descrição) preenche em background
-      const catNome = categorias.find(c => c.id === categoriaId)?.nome;
       const tipoItemAtual: 'produto' | 'servico' = (tipoItemOverride ?? tipoItem) === 'servico' ? 'servico' : 'produto';
       const devePreservarPrecos = (ehEdicao || modoAcao === 'atualizar') && Number(precoVendaVarejo) > 0;
       const especialidadeLoja =
@@ -2123,7 +2160,10 @@ export const ProdutoCadastro: React.FC = () => {
         descricao: descricao.trim(),
         fotos: fotosUrls,
         possuiImagens: Boolean(fotoPrincipal || fotosUrls.length > 0),
-        categoriaNome: catNome,
+        categoriaNome: contextoTaxonomia.categoriaNome,
+        subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+        grupoNome: contextoTaxonomia.grupoNome,
+        trilhaCategoria: contextoTaxonomia.trilhaCategoria,
         codigoBarras: codigoBarras.trim(),
         precoVendaAtual: Number(precoVendaVarejo) || undefined,
         segmentoLoja,
@@ -2171,7 +2211,6 @@ export const ProdutoCadastro: React.FC = () => {
     }
     setMelhorandoDescricaoIA(true);
     try {
-      const catNome = categorias.find(c => c.id === categoriaId)?.nome;
       const tipoItemAtual: 'produto' | 'servico' = tipoItem === 'servico' ? 'servico' : 'produto';
       const especialidadeLoja =
         loja?.configuracoes_extras?.perfil_negocio?.descricao_especialidade ||
@@ -2181,7 +2220,10 @@ export const ProdutoCadastro: React.FC = () => {
         nome: nome.trim(),
         tipoItem: tipoItemAtual,
         descricaoAtual: descricao,
-        categoriaNome: catNome || undefined,
+        categoriaNome: contextoTaxonomia.categoriaNome,
+        subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+        grupoNome: contextoTaxonomia.grupoNome,
+        trilhaCategoria: contextoTaxonomia.trilhaCategoria,
         duracaoMinutos: tipoItemAtual === 'servico' ? duracaoEstimadaMinutos : undefined,
         localPrestacao: tipoItemAtual === 'servico' ? localPrestacaoServico : undefined,
         segmentoLoja,
@@ -2207,10 +2249,14 @@ export const ProdutoCadastro: React.FC = () => {
         tipoItem,
         segmento: segmentoLoja,
         especialidade: especialidadeLoja,
+        categoriaNome: contextoTaxonomia.categoriaNome,
+        subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+        grupoNome: contextoTaxonomia.grupoNome,
+        trilhaCategoria: contextoTaxonomia.trilhaCategoria,
         cidade: localizacaoLoja.cidade,
         estado: localizacaoLoja.estado
       }),
-    [tipoItem, segmentoLoja, especialidadeLoja, localizacaoLoja]
+    [tipoItem, segmentoLoja, especialidadeLoja, contextoTaxonomia, localizacaoLoja]
   );
 
   // Funções do Radar de Preços de Mercado
@@ -2232,6 +2278,10 @@ export const ProdutoCadastro: React.FC = () => {
       tipoItem,
       segmento: segmentoLoja,
       especialidade: especialidadeLoja,
+      categoriaNome: contextoTaxonomia.categoriaNome,
+      subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+      grupoNome: contextoTaxonomia.grupoNome,
+      trilhaCategoria: contextoTaxonomia.trilhaCategoria,
       cidade: localizacaoLoja.cidade,
       estado: localizacaoLoja.estado
     };
@@ -2297,6 +2347,10 @@ export const ProdutoCadastro: React.FC = () => {
       tipoItem,
       segmento: segmentoLoja,
       especialidade: especialidadeLoja,
+      categoriaNome: contextoTaxonomia.categoriaNome,
+      subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+      grupoNome: contextoTaxonomia.grupoNome,
+      trilhaCategoria: contextoTaxonomia.trilhaCategoria,
       cidade: localizacaoLoja.cidade,
       estado: localizacaoLoja.estado
     };
@@ -2307,15 +2361,24 @@ export const ProdutoCadastro: React.FC = () => {
     try {
       setBuscandoMercado(true);
       setErroMercado(null);
-      const catNome = categorias.find(c => c.id === categoriaId)?.nome;
-      const resultado = await pesquisarPrecosMercadoIA(nome, catNome, codigoBarras, loja, segmentoLoja, {
-        forcarAtualizacao,
-        tipoItem,
-        segmento: segmentoLoja,
-        especialidade: especialidadeLoja,
-        cidade: localizacaoLoja.cidade,
-        estado: localizacaoLoja.estado
-      });
+      const resultado = await pesquisarPrecosMercadoIA(
+        nome,
+        contextoTaxonomia.categoriaNome,
+        codigoBarras,
+        loja,
+        segmentoLoja,
+        {
+          forcarAtualizacao,
+          tipoItem,
+          segmento: segmentoLoja,
+          especialidade: especialidadeLoja,
+          subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+          grupoNome: contextoTaxonomia.grupoNome,
+          trilhaCategoria: contextoTaxonomia.trilhaCategoria,
+          cidade: localizacaoLoja.cidade,
+          estado: localizacaoLoja.estado
+        }
+      );
       setDadosMercado(resultado);
     } catch (err: any) {
       setErroMercado(err.message || 'Erro ao pesquisar preços de mercado.');
@@ -4717,6 +4780,10 @@ export const ProdutoCadastro: React.FC = () => {
         segmentoLoja={segmentoLoja}
         loja={loja}
         tipoItem={tipoItem}
+        categoriaNome={contextoTaxonomia.categoriaNome}
+        subcategoriaNome={contextoTaxonomia.subcategoriaNome}
+        grupoNome={contextoTaxonomia.grupoNome}
+        trilhaCategoria={contextoTaxonomia.trilhaCategoria}
         onAbrirConfiguracaoChave={() => setModalOnboardingSerpApiAberto(true)}
         onAdicionarFotos={async (novas) => {
           const urlsValidas: string[] = [];

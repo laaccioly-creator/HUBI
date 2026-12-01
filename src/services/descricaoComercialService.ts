@@ -8,6 +8,7 @@ import {
   salvarCacheHibridoSessao,
 } from './catalogJevService';
 import { buscarEspecificacoesProdutoSerper } from './serpApiService';
+import { obterTermoEspecificoTaxonomia } from '../utils/categoriasHierarquia';
 
 export type CanalDescricaoComercial = 'cadastro' | 'mercado_livre' | 'shopee';
 
@@ -24,6 +25,9 @@ export interface ParametrosDescricaoComercialProfissional {
   marca?: string | null;
   modelo?: string | null;
   categoriaNome?: string | null;
+  subcategoriaNome?: string | null;
+  grupoNome?: string | null;
+  trilhaCategoria?: string | null;
   descricaoAtual?: string | null;
   codigoBarras?: string | null;
   atributosTecnicos?: AtributoTecnicoDescricao[];
@@ -300,9 +304,23 @@ export async function gerarDescricaoComercialProfissional(
     ''
   ).trim();
 
+  const categoriaLimpa = (params.categoriaNome || '').trim();
+  const subcategoriaLimpa = (params.subcategoriaNome || '').trim();
+  const grupoLimpo = (params.grupoNome || '').trim();
+  const trilhaCategoria = (
+    params.trilhaCategoria ||
+    [categoriaLimpa, subcategoriaLimpa, grupoLimpo].filter(Boolean).join(' > ')
+  ).trim();
+  const termoTaxonomia = obterTermoEspecificoTaxonomia({
+    categoriaNome: categoriaLimpa,
+    subcategoriaNome: subcategoriaLimpa,
+    grupoNome: grupoLimpo,
+    trilhaCategoria,
+  });
+
   const chaveCache = criarChaveCacheEscopada(
-    'hubi_descricao_profissional_v2',
-    `${tipoItem}::${nomeLimpo}::${marcaLimpa}::${modeloLimpo}::${canal}`,
+    'hubi_descricao_profissional_v3',
+    `${tipoItem}::${nomeLimpo}::${marcaLimpa}::${modeloLimpo}::${trilhaCategoria}::${canal}`,
     params.loja?.id
   );
 
@@ -336,7 +354,10 @@ export async function gerarDescricaoComercialProfissional(
 
     const blocoContextoServico = [
       `SERVIÇO: "${nomeLimpo}"`,
-      params.categoriaNome ? `CATEGORIA: "${params.categoriaNome}"` : '',
+      categoriaLimpa ? `CATEGORIA: "${categoriaLimpa}"` : '',
+      subcategoriaLimpa ? `SUBCATEGORIA: "${subcategoriaLimpa}"` : '',
+      grupoLimpo ? `GRUPO / SUB-SUBCATEGORIA: "${grupoLimpo}"` : '',
+      trilhaCategoria && trilhaCategoria !== categoriaLimpa ? `HIERARQUIA COMPLETA: "${trilhaCategoria}"` : '',
       params.duracaoMinutos && params.duracaoMinutos > 0
         ? `DURAÇÃO ESTIMADA: ${params.duracaoMinutos} minutos`
         : '',
@@ -414,7 +435,11 @@ REGRAS ESTRITAS (PROIBIÇÃO ABSOLUTA — NÃO VIOLE):
   }
 
   // Pesquisa especificações reais na web via Serper.dev + filtro JEV para evitar alucinações de outros modelos
-  const termoBusca = [nomeLimpo, marcaLimpa, modeloLimpo]
+  const nomeNormSemAcento = nomeLimpo.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const taxNormSemAcento = termoTaxonomia.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const taxonomiaParaBusca =
+    termoTaxonomia && !nomeNormSemAcento.includes(taxNormSemAcento) ? termoTaxonomia : '';
+  const termoBusca = [nomeLimpo, marcaLimpa, modeloLimpo, taxonomiaParaBusca]
     .filter((v, idx, arr) => Boolean(v) && arr.indexOf(v) === idx)
     .join(' ')
     .trim();
@@ -448,7 +473,10 @@ REGRAS ESTRITAS (PROIBIÇÃO ABSOLUTA — NÃO VIOLE):
     `PRODUTO: "${nomeLimpo}"`,
     marcaLimpa ? `MARCA INFORMADA: "${marcaLimpa}"` : '',
     modeloLimpo ? `MODELO INFORMADO: "${modeloLimpo}"` : '',
-    params.categoriaNome ? `CATEGORIA: "${params.categoriaNome}"` : '',
+    categoriaLimpa ? `CATEGORIA: "${categoriaLimpa}"` : '',
+    subcategoriaLimpa ? `SUBCATEGORIA: "${subcategoriaLimpa}"` : '',
+    grupoLimpo ? `GRUPO / SUB-SUBCATEGORIA: "${grupoLimpo}"` : '',
+    trilhaCategoria && trilhaCategoria !== categoriaLimpa ? `HIERARQUIA COMPLETA: "${trilhaCategoria}"` : '',
     segmento ? `SEGMENTO DA LOJA: "${segmento}"` : '',
     especialidade ? `ESPECIALIDADE DA LOJA: "${especialidade.slice(0, 220)}"` : '',
     atributosEstruturados.length > 0

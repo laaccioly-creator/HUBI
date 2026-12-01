@@ -49,6 +49,7 @@ import { formatarMoeda } from '../utils/formatters';
 import {
   obterArvoreCategorias,
   obterCaminhoCompletoCategoria,
+  obterTextoBadgeCategoriaProduto,
   obterSubcategoriaIdProduto,
   obterSubSubcategoriaIdProduto,
   obterCategoriasPrincipaisFiltro,
@@ -1309,6 +1310,20 @@ export const ProdutosEstoque: React.FC = () => {
                         : isDark
                         ? 'bg-rose-500/20 text-rose-300 border border-rose-500/50 hover:bg-rose-500/30'
                         : 'bg-rose-100 text-rose-900 border-2 border-rose-400 hover:bg-rose-200';
+                    const categoriaCaminhoCompleto =
+                      obterCaminhoCompletoCategoria(
+                        categorias,
+                        produto.categoria_id,
+                        obterSubcategoriaIdProduto(produto, loja?.id),
+                        obterSubSubcategoriaIdProduto(produto, loja?.id),
+                        loja?.id
+                      ) ||
+                      produto.categoria?.nome ||
+                      'Geral';
+                    const categoriaUltimoNivel =
+                      obterTextoBadgeCategoriaProduto(produto, categorias, loja?.id) ||
+                      produto.categoria?.nome ||
+                      'Geral';
 
                     return (
                       <tr key={produto.id} className={`transition group ${isDark ? 'hover:bg-slate-900/60' : 'hover:bg-slate-50'}`}>
@@ -1336,7 +1351,7 @@ export const ProdutosEstoque: React.FC = () => {
                               </div>
                             )}
                             <div className="min-w-0">
-                              <span className={`font-bold block text-xs group-hover/prod:underline transition truncate ${isDark ? 'text-white group-hover/prod:text-emerald-400' : 'text-black group-hover/prod:text-emerald-700'}`}>
+                              <span className={`font-semibold block text-base leading-snug group-hover/prod:underline transition truncate ${isDark ? 'text-white group-hover/prod:text-emerald-400' : 'text-black group-hover/prod:text-emerald-700'}`}>
                                 {produto.nome}
                               </span>
                               {possuiMarketplaceVinculado && (
@@ -1441,16 +1456,11 @@ export const ProdutosEstoque: React.FC = () => {
                           </div>
                         </td>
 
-                        <td className={`p-3.5 font-bold ${isDark ? 'text-slate-200' : 'text-black'}`}>
-                          {obterCaminhoCompletoCategoria(
-                            categorias,
-                            produto.categoria_id,
-                            obterSubcategoriaIdProduto(produto, loja?.id),
-                            obterSubSubcategoriaIdProduto(produto, loja?.id),
-                            loja?.id
-                          ) ||
-                            produto.categoria?.nome ||
-                            'Geral'}
+                        <td
+                          className={`p-3.5 font-bold ${isDark ? 'text-slate-200' : 'text-black'}`}
+                          title={categoriaCaminhoCompleto}
+                        >
+                          {categoriaUltimoNivel}
                         </td>
 
                         <td className={`p-3.5 font-extrabold font-mono ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>

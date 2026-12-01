@@ -194,6 +194,13 @@ function construirFichaProdutoLote(
     produto.subcategoria?.nome ||
     (produto.subcategoria_id ? mapaCategorias.get(produto.subcategoria_id)?.nome : null) ||
     null;
+  const grupoLocal =
+    produto.sub_subcategoria_nome ||
+    produto.sub_subcategoria?.nome ||
+    (produto.sub_subcategoria_id ? mapaCategorias.get(produto.sub_subcategoria_id)?.nome : null) ||
+    null;
+  const trilhaCategoria =
+    [categoriaLocal, subcategoriaLocal, grupoLocal].filter(Boolean).join(' > ') || null;
 
   return {
     produtoId: produto.id,
@@ -202,6 +209,8 @@ function construirFichaProdutoLote(
     descricao: produto.descricao || null,
     categoriaLocal,
     subcategoriaLocal,
+    grupoLocal,
+    trilhaCategoria,
     codigoBarras: variacao?.codigo_barras || produto.codigo_barras || null,
     codigoInterno: variacao?.sku || produto.codigo_interno || null,
     variacaoNome: variacao?.combinacao_nome || null,

@@ -14,6 +14,7 @@ import {
   montarQueryEnriquecidaComRamo,
   montarQueryFotoServico
 } from '../services/serpApiService';
+import { obterTermoEspecificoTaxonomia } from '../utils/categoriasHierarquia';
 import { SpinnerPesquisandoIA } from './SpinnerPesquisandoIA';
 import { ModalQuotaExcedidaSerpApi } from './ModalQuotaExcedidaSerpApi';
 import type { PayloadBase64IA } from '../utils/imageCompressor';
@@ -68,6 +69,10 @@ interface ModalPesquisaFotosInternetProps {
   segmentoLoja?: string;
   loja?: any;
   tipoItem?: 'produto' | 'servico';
+  categoriaNome?: string;
+  subcategoriaNome?: string;
+  grupoNome?: string;
+  trilhaCategoria?: string;
   onAbrirConfiguracaoChave?: () => void;
 }
 
@@ -84,6 +89,10 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   segmentoLoja,
   loja,
   tipoItem = 'produto',
+  categoriaNome,
+  subcategoriaNome,
+  grupoNome,
+  trilhaCategoria,
   onAbrirConfiguracaoChave
 }) => {
   const fotoReferenciaBase64Ref = useRef<PayloadBase64IA | null>(fotoReferenciaBase64 ?? null);
@@ -118,10 +127,25 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
       ? codigoBarrasInicial.trim()
       : '';
   const especialidadeLoja = obterEspecialidadeLoja(loja);
+  const contextoCategoriaBusca = obterTermoEspecificoTaxonomia({
+    categoriaNome,
+    subcategoriaNome,
+    grupoNome,
+    trilhaCategoria
+  });
   const consultaEnriquecidaPreview =
     (ehServico
-      ? montarQueryFotoServico(termoBusca, segmentoEfetivo, especialidadeLoja)
-      : montarQueryEnriquecidaComRamo(termoBusca, segmentoEfetivo)) || termoBusca;
+      ? montarQueryFotoServico(
+          termoBusca,
+          segmentoEfetivo,
+          especialidadeLoja,
+          contextoCategoriaBusca || undefined
+        )
+      : montarQueryEnriquecidaComRamo(
+          termoBusca,
+          segmentoEfetivo,
+          contextoCategoriaBusca || undefined
+        )) || termoBusca;
 
   // Captura direta via Ctrl+V (Colar Imagem da área de transferência)
   useEffect(() => {
@@ -201,7 +225,8 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
             fotoReferencia,
             segmentoEfetivo,
             loja,
-            tipoItem
+            tipoItem,
+            contextoCategoriaBusca || undefined
           )
         ).filter((f) => !ehFotoDominioBloqueado(f));
 
@@ -222,7 +247,8 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
                 fotoReferencia,
                 segmentoEfetivo,
                 loja,
-                tipoItem
+                tipoItem,
+                contextoCategoriaBusca || undefined
               )
             ).filter((f) => !ehFotoDominioBloqueado(f));
           }
@@ -262,7 +288,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
         setCarregando(false);
       }
     },
-    [codigoBarrasValido, fotoReferencia, loja, segmentoEfetivo, tipoItem]
+    [codigoBarrasValido, contextoCategoriaBusca, fotoReferencia, loja, segmentoEfetivo, tipoItem]
   );
 
   useEffect(() => {
@@ -279,7 +305,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
       nomeLimpo && !ehTermoBuscaGenerico(nomeLimpo)
         ? nomeLimpo
         : codigoBarrasValido || nomeLimpo;
-    const chaveAnalise = `${fotoReferencia || ''}::${tipoItem}::${termoInicial}`;
+    const chaveAnalise = `${fotoReferencia || ''}::${tipoItem}::${contextoCategoriaBusca}::${termoInicial}`;
 
     if (analiseIniciadaRef.current === chaveAnalise) {
       return;
@@ -401,7 +427,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
     } else {
       setFotosEncontradas([]);
     }
-  }, [isOpen, nomeInicial, codigoBarrasValido, fotoReferencia, segmentoEfetivo, loja, tipoItem, realizarBusca]);
+  }, [isOpen, nomeInicial, codigoBarrasValido, contextoCategoriaBusca, fotoReferencia, segmentoEfetivo, loja, tipoItem, realizarBusca]);
 
   const toggleSelecao = (foto: FotoResultadoInternet) => {
     if (salvandoGaleria) return;

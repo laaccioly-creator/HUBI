@@ -45,6 +45,7 @@ import {
   OPCOES_COMPRESSAO_VISAO_IA,
   type PayloadBase64IA
 } from '../utils/imageCompressor';
+import { obterTermoEspecificoTaxonomia } from '../utils/categoriasHierarquia';
 import { formatarDataLocal } from '../utils/dateTime';
 import { validarGtinGs1 } from '../utils/gdmMercadoLivreMapper';
 import {
@@ -381,13 +382,17 @@ export interface ContextoRadarPrecos {
   tipoItem: 'produto' | 'servico';
   segmento?: string;
   especialidade?: string;
+  categoriaNome?: string;
+  subcategoriaNome?: string;
+  grupoNome?: string;
+  trilhaCategoria?: string;
   cidade?: string;
   estado?: string;
 }
 
 /**
  * Monta o texto resumido do contexto aplicado no Radar de Preços para transparência ao lojista.
- * Ex: "Contexto: Serviço • Salão de Beleza / Barbearia / Estética (Profissionais de Beleza) • Fortaleza - CE"
+ * Ex: "Contexto: Serviço • Beleza / Cosméticos / Perfumes • DESIGN DE SOBRANCELHAS • Fortaleza - CE"
  */
 export const montarTextoContextoRadar = (ctx: ContextoRadarPrecos): string => {
   const partes: string[] = [ctx.tipoItem === 'servico' ? 'Serviço' : 'Produto'];
@@ -400,6 +405,18 @@ export const montarTextoContextoRadar = (ctx: ContextoRadarPrecos): string => {
     partes.push(seg);
   } else if (esp) {
     partes.push(esp);
+  }
+
+  const taxonomiaEspecifica = [ctx.subcategoriaNome, ctx.grupoNome]
+    .map((v) => (v || '').trim())
+    .filter(Boolean)
+    .join(' > ');
+  const catRaiz = (ctx.categoriaNome || '').trim();
+  const rotuloCategoria =
+    taxonomiaEspecifica ||
+    (catRaiz && !/^(geral|servi[cç]os?|produtos?|outros?)$/i.test(catRaiz) ? catRaiz : '');
+  if (rotuloCategoria) {
+    partes.push(rotuloCategoria);
   }
 
   const cid = (ctx.cidade || '').trim();
@@ -1396,6 +1413,9 @@ export interface ParametrosDescricaoItemIA {
   tipoItem: 'produto' | 'servico';
   descricaoAtual?: string;
   categoriaNome?: string;
+  subcategoriaNome?: string;
+  grupoNome?: string;
+  trilhaCategoria?: string;
   duracaoMinutos?: number;
   localPrestacao?: 'loja' | 'externo' | 'ambos';
   segmentoLoja?: string;
@@ -1433,6 +1453,12 @@ export const gerarDescricaoExclusivaIA = async (
     sobreLoja
   ).trim();
   const categoriaLimpa = (params.categoriaNome || '').trim();
+  const subcategoriaLimpa = (params.subcategoriaNome || '').trim();
+  const grupoLimpo = (params.grupoNome || '').trim();
+  const trilhaCategoria = (
+    params.trilhaCategoria ||
+    [categoriaLimpa, subcategoriaLimpa, grupoLimpo].filter(Boolean).join(' > ')
+  ).trim();
 
   if (nomeExato) {
     try {
@@ -1442,6 +1468,9 @@ export const gerarDescricaoExclusivaIA = async (
         duracaoMinutos: ehServico ? params.duracaoMinutos : undefined,
         localPrestacao: ehServico ? params.localPrestacao : undefined,
         categoriaNome: categoriaLimpa || undefined,
+        subcategoriaNome: subcategoriaLimpa || undefined,
+        grupoNome: grupoLimpo || undefined,
+        trilhaCategoria: trilhaCategoria || undefined,
         descricaoAtual: descricaoBase || undefined,
         segmentoLoja: ramoEfetivo || undefined,
         especialidadeLoja: especialidadeEfetiva || undefined,
@@ -1467,6 +1496,15 @@ export const gerarDescricaoExclusivaIA = async (
   const detalhesContexto: string[] = [];
   if (categoriaLimpa && categoriaLimpa.toLowerCase() !== 'geral') {
     detalhesContexto.push(`Categoria: "${categoriaLimpa}"`);
+  }
+  if (subcategoriaLimpa) {
+    detalhesContexto.push(`Subcategoria: "${subcategoriaLimpa}"`);
+  }
+  if (grupoLimpo) {
+    detalhesContexto.push(`Grupo / Sub-subcategoria: "${grupoLimpo}"`);
+  }
+  if (trilhaCategoria && trilhaCategoria !== categoriaLimpa) {
+    detalhesContexto.push(`Hierarquia completa: "${trilhaCategoria}"`);
   }
   if (ehServico) {
     if (params.duracaoMinutos && params.duracaoMinutos > 0) {
@@ -1723,12 +1761,14 @@ export const pesquisarFotosProdutoNaInternet = async (
   fotoReferencia?: string,
   segmentoLoja?: string,
   loja?: any,
-  tipoItem: 'produto' | 'servico' = 'produto'
+  tipoItem: 'produto' | 'servico' = 'produto',
+  contextoCategoria?: string
 ): Promise<FotoResultadoInternet[]> => {
   const fotos: FotoResultadoInternet[] = [];
   const urlsVistas = new Set<string>();
   const ehServico = tipoItem === 'servico';
   const especialidadeLoja = obterEspecialidadeLoja(loja);
+  const contextoCatLimpo = (contextoCategoria || '').trim();
 
   const registrarFoto = (
     url: string,
@@ -1778,19 +1818,28 @@ export const pesquisarFotosProdutoNaInternet = async (
     const termoEnxuto = extrairTermoEnxutoBusca(termoLimpo, 4);
     const termoPrincipalEnriquecido = montarQueryEnriquecidaComRamo(
       termoCanonicoJev || termoLimpo,
-      ramoEfetivo
+      ramoEfetivo,
+      contextoCatLimpo || undefined
     );
 
     if (termoPrincipalEnriquecido) {
       termosParaPesquisar.push(termoPrincipalEnriquecido);
     }
     if (palavrasTermo.length > 4 && termoEnxuto) {
-      const enxutoEnriquecido = montarQueryEnriquecidaComRamo(termoEnxuto, ramoEfetivo);
+      const enxutoEnriquecido = montarQueryEnriquecidaComRamo(
+        termoEnxuto,
+        ramoEfetivo,
+        contextoCatLimpo || undefined
+      );
       if (enxutoEnriquecido && !termosParaPesquisar.includes(enxutoEnriquecido)) {
         termosParaPesquisar.push(enxutoEnriquecido);
       }
     }
-    const limpoEnriquecido = montarQueryEnriquecidaComRamo(termoLimpo, ramoEfetivo);
+    const limpoEnriquecido = montarQueryEnriquecidaComRamo(
+      termoLimpo,
+      ramoEfetivo,
+      contextoCatLimpo || undefined
+    );
     if (limpoEnriquecido && !termosParaPesquisar.includes(limpoEnriquecido)) {
       termosParaPesquisar.push(limpoEnriquecido);
     }
@@ -1799,7 +1848,11 @@ export const pesquisarFotosProdutoNaInternet = async (
     try {
       const termosVisuais = await extrairTermosBuscaVisualPorFoto(fotoReferencia, '', ramoEfetivo, loja);
       for (const tv of termosVisuais) {
-        const tvEnriquecido = montarQueryEnriquecidaComRamo(tv, ramoEfetivo);
+        const tvEnriquecido = montarQueryEnriquecidaComRamo(
+          tv,
+          ramoEfetivo,
+          contextoCatLimpo || undefined
+        );
         if (tvEnriquecido && !termosParaPesquisar.includes(tvEnriquecido)) {
           termosParaPesquisar.push(tvEnriquecido);
         }
@@ -1823,8 +1876,10 @@ export const pesquisarFotosProdutoNaInternet = async (
 
   // O termo prioritário para Serper.dev combina termo limpo + ramo de atividade da loja (ou query semântica de procedimento para serviços)
   const termoPrincipal = ehServico
-    ? montarQueryFotoServico(termoLimpo, ramoEfetivo, especialidadeLoja)
-    : (termosParaPesquisar[0] || montarQueryEnriquecidaComRamo(termoLimpo, ramoEfetivo) || termoLimpo);
+    ? montarQueryFotoServico(termoLimpo, ramoEfetivo, especialidadeLoja, contextoCatLimpo || undefined)
+    : (termosParaPesquisar[0] ||
+        montarQueryEnriquecidaComRamo(termoLimpo, ramoEfetivo, contextoCatLimpo || undefined) ||
+        termoLimpo);
 
   console.log(
     '%c[HUBI IMAGENS]%c Buscando fotos no Google Images via Serper.dev...',
@@ -1836,6 +1891,7 @@ export const pesquisarFotosProdutoNaInternet = async (
       lojaNome: loja?.nome_fantasia,
       tipoItem,
       ramoAtividade: ramoCurto || ramoEfetivo || 'N/A',
+      contextoCategoria: contextoCatLimpo || undefined,
       termoPrincipal
     }
   );
@@ -1850,7 +1906,8 @@ export const pesquisarFotosProdutoNaInternet = async (
           numResultados: 30,
           ramoAtividade: ramoEfetivo,
           tipoItem,
-          especialidadeLoja
+          especialidadeLoja,
+          contextoCategoria: contextoCatLimpo || undefined
         }
       );
       console.log(
@@ -1888,7 +1945,11 @@ export const pesquisarFotosProdutoNaInternet = async (
       if (fotos.length < 12 && termoLimpo) {
         const termoAlternativoBase = ehServico
           ? `${termoLimpo} resultado atendimento`
-          : montarQueryEnriquecidaComRamo(`${termoLimpo} produto fundo branco`, ramoEfetivo);
+          : montarQueryEnriquecidaComRamo(
+              `${termoLimpo} produto fundo branco`,
+              ramoEfetivo,
+              contextoCatLimpo || undefined
+            );
         const resultadosComplementares = await buscarFotosGoogleImagesSerpApi(
           termoAlternativoBase,
           serpApiKey,
@@ -1897,7 +1958,8 @@ export const pesquisarFotosProdutoNaInternet = async (
             numResultados: 20,
             ramoAtividade: ramoEfetivo,
             tipoItem,
-            especialidadeLoja
+            especialidadeLoja,
+            contextoCategoria: contextoCatLimpo || undefined
           }
         ).catch(() => []);
         if (resultadosComplementares.length > 0) {
@@ -2078,6 +2140,9 @@ export const atualizarProdutoExistenteComIA = async (dados: {
   fotos?: string[];
   possuiImagens?: boolean;
   categoriaNome?: string;
+  subcategoriaNome?: string;
+  grupoNome?: string;
+  trilhaCategoria?: string;
   codigoBarras?: string;
   precoVendaAtual?: number;
   segmentoLoja?: string;
@@ -2100,6 +2165,13 @@ export const atualizarProdutoExistenteComIA = async (dados: {
     (dados.loja as any)?.configuracoes_extras?.perfil_negocio?.descricao_especialidade ||
     sobreLoja
   ).trim();
+  const categoriaLimpa = (dados.categoriaNome || '').trim();
+  const subcategoriaLimpa = (dados.subcategoriaNome || '').trim();
+  const grupoLimpo = (dados.grupoNome || '').trim();
+  const trilhaCompleta = (
+    dados.trilhaCategoria ||
+    [categoriaLimpa, subcategoriaLimpa, grupoLimpo].filter(Boolean).join(' > ')
+  ).trim();
   const contextoSistema = montarContextoSegmentoSistema(ramoEfetivo, dados.loja);
   const locLoja = obterLocalizacaoLoja(dados.loja);
   const jaPossuiImagens = Boolean(
@@ -2108,11 +2180,11 @@ export const atualizarProdutoExistenteComIA = async (dados: {
     (dados.fotos && dados.fotos.length > 0)
   );
 
-  // Cache híbrido resiliente (Memória + sessionStorage, TTL 15 min) escopado por lojaId, tipo, ramo, localidade e termo normalizado
+  // Cache híbrido resiliente (Memória + sessionStorage, TTL 15 min) escopado por lojaId, tipo, ramo, taxonomia, localidade e termo normalizado
   const sufixoLocalCache = ehServico ? `::${locLoja.cidade}::${locLoja.estado}` : '';
   const chaveCache = criarChaveCacheEscopada(
-    'hubi_preencher_ia_sessao_v26',
-    `${tipoEfetivo}::${termoReferencia}::${ramoEfetivo}${sufixoLocalCache}`,
+    'hubi_preencher_ia_sessao_v27',
+    `${tipoEfetivo}::${termoReferencia}::${ramoEfetivo}::${trilhaCompleta}${sufixoLocalCache}`,
     dados.loja?.id
   );
   const emCacheSessao = lerCacheHibridoSessao(cachePreencherIAMemoria, chaveCache);
@@ -2152,7 +2224,10 @@ export const atualizarProdutoExistenteComIA = async (dados: {
           const itensServico = await pesquisarPrecosRadarUnificadoProxy({
             nomeItem: termoReferencia,
             tipoItem: 'servico',
-            categoriaNome: dados.categoriaNome,
+            categoriaNome: categoriaLimpa || undefined,
+            subcategoriaNome: subcategoriaLimpa || undefined,
+            grupoNome: grupoLimpo || undefined,
+            trilhaCategoria: trilhaCompleta || undefined,
             segmento: ramoEfetivo || undefined,
             especialidade: especialidadeEfetiva || undefined,
             cidade: locLoja.cidade || undefined,
@@ -2196,7 +2271,7 @@ export const atualizarProdutoExistenteComIA = async (dados: {
       })()
     : catalogJevService.obterContextoUnificadoProdutoJev({
         nomeProduto: termoReferencia,
-        categoriaNome: dados.categoriaNome,
+        categoriaNome: trilhaCompleta || categoriaLimpa || undefined,
         segmentoLoja: ramoEfetivo || undefined,
         especialidadeLoja: especialidadeEfetiva || undefined,
         loja: dados.loja ?? undefined,
@@ -2209,7 +2284,7 @@ export const atualizarProdutoExistenteComIA = async (dados: {
       : catalogJevService
           .descobrirEAuditarEanComSerperJev({
             nomeProduto: termoReferencia,
-            categoriaNome: dados.categoriaNome,
+            categoriaNome: trilhaCompleta || categoriaLimpa || undefined,
             loja: dados.loja ?? undefined,
           })
           .catch(() => null);
@@ -2220,7 +2295,10 @@ export const atualizarProdutoExistenteComIA = async (dados: {
         tipo: tipoEfetivo,
         duracaoMinutos: ehServico ? dados.duracaoMinutos : undefined,
         localPrestacao: ehServico ? dados.localPrestacao : undefined,
-        categoriaNome: dados.categoriaNome,
+        categoriaNome: categoriaLimpa || undefined,
+        subcategoriaNome: subcategoriaLimpa || undefined,
+        grupoNome: grupoLimpo || undefined,
+        trilhaCategoria: trilhaCompleta || undefined,
         descricaoAtual: dados.descricao,
         codigoBarras: eanAtualValido ? eanAtualDigitos : undefined,
         segmentoLoja: ramoEfetivo || undefined,
@@ -2234,8 +2312,8 @@ export const atualizarProdutoExistenteComIA = async (dados: {
   const geminiPromise = (async (): Promise<RespostaGeminiPreencherIA | null> => {
     if (termoReferencia.length < 2) return null;
     const chaveCacheGemini = criarChaveCacheEscopada(
-      'hubi_gemini_texto_v25',
-      `${tipoEfetivo}::${termoReferencia}::${ramoEfetivo}`,
+      'hubi_gemini_texto_v26',
+      `${tipoEfetivo}::${termoReferencia}::${ramoEfetivo}::${trilhaCompleta}`,
       dados.loja?.id
     );
     const geminiEmCache = lerCacheHibridoSessao(cacheGeminiTextoPreencherMemoria, chaveCacheGemini);
@@ -2255,13 +2333,16 @@ export const atualizarProdutoExistenteComIA = async (dados: {
 SERVIÇO: "${termoReferencia}"
 ${ramoEfetivo ? `RAMO DE ATIVIDADE DA LOJA: "${ramoEfetivo}"` : ''}
 ${especialidadeEfetiva ? `ESPECIALIDADE DA LOJA: "${especialidadeEfetiva.slice(0, 220)}"` : ''}
-${dados.categoriaNome ? `CATEGORIA ATUAL: "${dados.categoriaNome}"` : ''}
+${categoriaLimpa ? `CATEGORIA ATUAL: "${categoriaLimpa}"` : ''}
+${subcategoriaLimpa ? `SUBCATEGORIA: "${subcategoriaLimpa}"` : ''}
+${grupoLimpo ? `GRUPO / SUB-SUBCATEGORIA: "${grupoLimpo}"` : ''}
+${trilhaCompleta && trilhaCompleta !== categoriaLimpa ? `HIERARQUIA COMPLETA: "${trilhaCompleta}"` : ''}
 ${dados.duracaoMinutos && dados.duracaoMinutos > 0 ? `DURAÇÃO ESTIMADA: ${dados.duracaoMinutos} minutos` : ''}
 ${dados.localPrestacao ? `MODALIDADE: ${MAPA_LOCAL_ATENDIMENTO_IA[dados.localPrestacao]}` : ''}
 
 Campos obrigatórios do JSON:
 - "nome_padronizado": string limpa e profissional do serviço "${termoReferencia}".
-- "descricao_curta": texto acolhedor e consultivo focado em atendimento e experiência do cliente dentro do segmento da loja${ramoEfetivo ? ` ("${ramoEfetivo}")` : ''}, em 3 a 4 bullet points curtos (máximo de 400 caracteres). PROIBIDO usar termos de produto físico como "embalagem", "envio", "frete", "nota fiscal", "marca", "modelo" ou "garantia de fábrica".
+- "descricao_curta": texto acolhedor e consultivo focado em atendimento e experiência do cliente dentro do segmento da loja${ramoEfetivo ? ` ("${ramoEfetivo}")` : ''} e da subcategoria/grupo informado, em 3 a 4 bullet points curtos (máximo de 400 caracteres). PROIBIDO usar termos de produto físico como "embalagem", "envio", "frete", "nota fiscal", "marca", "modelo" ou "garantia de fábrica".
 - "categoria_sugerida": categoria de serviço em pt-BR compatível com o ramo da loja.
 - "tipo_unidade": "un".
 - "peso_kg", "altura_cm", "largura_cm", "comprimento_cm": 0.`
@@ -2270,7 +2351,10 @@ PRODUTO: "${termoReferencia}"
 ${termoLimpoContexto !== termoReferencia ? `NOME COMERCIAL LIMPO (referência): "${termoLimpoContexto}"` : ''}
 ${ramoEfetivo ? `RAMO DE ATIVIDADE DA LOJA: "${ramoEfetivo}"` : ''}
 ${sobreLoja ? `SOBRE A LOJA: "${sobreLoja.slice(0, 220)}"` : ''}
-${dados.categoriaNome ? `CATEGORIA ATUAL: "${dados.categoriaNome}"` : ''}
+${categoriaLimpa ? `CATEGORIA ATUAL: "${categoriaLimpa}"` : ''}
+${subcategoriaLimpa ? `SUBCATEGORIA: "${subcategoriaLimpa}"` : ''}
+${grupoLimpo ? `GRUPO / SUB-SUBCATEGORIA: "${grupoLimpo}"` : ''}
+${trilhaCompleta && trilhaCompleta !== categoriaLimpa ? `HIERARQUIA COMPLETA: "${trilhaCompleta}"` : ''}
 ${dados.codigoBarras ? `EAN: "${dados.codigoBarras}"` : ''}
 
 Campos obrigatórios do JSON:
@@ -2803,6 +2887,9 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
   nomeItem: string;
   tipoItem: 'produto' | 'servico';
   categoriaNome?: string;
+  subcategoriaNome?: string;
+  grupoNome?: string;
+  trilhaCategoria?: string;
   segmento?: string;
   especialidade?: string;
   cidade?: string;
@@ -2825,9 +2912,30 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
   const estado = (params.estado || locLoja.estado || '').trim();
   const localidadeTexto = [cidade, estado].filter(Boolean).join(' - ') || 'Brasil';
 
+  const categoriaLimpa = (params.categoriaNome || '').trim();
+  const subcategoriaLimpa = (params.subcategoriaNome || '').trim();
+  const grupoLimpo = (params.grupoNome || '').trim();
+  const trilhaCompleta = (
+    params.trilhaCategoria ||
+    [categoriaLimpa, subcategoriaLimpa, grupoLimpo].filter(Boolean).join(' > ')
+  ).trim();
+  const taxonomiaEspecifica = obterTermoEspecificoTaxonomia({
+    categoriaNome: categoriaLimpa,
+    subcategoriaNome: subcategoriaLimpa,
+    grupoNome: grupoLimpo,
+    trilhaCategoria: trilhaCompleta,
+  });
+
+  const normalizarSemAcento = (txt: string) =>
+    txt.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
+  const taxonomiaParaQuery =
+    taxonomiaEspecifica && !normalizarSemAcento(nomeItem).includes(normalizarSemAcento(taxonomiaEspecifica))
+      ? taxonomiaEspecifica
+      : '';
+
   const ehServico = params.tipoItem === 'servico';
   const perfilPublico = ehServico
-    ? detectarPerfilPublicoServico(nomeItem, params.categoriaNome)
+    ? detectarPerfilPublicoServico(nomeItem, trilhaCompleta || categoriaLimpa)
     : 'neutro';
 
   // 1. Query contextualizada na Serper.dev (~300ms)
@@ -2835,14 +2943,22 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
   if (ehServico) {
     const localQuery = [cidade, estado].filter(Boolean).join(' ').trim();
     if (perfilPublico === 'feminino_estetica') {
-      querySerper = `"${nomeItem}" preco salao beleza ${localQuery} -barbearia -barber`.trim();
+      querySerper = `"${nomeItem}" ${taxonomiaParaQuery} preco salao beleza ${localQuery} -barbearia -barber`
+        .replace(/\s+/g, ' ')
+        .trim();
     } else if (perfilPublico === 'masculino') {
-      querySerper = `"${nomeItem}" preco barbearia ${localQuery}`.trim();
+      querySerper = `"${nomeItem}" ${taxonomiaParaQuery} preco barbearia ${localQuery}`
+        .replace(/\s+/g, ' ')
+        .trim();
     } else {
-      querySerper = `"${nomeItem}" preco ${ramoCurto || 'salao'} ${localQuery} -barbearia -barber`.trim();
+      querySerper = `"${nomeItem}" ${taxonomiaParaQuery} preco ${ramoCurto || 'salao'} ${localQuery} -barbearia -barber`
+        .replace(/\s+/g, ' ')
+        .trim();
     }
   } else {
-    querySerper = `"${nomeItem}" ${ramoCurto} preco`.replace(/\s+/g, ' ').trim();
+    querySerper = `"${nomeItem}" ${taxonomiaParaQuery} ${ramoCurto} preco`
+      .replace(/\s+/g, ' ')
+      .trim();
   }
 
   let snippetsBrutos: SnippetRadarSerper[] = await buscarSnippetsRadarSerper({
@@ -2855,8 +2971,10 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
   // Fallback rápido se a query estrita com aspas vier vazia
   if (snippetsBrutos.length < 4) {
     const queryAmpla = ehServico
-      ? `${nomeItem} preco ${[cidade, estado].filter(Boolean).join(' ')}`.trim()
-      : `${nomeItem} ${ramoCurto} preco`.trim();
+      ? `${nomeItem} ${taxonomiaParaQuery} preco ${[cidade, estado].filter(Boolean).join(' ')}`
+          .replace(/\s+/g, ' ')
+          .trim()
+      : `${nomeItem} ${taxonomiaParaQuery} ${ramoCurto} preco`.replace(/\s+/g, ' ').trim();
     if (queryAmpla.toLowerCase() !== querySerper.toLowerCase()) {
       const extras = await buscarSnippetsRadarSerper({
         query: queryAmpla,
@@ -2917,13 +3035,16 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
 Analise os resultados reais coletados da web abaixo e extraia/normalize entre 8 e 10 ${ehServico ? 'estabelecimentos locais ou plataformas de agendamento distintos' : 'lojas ou marketplaces distintos'} com seus respectivos preços em BRL (R$) e links reais.
 
 ITEM PESQUISADO: "${nomeItem}" (${ehServico ? 'Serviço' : 'Produto'})
-${params.categoriaNome ? `CATEGORIA: "${params.categoriaNome}"` : ''}
+${categoriaLimpa ? `CATEGORIA: "${categoriaLimpa}"` : ''}
+${subcategoriaLimpa ? `SUBCATEGORIA: "${subcategoriaLimpa}"` : ''}
+${grupoLimpo ? `GRUPO / SUB-SUBCATEGORIA: "${grupoLimpo}"` : ''}
+${trilhaCompleta && trilhaCompleta !== categoriaLimpa ? `HIERARQUIA COMPLETA: "${trilhaCompleta}"` : ''}
 ${segmento ? `SEGMENTO: "${segmento}"` : ''}
 ${especialidade ? `ESPECIALIDADE: "${especialidade}"` : ''}
 ${ehServico ? `LOCALIDADE: "${localidadeTexto}"` : ''}
 
 REGRAS OBRIGATÓRIAS:
-1. ${regraEspecifica}
+1. ${regraEspecifica}${taxonomiaEspecifica ? ` ATENÇÃO TAXONÔMICA CRÍTICA: este item pertence especificamente a "${trilhaCompleta || taxonomiaEspecifica}". Descarte imediatamente qualquer estabelecimento, clínica, produto ou preço de outro nicho que não corresponda a "${taxonomiaEspecifica}".` : ''}
 2. Retorne no mínimo 8 e no máximo 10 itens com nomes de ${ehServico ? 'estabelecimentos' : 'lojas'} distintos (nunca repita o mesmo nome).
 3. Use os preços e URLs dos snippets abaixo sempre que disponíveis. Caso faltem preços explícitos nos snippets para completar 8 a 10 referências na região, você pode complementar com faixas médias realistas do mercado local brasileiro mantendo preços coerentes e coerência com o segmento.
 4. Responda EXCLUSIVAMENTE JSON válido no formato:

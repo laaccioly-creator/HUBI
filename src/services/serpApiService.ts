@@ -115,39 +115,54 @@ export const ehRamoAtividadeAdulto = (ramoAtividade?: string, contextoExtra?: st
 };
 
 /**
- * Higieniza o termo do produto (removendo códigos internos e dimensões entre parênteses)
- * e concatena o ramo de atividade curto da loja quando ainda não estiver presente.
+ * Higieniza o termo do produto e concatena contexto taxonômico (subcategoria/grupo)
+ * e o ramo de atividade curto da loja quando ainda não estiverem presentes.
  */
-export const montarQueryEnriquecidaComRamo = (termo: string, ramoAtividade?: string): string => {
-  const termoLimpo = limparTermoParaBuscaGoogle(termo) || String(termo || '').trim();
-  if (!termoLimpo) return '';
-
-  const ramoCurto = extrairRamoCurtoLoja(ramoAtividade);
-  if (!ramoCurto) return termoLimpo;
-
-  const termoNorm = normalizarSemAcentos(termoLimpo);
-  const ramoNorm = normalizarSemAcentos(ramoCurto);
-  if (termoNorm.includes(ramoNorm)) {
-    return termoLimpo;
-  }
-
-  return `${termoLimpo} ${ramoCurto}`.trim();
-};
-
-/**
- * Monta query limpa e natural focada em procedimentos/atendimentos presenciais
- * quando `tipoItem === 'servico'`, deixando a filtragem de lojas/cosméticos em memória no `catalogJevService`.
- */
-export const montarQueryFotoServico = (
+export const montarQueryEnriquecidaComRamo = (
   termo: string,
   ramoAtividade?: string,
-  especialidadeLoja?: string
+  contextoCategoria?: string
 ): string => {
   const termoLimpo = limparTermoParaBuscaGoogle(termo) || String(termo || '').trim();
   if (!termoLimpo) return '';
 
+  const categoriaLimpa = String(contextoCategoria || '').trim();
+  const termoNorm = normalizarSemAcentos(termoLimpo);
+  const categoriaNorm = normalizarSemAcentos(categoriaLimpa);
+  const baseComCategoria =
+    categoriaLimpa && categoriaNorm && !termoNorm.includes(categoriaNorm)
+      ? `${termoLimpo} ${categoriaLimpa}`.trim()
+      : termoLimpo;
+
+  const ramoCurto = extrairRamoCurtoLoja(ramoAtividade);
+  if (!ramoCurto) return baseComCategoria;
+
+  const baseNorm = normalizarSemAcentos(baseComCategoria);
+  const ramoNorm = normalizarSemAcentos(ramoCurto);
+  if (baseNorm.includes(ramoNorm)) {
+    return baseComCategoria;
+  }
+
+  return `${baseComCategoria} ${ramoCurto}`.trim();
+};
+
+/**
+ * Monta query limpa e natural focada em procedimentos/atendimentos presenciais
+ * quando `tipoItem === 'servico'`, incorporando subcategoria/grupo quando disponível
+ * para evitar resultados de nichos errados.
+ */
+export const montarQueryFotoServico = (
+  termo: string,
+  ramoAtividade?: string,
+  especialidadeLoja?: string,
+  contextoCategoria?: string
+): string => {
+  const termoLimpo = limparTermoParaBuscaGoogle(termo) || String(termo || '').trim();
+  if (!termoLimpo) return '';
+
+  const categoriaLimpa = String(contextoCategoria || '').trim();
   const contextoCombinado = normalizarSemAcentos(
-    `${ramoAtividade || ''} ${especialidadeLoja || ''} ${termoLimpo}`
+    `${ramoAtividade || ''} ${especialidadeLoja || ''} ${categoriaLimpa} ${termoLimpo}`
   );
   const ramoCurto = extrairRamoCurtoLoja(ramoAtividade);
 
@@ -183,7 +198,13 @@ export const montarQueryFotoServico = (
     contextoServico = 'servico tecnico atendimento';
   }
 
-  return `"${termoLimpo}" ${contextoServico}`.trim();
+  const termoNorm = normalizarSemAcentos(termoLimpo);
+  const categoriaNorm = normalizarSemAcentos(categoriaLimpa);
+  const incluiCategoria = Boolean(categoriaLimpa && categoriaNorm && !termoNorm.includes(categoriaNorm));
+
+  return incluiCategoria
+    ? `"${termoLimpo}" ${categoriaLimpa} ${contextoServico}`.trim()
+    : `"${termoLimpo}" ${contextoServico}`.trim();
 };
 
 /**
@@ -763,6 +784,7 @@ export const buscarFotosGoogleImagesSerpApi = async (
     ramoAtividade?: string;
     tipoItem?: 'produto' | 'servico';
     especialidadeLoja?: string;
+    contextoCategoria?: string;
   }
 ): Promise<FotoResultadoSerpApi[]> => {
   let chaveLimpa = (apiKey || '').trim();
@@ -781,8 +803,8 @@ export const buscarFotosGoogleImagesSerpApi = async (
 
   const queryFinal =
     tipoItem === 'servico'
-      ? montarQueryFotoServico(termo, ramoAtividade, opcoes?.especialidadeLoja)
-      : montarQueryEnriquecidaComRamo(termo, ramoAtividade);
+      ? montarQueryFotoServico(termo, ramoAtividade, opcoes?.especialidadeLoja, opcoes?.contextoCategoria)
+      : montarQueryEnriquecidaComRamo(termo, ramoAtividade, opcoes?.contextoCategoria);
   const ramoCurto = extrairRamoCurtoLoja(ramoAtividade);
   const safeOff = ehRamoAtividadeAdulto(ramoAtividade, queryFinal);
   const prefixoTipoCache = tipoItem === 'servico' ? '|servico' : '';
@@ -958,8 +980,8 @@ export const buscarFotosGoogleImagesSerpApi = async (
     const termoEnxuto = extrairTermoEnxutoBusca(termoBaseLimpo, 4);
     const queryEnxutaComRamo =
       tipoItem === 'servico'
-        ? montarQueryFotoServico(termoEnxuto, ramoAtividade, opcoes?.especialidadeLoja)
-        : montarQueryEnriquecidaComRamo(termoEnxuto, ramoAtividade);
+        ? montarQueryFotoServico(termoEnxuto, ramoAtividade, opcoes?.especialidadeLoja, opcoes?.contextoCategoria)
+        : montarQueryEnriquecidaComRamo(termoEnxuto, ramoAtividade, opcoes?.contextoCategoria);
     if (queryEnxutaComRamo && queryEnxutaComRamo.toLowerCase() !== queryFinal.toLowerCase()) {
       logSerpAviso(`[FALLBACK AUTOMÁTICO] Query longa "${queryFinal}" sem fotos. Buscando termo enxuto: "${queryEnxutaComRamo}"...`);
       const fotosEnxutas = await buscarFotosGoogleImagesSerpApi(termoEnxuto, chaveLimpa, opcoes);
