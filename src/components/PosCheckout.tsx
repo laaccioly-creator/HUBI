@@ -50,8 +50,9 @@ import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import { useCart, FORMA_ENTREGA_RETIRADA_PADRAO, CartItem } from '../contexts/CartContext';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { useTheme } from '../contexts/ThemeContext';
-import { Produto, VariacaoProduto, Cliente, FormaPagamento, TabelaPreco, Pedido, ItemPedido, Categoria, StatusPedido, StatusPagamento, TipoPagamento, PedidoEntrega, Cupom } from '../types';
+import { Produto, VariacaoProduto, Cliente, FormaPagamento, TabelaPreco, Pedido, ItemPedido, Categoria, StatusPedido, StatusPagamento, TipoPagamento, PedidoEntrega, Cupom, ItemCombo } from '../types';
 import { CupomService } from '../services/cupomService';
+import { comboService, calcularEstoqueVirtualCombo } from '../services/comboService';
 import { PrintService, formatarDataRecibo, obterDadosPagamentoRecibo } from '../services/printService';
 import { ModalNovoCliente } from './ModalNovoCliente';
 import { ModalLeitorCodigoBarras } from './ModalLeitorCodigoBarras';
@@ -367,6 +368,7 @@ export const PosCheckout: React.FC = () => {
   } = useNetworkStatus(loja?.id);
 
   const [produtos, setProdutos] = useState<Produto[]>([]);
+  const [itensComboPorProduto, setItensComboPorProduto] = useState<Map<string, ItemCombo[]>>(() => new Map());
   const [categorias, setCategorias] = useState<Categoria[]>([]);
   const [categoriaSelecionada, setCategoriaSelecionada] = useState<string>('todas');
   const [clientes, setClientes] = useState<Cliente[]>([]);
@@ -720,6 +722,40 @@ export const PosCheckout: React.FC = () => {
     setLinhasPagamento(prev => prev.filter(l => l.id !== linhaId));
   };
 
+  const aplicarEstoqueVirtualCombos = useCallback(
+    (listaProds: Produto[], mapaCombos: Map<string, ItemCombo[]>): Produto[] => {
+      if (mapaCombos.size === 0) return listaProds;
+      const porId = new Map<string, Produto>();
+      listaProds.forEach((pr) => porId.set(pr.id, pr));
+
+      return listaProds.map((p) => {
+        if (!p.eh_combo || p.tipo_item === 'servico') return p;
+        const composicao = mapaCombos.get(p.id);
+        if (!composicao || composicao.length === 0) return p;
+
+        const estoqueVirtual = calcularEstoqueVirtualCombo(
+          composicao.map((ic) => {
+            const filhoAtual = porId.get(ic.produto_filho_id);
+            const varAtual =
+              ic.variacao_filho_id && filhoAtual?.variacoes
+                ? filhoAtual.variacoes.find((v) => v.id === ic.variacao_filho_id)
+                : ic.variacao_filho;
+            const estDisponivel = varAtual
+              ? Number(varAtual.quantidade_estoque || 0)
+              : Number((filhoAtual ?? ic.produto_filho)?.quantidade_estoque || 0);
+            return {
+              quantidade: Number(ic.quantidade || 1),
+              estoqueDisponivel: estDisponivel
+            };
+          })
+        );
+
+        return { ...p, quantidade_estoque: estoqueVirtual };
+      });
+    },
+    []
+  );
+
   useEffect(() => {
     if (!loja?.id) return;
     const carregarDados = async () => {
@@ -727,7 +763,19 @@ export const PosCheckout: React.FC = () => {
         setCarregando(true);
         // Carregamento Híbrido: sincroniza do Supabase para o IndexedDB e traz os dados
         const dados = await SyncService.baixarDadosParaOffline(loja.id);
-        if (dados?.produtos) setProdutos(dados.produtos);
+        if (dados?.produtos) {
+          const comboIds = dados.produtos.filter((p) => p.eh_combo).map((p) => p.id);
+          let mapaCombos = new Map<string, ItemCombo[]>();
+          if (comboIds.length > 0 && navigator.onLine) {
+            try {
+              mapaCombos = await comboService.listarItensCombosLoja(loja.id, comboIds);
+            } catch {
+              mapaCombos = new Map();
+            }
+          }
+          setItensComboPorProduto(mapaCombos);
+          setProdutos(aplicarEstoqueVirtualCombos(dados.produtos, mapaCombos));
+        }
         if (dados?.clientes) setClientes(dados.clientes);
 
         // Buscar categorias da loja
@@ -769,7 +817,17 @@ export const PosCheckout: React.FC = () => {
     try {
       const dados = await SyncService.baixarDadosParaOffline(loja.id);
       if (dados?.produtos && dados.produtos.length > 0) {
-        setProdutos(dados.produtos);
+        const comboIds = dados.produtos.filter((p) => p.eh_combo).map((p) => p.id);
+        let mapaCombos = new Map<string, ItemCombo[]>();
+        if (comboIds.length > 0 && navigator.onLine) {
+          try {
+            mapaCombos = await comboService.listarItensCombosLoja(loja.id, comboIds);
+          } catch {
+            mapaCombos = new Map();
+          }
+        }
+        setItensComboPorProduto(mapaCombos);
+        setProdutos(aplicarEstoqueVirtualCombos(dados.produtos, mapaCombos));
       }
     } catch (err) {
       console.warn('Aviso ao sincronizar produtos atualizados no PDV:', err);
@@ -2291,17 +2349,65 @@ export const PosCheckout: React.FC = () => {
       await SyncService.registrarVendaOffline(vendaOffline);
       await atualizarContadorPendentes();
 
-      // Abater estoque local em memória para resposta instantânea
-      setProdutos(prev => prev.map(p => {
-        const itemVendido = itens.find(it => it.produto.id === p.id);
-        if (itemVendido) {
+      // Abater estoque local em memória (incluindo expansão proporcional de componentes de Kits/Combos)
+      const deducoesProduto = new Map<string, number>();
+      const deducoesVariacao = new Map<string, number>();
+      itens.forEach((it) => {
+        if (it.produto.tipo_item === 'servico') return;
+        const comps = it.produto.eh_combo ? itensComboPorProduto.get(it.produto.id) : undefined;
+        if (it.produto.eh_combo && comps && comps.length > 0) {
+          comps.forEach((c) => {
+            const qtdDeduzir = Number((Number(c.quantidade || 1) * Number(it.quantidade || 0)).toFixed(3));
+            if (c.variacao_filho_id) {
+              deducoesVariacao.set(
+                c.variacao_filho_id,
+                (deducoesVariacao.get(c.variacao_filho_id) || 0) + qtdDeduzir
+              );
+            } else {
+              deducoesProduto.set(
+                c.produto_filho_id,
+                (deducoesProduto.get(c.produto_filho_id) || 0) + qtdDeduzir
+              );
+            }
+          });
+        } else if (it.variacao?.id) {
+          deducoesVariacao.set(
+            it.variacao.id,
+            (deducoesVariacao.get(it.variacao.id) || 0) + Number(it.quantidade || 0)
+          );
+        } else {
+          deducoesProduto.set(
+            it.produto.id,
+            (deducoesProduto.get(it.produto.id) || 0) + Number(it.quantidade || 0)
+          );
+        }
+      });
+
+      setProdutos((prev) => {
+        const atualizados = prev.map((p) => {
+          let variacoesAtualizadas = p.variacoes;
+          let houveBaixaVar = false;
+          if (p.variacoes && p.variacoes.length > 0) {
+            variacoesAtualizadas = p.variacoes.map((v) => {
+              const dedVar = deducoesVariacao.get(v.id);
+              if (!dedVar) return v;
+              houveBaixaVar = true;
+              return { ...v, quantidade_estoque: Math.max(0, Number(v.quantidade_estoque || 0) - dedVar) };
+            });
+          }
+          const dedProd = deducoesProduto.get(p.id) || 0;
+          if (!dedProd && !houveBaixaVar) return p;
+          const novoEstoquePai = houveBaixaVar && variacoesAtualizadas
+            ? variacoesAtualizadas.reduce((acc, v) => acc + Number(v.quantidade_estoque || 0), 0)
+            : Math.max(0, Number(p.quantidade_estoque || 0) - dedProd);
           return {
             ...p,
-            quantidade_estoque: Math.max(0, (p.quantidade_estoque || 0) - itemVendido.quantidade)
+            variacoes: variacoesAtualizadas,
+            quantidade_estoque: novoEstoquePai
           };
-        }
-        return p;
-      }));
+        });
+        return aplicarEstoqueVirtualCombos(atualizados, itensComboPorProduto);
+      });
 
       const pedidoOfflineCompleto: Pedido = {
         id: idLocal,
@@ -2729,6 +2835,11 @@ export const PosCheckout: React.FC = () => {
                                 }`}>
                                   <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
                                 </div>
+                              )}
+                              {produto.eh_combo && (
+                                <span className="absolute top-1 left-1 z-10 bg-emerald-300 text-black border border-emerald-400 font-bold text-[8px] px-1.5 py-0.5 rounded shadow uppercase tracking-wider">
+                                  Kit / Combo
+                                </span>
                               )}
                               {isEsgotado ? (
                                 <div className="absolute inset-0 bg-black/65 backdrop-blur-[1px] flex items-center justify-center p-1">

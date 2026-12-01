@@ -1,0 +1,872 @@
+// =============================================================================
+// COMPONENTE: ConstrutorKitCombo.tsx
+// Construtor visual unificado de Kits (Produtos) e Combos/Pacotes (Serviços)
+// com herança automática de duração e profissionais habilitados dos filhos.
+// =============================================================================
+
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  PackageCheck,
+  Layers,
+  Plus,
+  Trash2,
+  Clock,
+  Users,
+  AlertTriangle,
+  Search,
+  ArrowUp,
+  ArrowDown,
+  RefreshCw,
+  ExternalLink,
+  CheckCircle2
+} from 'lucide-react';
+import {
+  calcularDuracaoTotalComboServicos,
+  calcularEstoqueVirtualCombo,
+  calcularTotaisComboProduto,
+  comboService
+} from '../../services/comboService';
+import type { ItemComboInput, Produto, UsuarioLoja, VariacaoProduto } from '../../types';
+
+interface ConstrutorKitComboProps {
+  lojaId: string;
+  produtoAtualId?: string | null;
+  tipoItem: 'produto' | 'servico';
+  ehCombo: boolean;
+  onChangeEhCombo: (valor: boolean) => void;
+  itens: ItemComboInput[];
+  onChangeItens: (novosItens: ItemComboInput[]) => void;
+  permiteEscalonamentoGerencia?: boolean;
+  onChangePermiteEscalonamentoGerencia?: (valor: boolean) => void;
+  onAplicarCustoCalculado?: (custo: number) => void;
+  onAplicarPrecoSugerido?: (precoAvulso: number) => void;
+  onDuracaoTotalCalculada?: (duracaoMin: number) => void;
+  onEstoqueVirtualCalculado?: (estoqueVirtual: number) => void;
+}
+
+function formatarRelogioOffset(minutos: number): string {
+  const m = Math.max(0, Math.round(minutos));
+  const h = Math.floor(m / 60);
+  const rest = m % 60;
+  return `${String(h).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
+}
+
+export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
+  lojaId,
+  produtoAtualId,
+  tipoItem,
+  ehCombo,
+  onChangeEhCombo,
+  itens,
+  onChangeItens,
+  permiteEscalonamentoGerencia = true,
+  onChangePermiteEscalonamentoGerencia,
+  onAplicarCustoCalculado,
+  onAplicarPrecoSugerido,
+  onDuracaoTotalCalculada,
+  onEstoqueVirtualCalculado
+}) => {
+  const [catalogoFilhos, setCatalogoFilhos] = useState<Produto[]>([]);
+  const [profissionaisPorServicoId, setProfissionaisPorServicoId] = useState<Record<string, UsuarioLoja[]>>({});
+  const [carregandoCatalogo, setCarregandoCatalogo] = useState<boolean>(false);
+
+  const [buscaFilho, setBuscaFilho] = useState<string>('');
+  const [filhoSelecionadoId, setFilhoSelecionadoId] = useState<string>('');
+  const [variacaoSelecionadaId, setVariacaoSelecionadaId] = useState<string>('');
+  const [quantidadeAdicao, setQuantidadeAdicao] = useState<string>('1');
+
+  const carregarCatalogo = async () => {
+    if (!lojaId || !ehCombo) return;
+    setCarregandoCatalogo(true);
+    try {
+      const res = await comboService.listarCatalogoComponentesLoja(
+        lojaId,
+        tipoItem,
+        produtoAtualId || undefined
+      );
+      setCatalogoFilhos(res.produtos);
+      setProfissionaisPorServicoId(res.profissionaisPorServicoId);
+    } finally {
+      setCarregandoCatalogo(false);
+    }
+  };
+
+  useEffect(() => {
+    if (ehCombo && lojaId) {
+      void carregarCatalogo();
+    } else {
+      setBuscaFilho('');
+      setFilhoSelecionadoId('');
+      setVariacaoSelecionadaId('');
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lojaId, tipoItem, ehCombo, produtoAtualId]);
+
+  const mapaProdutosFilho = useMemo(() => {
+    const mapa = new Map<string, Produto>();
+    catalogoFilhos.forEach((p) => mapa.set(p.id, p));
+    return mapa;
+  }, [catalogoFilhos]);
+
+  const mapaVariacoesFilho = useMemo(() => {
+    const mapa = new Map<string, VariacaoProduto>();
+    catalogoFilhos.forEach((p) => {
+      (p.variacoes || []).forEach((v) => mapa.set(v.id, v));
+    });
+    return mapa;
+  }, [catalogoFilhos]);
+
+  const catalogoFiltrado = useMemo(() => {
+    const termo = buscaFilho.trim().toLowerCase();
+    if (!termo) return catalogoFilhos;
+    return catalogoFilhos.filter((p) => p.nome.toLowerCase().includes(termo));
+  }, [catalogoFilhos, buscaFilho]);
+
+  const produtoSelecionado = useMemo(
+    () => (filhoSelecionadoId ? mapaProdutosFilho.get(filhoSelecionadoId) || null : null),
+    [filhoSelecionadoId, mapaProdutosFilho]
+  );
+
+  // Totais calculados para Kit de Produtos
+  const resumoProdutos = useMemo(() => {
+    if (tipoItem !== 'produto' || !ehCombo || itens.length === 0) {
+      return { custoTotal: 0, precoAvulsoTotal: 0, estoqueVirtual: 0 };
+    }
+
+    const baseEstoque = itens.map((item) => {
+      const prod = mapaProdutosFilho.get(item.produto_filho_id);
+      const variacao = item.variacao_filho_id ? mapaVariacoesFilho.get(item.variacao_filho_id) : undefined;
+      const estoqueDisponivel = variacao
+        ? Number(variacao.quantidade_estoque || 0)
+        : Number(prod?.quantidade_estoque || 0);
+      return {
+        quantidade: Number(item.quantidade || 1),
+        estoqueDisponivel
+      };
+    });
+
+    const baseValores = itens.map((item) => {
+      const prod = mapaProdutosFilho.get(item.produto_filho_id);
+      const variacao = item.variacao_filho_id ? mapaVariacoesFilho.get(item.variacao_filho_id) : undefined;
+      const precoVenda = variacao
+        ? Number(variacao.preco_venda_varejo || prod?.preco_venda_varejo || 0)
+        : Number(prod?.preco_venda_varejo || 0);
+      return {
+        quantidade: Number(item.quantidade || 1),
+        precoCusto: Number(prod?.preco_custo || 0),
+        precoVenda
+      };
+    });
+
+    return {
+      ...calcularTotaisComboProduto(baseValores),
+      estoqueVirtual: calcularEstoqueVirtualCombo(baseEstoque)
+    };
+  }, [tipoItem, ehCombo, itens, mapaProdutosFilho, mapaVariacoesFilho]);
+
+  // Totais e Linha do Tempo para Combo de Serviços
+  const resumoServicos = useMemo(() => {
+    if (tipoItem !== 'servico' || !ehCombo || itens.length === 0) {
+      return {
+        duracaoTotal: 0,
+        precoAvulsoTotal: 0,
+        timelineTexto: '',
+        servicosSemProfissional: [] as Produto[]
+      };
+    }
+
+    const ordenados = [...itens].sort((a, b) => a.ordem - b.ordem || a.offset_minutos - b.offset_minutos);
+    const baseDuracao = ordenados.map((item) => {
+      const prod = mapaProdutosFilho.get(item.produto_filho_id);
+      const dur =
+        item.duracao_override_minutos ??
+        (prod?.duracao_estimada_minutos ? Number(prod.duracao_estimada_minutos) : 30);
+      return {
+        offset_minutos: Number(item.offset_minutos || 0),
+        duracao_efetiva_minutos: dur
+      };
+    });
+
+    const duracaoTotal = calcularDuracaoTotalComboServicos(baseDuracao);
+    const precoAvulsoTotal = Number(
+      ordenados
+        .reduce((acc, item) => acc + Number(mapaProdutosFilho.get(item.produto_filho_id)?.preco_venda_varejo || 0), 0)
+        .toFixed(2)
+    );
+
+    // Agrupa itens por janela de horário para exibição em Linha do Tempo legível
+    const gruposPorJanela = new Map<string, { ini: number; fim: number; nomes: string[] }>();
+    const semProfMap = new Map<string, Produto>();
+
+    ordenados.forEach((item) => {
+      const prod = mapaProdutosFilho.get(item.produto_filho_id);
+      const nome = prod?.nome || 'Serviço';
+      const dur =
+        item.duracao_override_minutos ??
+        (prod?.duracao_estimada_minutos ? Number(prod.duracao_estimada_minutos) : 30);
+      const ini = Math.max(0, Number(item.offset_minutos || 0));
+      const fim = ini + Math.max(5, dur);
+      const chave = `${ini}-${fim}`;
+
+      const grp = gruposPorJanela.get(chave) || { ini, fim, nomes: [] };
+      grp.nomes.push(nome);
+      gruposPorJanela.set(chave, grp);
+
+      const profs = profissionaisPorServicoId[item.produto_filho_id] || [];
+      if (prod && profs.length === 0) {
+        semProfMap.set(prod.id, prod);
+      }
+    });
+
+    const blocosTimeline = Array.from(gruposPorJanela.values())
+      .sort((a, b) => a.ini - b.ini || a.fim - b.fim)
+      .map((g) => {
+        const tag = g.nomes.length > 1 ? ' [Simultâneos]' : '';
+        return `${formatarRelogioOffset(g.ini)}–${formatarRelogioOffset(g.fim)} ${g.nomes.join(' + ')}${tag}`;
+      });
+
+    return {
+      duracaoTotal,
+      precoAvulsoTotal,
+      timelineTexto: blocosTimeline.join('  →  '),
+      servicosSemProfissional: Array.from(semProfMap.values())
+    };
+  }, [tipoItem, ehCombo, itens, mapaProdutosFilho, profissionaisPorServicoId]);
+
+  useEffect(() => {
+    if (ehCombo && tipoItem === 'produto' && onEstoqueVirtualCalculado && catalogoFilhos.length > 0) {
+      onEstoqueVirtualCalculado(resumoProdutos.estoqueVirtual);
+    }
+  }, [ehCombo, tipoItem, resumoProdutos.estoqueVirtual, catalogoFilhos.length, onEstoqueVirtualCalculado]);
+
+  useEffect(() => {
+    if (ehCombo && tipoItem === 'servico' && onDuracaoTotalCalculada && resumoServicos.duracaoTotal > 0) {
+      onDuracaoTotalCalculada(resumoServicos.duracaoTotal);
+    }
+  }, [ehCombo, tipoItem, resumoServicos.duracaoTotal, onDuracaoTotalCalculada]);
+
+  const handleAdicionarItem = () => {
+    if (!produtoSelecionado) return;
+
+    if (tipoItem === 'produto') {
+      const temVars = Boolean(produtoSelecionado.tem_variacoes && (produtoSelecionado.variacoes?.length || 0) > 0);
+      const variacaoIdAlvo = temVars
+        ? variacaoSelecionadaId || produtoSelecionado.variacoes![0].id
+        : null;
+      const qtd = Math.max(0.001, Number(String(quantidadeAdicao).replace(',', '.')) || 1);
+
+      const idxExistente = itens.findIndex(
+        (it) =>
+          it.produto_filho_id === produtoSelecionado.id &&
+          (it.variacao_filho_id || null) === (variacaoIdAlvo || null)
+      );
+
+      if (idxExistente >= 0) {
+        const copia = [...itens];
+        copia[idxExistente] = {
+          ...copia[idxExistente],
+          quantidade: Number((Number(copia[idxExistente].quantidade) + qtd).toFixed(3))
+        };
+        onChangeItens(copia);
+      } else {
+        onChangeItens([
+          ...itens,
+          {
+            produto_filho_id: produtoSelecionado.id,
+            variacao_filho_id: variacaoIdAlvo,
+            quantidade: qtd,
+            ordem: itens.length + 1,
+            offset_minutos: 0,
+            duracao_override_minutos: null
+          }
+        ]);
+      }
+
+      setQuantidadeAdicao('1');
+      return;
+    }
+
+    // Serviço: calcula sugestão sequencial padrão (ou 0 para o primeiro)
+    let offsetSugerido = 0;
+    if (itens.length > 0) {
+      const ultimo = itens[itens.length - 1];
+      const prodUltimo = mapaProdutosFilho.get(ultimo.produto_filho_id);
+      const durUltimo =
+        ultimo.duracao_override_minutos ??
+        (prodUltimo?.duracao_estimada_minutos ? Number(prodUltimo.duracao_estimada_minutos) : 30);
+      offsetSugerido = Number(ultimo.offset_minutos || 0) + Math.max(5, durUltimo);
+    }
+
+    onChangeItens([
+      ...itens,
+      {
+        produto_filho_id: produtoSelecionado.id,
+        variacao_filho_id: null,
+        quantidade: 1,
+        ordem: itens.length + 1,
+        offset_minutos: offsetSugerido,
+        duracao_override_minutos: null
+      }
+    ]);
+    setFilhoSelecionadoId('');
+  };
+
+  const handleRemoverItem = (index: number) => {
+    const filtrados = itens
+      .filter((_, i) => i !== index)
+      .map((item, idx) => ({ ...item, ordem: idx + 1 }));
+    onChangeItens(filtrados);
+  };
+
+  const handleMoverItem = (index: number, direcao: -1 | 1) => {
+    const destino = index + direcao;
+    if (destino < 0 || destino >= itens.length) return;
+    const copia = [...itens];
+    const [removido] = copia.splice(index, 1);
+    copia.splice(destino, 0, removido);
+    onChangeItens(copia.map((item, idx) => ({ ...item, ordem: idx + 1 })));
+  };
+
+  const handleAtualizarItem = (index: number, patch: Partial<ItemComboInput>) => {
+    const copia = [...itens];
+    copia[index] = { ...copia[index], ...patch };
+    onChangeItens(copia);
+  };
+
+  return (
+    <div className="rounded-2xl border border-slate-300 bg-white p-4 space-y-4 shadow-xs text-black">
+      {/* Cabeçalho com Switch Principal */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex items-start gap-2.5">
+          <div className="w-9 h-9 rounded-xl bg-emerald-100 border border-emerald-300 flex items-center justify-center shrink-0 mt-0.5">
+            {tipoItem === 'servico' ? (
+              <Layers className="w-4 h-4 text-black" />
+            ) : (
+              <PackageCheck className="w-4 h-4 text-black" />
+            )}
+          </div>
+          <div>
+            <h4 className="text-sm font-bold text-black">
+              {tipoItem === 'servico'
+                ? 'Este serviço é um Combo / Pacote de Serviços'
+                : 'Este item é um Kit / Combo de Produtos'}
+            </h4>
+            <p className="text-xs text-slate-600 mt-0.5">
+              {tipoItem === 'servico'
+                ? 'Selecione serviços já cadastrados na loja; a duração e os profissionais habilitados serão herdados automaticamente.'
+                : 'Agrupe produtos ativos da loja para vender junto com baixa automática proporcional no estoque dos componentes.'}
+            </p>
+          </div>
+        </div>
+
+        <label className="inline-flex items-center gap-2.5 cursor-pointer select-none shrink-0 bg-slate-100 border border-slate-300 px-3 py-2 rounded-xl">
+          <input
+            type="checkbox"
+            checked={ehCombo}
+            onChange={(e) => onChangeEhCombo(e.target.checked)}
+            className="w-4 h-4 rounded text-emerald-500 focus:ring-emerald-400 cursor-pointer"
+          />
+          <span className="text-xs font-bold text-black">
+            {ehCombo ? 'Ativo como Kit / Combo' : 'Ativar Kit / Combo'}
+          </span>
+        </label>
+      </div>
+
+      {/* Corpo do Construtor quando ativo */}
+      {ehCombo && (
+        <div className="space-y-4 pt-3 border-t border-slate-200">
+          {/* Barra de Busca + Adição de Item/Serviço Filho */}
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-bold text-black uppercase tracking-wider">
+                {tipoItem === 'servico'
+                  ? 'Adicionar Serviço do Catálogo ao Combo'
+                  : 'Adicionar Produto ao Kit'}
+              </span>
+              <button
+                type="button"
+                onClick={() => void carregarCatalogo()}
+                disabled={carregandoCatalogo}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 cursor-pointer disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3 h-3 ${carregandoCatalogo ? 'animate-spin' : ''}`} />
+                <span>Atualizar lista</span>
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
+              <div className="md:col-span-4">
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Filtrar catálogo</label>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    value={buscaFilho}
+                    onChange={(e) => setBuscaFilho(e.target.value)}
+                    placeholder={tipoItem === 'servico' ? 'Buscar serviço...' : 'Buscar produto...'}
+                    className="w-full h-9 pl-8 pr-2.5 rounded-xl border border-slate-300 bg-white text-xs font-medium text-black focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                  />
+                </div>
+              </div>
+
+              <div className={tipoItem === 'produto' ? 'md:col-span-4' : 'md:col-span-6'}>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  {tipoItem === 'servico' ? 'Serviço cadastrado' : 'Produto cadastrado'}
+                </label>
+                <select
+                  value={filhoSelecionadoId}
+                  onChange={(e) => {
+                    const id = e.target.value;
+                    setFilhoSelecionadoId(id);
+                    const p = mapaProdutosFilho.get(id);
+                    if (p?.tem_variacoes && p.variacoes && p.variacoes.length > 0) {
+                      setVariacaoSelecionadaId(p.variacoes[0].id);
+                    } else {
+                      setVariacaoSelecionadaId('');
+                    }
+                  }}
+                  className="w-full h-9 px-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-black focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                >
+                  <option value="">
+                    {carregandoCatalogo
+                      ? 'Carregando catálogo...'
+                      : `Selecione um ${tipoItem === 'servico' ? 'serviço' : 'produto'} (${catalogoFiltrado.length})`}
+                  </option>
+                  {catalogoFiltrado.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.nome} — R$ {Number(p.preco_venda_varejo || 0).toFixed(2)}
+                      {tipoItem === 'servico'
+                        ? ` (${p.duracao_estimada_minutos || 30} min)`
+                        : ` (Est: ${Number(p.quantidade_estoque || 0)})`}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              {tipoItem === 'produto' && (
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">Qtd no Kit</label>
+                  <input
+                    type="number"
+                    min="0.001"
+                    step="1"
+                    value={quantidadeAdicao}
+                    onChange={(e) => setQuantidadeAdicao(e.target.value)}
+                    className="w-full h-9 px-2.5 rounded-xl border border-slate-300 bg-white text-xs font-bold text-black focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                  />
+                </div>
+              )}
+
+              <div className="md:col-span-2">
+                <button
+                  type="button"
+                  disabled={!produtoSelecionado}
+                  onClick={handleAdicionarItem}
+                  className="w-full h-9 px-3 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-xs inline-flex items-center justify-center gap-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>Adicionar</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Seletor de Variação quando Produto Filho tiver Grade */}
+            {tipoItem === 'produto' &&
+              produtoSelecionado?.tem_variacoes &&
+              (produtoSelecionado.variacoes?.length || 0) > 0 && (
+                <div>
+                  <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                    Variação específica do componente
+                  </label>
+                  <select
+                    value={variacaoSelecionadaId}
+                    onChange={(e) => setVariacaoSelecionadaId(e.target.value)}
+                    className="w-full sm:w-auto min-w-[240px] h-9 px-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-black focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                  >
+                    {produtoSelecionado.variacoes!.map((v) => {
+                      const label = v.combinacao_nome || `${v.valor_variacao_1}${v.valor_variacao_2 ? ` / ${v.valor_variacao_2}` : ''}`;
+                      return (
+                        <option key={v.id} value={v.id}>
+                          {label} — Est: {Number(v.quantidade_estoque || 0)} | R$ {Number(v.preco_venda_varejo || produtoSelecionado.preco_venda_varejo || 0).toFixed(2)}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              )}
+          </div>
+
+          {/* LISTA DE ITENS ADICIONADOS */}
+          {itens.length === 0 ? (
+            <div className="p-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 text-center text-xs text-slate-600">
+              {tipoItem === 'servico'
+                ? 'Nenhum serviço adicionado ainda. Escolha acima os serviços que formam este combo (ex: Cabelo, Maquiagem, Manicure).'
+                : 'Nenhum produto adicionado ainda. Escolha acima os produtos que compõem este kit.'}
+            </div>
+          ) : tipoItem === 'produto' ? (
+            /* MODO PRODUTO: Tabela de Componentes, Estoque Virtual e Custo */
+            <div className="space-y-3">
+              <div className="overflow-x-auto rounded-xl border border-slate-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-slate-100 text-black font-bold border-b border-slate-200">
+                    <tr>
+                      <th className="py-2 px-3">Componente</th>
+                      <th className="py-2 px-2 text-center">Est. Atual</th>
+                      <th className="py-2 px-2 text-right">Custo Un.</th>
+                      <th className="py-2 px-2 text-right">Avulso Un.</th>
+                      <th className="py-2 px-2 text-center w-24">Qtd no Kit</th>
+                      <th className="py-2 px-2 text-center">Ação</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200 bg-white">
+                    {itens.map((item, idx) => {
+                      const prod = mapaProdutosFilho.get(item.produto_filho_id);
+                      const variacao = item.variacao_filho_id
+                        ? mapaVariacoesFilho.get(item.variacao_filho_id)
+                        : undefined;
+                      const varLabel = variacao
+                        ? variacao.combinacao_nome || `${variacao.valor_variacao_1}${variacao.valor_variacao_2 ? ` / ${variacao.valor_variacao_2}` : ''}`
+                        : null;
+                      const estoqueFilho = variacao
+                        ? Number(variacao.quantidade_estoque || 0)
+                        : Number(prod?.quantidade_estoque || 0);
+                      const custoUn = Number(prod?.preco_custo || 0);
+                      const vendaUn = variacao
+                        ? Number(variacao.preco_venda_varejo || prod?.preco_venda_varejo || 0)
+                        : Number(prod?.preco_venda_varejo || 0);
+
+                      return (
+                        <tr key={`${item.produto_filho_id}_${item.variacao_filho_id || 'padrao'}_${idx}`}>
+                          <td className="py-2 px-3">
+                            <span className="font-bold text-black block">{prod?.nome || 'Produto removido'}</span>
+                            {varLabel && (
+                              <span className="text-[11px] font-semibold text-slate-600">{varLabel}</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-2 text-center font-bold text-black">
+                            {estoqueFilho}
+                          </td>
+                          <td className="py-2 px-2 text-right text-slate-700">R$ {custoUn.toFixed(2)}</td>
+                          <td className="py-2 px-2 text-right font-semibold text-black">R$ {vendaUn.toFixed(2)}</td>
+                          <td className="py-2 px-2 text-center">
+                            <input
+                              type="number"
+                              min="0.001"
+                              step="1"
+                              value={item.quantidade}
+                              onChange={(e) =>
+                                handleAtualizarItem(idx, {
+                                  quantidade: Math.max(0.001, Number(e.target.value) || 1)
+                                })
+                              }
+                              className="w-20 h-8 px-2 rounded-lg border border-slate-300 bg-white text-center font-bold text-black"
+                            />
+                          </td>
+                          <td className="py-2 px-2 text-center">
+                            <button
+                              type="button"
+                              onClick={() => handleRemoverItem(idx)}
+                              className="p-1.5 rounded-lg bg-slate-100 hover:bg-rose-100 text-black border border-slate-300 cursor-pointer"
+                              title="Remover componente"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Resumo Automático do Kit de Produtos */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[11px] font-semibold text-slate-600 block">Custo Total do Kit</span>
+                    <span className="text-sm font-black text-black">R$ {resumoProdutos.custoTotal.toFixed(2)}</span>
+                  </div>
+                  {onAplicarCustoCalculado && (
+                    <button
+                      type="button"
+                      onClick={() => onAplicarCustoCalculado(resumoProdutos.custoTotal)}
+                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 cursor-pointer"
+                    >
+                      Aplicar Custo
+                    </button>
+                  )}
+                </div>
+
+                <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[11px] font-semibold text-slate-600 block">Soma Preço Avulso</span>
+                    <span className="text-sm font-black text-black">R$ {resumoProdutos.precoAvulsoTotal.toFixed(2)}</span>
+                  </div>
+                  {onAplicarPrecoSugerido && (
+                    <button
+                      type="button"
+                      onClick={() => onAplicarPrecoSugerido(resumoProdutos.precoAvulsoTotal)}
+                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 cursor-pointer"
+                    >
+                      Usar Ref.
+                    </button>
+                  )}
+                </div>
+
+                <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-300 flex items-center justify-between gap-2">
+                  <div>
+                    <span className="text-[11px] font-semibold text-slate-700 block">Estoque Virtual do Kit</span>
+                    <span className="text-sm font-black text-black">{resumoProdutos.estoqueVirtual} kit(s)</span>
+                  </div>
+                  <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0" />
+                </div>
+              </div>
+            </div>
+          ) : (
+            /* MODO SERVIÇO: Etapas com Sequenciamento e Herança Automática de Profissionais */
+            <div className="space-y-3">
+              {resumoServicos.servicosSemProfissional.length > 0 && (
+                <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-xs text-black space-y-1.5">
+                  <div className="flex items-center gap-2 font-bold">
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0" />
+                    <span>
+                      Há serviço(s) no combo sem colaboradores habilitados. O agendamento cairá para a Gerência/Owner até vincular:
+                    </span>
+                  </div>
+                  <div className="flex flex-wrap gap-2 pl-6">
+                    {resumoServicos.servicosSemProfissional.map((s) => (
+                      <a
+                        key={s.id}
+                        href={`/products/edit/${s.id}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white border border-amber-400 font-bold text-[11px] text-black hover:bg-amber-100"
+                      >
+                        <span>Vincular colaboradores em &ldquo;{s.nome}&rdquo;</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="space-y-2.5">
+                {itens.map((item, idx) => {
+                  const prod = mapaProdutosFilho.get(item.produto_filho_id);
+                  const duracaoPadraoFilho = prod?.duracao_estimada_minutos
+                    ? Number(prod.duracao_estimada_minutos)
+                    : 30;
+                  const duracaoEfetiva = item.duracao_override_minutos ?? duracaoPadraoFilho;
+                  const profsHerdados = profissionaisPorServicoId[item.produto_filho_id] || [];
+
+                  const anteriorOffsetFim =
+                    idx > 0
+                      ? (() => {
+                          const ant = itens[idx - 1];
+                          const prodAnt = mapaProdutosFilho.get(ant.produto_filho_id);
+                          const durAnt =
+                            ant.duracao_override_minutos ??
+                            (prodAnt?.duracao_estimada_minutos ? Number(prodAnt.duracao_estimada_minutos) : 30);
+                          return Math.max(0, Number(ant.offset_minutos || 0)) + Math.max(5, durAnt);
+                        })()
+                      : 0;
+
+                  return (
+                    <div
+                      key={`${item.produto_filho_id}_${idx}`}
+                      className="p-3 rounded-xl border border-slate-300 bg-slate-50/70 space-y-2.5"
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="w-6 h-6 rounded-lg bg-emerald-300 border border-emerald-400 text-black text-xs font-black flex items-center justify-center shrink-0">
+                            {idx + 1}
+                          </span>
+                          <div className="min-w-0">
+                            <span className="font-bold text-sm text-black block truncate">
+                              {prod?.nome || 'Serviço'}
+                            </span>
+                            <span className="text-[11px] text-slate-600">
+                              Janela relativa: {formatarRelogioOffset(item.offset_minutos)} –{' '}
+                              {formatarRelogioOffset(Number(item.offset_minutos || 0) + duracaoEfetiva)} • Avulso: R${' '}
+                              {Number(prod?.preco_venda_varejo || 0).toFixed(2)}
+                            </span>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoverItem(idx, -1)}
+                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 cursor-pointer disabled:opacity-40"
+                            title="Mover para cima"
+                          >
+                            <ArrowUp className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === itens.length - 1}
+                            onClick={() => handleMoverItem(idx, 1)}
+                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 cursor-pointer disabled:opacity-40"
+                            title="Mover para baixo"
+                          >
+                            <ArrowDown className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoverItem(idx)}
+                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-rose-100 text-black border border-slate-300 cursor-pointer"
+                            title="Remover serviço do combo"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Profissionais Herdados Automaticamente */}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700">
+                          <Users className="w-3.5 h-3.5 text-emerald-700" />
+                          Profissionais herdados ({profsHerdados.length}):
+                        </span>
+                        {profsHerdados.length > 0 ? (
+                          profsHerdados.map((p) => (
+                            <span
+                              key={p.id}
+                              className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-black border border-emerald-300"
+                            >
+                              {p.nome_completo || p.nome}
+                            </span>
+                          ))
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-black border border-amber-300">
+                            Nenhum vinculado neste serviço
+                          </span>
+                        )}
+                      </div>
+
+                      {/* Controles de Início (Offset) e Duração */}
+                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end pt-1">
+                        <div className="sm:col-span-5">
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Início após (min)
+                          </label>
+                          <div className="flex items-center gap-1.5">
+                            <input
+                              type="number"
+                              min="0"
+                              step="5"
+                              value={item.offset_minutos}
+                              onChange={(e) =>
+                                handleAtualizarItem(idx, {
+                                  offset_minutos: Math.max(0, Number(e.target.value) || 0)
+                                })
+                              }
+                              className="w-24 h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-black"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleAtualizarItem(idx, { offset_minutos: 0 })}
+                              className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                                item.offset_minutos === 0
+                                  ? 'bg-emerald-300 border-emerald-400 text-black'
+                                  : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-black'
+                              }`}
+                            >
+                              Junto com início (0 min)
+                            </button>
+                            {idx > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handleAtualizarItem(idx, { offset_minutos: anteriorOffsetFim })}
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                                  item.offset_minutos === anteriorOffsetFim
+                                    ? 'bg-emerald-300 border-emerald-400 text-black'
+                                    : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-black'
+                                }`}
+                              >
+                                Após anterior ({anteriorOffsetFim}m)
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="sm:col-span-3">
+                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                            Duração (min)
+                          </label>
+                          <input
+                            type="number"
+                            min="5"
+                            step="5"
+                            value={duracaoEfetiva}
+                            onChange={(e) => {
+                              const val = Math.max(5, Number(e.target.value) || 5);
+                              handleAtualizarItem(idx, {
+                                duracao_override_minutos: val === duracaoPadraoFilho ? null : val
+                              });
+                            }}
+                            className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-black"
+                          />
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Linha do Tempo Visual + Duração Total + Soma Avulsa */}
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-black">
+                    <Clock className="w-4 h-4 text-emerald-700" />
+                    <span>Duração Total do Combo: {resumoServicos.duracaoTotal} min</span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-black">
+                      Soma dos serviços avulsos: R$ {resumoServicos.precoAvulsoTotal.toFixed(2)}
+                    </span>
+                    {onAplicarPrecoSugerido && (
+                      <button
+                        type="button"
+                        onClick={() => onAplicarPrecoSugerido(resumoServicos.precoAvulsoTotal)}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 cursor-pointer"
+                      >
+                        Usar Referência
+                      </button>
+                    )}
+                  </div>
+                </div>
+                {resumoServicos.timelineTexto && (
+                  <p className="text-xs font-semibold text-black bg-white/90 px-3 py-2 rounded-lg border border-emerald-200">
+                    Linha do Tempo: {resumoServicos.timelineTexto}
+                  </p>
+                )}
+              </div>
+
+              {/* Política de Escalonamento para Gerência */}
+              {onChangePermiteEscalonamentoGerencia && (
+                <label className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={permiteEscalonamentoGerencia}
+                    onChange={(e) => onChangePermiteEscalonamentoGerencia(e.target.checked)}
+                    className="mt-0.5 rounded text-emerald-500 focus:ring-emerald-400 cursor-pointer"
+                  />
+                  <div>
+                    <span className="text-xs font-bold text-black block">
+                      Permitir agendamento sob análise da Gerência/Owner quando faltar profissional na equipe
+                    </span>
+                    <span className="text-[11px] text-slate-600 block">
+                      O cliente solicita o horário no Catálogo Online e o pedido entra na fila gerencial para encaixe manual da equipe.
+                    </span>
+                  </div>
+                </label>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+};

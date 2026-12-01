@@ -383,6 +383,8 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
               ? 'Cancelado'
               : status === 'nao_compareceu'
               ? 'Não Compareceu'
+              : status === 'aguardando_alocacao_gerencia'
+              ? 'Aguardando Definição da Equipe'
               : 'Aguardando Confirmação'}
           </span>
         </div>

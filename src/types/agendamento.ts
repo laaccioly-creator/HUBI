@@ -2,7 +2,7 @@
 // Tipagens do Módulo de Agendamento de Serviços Omnichannel do HUBI
 // =============================================================================
 
-import type { Produto, UsuarioLoja, Cliente } from '../types';
+import type { Produto, UsuarioLoja, Cliente, ModoAtendimentoServico } from '../types';
 
 /**
  * Define onde o serviço pode ser prestado
@@ -19,11 +19,79 @@ export type ModalidadeLocalPrestacao = 'loja' | 'externo';
  */
 export type StatusAgendamento =
   | 'agendado'
+  | 'aguardando_alocacao_gerencia'
   | 'confirmado'
   | 'em_atendimento'
   | 'concluido'
   | 'cancelado'
   | 'nao_compareceu';
+
+export type StatusAlocacaoEquipe = 'alocado' | 'pendente_gerencia' | 'concluido' | 'cancelado';
+
+export interface ServicoEtapaEquipe {
+  id: string;
+  loja_id: string;
+  produto_id: string;
+  ordem: number;
+  nome_etapa: string;
+  offset_minutos: number;
+  duracao_minutos: number;
+  ativo: boolean;
+  criado_em?: string;
+  profissionais_ids: string[];
+  profissionais?: UsuarioLoja[];
+}
+
+export interface ServicoEtapaEquipeInput {
+  id?: string;
+  ordem: number;
+  nome_etapa: string;
+  offset_minutos: number;
+  duracao_minutos: number;
+  profissionais_ids: string[];
+}
+
+export interface AgendamentoAlocacaoEquipe {
+  id: string;
+  loja_id: string;
+  agendamento_id: string;
+  etapa_id: string;
+  profissional_id: string | null;
+  data_hora_inicio: string;
+  data_hora_fim: string;
+  status_alocacao: StatusAlocacaoEquipe;
+  criado_em?: string;
+  etapa?: ServicoEtapaEquipe;
+  profissional?: UsuarioLoja | null;
+}
+
+export interface AlocacaoEtapaSugerida {
+  etapa_id: string;
+  nome_etapa: string;
+  ordem: number;
+  offset_minutos: number;
+  duracao_minutos: number;
+  hora_inicio: string; // 'HH:MM'
+  hora_fim: string; // 'HH:MM'
+  profissional_id: string | null;
+  profissional_nome: string | null;
+  status_alocacao: 'alocado' | 'pendente_gerencia';
+}
+
+export interface SlotDisponibilidadeEquipe {
+  hora_inicio: string; // 'HH:MM'
+  hora_fim: string; // 'HH:MM'
+  disponivelCompleto: boolean;
+  dentroExpediente: boolean;
+  alocacoesSugeridas: AlocacaoEtapaSugerida[];
+  etapasDescobertas: string[];
+}
+
+export interface ConflitoProfissionalEtapa {
+  profissional_id: string;
+  ocupado: boolean;
+  motivo?: string;
+}
 
 /**
  * Dia da semana no formato ISO/PostgreSQL (0 = Domingo a 6 = Sábado)
@@ -88,7 +156,12 @@ export interface AgendamentoServico {
   pedido_id?: string | null;
   item_pedido_id?: string | null;
   produto_id: string;
-  profissional_id: string;
+  profissional_id: string | null;
+  modo_atendimento?: ModoAtendimentoServico;
+  requer_acao_gerencia?: boolean;
+  motivo_escalonamento?: string | null;
+  resolvido_por_usuario_id?: string | null;
+  resolvido_em?: string | null;
   cliente_id?: string | null;
   cliente_nome: string;
   cliente_whatsapp: string;
@@ -118,7 +191,8 @@ export interface AgendamentoServico {
 
   // Relações opcionais populadas em queries compostas
   produto?: Produto;
-  profissional?: UsuarioLoja;
+  profissional?: UsuarioLoja | null;
+  alocacoes_equipe?: AgendamentoAlocacaoEquipe[];
   cliente?: Cliente;
   pedido?: {
     id: string;
@@ -311,8 +385,12 @@ export interface ResultadoRemanejamentoEmLote {
  * Metadados de agendamento acoplados a um item do carrinho no PDV
  */
 export interface ItemAgendamentoInfo {
-  profissional_id: string;
+  profissional_id: string | null;
   profissional_nome: string;
+  modo_atendimento?: ModoAtendimentoServico;
+  requer_acao_gerencia?: boolean;
+  motivo_escalonamento?: string | null;
+  alocacoes_equipe?: AlocacaoEtapaSugerida[];
   data_agendamento: string; // 'YYYY-MM-DD'
   hora_inicio: string; // 'HH:MM'
   hora_fim: string; // 'HH:MM'

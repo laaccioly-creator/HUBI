@@ -18,7 +18,9 @@ import {
   Loader2,
   Sparkles,
   AlertCircle,
+  AlertTriangle,
   Scissors,
+  Users,
   Info
 } from 'lucide-react';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
@@ -28,7 +30,8 @@ import { ModalMiniCurriculoProfissional } from '../agendamento/ModalMiniCurricul
 import type {
   ItemAgendamentoInfo,
   ModalidadeLocalPrestacao,
-  SlotHorarioDisponivel
+  SlotHorarioDisponivel,
+  SlotDisponibilidadeEquipe
 } from '../../types/agendamento';
 import type { Produto, UsuarioLoja } from '../../types';
 
@@ -52,7 +55,9 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
   useRegisterOverlay(isOpen, onClose, 'modal-agendar-servico-catalogo');
   const { isDark } = useTheme();
 
-  // 1. Determinação da modalidade inicial
+  // 1. Determinação da modalidade inicial e modo de atendimento
+  const ehModoEquipe = produto.modo_atendimento === 'equipe';
+  const permiteEscalonamentoGerencia = produto.permite_escalonamento_gerencia !== false;
   const localConfigurado = produto.local_prestacao_servico || 'loja';
   const ehLocalFixo = localConfigurado === 'loja' || localConfigurado === 'externo';
 
@@ -60,7 +65,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
     localConfigurado === 'externo' ? 'externo' : 'loja'
   );
 
-  // 2. Profissionais habilitados
+  // 2. Profissionais habilitados (apenas modo individual)
   const [profissionais, setProfissionais] = useState<UsuarioLoja[]>([]);
   const [profissionalSelecionado, setProfissionalSelecionado] = useState<UsuarioLoja | null>(null);
   const [profissionalCurriculo, setProfissionalCurriculo] = useState<UsuarioLoja | null>(null);
@@ -72,17 +77,25 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
     return `${hoje.getFullYear()}-${String(hoje.getMonth() + 1).padStart(2, '0')}-${String(hoje.getDate()).padStart(2, '0')}`;
   });
 
-  // 4. Slots de Horário
+  // 4. Slots de Horário (individual e equipe)
   const [slots, setSlots] = useState<SlotHorarioDisponivel[]>([]);
   const [slotSelecionado, setSlotSelecionado] = useState<SlotHorarioDisponivel | null>(null);
+  const [slotsEquipe, setSlotsEquipe] = useState<SlotDisponibilidadeEquipe[]>([]);
+  const [slotEquipeSelecionado, setSlotEquipeSelecionado] = useState<SlotDisponibilidadeEquipe | null>(null);
   const [carregandoSlots, setCarregandoSlots] = useState<boolean>(false);
   const [observacoesCliente, setObservacoesCliente] = useState<string>('');
 
   const carouselRef = useRef<HTMLDivElement>(null);
 
-  // Carrega profissionais habilitados para o serviço
+  // Carrega profissionais habilitados para o serviço (modo individual)
   useEffect(() => {
     if (!isOpen || !lojaId || !produto?.id) return;
+    if (ehModoEquipe) {
+      setProfissionais([]);
+      setProfissionalSelecionado(null);
+      setCarregandoProfissionais(false);
+      return;
+    }
     let ativo = true;
     setCarregandoProfissionais(true);
 
@@ -111,11 +124,44 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
     return () => {
       ativo = false;
     };
-  }, [isOpen, lojaId, produto?.id]);
+  }, [isOpen, lojaId, produto?.id, ehModoEquipe, profissionalInicialId]);
 
-  // Carrega slots disponíveis quando profissional ou data mudam
+  // Carrega slots disponíveis quando profissional, modo ou data mudam
   useEffect(() => {
-    if (!isOpen || !lojaId || !produto?.id || !profissionalSelecionado?.id || !dataSelecionada) {
+    if (!isOpen || !lojaId || !produto?.id || !dataSelecionada) {
+      setSlots([]);
+      setSlotSelecionado(null);
+      setSlotsEquipe([]);
+      setSlotEquipeSelecionado(null);
+      return;
+    }
+
+    if (ehModoEquipe) {
+      let ativo = true;
+      setCarregandoSlots(true);
+      setSlotEquipeSelecionado(null);
+      const duracao = produto.duracao_estimada_minutos || 60;
+
+      agendamentoService
+        .calcularDisponibilidadeEquipe(lojaId, produto.id, dataSelecionada, duracao)
+        .then((listaEquipe) => {
+          if (ativo) {
+            setSlotsEquipe(listaEquipe);
+          }
+        })
+        .catch((err) => {
+          console.error('Erro ao calcular disponibilidade da equipe no catálogo:', err);
+        })
+        .finally(() => {
+          if (ativo) setCarregandoSlots(false);
+        });
+
+      return () => {
+        ativo = false;
+      };
+    }
+
+    if (!profissionalSelecionado?.id) {
       setSlots([]);
       setSlotSelecionado(null);
       return;
@@ -144,7 +190,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
     return () => {
       ativo = false;
     };
-  }, [isOpen, lojaId, produto?.id, produto.duracao_estimada_minutos, profissionalSelecionado?.id, dataSelecionada]);
+  }, [isOpen, lojaId, produto?.id, produto.duracao_estimada_minutos, ehModoEquipe, profissionalSelecionado?.id, dataSelecionada]);
 
   // Gera lista dos próximos 14 dias para o carrossel horizontal
   const diasCarrossel = useMemo(() => {
@@ -168,6 +214,39 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
   }, []);
 
   const handleConfirmar = () => {
+    if (ehModoEquipe) {
+      if (!slotEquipeSelecionado) {
+        alert('Selecione um horário para o atendimento.');
+        return;
+      }
+      if (!slotEquipeSelecionado.disponivelCompleto && !permiteEscalonamentoGerencia) {
+        alert('A equipe não possui disponibilidade completa neste horário. Selecione um horário Disponível.');
+        return;
+      }
+      const primeiraAlocada = slotEquipeSelecionado.alocacoesSugeridas.find((a) => a.profissional_id);
+      const requerGerencia = !slotEquipeSelecionado.disponivelCompleto;
+
+      onConfirmarAgendamento({
+        profissional_id: primeiraAlocada?.profissional_id || null,
+        profissional_nome: requerGerencia
+          ? 'Equipe (Confirmação prioritária da gerência)'
+          : 'Equipe Especializada',
+        modo_atendimento: 'equipe',
+        requer_acao_gerencia: requerGerencia,
+        motivo_escalonamento: requerGerencia
+          ? `Etapa(s) sem profissional livre no horário escolhido: ${slotEquipeSelecionado.etapasDescobertas.join(', ')}`
+          : null,
+        alocacoes_equipe: slotEquipeSelecionado.alocacoesSugeridas,
+        data_agendamento: dataSelecionada,
+        hora_inicio: slotEquipeSelecionado.hora_inicio,
+        hora_fim: slotEquipeSelecionado.hora_fim,
+        modalidade_local: modalidadeLocal,
+        observacoes: observacoesCliente.trim() || null
+      });
+      onClose();
+      return;
+    }
+
     if (!profissionalSelecionado) {
       alert('Selecione um profissional para o atendimento.');
       return;
@@ -180,6 +259,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
     onConfirmarAgendamento({
       profissional_id: profissionalSelecionado.id,
       profissional_nome: profissionalSelecionado.nome_completo,
+      modo_atendimento: 'individual',
       data_agendamento: dataSelecionada,
       hora_inicio: slotSelecionado.hora_inicio,
       hora_fim: slotSelecionado.hora_fim,
@@ -298,11 +378,30 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
             )}
           </div>
 
-          {/* PASSO 2: SELEÇÃO DE PROFISSIONAL */}
-          <div>
-            <label className="text-xs font-black uppercase text-slate-400 tracking-wider block mb-2">
-              2. Com qual profissional?
-            </label>
+          {/* PASSO 2: SELEÇÃO DE PROFISSIONAL (OU INFORMATIVO DE EQUIPE AUTOMÁTICA) */}
+          {ehModoEquipe ? (
+            <div className={`p-3.5 rounded-2xl border flex items-start gap-3 ${
+              isDark
+                ? 'bg-emerald-500/10 border-emerald-500/30 text-slate-100'
+                : 'bg-emerald-50 border-emerald-300 text-black'
+            }`}>
+              <div className="w-9 h-9 rounded-xl bg-emerald-300 text-black border border-emerald-400 flex items-center justify-center shrink-0">
+                <Users className="w-5 h-5" />
+              </div>
+              <div className="space-y-1">
+                <span className="text-xs font-extrabold uppercase tracking-wider block">
+                  Atendimento em Equipe Especializada
+                </span>
+                <p className="text-xs leading-relaxed">
+                  Atendimento em equipe especializada — nossa coordenação alocará os profissionais conforme o roteiro do pacote. Basta escolher o dia e o horário de início desejado abaixo.
+                </p>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <label className="text-xs font-black uppercase text-slate-400 tracking-wider block mb-2">
+                2. Com qual profissional?
+              </label>
 
             {carregandoProfissionais ? (
               <div className="py-6 text-center text-xs text-slate-400 flex items-center justify-center gap-2">
@@ -398,12 +497,13 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
               </div>
             )}
           </div>
+          )}
 
           {/* PASSO 3: DATA DO ATENDIMENTO */}
           <div>
             <div className="flex items-center justify-between mb-2">
               <label className="text-xs font-black uppercase text-slate-400 tracking-wider">
-                3. Escolha o dia
+                {ehModoEquipe ? '2. Escolha o dia' : '3. Escolha o dia'}
               </label>
               <span className="text-xs font-bold text-emerald-500">
                 {formatarDataPtBr(dataSelecionada)}
@@ -450,7 +550,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
             <div className="flex items-center justify-between mb-2">
               <label className="text-xs font-black uppercase text-slate-400 tracking-wider flex items-center gap-1.5">
                 <Clock className="w-3.5 h-3.5 text-emerald-500" />
-                <span>4. Horário Disponível</span>
+                <span>{ehModoEquipe ? '3. Horário de Início' : '4. Horário Disponível'}</span>
               </label>
               <span className="text-[11px] text-slate-400">
                 ⏱️ Duração: <strong className={isDark ? 'text-white' : 'text-slate-900'}>{duracaoMinutos} min</strong>
@@ -460,8 +560,71 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
             {carregandoSlots ? (
               <div className="py-8 text-center text-xs text-slate-400 flex flex-col items-center justify-center gap-2">
                 <Loader2 className="w-5 h-5 animate-spin text-emerald-500" />
-                <span>Buscando horários livres com o profissional...</span>
+                <span>
+                  {ehModoEquipe
+                    ? 'Verificando disponibilidade automática da equipe...'
+                    : 'Buscando horários livres com o profissional...'}
+                </span>
               </div>
+            ) : ehModoEquipe ? (
+              slotsEquipe.length === 0 ? (
+                <div className={`p-4 rounded-2xl border text-center text-xs font-semibold ${
+                  isDark
+                    ? 'text-slate-200 bg-slate-800 border border-slate-700'
+                    : 'text-black bg-slate-100 border border-slate-300'
+                }`}>
+                  Nenhum horário disponível para equipe em {formatarDataPtBr(dataSelecionada)}. Selecione outro dia acima.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-52 overflow-y-auto p-1">
+                    {slotsEquipe.map((slot) => {
+                      const isSel = slotEquipeSelecionado?.hora_inicio === slot.hora_inicio;
+                      const bloqueado = !slot.disponivelCompleto && !permiteEscalonamentoGerencia;
+                      return (
+                        <button
+                          key={slot.hora_inicio}
+                          type="button"
+                          disabled={bloqueado}
+                          onClick={() => setSlotEquipeSelecionado(slot)}
+                          className={`py-2.5 px-2.5 rounded-xl border text-xs font-bold transition flex flex-col items-center justify-center cursor-pointer ${
+                            bloqueado
+                              ? 'opacity-35 cursor-not-allowed bg-slate-100 dark:bg-slate-900/30 border-slate-300 dark:border-slate-800 text-slate-500 line-through'
+                              : isSel
+                              ? 'bg-emerald-300 text-black border-emerald-400 shadow-sm ring-2 ring-emerald-400/50'
+                              : slot.disponivelCompleto
+                              ? isDark
+                                ? 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-white'
+                                : 'bg-white hover:bg-emerald-50 border-slate-300 text-black'
+                              : isDark
+                              ? 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30 text-amber-300'
+                              : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-black'
+                          }`}
+                        >
+                          <span className="text-xs font-black">{slot.hora_inicio}</span>
+                          <span className="text-[10px] opacity-80">às {slot.hora_fim}</span>
+                          <span className={`mt-1 px-1.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase ${
+                            slot.disponivelCompleto
+                              ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                              : 'bg-amber-200 text-black border border-amber-400'
+                          }`}>
+                            {slot.disponivelCompleto ? 'Disponível' : 'Sob consulta / Escala'}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {slotEquipeSelecionado && !slotEquipeSelecionado.disponivelCompleto && (
+                    <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-black text-xs flex items-start gap-2">
+                      <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                      <span>
+                        Este horário exige ajuste de escala da nossa equipe. Seu pedido será enviado para confirmação prioritária da gerência.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )
             ) : slots.length === 0 ? (
               <div className={`p-4 rounded-2xl border text-center text-xs font-semibold ${
                 isDark
@@ -522,7 +685,16 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
         <div className={`p-4 sm:p-5 border-t shrink-0 flex flex-col gap-2.5 ${
           isDark ? 'border-slate-800 bg-[#0F172A]' : 'border-slate-200 bg-white'
         }`}>
-          {slotSelecionado && profissionalSelecionado && (
+          {ehModoEquipe && slotEquipeSelecionado ? (
+            <div className="flex items-center justify-between text-xs text-slate-600 dark:text-slate-300">
+              <span className="truncate font-semibold">
+                📅 {formatarDataPtBr(dataSelecionada)} às {slotEquipeSelecionado.hora_inicio} • {slotEquipeSelecionado.disponivelCompleto ? 'Equipe Especializada' : 'Confirmação prioritária da gerência'}
+              </span>
+              <span className="font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
+                {modalidadeLocal === 'loja' ? 'Na Loja' : 'A Domicílio'}
+              </span>
+            </div>
+          ) : slotSelecionado && profissionalSelecionado && (
             <div className="flex items-center justify-between text-xs text-slate-400">
               <span className="truncate">
                 📅 {formatarDataPtBr(dataSelecionada)} às {slotSelecionado.hora_inicio} • {profissionalSelecionado.nome_completo}
@@ -535,16 +707,20 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
 
           <button
             type="button"
-            disabled={!slotSelecionado || !profissionalSelecionado}
+            disabled={ehModoEquipe ? !slotEquipeSelecionado : (!slotSelecionado || !profissionalSelecionado)}
             onClick={handleConfirmar}
-            className={`w-full py-3.5 rounded-2xl font-black text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer shadow-md active:scale-98 ${
-              !slotSelecionado || !profissionalSelecionado
-                ? 'bg-slate-800 text-slate-500 border border-slate-700 cursor-not-allowed opacity-50'
-                : 'hubi-btn-cta bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/25'
+            className={`w-full py-3.5 rounded-2xl font-black text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer shadow-sm active:scale-98 ${
+              (ehModoEquipe ? !slotEquipeSelecionado : (!slotSelecionado || !profissionalSelecionado))
+                ? 'bg-slate-200 text-slate-500 border border-slate-300 cursor-not-allowed opacity-60 dark:bg-slate-800 dark:border-slate-700'
+                : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
             }`}
           >
             <CheckCircle2 className="w-4 h-4" />
-            <span>Confirmar e Agendar Horário</span>
+            <span>
+              {ehModoEquipe && slotEquipeSelecionado && !slotEquipeSelecionado.disponivelCompleto
+                ? 'Solicitar Horário à Gerência'
+                : 'Confirmar e Agendar Horário'}
+            </span>
           </button>
         </div>
 

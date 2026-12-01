@@ -56,6 +56,7 @@ import {
   espelharLoteObrigatorioNoStorage
 } from '../services/imagemStorageService';
 import { agendamentoService } from '../services/agendamentoService';
+import { comboService } from '../services/comboService';
 import { logger } from '../services/loggerService';
 import { formatarDataLocal } from '../utils/dateTime';
 import {
@@ -65,8 +66,13 @@ import {
   UsuarioLoja,
   LocalPrestacaoServico,
   ModoTaxaDomicilio,
+  ModoAtendimentoServico,
+  ItemComboInput,
   Produto
 } from '../types';
+import type { ServicoEtapaEquipeInput } from '../types/agendamento';
+import { ConstrutorEtapasEquipeServico } from './agendamento/ConstrutorEtapasEquipeServico';
+import { ConstrutorKitCombo } from './combos/ConstrutorKitCombo';
 import {
   obterArvoreCategorias,
   obterSubcategoriasDe,
@@ -767,8 +773,15 @@ export const ProdutoCadastro: React.FC = () => {
   const [salvandoGrupoInline, setSalvandoGrupoInline] = useState<boolean>(false);
   const [fornecedorId, setFornecedorId] = useState<string>(() => rascunhoSalvo?.fornecedorId || '');
 
-  // Estados do Módulo de Agendamento de Serviços
+  // Estados do Módulo de Agendamento de Serviços e Kits/Combos Unificados
+  const [ehCombo, setEhCombo] = useState<boolean>(() => Boolean((rascunhoSalvo as any)?.ehCombo || false));
+  const [itensCombo, setItensCombo] = useState<ItemComboInput[]>(() =>
+    Array.isArray((rascunhoSalvo as any)?.itensCombo) ? (rascunhoSalvo as any).itensCombo : []
+  );
   const [requerAgendamento, setRequerAgendamento] = useState<boolean>(() => Boolean((rascunhoSalvo as any)?.requerAgendamento || false));
+  const [modoAtendimento, setModoAtendimento] = useState<ModoAtendimentoServico>(() => ((rascunhoSalvo as any)?.modoAtendimento as ModoAtendimentoServico) || 'individual');
+  const [permiteEscalonamentoGerencia, setPermiteEscalonamentoGerencia] = useState<boolean>(() => (rascunhoSalvo as any)?.permiteEscalonamentoGerencia !== false);
+  const [etapasEquipe, setEtapasEquipe] = useState<ServicoEtapaEquipeInput[]>(() => Array.isArray((rascunhoSalvo as any)?.etapasEquipe) ? (rascunhoSalvo as any).etapasEquipe : []);
   const [duracaoEstimadaMinutos, setDuracaoEstimadaMinutos] = useState<number>(() => Number((rascunhoSalvo as any)?.duracaoEstimadaMinutos) || 30);
   const [localPrestacaoServico, setLocalPrestacaoServico] = useState<LocalPrestacaoServico>(() => (rascunhoSalvo as any)?.localPrestacaoServico || 'loja');
   const [profissionaisHabilitadosIds, setProfissionaisHabilitadosIds] = useState<string[]>([]);
@@ -1046,6 +1059,7 @@ export const ProdutoCadastro: React.FC = () => {
 
   const aplicarTipoItemNoFormulario = useCallback((novoTipo: 'produto' | 'servico') => {
     setTipoItemDefinidoPeloUsuario(true);
+    setItensCombo([]);
     if (novoTipo === 'produto') {
       setTipoItem('produto');
       return;
@@ -1063,7 +1077,11 @@ export const ProdutoCadastro: React.FC = () => {
     setPrecoVendaAutoatacado('');
     setAtacadoMinimoAtivo(false);
     setDistribuidorMinimoAtivo(false);
-  }, []);
+    if (ehCombo) {
+      setRequerAgendamento(true);
+      setModoAtendimento('equipe');
+    }
+  }, [ehCombo]);
 
   // Limpeza completa do formulário e descarte de rascunho
   const limparFormularioCompleto = useCallback(() => {
@@ -1119,7 +1137,12 @@ export const ProdutoCadastro: React.FC = () => {
     setDataValidade('');
     setExibirCatalogo(true);
     setDestaque(false);
+    setEhCombo(false);
+    setItensCombo([]);
     setRequerAgendamento(false);
+    setModoAtendimento('individual');
+    setPermiteEscalonamentoGerencia(true);
+    setEtapasEquipe([]);
     setDuracaoEstimadaMinutos(30);
     setLocalPrestacaoServico('loja');
     setModoTaxaDomicilio('padrao');
@@ -1505,11 +1528,34 @@ export const ProdutoCadastro: React.FC = () => {
           setCodigoBalanca(prod.codigo_balanca != null ? String(prod.codigo_balanca) : '');
           setTipoItem((prod.tipo_item as any) || 'produto');
           setTipoItemDefinidoPeloUsuario(true);
+          const prodEhCombo = Boolean((prod as any).eh_combo);
+          setEhCombo(prodEhCombo);
+          if (prodEhCombo && loja?.id) {
+            try {
+              const itensCarregados = await comboService.listarItensCombo(loja.id, prod.id);
+              setItensCombo(
+                itensCarregados.map((ic, idx) => ({
+                  produto_filho_id: ic.produto_filho_id,
+                  variacao_filho_id: ic.variacao_filho_id || null,
+                  quantidade: Number(ic.quantidade || 1),
+                  ordem: Number(ic.ordem || idx + 1),
+                  offset_minutos: Number(ic.offset_minutos || 0),
+                  duracao_override_minutos: ic.duracao_override_minutos ?? null
+                }))
+              );
+            } catch {
+              setItensCombo([]);
+            }
+          } else {
+            setItensCombo([]);
+          }
 
           let profissionaisCarregadosIds: string[] = [];
 
           if (prod.tipo_item === 'servico') {
             setRequerAgendamento(Boolean((prod as any).requer_agendamento));
+            setModoAtendimento(((prod as any).modo_atendimento as ModoAtendimentoServico) || 'individual');
+            setPermiteEscalonamentoGerencia((prod as any).permite_escalonamento_gerencia !== false);
             setDuracaoEstimadaMinutos(Number((prod as any).duracao_estimada_minutos) || 30);
             setLocalPrestacaoServico(((prod as any).local_prestacao_servico as any) || 'loja');
 
@@ -1543,7 +1589,26 @@ export const ProdutoCadastro: React.FC = () => {
                 'Erro ao carregar profissionais'
               );
             }
+
+            try {
+              const etapasCarregadas = await agendamentoService.listarEtapasEquipeServico(loja.id, prod.id);
+              setEtapasEquipe(
+                etapasCarregadas.map((et) => ({
+                  id: et.id,
+                  ordem: et.ordem,
+                  nome_etapa: et.nome_etapa,
+                  offset_minutos: et.offset_minutos,
+                  duracao_minutos: et.duracao_minutos,
+                  profissionais_ids: et.profissionais_ids || []
+                }))
+              );
+            } catch {
+              setEtapasEquipe([]);
+            }
           } else {
+            setModoAtendimento('individual');
+            setPermiteEscalonamentoGerencia(true);
+            setEtapasEquipe([]);
             setProfissionaisHabilitadosIds([]);
           }
 
@@ -2445,6 +2510,23 @@ export const ProdutoCadastro: React.FC = () => {
       return;
     }
 
+    if (ehCombo && itensCombo.length === 0) {
+      mostrarAviso(
+        tipoItem === 'servico'
+          ? 'Adicione pelo menos 1 serviço cadastrado para formar este Combo de Serviços.'
+          : 'Adicione pelo menos 1 produto para formar este Kit / Combo.'
+      );
+      return;
+    }
+
+    if (tipoItem === 'servico' && requerAgendamento && modoAtendimento === 'equipe' && !ehCombo) {
+      const etapasValidas = etapasEquipe.filter((e) => (e.nome_etapa || '').trim().length > 0);
+      if (etapasValidas.length === 0) {
+        mostrarAviso('Adicione pelo menos 1 etapa com nome preenchido para o serviço em equipe.');
+        return;
+      }
+    }
+
     if (!ehEdicao && !ignorarDuplicidade) {
       const chaveAtual = `${normalizarTextoProduto(nome)}::${codigoBarras.trim()}`;
       if (duplicidadeConfirmadaChaveRef.current !== chaveAtual) {
@@ -2523,9 +2605,10 @@ export const ProdutoCadastro: React.FC = () => {
         promocao_ativa: Boolean(promocaoAtiva && precoPromocional && Number(precoPromocional) > 0),
         quantidade_estoque: tipoItem === 'servico' ? 0 : estoqueFinal,
         estoque_minimo_alerta: tipoItem === 'servico' ? 0 : (Number(estoqueMinimoAlerta) || 0),
-        tem_variacoes: tipoItem === 'servico' ? false : (temVariacoes && opcoesVariacao.length > 0),
-        rotulo_variacao_1: tipoItem === 'servico' ? null : (temVariacoes ? nomeTipoVariacao || 'Opção' : null),
+        tem_variacoes: (tipoItem === 'servico' || ehCombo) ? false : (temVariacoes && opcoesVariacao.length > 0),
+        rotulo_variacao_1: (tipoItem === 'servico' || ehCombo) ? null : (temVariacoes ? nomeTipoVariacao || 'Opção' : null),
         rotulo_variacao_2: null,
+        eh_combo: ehCombo,
         data_validade: dataValidade || null,
         exibir_catalogo: exibirCatalogo,
         destaque: destaque,
@@ -2534,7 +2617,9 @@ export const ProdutoCadastro: React.FC = () => {
         altura_cm: alturaCm.trim() ? Number(alturaCm.replace(',', '.')) : null,
         largura_cm: larguraCm.trim() ? Number(larguraCm.replace(',', '.')) : null,
         comprimento_cm: comprimentoCm.trim() ? Number(comprimentoCm.replace(',', '.')) : null,
-        requer_agendamento: tipoItem === 'servico' ? requerAgendamento : false,
+        requer_agendamento: tipoItem === 'servico' ? (ehCombo ? true : requerAgendamento) : false,
+        modo_atendimento: tipoItem === 'servico' && (ehCombo || requerAgendamento) ? (ehCombo ? 'equipe' : modoAtendimento) : 'individual',
+        permite_escalonamento_gerencia: tipoItem === 'servico' && (ehCombo || requerAgendamento) ? permiteEscalonamentoGerencia : true,
         duracao_estimada_minutos: tipoItem === 'servico' ? duracaoEstimadaMinutos : 30,
         local_prestacao_servico: tipoItem === 'servico' ? localPrestacaoServico : 'loja',
         taxa_deslocamento_domicilio: (tipoItem === 'servico' && (localPrestacaoServico === 'externo' || localPrestacaoServico === 'ambos'))
@@ -2568,10 +2653,12 @@ export const ProdutoCadastro: React.FC = () => {
           erroUpdate.message?.includes('peso_kg') || 
           erroUpdate.message?.includes('altura_cm') ||
           erroUpdate.message?.includes('taxa_deslocamento_domicilio') ||
+          erroUpdate.message?.includes('modo_atendimento') ||
+          erroUpdate.message?.includes('permite_escalonamento_gerencia') ||
           (erroUpdate as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando atualizar com payload base...');
-          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, ...dadosSemNovasColunas } = novoProduto;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, ...dadosSemNovasColunas } = novoProduto;
           const retry = await supabase
             .from('produtos')
             .update(dadosSemNovasColunas)
@@ -2613,10 +2700,12 @@ export const ProdutoCadastro: React.FC = () => {
           erroProd.message?.includes('peso_kg') || 
           erroProd.message?.includes('altura_cm') ||
           erroProd.message?.includes('taxa_deslocamento_domicilio') ||
+          erroProd.message?.includes('modo_atendimento') ||
+          erroProd.message?.includes('permite_escalonamento_gerencia') ||
           (erroProd as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando cadastrar com payload base...');
-          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, ...dadosSemNovasColunas } = novoProduto;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, ...dadosSemNovasColunas } = novoProduto;
           const retry = await supabase
             .from('produtos')
             .insert([dadosSemNovasColunas])
@@ -2648,11 +2737,38 @@ export const ProdutoCadastro: React.FC = () => {
         }
       }
 
-      // Sincronização completa dos profissionais habilitados para serviços (remoção + inserção em lote)
-      if (produtoIdSalvo && tipoItem === 'servico') {
+      // Sincronização unificada da composição de Kit/Combo (produtos ou serviços com herança automática de equipe)
+      if (produtoIdSalvo) {
         try {
-          const idsParaVincular = requerAgendamento ? profissionaisHabilitadosIds : [];
-          await agendamentoService.salvarProfissionaisDoServico(loja.id, produtoIdSalvo, idsParaVincular);
+          await comboService.salvarComposicaoCombo({
+            lojaId: loja.id,
+            produtoComboId: produtoIdSalvo,
+            tipoItem,
+            itens: itensCombo,
+            ativoCombo: ehCombo
+          });
+        } catch (errCombo: unknown) {
+          const msgCombo = errCombo instanceof Error ? errCombo.message : 'Erro desconhecido ao salvar Kit/Combo.';
+          logger.error('ProdutoCadastro', 'salvarProduto:itens_combo', errCombo, {
+            loja_id: loja.id
+          });
+          mostrarErro(
+            `O item foi salvo, mas ocorreu um erro ao gravar a composição do Kit/Combo: ${msgCombo}`,
+            'Erro ao salvar composição'
+          );
+          return;
+        }
+      }
+
+      // Sincronização completa dos profissionais habilitados / etapas manuais (quando NÃO for Combo de Serviços)
+      if (produtoIdSalvo && tipoItem === 'servico' && !ehCombo) {
+        try {
+          if (requerAgendamento && modoAtendimento === 'equipe') {
+            await agendamentoService.salvarEtapasEquipeServico(loja.id, produtoIdSalvo, etapasEquipe);
+          } else {
+            const idsParaVincular = requerAgendamento ? profissionaisHabilitadosIds : [];
+            await agendamentoService.salvarProfissionaisDoServico(loja.id, produtoIdSalvo, idsParaVincular);
+          }
         } catch (errProf: unknown) {
           const msgProf = errProf instanceof Error ? errProf.message : 'Erro desconhecido ao vincular profissionais.';
           logger.error('ProdutoCadastro', 'salvarProduto:servico_profissionais', errProf, {
@@ -3687,6 +3803,29 @@ export const ProdutoCadastro: React.FC = () => {
                 </p>
               </div>
 
+                {/* Construtor de Combo / Pacote de Serviços com Herança Automática de Profissionais */}
+                {loja?.id && (
+                  <ConstrutorKitCombo
+                    lojaId={loja.id}
+                    produtoAtualId={id || null}
+                    tipoItem="servico"
+                    ehCombo={ehCombo}
+                    onChangeEhCombo={(val) => {
+                      setEhCombo(val);
+                      if (val) {
+                        setRequerAgendamento(true);
+                        setModoAtendimento('equipe');
+                      }
+                    }}
+                    itens={itensCombo}
+                    onChangeItens={setItensCombo}
+                    permiteEscalonamentoGerencia={permiteEscalonamentoGerencia}
+                    onChangePermiteEscalonamentoGerencia={setPermiteEscalonamentoGerencia}
+                    onAplicarPrecoSugerido={(precoAvulso) => setPrecoVendaVarejo(precoAvulso.toFixed(2))}
+                    onDuracaoTotalCalculada={(totalMin) => setDuracaoEstimadaMinutos(totalMin)}
+                  />
+                )}
+
                 {/* Switch: Serviço com Hora Marcada */}
                 <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/50">
                   <div className="space-y-0.5">
@@ -3926,97 +4065,130 @@ export const ProdutoCadastro: React.FC = () => {
                       </div>
                     )}
 
-                    {/* Colaboradores Habilitados */}
-                    <div className="space-y-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-                      <div className="flex items-center justify-between">
-                        <label className="text-sm font-bold text-black dark:text-slate-200 flex items-center gap-1.5">
-                          <UserCheck className="w-4 h-4 text-emerald-500" />
-                          <span>Profissionais Habilitados para este Serviço</span>
-                        </label>
-                        {colaboradoresPrestadoresLoja.length > 0 && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const idsPrestadoresAtivos = colaboradoresPrestadoresLoja.map(c => c.id);
-                              const todosMarcados = idsPrestadoresAtivos.every(cid =>
-                                profissionaisHabilitadosIds.includes(cid)
-                              );
-                              if (todosMarcados) {
-                                setProfissionaisHabilitadosIds([]);
-                              } else {
-                                setProfissionaisHabilitadosIds(Array.from(new Set(idsPrestadoresAtivos)));
-                              }
-                            }}
-                            className="text-sm font-bold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
-                          >
-                            {colaboradoresPrestadoresLoja.every(c => profissionaisHabilitadosIds.includes(c.id))
-                              ? 'Desmarcar todos'
-                              : 'Selecionar todos'}
-                          </button>
-                        )}
-                      </div>
-
-                      {colaboradoresPrestadoresLoja.length === 0 ? (
-                        <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-black dark:text-amber-200 text-sm flex items-start gap-2.5">
-                          <AlertCircle className="w-4 h-4 shrink-0 mt-1 text-amber-600 dark:text-amber-400" />
-                          <div>
-                            <span className="font-bold block">Nenhum colaborador com serviços agendáveis ativo</span>
-                            <span className="text-sm leading-relaxed block mt-0.5">
-                              Acesse a aba <strong>Usuários</strong> e ative a opção <em>"Este funcionário presta serviços agendáveis"</em> nos colaboradores que executam serviços.
-                            </span>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {colaboradoresPrestadoresLoja.map((colab) => {
-                            const checked = profissionaisHabilitadosIds.includes(colab.id);
-                            return (
-                              <label
-                                key={colab.id}
-                                className={`flex items-center gap-3 p-3 rounded-xl border transition cursor-pointer select-none ${
-                                  checked
-                                    ? 'bg-emerald-500/10 border-emerald-500/50 text-black dark:text-white'
-                                    : 'bg-slate-50 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800 text-black dark:text-slate-300 hover:border-slate-300'
-                                }`}
+                    {/* Tipo de Execução (Individual vs Equipe) & Colaboradores / Etapas (quando não for Combo) */}
+                    {!ehCombo && (
+                    <ConstrutorEtapasEquipeServico
+                      modoAtendimento={modoAtendimento}
+                      onChangeModoAtendimento={setModoAtendimento}
+                      permiteEscalonamentoGerencia={permiteEscalonamentoGerencia}
+                      onChangePermiteEscalonamentoGerencia={setPermiteEscalonamentoGerencia}
+                      etapas={etapasEquipe}
+                      onChangeEtapas={setEtapasEquipe}
+                      colaboradoresPrestadores={colaboradoresPrestadoresLoja}
+                      onDuracaoTotalCalculada={(totalMin) => setDuracaoEstimadaMinutos(totalMin)}
+                      childrenIndividual={
+                        <div className="space-y-2.5 pt-2">
+                          <div className="flex items-center justify-between">
+                            <label className="text-sm font-bold text-black dark:text-slate-200 flex items-center gap-1.5">
+                              <UserCheck className="w-4 h-4 text-emerald-500" />
+                              <span>Profissionais Habilitados para este Serviço</span>
+                            </label>
+                            {colaboradoresPrestadoresLoja.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const idsPrestadoresAtivos = colaboradoresPrestadoresLoja.map(c => c.id);
+                                  const todosMarcados = idsPrestadoresAtivos.every(cid =>
+                                    profissionaisHabilitadosIds.includes(cid)
+                                  );
+                                  if (todosMarcados) {
+                                    setProfissionaisHabilitadosIds([]);
+                                  } else {
+                                    setProfissionaisHabilitadosIds(Array.from(new Set(idsPrestadoresAtivos)));
+                                  }
+                                }}
+                                className="text-sm font-bold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
                               >
-                                <input
-                                  type="checkbox"
-                                  checked={checked}
-                                  onChange={(e) => {
-                                    if (e.target.checked) {
-                                      setProfissionaisHabilitadosIds(prev =>
-                                        prev.includes(colab.id) ? prev : [...prev, colab.id]
-                                      );
-                                    } else {
-                                      setProfissionaisHabilitadosIds(prev => prev.filter(itemId => itemId !== colab.id));
-                                    }
-                                  }}
-                                  className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
-                                />
-                                <div className="min-w-0">
-                                  <span className="text-sm font-bold block truncate">
-                                    {colab.nome_completo || colab.nome}
-                                  </span>
-                                  {colab.especialidade_cargo && (
-                                    <span className="text-sm leading-relaxed text-black dark:text-slate-300 block truncate">
-                                      {colab.especialidade_cargo}
-                                    </span>
-                                  )}
-                                </div>
-                              </label>
-                            );
-                          })}
+                                {colaboradoresPrestadoresLoja.every(c => profissionaisHabilitadosIds.includes(c.id))
+                                  ? 'Desmarcar todos'
+                                  : 'Selecionar todos'}
+                              </button>
+                            )}
+                          </div>
+
+                          {colaboradoresPrestadoresLoja.length === 0 ? (
+                            <div className="p-3.5 rounded-xl border border-amber-500/30 bg-amber-500/10 text-black dark:text-amber-200 text-sm flex items-start gap-2.5">
+                              <AlertCircle className="w-4 h-4 shrink-0 mt-1 text-amber-600 dark:text-amber-400" />
+                              <div>
+                                <span className="font-bold block">Nenhum colaborador com serviços agendáveis ativo</span>
+                                <span className="text-sm leading-relaxed block mt-0.5">
+                                  Acesse a aba <strong>Usuários</strong> e ative a opção <em>"Este funcionário presta serviços agendáveis"</em> nos colaboradores que executam serviços.
+                                </span>
+                              </div>
+                            </div>
+                          ) : (
+                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                              {colaboradoresPrestadoresLoja.map((colab) => {
+                                const checked = profissionaisHabilitadosIds.includes(colab.id);
+                                return (
+                                  <label
+                                    key={colab.id}
+                                    className={`flex items-center gap-3 p-3 rounded-xl border transition cursor-pointer select-none ${
+                                      checked
+                                        ? 'bg-emerald-500/10 border-emerald-500/50 text-black dark:text-white'
+                                        : 'bg-slate-50 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800 text-black dark:text-slate-300 hover:border-slate-300'
+                                    }`}
+                                  >
+                                    <input
+                                      type="checkbox"
+                                      checked={checked}
+                                      onChange={(e) => {
+                                        if (e.target.checked) {
+                                          setProfissionaisHabilitadosIds(prev =>
+                                            prev.includes(colab.id) ? prev : [...prev, colab.id]
+                                          );
+                                        } else {
+                                          setProfissionaisHabilitadosIds(prev => prev.filter(itemId => itemId !== colab.id));
+                                        }
+                                      }}
+                                      className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
+                                    />
+                                    <div className="min-w-0">
+                                      <span className="text-sm font-bold block truncate">
+                                        {colab.nome_completo || colab.nome}
+                                      </span>
+                                      {colab.especialidade_cargo && (
+                                        <span className="text-sm leading-relaxed text-black dark:text-slate-300 block truncate">
+                                          {colab.especialidade_cargo}
+                                        </span>
+                                      )}
+                                    </div>
+                                  </label>
+                                );
+                              })}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </div>
+                      }
+                    />
+                    )}
                   </div>
                 )}
               </div>
           )}
 
-          {/* SEÇÃO 4: CONTROLE DE ESTOQUE (PRODUTO FÍSICO) */}
+          {/* SEÇÃO 4: COMPOSIÇÃO DE KIT / COMBO & CONTROLE DE ESTOQUE (PRODUTO FÍSICO) */}
           {tipoItem === 'produto' && (
-            <div className="bg-white dark:bg-[#000000] border border-slate-200/80 dark:border-[#1E293B] rounded-2xl p-4 sm:p-6 md:p-8 space-y-4 shadow-sm">
+            <div className="bg-white dark:bg-[#000000] border border-slate-200/80 dark:border-[#1E293B] rounded-2xl p-4 sm:p-6 md:p-8 space-y-5 shadow-sm">
+              {loja?.id && (
+                <ConstrutorKitCombo
+                  lojaId={loja.id}
+                  produtoAtualId={id || null}
+                  tipoItem="produto"
+                  ehCombo={ehCombo}
+                  onChangeEhCombo={(val) => {
+                    setEhCombo(val);
+                    if (val) {
+                      setTemVariacoes(false);
+                    }
+                  }}
+                  itens={itensCombo}
+                  onChangeItens={setItensCombo}
+                  onAplicarCustoCalculado={(custo) => setPrecoCusto(custo.toFixed(2))}
+                  onAplicarPrecoSugerido={(precoAvulso) => setPrecoVendaVarejo(precoAvulso.toFixed(2))}
+                  onEstoqueVirtualCalculado={(est) => setQuantidadeEstoque(String(est))}
+                />
+              )}
               <div>
                 <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 flex items-center gap-2">
                   <Boxes className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -4065,7 +4237,7 @@ export const ProdutoCadastro: React.FC = () => {
           )}
 
           {/* SEÇÃO 5: GRADE DE VARIAÇÕES (SIMPLIFICADA E INTUITIVA) */}
-          {tipoItem === 'produto' && (
+          {tipoItem === 'produto' && !ehCombo && (
             <div className="bg-white dark:bg-[#000000] border border-slate-200/80 dark:border-[#1E293B] rounded-2xl p-5 md:p-6 space-y-4 shadow-sm">
             <div className="flex items-center justify-between gap-3">
               <div>
@@ -4778,6 +4950,7 @@ export const ProdutoCadastro: React.FC = () => {
         fotoReferencia={fotoPrincipal || fotosUrls[0] || undefined}
         fotoReferenciaBase64={obterPayloadVisaoIAParaUrl(fotoPrincipal || fotosUrls[0])}
         segmentoLoja={segmentoLoja}
+        especialidadeLoja={especialidadeLoja}
         loja={loja}
         tipoItem={tipoItem}
         categoriaNome={contextoTaxonomia.categoriaNome}

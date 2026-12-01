@@ -2367,6 +2367,15 @@ export const PosCheckoutMobile: React.FC<PosCheckoutMobileProps> = ({
                               </span>
                             )}
 
+                            {/* Badge Kit / Combo */}
+                            {produto.eh_combo && (
+                              <span
+                                className={`absolute ${precoOriginal ? 'top-6' : 'top-1'} left-1 z-10 bg-emerald-300 text-black border border-emerald-400 font-bold text-[8px] px-1.5 py-0.5 rounded shadow uppercase tracking-wider`}
+                              >
+                                Kit / Combo
+                              </span>
+                            )}
+
                             {/* Indicador de Esgotado ou Estoque Baixo */}
                             {isEsgotado ? (
                               <div className="absolute inset-0 bg-black/65 backdrop-blur-[1px] flex items-center justify-center p-1">

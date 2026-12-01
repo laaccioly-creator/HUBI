@@ -15,12 +15,13 @@ import {
   Calendar
 } from 'lucide-react';
 import { DescricaoFormatadaProduto } from './DescricaoFormatadaProduto';
-import { Produto, VariacaoProduto } from '../types';
+import { ItemCombo, Produto, VariacaoProduto } from '../types';
 
 interface ModalDetalhesProdutoCatalogoProps {
   isOpen: boolean;
   onClose: () => void;
   produto: Produto | null;
+  itensCombo?: ItemCombo[];
   categoriaNome?: string;
   corTema?: string;
   onAdicionarAoCarrinho: (produto: Produto, variacao?: VariacaoProduto | null, quantidade?: number) => void;
@@ -39,6 +40,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
   isOpen,
   onClose,
   produto,
+  itensCombo = [],
   categoriaNome,
   onAdicionarAoCarrinho,
   onAgendarServico,
@@ -245,9 +247,17 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
 
           {/* NOME DO PRODUTO (TIPOGRAFIA EQUILIBRADA) */}
           <div>
-            <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 leading-snug">
-              {produto.nome}
-            </h2>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 leading-snug">
+                {produto.nome}
+              </h2>
+              {produto.eh_combo && (
+                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-300 text-black border border-emerald-400">
+                  <Layers className="w-3 h-3" />
+                  Kit / Combo
+                </span>
+              )}
+            </div>
             {produto.codigo_interno && (
               <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 block">
                 Ref: {produto.codigo_interno}
@@ -370,6 +380,52 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
               </>
             )}
           </button>
+
+          {/* ITENS / SERVIÇOS INCLUSOS NO KIT OU COMBO */}
+          {produto.eh_combo && itensCombo.length > 0 && (
+            <div className="p-3.5 rounded-2xl border border-emerald-300 bg-emerald-50 space-y-2 text-black">
+              <div className="flex items-center gap-1.5 text-xs font-bold text-black">
+                <Layers className="w-4 h-4 text-emerald-700 shrink-0" />
+                <span>
+                  {produto.tipo_item === 'servico'
+                    ? 'Serviços Inclusos no Combo'
+                    : 'Itens Inclusos no Kit'}
+                </span>
+              </div>
+              <ul className="space-y-1.5 text-xs">
+                {itensCombo.map((ic) => {
+                  const nomeFilho = ic.produto_filho?.nome || 'Item do combo';
+                  const varNome = ic.variacao_filho
+                    ? ic.variacao_filho.combinacao_nome ||
+                      `${ic.variacao_filho.valor_variacao_1}${ic.variacao_filho.valor_variacao_2 ? ` / ${ic.variacao_filho.valor_variacao_2}` : ''}`
+                    : null;
+                  const durMin =
+                    ic.duracao_override_minutos ??
+                    (ic.produto_filho?.duracao_estimada_minutos
+                      ? Number(ic.produto_filho.duracao_estimada_minutos)
+                      : null);
+
+                  return (
+                    <li
+                      key={ic.id}
+                      className="flex items-center justify-between gap-2 bg-white/85 px-2.5 py-1.5 rounded-xl border border-emerald-200"
+                    >
+                      <span className="font-semibold text-black">
+                        {produto.tipo_item === 'servico'
+                          ? nomeFilho
+                          : `${Number(ic.quantidade || 1)}x ${nomeFilho}${varNome ? ` (${varNome})` : ''}`}
+                      </span>
+                      {produto.tipo_item === 'servico' && durMin && (
+                        <span className="text-[11px] font-bold text-slate-700 shrink-0">
+                          {durMin} min
+                        </span>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
 
           {/* DESCRIÇÃO COMPLETA DO PRODUTO */}
           <div className="space-y-2 pt-1 border-t border-slate-200 dark:border-slate-800/80">

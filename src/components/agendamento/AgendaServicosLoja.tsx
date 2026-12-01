@@ -38,7 +38,9 @@ import {
   Sparkles,
   Scissors,
   Bell,
-  Info
+  Info,
+  Users,
+  AlertTriangle
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -52,6 +54,7 @@ import { supabase } from '../../lib/supabase';
 import { ModalLembretesPendentesAgenda } from './ModalLembretesPendentesAgenda';
 import { ModalMiniCurriculoProfissional } from './ModalMiniCurriculoProfissional';
 import { ModalBloqueioERemanejamentoAgenda } from './ModalBloqueioERemanejamentoAgenda';
+import { ModalResolverEquipeGerencia } from './ModalResolverEquipeGerencia';
 import { ReciboPedidoModal } from '../pedidos/ReciboPedidoModal';
 import { obterDataLocalYYYYMMDD } from '../../utils/dateTime';
 import type {
@@ -65,7 +68,8 @@ import type { Produto, UsuarioLoja, Cliente, Pedido } from '../../types';
 export const AgendaServicosLoja: React.FC = () => {
   const { loja, usuario } = useAuth();
   const { isDark } = useTheme();
-  const { podeGerenciarAgendaEquipe } = usePermissions();
+  const { ehAdmin, ehGerente, podeGerenciarAgendaEquipe } = usePermissions();
+  const podeResolverEquipeGerencia = ehAdmin || ehGerente || podeGerenciarAgendaEquipe;
   const { mostrarSucesso, mostrarAviso, mostrarErro, mostrarToast } = useFeedbackModal();
   const navigate = useNavigate();
 
@@ -74,9 +78,11 @@ export const AgendaServicosLoja: React.FC = () => {
   const [profissionalFiltro, setProfissionalFiltro] = useState<string>('todos');
   const [statusFiltro, setStatusFiltro] = useState<string>('todos');
   const [buscaTexto, setBuscaTexto] = useState<string>('');
+  const [somenteEscalonamentos, setSomenteEscalonamentos] = useState<boolean>(false);
 
   // 2. Estados de Dados
   const [agendamentos, setAgendamentos] = useState<AgendamentoServico[]>([]);
+  const [escalonamentosPendentes, setEscalonamentosPendentes] = useState<AgendamentoServico[]>([]);
   const [profissionais, setProfissionais] = useState<UsuarioLoja[]>([]);
   const [servicos, setServicos] = useState<Produto[]>([]);
   const [duracoesCustomizadas, setDuracoesCustomizadas] = useState<Record<string, number>>({});
@@ -89,6 +95,7 @@ export const AgendaServicosLoja: React.FC = () => {
   const [modalBloqueiosAberto, setModalBloqueiosAberto] = useState<boolean>(false);
   const [totalLembretesPendentes, setTotalLembretesPendentes] = useState<number>(0);
   const [agendamentoParaRemarcar, setAgendamentoParaRemarcar] = useState<AgendamentoServico | null>(null);
+  const [agendamentoParaResolverEquipe, setAgendamentoParaResolverEquipe] = useState<AgendamentoServico | null>(null);
   const [agendamentoParaCancelar, setAgendamentoParaCancelar] = useState<AgendamentoServico | null>(null);
   const [agendamentoEnderecoModal, setAgendamentoEnderecoModal] = useState<AgendamentoServico | null>(null);
   const [pedidoParaRecibo, setPedidoParaRecibo] = useState<Pedido | null>(null);
@@ -104,6 +111,20 @@ export const AgendaServicosLoja: React.FC = () => {
       setTotalLembretesPendentes(pendentes.length);
     } catch (err) {
       console.warn('Erro ao carregar contagem de lembretes pendentes:', err);
+    }
+  }, [loja?.id]);
+
+  // Carrega fila global de agendamentos de equipe pendentes de resolução gerencial
+  const carregarEscalonamentosPendentes = useCallback(async () => {
+    if (!loja?.id) return;
+    try {
+      const lista = await agendamentoService.listarEscalonamentosPendentesLoja(loja.id);
+      setEscalonamentosPendentes(lista);
+      if (lista.length === 0) {
+        setSomenteEscalonamentos(false);
+      }
+    } catch (err) {
+      console.warn('Erro ao carregar fila de escalonamentos de equipe:', err);
     }
   }, [loja?.id]);
 
@@ -203,7 +224,8 @@ export const AgendaServicosLoja: React.FC = () => {
   useEffect(() => {
     carregarAgendamentos();
     carregarContadorLembretes();
-  }, [carregarAgendamentos, carregarContadorLembretes]);
+    carregarEscalonamentosPendentes();
+  }, [carregarAgendamentos, carregarContadorLembretes, carregarEscalonamentosPendentes]);
 
   // Navegação de Dias
   const mudarDia = (deltaDias: number) => {
@@ -270,18 +292,25 @@ export const AgendaServicosLoja: React.FC = () => {
     return { total, confirmados, agendados, concluidos, emAtendimento, cancelados };
   }, [agendamentos]);
 
-  // Agendamentos Filtrados por Busca de Texto
+  // Agendamentos Filtrados por Busca de Texto (ou Fila Global de Escalonamento)
   const agendamentosFiltrados = useMemo(() => {
-    if (!buscaTexto.trim()) return agendamentos;
+    const baseLista = somenteEscalonamentos ? escalonamentosPendentes : agendamentos;
+    if (!buscaTexto.trim()) return baseLista;
     const t = buscaTexto.toLowerCase().trim();
-    return agendamentos.filter(
+    return baseLista.filter(
       (a) =>
         a.cliente_nome.toLowerCase().includes(t) ||
         a.cliente_whatsapp.includes(t) ||
         (a.produto?.nome && a.produto.nome.toLowerCase().includes(t)) ||
-        (a.profissional?.nome_completo && a.profissional.nome_completo.toLowerCase().includes(t))
+        (a.profissional?.nome_completo && a.profissional.nome_completo.toLowerCase().includes(t)) ||
+        (a.alocacoes_equipe?.some(
+          (al) =>
+            (al.etapa?.nome_etapa && al.etapa.nome_etapa.toLowerCase().includes(t)) ||
+            (al.profissional?.nome_completo && al.profissional.nome_completo.toLowerCase().includes(t))
+        ) ??
+          false)
     );
-  }, [agendamentos, buscaTexto]);
+  }, [agendamentos, escalonamentosPendentes, somenteEscalonamentos, buscaTexto]);
 
   // Transição de Status
   const handleAlterarStatus = async (agendamentoId: string, novoStatus: StatusAgendamento, motivo?: string) => {
@@ -291,6 +320,7 @@ export const AgendaServicosLoja: React.FC = () => {
       await agendamentoService.alterarStatusAgendamento(loja.id, agendamentoId, novoStatus, motivo);
       mostrarToast(`Status atualizado para "${novoStatus}".`, 'sucesso');
       await carregarAgendamentos();
+      await carregarEscalonamentosPendentes();
     } catch (err: unknown) {
       console.error('Erro ao alterar status:', err);
       const errMsg = err instanceof Error ? err.message : 'Erro ao atualizar status do agendamento.';
@@ -407,6 +437,19 @@ export const AgendaServicosLoja: React.FC = () => {
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
             Confirmado
+          </span>
+        );
+      case 'aguardando_alocacao_gerencia':
+        return (
+          <span
+            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+              isDark
+                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                : 'bg-amber-100 text-amber-900 border-amber-400'
+            }`}
+          >
+            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+            Aguardando Equipe (Gerência)
           </span>
         );
       case 'agendado':
@@ -777,7 +820,10 @@ export const AgendaServicosLoja: React.FC = () => {
 
           <select
             value={statusFiltro}
-            onChange={(e) => setStatusFiltro(e.target.value)}
+            onChange={(e) => {
+              setSomenteEscalonamentos(false);
+              setStatusFiltro(e.target.value);
+            }}
             className={`h-10 px-3 rounded-xl border text-xs font-medium shadow-xs focus:outline-none focus:ring-1 focus:ring-emerald-500 focus:border-emerald-500 cursor-pointer ${
               isDark
                 ? 'bg-[#0f172a] border-slate-800 text-white'
@@ -785,6 +831,7 @@ export const AgendaServicosLoja: React.FC = () => {
             }`}
           >
             <option value="todos">Todos os Status</option>
+            <option value="aguardando_alocacao_gerencia">Aguardando Equipe (Gerência)</option>
             <option value="agendado">Aguardando Confirmação</option>
             <option value="confirmado">Confirmados</option>
             <option value="em_atendimento">Em Atendimento</option>
@@ -793,6 +840,46 @@ export const AgendaServicosLoja: React.FC = () => {
           </select>
         </div>
       </div>
+
+      {/* ALERTA GERENCIAL DE ESCALONAMENTO DE EQUIPE */}
+      {escalonamentosPendentes.length > 0 && (
+        <div
+          className={`mx-4 md:mx-6 mt-4 p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shrink-0 shadow-xs ${
+            isDark
+              ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
+              : 'bg-amber-50 border-amber-300 text-black'
+          }`}
+        >
+          <div className="flex items-start sm:items-center gap-2.5">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+            <div>
+              <p className="font-bold">
+                ⚠️ {escalonamentosPendentes.length} agendamento(s) de equipe aguardando definição da Gerência/Owner
+              </p>
+              <p className={`text-[11px] mt-0.5 ${isDark ? 'text-amber-300/80' : 'text-slate-700'}`}>
+                {podeResolverEquipeGerencia
+                  ? 'Há etapas multi-profissionais pendentes de encaixe. Monte e aprove a equipe para confirmar o atendimento.'
+                  : 'Solicitação escalonada para Gerente ou Administrador/Owner definir os profissionais das etapas pendentes.'}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
+            <button
+              type="button"
+              onClick={() => setSomenteEscalonamentos((prev) => !prev)}
+              className={`px-3.5 py-2 rounded-xl font-bold text-xs cursor-pointer transition border shadow-xs ${
+                somenteEscalonamentos
+                  ? 'bg-slate-200 hover:bg-slate-300 text-black border-slate-300'
+                  : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
+              }`}
+            >
+              {somenteEscalonamentos
+                ? 'Voltar para Agenda do Dia'
+                : `Ver Fila de Escalonamento (${escalonamentosPendentes.length})`}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* ALERTA DE LEMBRETES PENDENTES */}
       {totalLembretesPendentes > 0 && (
@@ -887,6 +974,15 @@ export const AgendaServicosLoja: React.FC = () => {
                             : 'bg-slate-100 border-slate-200/80'
                         }`}
                       >
+                        {(somenteEscalonamentos || item.data_agendamento !== dataSelecionada) && (
+                          <span
+                            className={`text-[10px] font-bold block mb-0.5 ${
+                              isDark ? 'text-amber-300' : 'text-amber-800'
+                            }`}
+                          >
+                            {formatarDataPtBr(item.data_agendamento)}
+                          </span>
+                        )}
                         <span className={`text-sm font-extrabold block leading-tight ${
                           isDark ? 'text-emerald-400' : 'text-emerald-600'
                         }`}>
@@ -902,38 +998,89 @@ export const AgendaServicosLoja: React.FC = () => {
 
                     {/* 2. SERVIÇO & PROFISSIONAL */}
                     <div className="min-w-0 space-y-1">
-                      <h4 className={`font-bold text-sm truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                        {item.produto?.nome || 'Serviço Agendado'}
-                      </h4>
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <h4 className={`font-bold text-sm truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                          {item.produto?.nome || 'Serviço Agendado'}
+                        </h4>
+                        {item.modo_atendimento === 'equipe' && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-black border border-slate-300">
+                            <Users className="w-3 h-3 text-emerald-700" />
+                            Equipe ({item.alocacoes_equipe?.length || 0} etapas)
+                          </span>
+                        )}
+                      </div>
 
                       <div className={`flex items-center gap-3 text-xs flex-wrap ${
                         isDark ? 'text-slate-400' : 'text-slate-500'
                       }`}>
-                        <span className="inline-flex items-center gap-1.5 min-w-0">
-                          {item.profissional?.url_foto ? (
-                            <img
-                              src={item.profissional.url_foto}
-                              alt={item.profissional.nome_completo || 'Profissional'}
-                              className="w-5 h-5 rounded-md object-cover shrink-0 border border-emerald-500/30"
-                            />
-                          ) : (
-                            <User className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                          )}
-                          <span className={`font-medium truncate ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                            {item.profissional?.nome_completo || 'Não informado'}
-                          </span>
-                          {item.profissional?.especialidade_cargo && (
-                            <span className="text-[11px] opacity-75">
-                              ({item.profissional.especialidade_cargo})
+                        {item.modo_atendimento === 'equipe' ? (
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {(item.alocacoes_equipe || []).map((aloc) => {
+                              const pendente = aloc.status_alocacao === 'pendente_gerencia' || !aloc.profissional_id;
+                              const dtIni = new Date(aloc.data_hora_inicio);
+                              const dtFim = new Date(aloc.data_hora_fim);
+                              const horaIniFmt = Number.isNaN(dtIni.getTime())
+                                ? '--:--'
+                                : `${String(dtIni.getHours()).padStart(2, '0')}:${String(dtIni.getMinutes()).padStart(2, '0')}`;
+                              const horaFimFmt = Number.isNaN(dtFim.getTime())
+                                ? '--:--'
+                                : `${String(dtFim.getHours()).padStart(2, '0')}:${String(dtFim.getMinutes()).padStart(2, '0')}`;
+                              const nomeEtapa = aloc.etapa?.nome_etapa || 'Etapa';
+                              return (
+                                <span
+                                  key={aloc.id}
+                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold border ${
+                                    pendente
+                                      ? isDark
+                                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                                        : 'bg-amber-100 text-amber-900 border-amber-300'
+                                      : isDark
+                                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                      : 'bg-emerald-50 text-black border-emerald-200'
+                                  }`}
+                                  title={`${nomeEtapa}: ${horaIniFmt}–${horaFimFmt}`}
+                                >
+                                  <span>{nomeEtapa}:</span>
+                                  <span className="font-bold">
+                                    {aloc.profissional?.nome_completo || 'Pendente'}
+                                  </span>
+                                </span>
+                              );
+                            })}
+                          </div>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 min-w-0">
+                            {item.profissional?.url_foto ? (
+                              <img
+                                src={item.profissional.url_foto}
+                                alt={item.profissional.nome_completo || 'Profissional'}
+                                className="w-5 h-5 rounded-md object-cover shrink-0 border border-emerald-500/30"
+                              />
+                            ) : (
+                              <User className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                            )}
+                            <span className={`font-medium truncate ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                              {item.profissional?.nome_completo || 'Não informado'}
                             </span>
-                          )}
-                        </span>
+                            {item.profissional?.especialidade_cargo && (
+                              <span className="text-[11px] opacity-75">
+                                ({item.profissional.especialidade_cargo})
+                              </span>
+                            )}
+                          </span>
+                        )}
 
                         <span className="inline-flex items-center gap-1 shrink-0">
                           <Clock className="w-3.5 h-3.5 text-slate-400" />
                           <span>Duração: {duracaoMinutos} min</span>
                         </span>
                       </div>
+
+                      {item.motivo_escalonamento && item.status_agendamento === 'aguardando_alocacao_gerencia' && (
+                        <p className={`text-[11px] font-medium ${isDark ? 'text-amber-300' : 'text-amber-900'}`}>
+                          Motivo: {item.motivo_escalonamento}
+                        </p>
+                      )}
 
                       {/* Alerta Operacional de Material para Levar (Pedido Híbrido) */}
                       {item.pedido?.levar_produto_no_atendimento === true &&
@@ -1016,6 +1163,41 @@ export const AgendaServicosLoja: React.FC = () => {
                     {/* 6. AÇÕES */}
                     <div className="flex items-center justify-start md:justify-end gap-1.5 flex-wrap">
                       {/* 1 Ação Principal Contextual */}
+                      {item.status_agendamento === 'aguardando_alocacao_gerencia' && (
+                        podeResolverEquipeGerencia ? (
+                          <button
+                            type="button"
+                            onClick={() => setAgendamentoParaResolverEquipe(item)}
+                            className="bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold rounded-xl px-3.5 py-1.5 text-xs shadow-xs transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                            title="Definir equipe completa e confirmar agendamento"
+                          >
+                            <Users className="w-3.5 h-3.5" />
+                            <span>Montar / Resolver Equipe</span>
+                          </button>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-amber-100 text-black border border-amber-300">
+                            <AlertTriangle className="w-3 h-3" />
+                            Restrito à Gerência
+                          </span>
+                        )
+                      )}
+
+                      {item.modo_atendimento === 'equipe' &&
+                        item.status_agendamento !== 'aguardando_alocacao_gerencia' &&
+                        item.status_agendamento !== 'cancelado' &&
+                        item.status_agendamento !== 'concluido' &&
+                        podeResolverEquipeGerencia && (
+                          <button
+                            type="button"
+                            onClick={() => setAgendamentoParaResolverEquipe(item)}
+                            className="bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-semibold rounded-xl px-2.5 py-1.5 text-xs transition-colors cursor-pointer inline-flex items-center gap-1"
+                            title="Revisar ou trocar profissionais da equipe"
+                          >
+                            <Users className="w-3.5 h-3.5" />
+                            <span>Equipe</span>
+                          </button>
+                        )}
+
                       {item.status_agendamento === 'agendado' && (
                         <button
                           type="button"
@@ -1305,6 +1487,23 @@ export const AgendaServicosLoja: React.FC = () => {
           onConcluido={() => {
             carregarAgendamentos();
             carregarProfissionais();
+            carregarEscalonamentosPendentes();
+          }}
+        />
+      )}
+
+      {/* 12. MODAL GERENCIAL: MONTAR / RESOLVER EQUIPE ESCALONADA */}
+      {agendamentoParaResolverEquipe && loja && (
+        <ModalResolverEquipeGerencia
+          isOpen={Boolean(agendamentoParaResolverEquipe)}
+          onClose={() => setAgendamentoParaResolverEquipe(null)}
+          agendamento={agendamentoParaResolverEquipe}
+          loja={loja}
+          gerenteUsuarioId={usuario?.id}
+          colaboradoresPrestadores={profissionais}
+          onEquipeResolvida={() => {
+            carregarAgendamentos();
+            carregarEscalonamentosPendentes();
           }}
         />
       )}
@@ -1790,7 +1989,7 @@ const ModalRemarcarAgendamentoRetaguarda: React.FC<ModalRemarcarAgendamentoRetag
   const { mostrarAviso, mostrarErro } = useFeedbackModal();
 
   const [novaData, setNovaData] = useState<string>(agendamento.data_agendamento);
-  const [profissionalId, setProfissionalId] = useState<string>(agendamento.profissional_id);
+  const [profissionalId, setProfissionalId] = useState<string>(agendamento.profissional_id || '');
   const [motivo, setMotivo] = useState<string>('');
 
   const [slotsDisponiveis, setSlotsDisponiveis] = useState<SlotHorarioDisponivel[]>([]);

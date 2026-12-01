@@ -64,8 +64,12 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { usePermissions } from '../hooks/usePermissions';
-import { Produto, Categoria, VariacaoProduto, TipoUnidade, UsuarioLoja, LocalPrestacaoServico, Fornecedor } from '../types';
+import { Produto, Categoria, VariacaoProduto, TipoUnidade, UsuarioLoja, LocalPrestacaoServico, Fornecedor, ModoAtendimentoServico, ItemComboInput } from '../types';
+import type { ServicoEtapaEquipeInput } from '../types/agendamento';
+import { ConstrutorEtapasEquipeServico } from './agendamento/ConstrutorEtapasEquipeServico';
+import { ConstrutorKitCombo } from './combos/ConstrutorKitCombo';
 import { agendamentoService } from '../services/agendamentoService';
+import { comboService } from '../services/comboService';
 import {
   obterArvoreCategorias,
   obterSubcategoriasDe,
@@ -624,7 +628,12 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     alturaCm?: string;
     larguraCm?: string;
     comprimentoCm?: string;
+    ehCombo?: boolean;
+    itensCombo?: ItemComboInput[];
     requerAgendamento?: boolean;
+    modoAtendimento?: ModoAtendimentoServico;
+    permiteEscalonamentoGerencia?: boolean;
+    etapasEquipe?: ServicoEtapaEquipeInput[];
     duracaoEstimadaMinutos?: number;
     localPrestacaoServico?: LocalPrestacaoServico;
     modoTaxaDomicilio: 'padrao' | 'especifico' | 'gratis';
@@ -667,7 +676,12 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     alturaCm: '',
     larguraCm: '',
     comprimentoCm: '',
+    ehCombo: false,
+    itensCombo: [],
     requerAgendamento: false,
+    modoAtendimento: 'individual',
+    permiteEscalonamentoGerencia: true,
+    etapasEquipe: [],
     duracaoEstimadaMinutos: 30,
     localPrestacaoServico: 'loja',
     modoTaxaDomicilio: 'padrao',
@@ -1213,7 +1227,12 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       alturaCm: '',
       larguraCm: '',
       comprimentoCm: '',
+      ehCombo: false,
+      itensCombo: [] as ItemComboInput[],
       requerAgendamento: false,
+      modoAtendimento: 'individual' as ModoAtendimentoServico,
+      permiteEscalonamentoGerencia: true,
+      etapasEquipe: [] as ServicoEtapaEquipeInput[],
       duracaoEstimadaMinutos: 30,
       localPrestacaoServico: 'loja' as LocalPrestacaoServico,
       modoTaxaDomicilio: 'padrao' as 'padrao' | 'especifico' | 'gratis',
@@ -1668,7 +1687,12 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       alturaCm: (p as any).altura_cm != null ? String((p as any).altura_cm) : '',
       larguraCm: (p as any).largura_cm != null ? String((p as any).largura_cm) : '',
       comprimentoCm: (p as any).comprimento_cm != null ? String((p as any).comprimento_cm) : '',
+      ehCombo: Boolean((p as any).eh_combo),
+      itensCombo: [],
       requerAgendamento: Boolean(p.requer_agendamento),
+      modoAtendimento: ((p as any).modo_atendimento as ModoAtendimentoServico) || 'individual',
+      permiteEscalonamentoGerencia: (p as any).permite_escalonamento_gerencia !== false,
+      etapasEquipe: [],
       duracaoEstimadaMinutos: p.duracao_estimada_minutos || 30,
       localPrestacaoServico: p.local_prestacao_servico || 'loja',
       modoTaxaDomicilio: modoTaxa,
@@ -1676,6 +1700,24 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       abaterTaxaDomicilioAoFechar: Boolean((p as any).abater_taxa_domicilio_ao_fechar),
       profissionaisHabilitadosIds: []
     };
+    if (p.eh_combo && p.id && loja?.id) {
+      comboService
+        .listarItensCombo(loja.id, p.id)
+        .then((itensCarregados) => {
+          setFormData(prev => ({
+            ...prev,
+            itensCombo: itensCarregados.map((ic, idx) => ({
+              produto_filho_id: ic.produto_filho_id,
+              variacao_filho_id: ic.variacao_filho_id || null,
+              quantidade: Number(ic.quantidade || 1),
+              ordem: Number(ic.ordem || idx + 1),
+              offset_minutos: Number(ic.offset_minutos || 0),
+              duracao_override_minutos: ic.duracao_override_minutos ?? null
+            }))
+          }));
+        })
+        .catch(() => {});
+    }
     if (p.tipo_item === 'servico' && p.id && loja?.id) {
       supabase
         .from('servico_profissionais')
@@ -1686,6 +1728,22 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         .then(({ data: vincs }) => {
           if (vincs) setFormData(prev => ({ ...prev, profissionaisHabilitadosIds: vincs.map(v => v.usuario_id) }));
         });
+      agendamentoService
+        .listarEtapasEquipeServico(loja.id, p.id)
+        .then((etapasCarregadas) => {
+          setFormData(prev => ({
+            ...prev,
+            etapasEquipe: etapasCarregadas.map((et) => ({
+              id: et.id,
+              ordem: et.ordem,
+              nome_etapa: et.nome_etapa,
+              offset_minutos: et.offset_minutos,
+              duracao_minutos: et.duracao_minutos,
+              profissionais_ids: et.profissionais_ids || []
+            }))
+          }));
+        })
+        .catch(() => {});
     }
     setRotuloVariacao1(p.rotulo_variacao_1 || 'Tamanho');
     setRotuloVariacao2(p.rotulo_variacao_2 || '');
@@ -1707,6 +1765,27 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     if (!formData.nome.trim()) {
       setMensagemFeedback({ texto: 'Informe o nome do produto.', tipo: 'erro' });
       return;
+    }
+
+    if (formData.ehCombo && (formData.itensCombo || []).length === 0) {
+      setMensagemFeedback({
+        texto: formData.tipoItem === 'servico'
+          ? 'Adicione pelo menos 1 serviço para formar este Combo de Serviços.'
+          : 'Adicione pelo menos 1 produto para formar este Kit / Combo.',
+        tipo: 'erro'
+      });
+      return;
+    }
+
+    if (formData.tipoItem === 'servico' && formData.requerAgendamento && formData.modoAtendimento === 'equipe' && !formData.ehCombo) {
+      const etapasValidas = (formData.etapasEquipe || []).filter((e) => (e.nome_etapa || '').trim().length > 0);
+      if (etapasValidas.length === 0) {
+        setMensagemFeedback({
+          texto: 'Adicione pelo menos 1 etapa com nome preenchido para o serviço em equipe.',
+          tipo: 'erro'
+        });
+        return;
+      }
     }
 
     if (!produtoEditando?.id && !ignorarDuplicidade) {
@@ -1809,9 +1888,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           : (formData.temVariacoes && formData.variacoes.length > 0
               ? formData.variacoes.reduce((acc, v) => acc + (Number(v.quantidade_estoque) || 0), 0)
               : formData.quantidadeEstoque),
-        tem_variacoes: isServico ? false : Boolean(formData.temVariacoes && formData.variacoes.length > 0),
-        rotulo_variacao_1: (!isServico && formData.temVariacoes) ? rotuloVariacao1 || 'Tamanho' : null,
-        rotulo_variacao_2: (!isServico && formData.temVariacoes && rotuloVariacao2.trim()) ? rotuloVariacao2.trim() : null,
+        tem_variacoes: (isServico || formData.ehCombo) ? false : Boolean(formData.temVariacoes && formData.variacoes.length > 0),
+        rotulo_variacao_1: (!isServico && !formData.ehCombo && formData.temVariacoes) ? rotuloVariacao1 || 'Tamanho' : null,
+        rotulo_variacao_2: (!isServico && !formData.ehCombo && formData.temVariacoes && rotuloVariacao2.trim()) ? rotuloVariacao2.trim() : null,
+        eh_combo: Boolean(formData.ehCombo),
         data_validade: isServico ? null : (formData.dataValidade || null),
         cor_etiqueta: formData.corEtiqueta,
         ativo: formData.ativo !== false,
@@ -1819,7 +1899,9 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         altura_cm: (!isServico && formData.alturaCm) ? Number(formData.alturaCm.replace(',', '.')) : null,
         largura_cm: (!isServico && formData.larguraCm) ? Number(formData.larguraCm.replace(',', '.')) : null,
         comprimento_cm: (!isServico && formData.comprimentoCm) ? Number(formData.comprimentoCm.replace(',', '.')) : null,
-        requer_agendamento: isServico ? Boolean(formData.requerAgendamento) : false,
+        requer_agendamento: isServico ? (formData.ehCombo ? true : Boolean(formData.requerAgendamento)) : false,
+        modo_atendimento: isServico && (formData.ehCombo || formData.requerAgendamento) ? (formData.ehCombo ? 'equipe' : (formData.modoAtendimento || 'individual')) : 'individual',
+        permite_escalonamento_gerencia: isServico && (formData.ehCombo || formData.requerAgendamento) ? formData.permiteEscalonamentoGerencia !== false : true,
         duracao_estimada_minutos: isServico ? (formData.duracaoEstimadaMinutos || 30) : 30,
         local_prestacao_servico: isServico ? (formData.localPrestacaoServico || 'loja') : 'loja',
         taxa_deslocamento_domicilio: taxaDomicilioFinal,
@@ -1847,10 +1929,12 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           error.message?.includes('altura_cm') ||
           error.message?.includes('unidade_medida') ||
           error.message?.includes('taxa_deslocamento_domicilio') ||
+          error.message?.includes('modo_atendimento') ||
+          error.message?.includes('permite_escalonamento_gerencia') ||
           (error as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando atualizar sem elas...');
-          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, ...payloadBase } = payload;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, ...payloadBase } = payload;
           const retry = await supabase
             .from('produtos')
             .update({
@@ -1887,10 +1971,12 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           error.message?.includes('altura_cm') ||
           error.message?.includes('unidade_medida') ||
           error.message?.includes('taxa_deslocamento_domicilio') ||
+          error.message?.includes('modo_atendimento') ||
+          error.message?.includes('permite_escalonamento_gerencia') ||
           (error as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando cadastrar sem elas...');
-          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, ...payloadBase } = payload;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, ...payloadBase } = payload;
           const retry = await supabase
             .from('produtos')
             .insert([{
@@ -1930,14 +2016,30 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         setMensagemFeedback({ texto: 'Produto cadastrado com sucesso!', tipo: 'sucesso' });
       }
 
-      // Persistência relacional em variacoes_produto (SEM JSONB) via sincronização Delta inteligente (preservando PKs)
+      // Persistência relacional em variacoes_produto e itens_combo
       if (produtoSalvoId) {
-        if (formData.tipoItem === 'servico' && formData.requerAgendamento) {
-          await agendamentoService.salvarProfissionaisDoServico(
-            loja.id,
-            produtoSalvoId,
-            formData.profissionaisHabilitadosIds || []
-          );
+        await comboService.salvarComposicaoCombo({
+          lojaId: loja.id,
+          produtoComboId: produtoSalvoId,
+          tipoItem: formData.tipoItem === 'servico' ? 'servico' : 'produto',
+          itens: formData.itensCombo || [],
+          ativoCombo: Boolean(formData.ehCombo)
+        });
+
+        if (formData.tipoItem === 'servico' && formData.requerAgendamento && !formData.ehCombo) {
+          if (formData.modoAtendimento === 'equipe') {
+            await agendamentoService.salvarEtapasEquipeServico(
+              loja.id,
+              produtoSalvoId,
+              formData.etapasEquipe || []
+            );
+          } else {
+            await agendamentoService.salvarProfissionaisDoServico(
+              loja.id,
+              produtoSalvoId,
+              formData.profissionaisHabilitadosIds || []
+            );
+          }
         }
 
         const variacoesDelta = (formData.variacoes || []).map(v => {
@@ -4603,7 +4705,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                     type="button"
                     onClick={() => {
                       setTipoItemDefinidoPeloUsuario(true);
-                      setFormData(prev => ({ ...prev, tipoItem: 'produto' }));
+                      setFormData(prev => ({ ...prev, tipoItem: 'produto', itensCombo: [] }));
                     }}
                     className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
                       formData.tipoItem !== 'servico'
@@ -4619,7 +4721,14 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                     type="button"
                     onClick={() => {
                       setTipoItemDefinidoPeloUsuario(true);
-                      setFormData(prev => ({ ...prev, tipoItem: 'servico', quantidadeEstoque: 0, estoqueMinimo: 0 }));
+                      setFormData(prev => ({
+                        ...prev,
+                        tipoItem: 'servico',
+                        quantidadeEstoque: 0,
+                        estoqueMinimo: 0,
+                        itensCombo: [],
+                        ...(prev.ehCombo ? { requerAgendamento: true, modoAtendimento: 'equipe' as ModoAtendimentoServico } : {})
+                      }));
                     }}
                     className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
                       formData.tipoItem === 'servico'
@@ -5229,6 +5338,35 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                           </p>
                         </div>
 
+                        {/* Construtor de Combo / Pacote de Serviços com Herança Automática de Profissionais */}
+                        {loja?.id && (
+                          <ConstrutorKitCombo
+                            lojaId={loja.id}
+                            produtoAtualId={produtoEditando?.id || null}
+                            tipoItem="servico"
+                            ehCombo={Boolean(formData.ehCombo)}
+                            onChangeEhCombo={(val) =>
+                              setFormData(prev => ({
+                                ...prev,
+                                ehCombo: val,
+                                ...(val ? { requerAgendamento: true, modoAtendimento: 'equipe' as ModoAtendimentoServico } : {})
+                              }))
+                            }
+                            itens={formData.itensCombo || []}
+                            onChangeItens={(novosItens) => setFormData(prev => ({ ...prev, itensCombo: novosItens }))}
+                            permiteEscalonamentoGerencia={formData.permiteEscalonamentoGerencia !== false}
+                            onChangePermiteEscalonamentoGerencia={(val) =>
+                              setFormData(prev => ({ ...prev, permiteEscalonamentoGerencia: val }))
+                            }
+                            onAplicarPrecoSugerido={(precoAvulso) =>
+                              setFormData(prev => ({ ...prev, precoVenda: precoAvulso.toFixed(2) }))
+                            }
+                            onDuracaoTotalCalculada={(totalMin) =>
+                              setFormData(prev => ({ ...prev, duracaoEstimadaMinutos: totalMin }))
+                            }
+                          />
+                        )}
+
                         {/* Switch Hora Marcada */}
                         <div
                           className="flex items-center justify-between p-3 rounded-xl border"
@@ -5409,64 +5547,86 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                               </div>
                             )}
 
-                            {/* Profissionais Habilitados */}
-                            <div className="space-y-2 pt-1 border-t border-slate-200 dark:border-slate-800">
-                              <label className="text-[11px] font-bold flex items-center gap-1" style={{ color: temaCores.textoPrincipal }}>
-                                <UserCheck className="w-3.5 h-3.5 text-emerald-500" />
-                                <span>Profissionais Habilitados:</span>
-                              </label>
+                            {/* Tipo de Execução (Individual vs Equipe) & Profissionais / Etapas (quando não for Combo) */}
+                            {!formData.ehCombo && (
+                            <ConstrutorEtapasEquipeServico
+                              modoAtendimento={formData.modoAtendimento || 'individual'}
+                              onChangeModoAtendimento={(modo) =>
+                                setFormData(prev => ({ ...prev, modoAtendimento: modo }))
+                              }
+                              permiteEscalonamentoGerencia={formData.permiteEscalonamentoGerencia !== false}
+                              onChangePermiteEscalonamentoGerencia={(val) =>
+                                setFormData(prev => ({ ...prev, permiteEscalonamentoGerencia: val }))
+                              }
+                              etapas={formData.etapasEquipe || []}
+                              onChangeEtapas={(novasEtapas) =>
+                                setFormData(prev => ({ ...prev, etapasEquipe: novasEtapas }))
+                              }
+                              colaboradoresPrestadores={colaboradoresPrestadoresLoja}
+                              onDuracaoTotalCalculada={(totalMin) =>
+                                setFormData(prev => ({ ...prev, duracaoEstimadaMinutos: totalMin }))
+                              }
+                              childrenIndividual={
+                                <div className="space-y-2 pt-1">
+                                  <label className="text-[11px] font-bold flex items-center gap-1" style={{ color: temaCores.textoPrincipal }}>
+                                    <UserCheck className="w-3.5 h-3.5 text-emerald-500" />
+                                    <span>Profissionais Habilitados:</span>
+                                  </label>
 
-                              {colaboradoresPrestadoresLoja.length === 0 ? (
-                                <p className="text-[11px] text-amber-500 p-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10">
-                                  Nenhum colaborador com serviços agendáveis ativo na loja.
-                                </p>
-                              ) : (
-                                <div className="space-y-1.5">
-                                  {colaboradoresPrestadoresLoja.map((colab) => {
-                                    const checked = (formData.profissionaisHabilitadosIds || []).includes(colab.id);
-                                    return (
-                                      <label
-                                        key={colab.id}
-                                        className={`flex items-center gap-2.5 p-2 rounded-xl border transition cursor-pointer select-none ${
-                                          checked
-                                            ? 'bg-emerald-500/10 border-emerald-500/50 text-slate-900 dark:text-white'
-                                            : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-                                        }`}
-                                      >
-                                        <input
-                                          type="checkbox"
-                                          checked={checked}
-                                          onChange={(e) => {
-                                            if (e.target.checked) {
-                                              setFormData(prev => ({
-                                                ...prev,
-                                                profissionaisHabilitadosIds: [...(prev.profissionaisHabilitadosIds || []), colab.id]
-                                              }));
-                                            } else {
-                                              setFormData(prev => ({
-                                                ...prev,
-                                                profissionaisHabilitadosIds: (prev.profissionaisHabilitadosIds || []).filter(id => id !== colab.id)
-                                              }));
-                                            }
-                                          }}
-                                          className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
-                                        />
-                                        <div className="min-w-0">
-                                          <span className="text-sm font-bold block truncate">
-                                            {colab.nome_completo || colab.nome}
-                                          </span>
-                                          {colab.especialidade_cargo && (
-                                            <span className="text-sm leading-relaxed text-black dark:text-slate-300 block truncate">
-                                              {colab.especialidade_cargo}
-                                            </span>
-                                          )}
-                                        </div>
-                                      </label>
-                                    );
-                                  })}
+                                  {colaboradoresPrestadoresLoja.length === 0 ? (
+                                    <p className="text-[11px] text-amber-500 p-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10">
+                                      Nenhum colaborador com serviços agendáveis ativo na loja.
+                                    </p>
+                                  ) : (
+                                    <div className="space-y-1.5">
+                                      {colaboradoresPrestadoresLoja.map((colab) => {
+                                        const checked = (formData.profissionaisHabilitadosIds || []).includes(colab.id);
+                                        return (
+                                          <label
+                                            key={colab.id}
+                                            className={`flex items-center gap-2.5 p-2 rounded-xl border transition cursor-pointer select-none ${
+                                              checked
+                                                ? 'bg-emerald-500/10 border-emerald-500/50 text-slate-900 dark:text-white'
+                                                : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                                            }`}
+                                          >
+                                            <input
+                                              type="checkbox"
+                                              checked={checked}
+                                              onChange={(e) => {
+                                                if (e.target.checked) {
+                                                  setFormData(prev => ({
+                                                    ...prev,
+                                                    profissionaisHabilitadosIds: [...(prev.profissionaisHabilitadosIds || []), colab.id]
+                                                  }));
+                                                } else {
+                                                  setFormData(prev => ({
+                                                    ...prev,
+                                                    profissionaisHabilitadosIds: (prev.profissionaisHabilitadosIds || []).filter(id => id !== colab.id)
+                                                  }));
+                                                }
+                                              }}
+                                              className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
+                                            />
+                                            <div className="min-w-0">
+                                              <span className="text-sm font-bold block truncate">
+                                                {colab.nome_completo || colab.nome}
+                                              </span>
+                                              {colab.especialidade_cargo && (
+                                                <span className="text-sm leading-relaxed text-black dark:text-slate-300 block truncate">
+                                                  {colab.especialidade_cargo}
+                                                </span>
+                                              )}
+                                            </div>
+                                          </label>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
                                 </div>
-                              )}
-                            </div>
+                              }
+                            />
+                            )}
                           </div>
                         )}
                       </div>
@@ -5476,6 +5636,32 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                       className="p-4 border rounded-2xl space-y-3.5 shadow-sm"
                       style={{ backgroundColor: temaCores.bgCard, borderColor: temaCores.bordaCard }}
                     >
+                      {loja?.id && (
+                        <ConstrutorKitCombo
+                          lojaId={loja.id}
+                          produtoAtualId={produtoEditando?.id || null}
+                          tipoItem="produto"
+                          ehCombo={Boolean(formData.ehCombo)}
+                          onChangeEhCombo={(val) =>
+                            setFormData(prev => ({
+                              ...prev,
+                              ehCombo: val,
+                              ...(val ? { temVariacoes: false } : {})
+                            }))
+                          }
+                          itens={formData.itensCombo || []}
+                          onChangeItens={(novosItens) => setFormData(prev => ({ ...prev, itensCombo: novosItens }))}
+                          onAplicarCustoCalculado={(custo) =>
+                            setFormData(prev => ({ ...prev, precoCusto: custo.toFixed(2) }))
+                          }
+                          onAplicarPrecoSugerido={(precoAvulso) =>
+                            setFormData(prev => ({ ...prev, precoVenda: precoAvulso.toFixed(2) }))
+                          }
+                          onEstoqueVirtualCalculado={(est) =>
+                            setFormData(prev => ({ ...prev, quantidadeEstoque: est }))
+                          }
+                        />
+                      )}
                       <div>
                         <span className="text-sm font-black uppercase tracking-wider flex items-center gap-1.5" style={{ color: temaCores.textoPrincipal }}>
                           <Package className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
@@ -5571,7 +5757,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
             </div>
 
             {/* SEÇÃO 5: VARIAÇÕES DO PRODUTO (MULTINÍVEL RELACIONAL SEM JSONB) */}
-            {formData.tipoItem !== 'servico' && (
+            {formData.tipoItem !== 'servico' && !formData.ehCombo && (
             <div
               className="p-4 border rounded-2xl space-y-4 shadow-sm"
               style={{ backgroundColor: temaCores.bgCard, borderColor: temaCores.bordaCard }}
@@ -6891,6 +7077,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           fotoReferencia={formData.fotos[0] || undefined}
           fotoReferenciaBase64={obterPayloadVisaoIAParaUrl(formData.fotos[0])}
           segmentoLoja={segmentoLoja}
+          especialidadeLoja={especialidadeLoja}
           loja={loja}
           tipoItem={formData.tipoItem}
           categoriaNome={contextoTaxonomia.categoriaNome}

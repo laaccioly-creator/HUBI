@@ -21,7 +21,8 @@ import {
   Menu
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
-import { Loja, Produto, VariacaoProduto, Categoria, FormaEntrega, ModoExibicaoCatalogo, Cupom, Cliente, PedidoEntrega, Pedido, UsuarioLoja } from '../types';
+import { Loja, Produto, VariacaoProduto, Categoria, FormaEntrega, ModoExibicaoCatalogo, Cupom, Cliente, PedidoEntrega, Pedido, UsuarioLoja, ItemCombo } from '../types';
+import { comboService, calcularEstoqueVirtualCombo } from '../services/comboService';
 import { LojaShippingConfig, ShippingSelectionResult } from '../types/shipping';
 import { ShippingFulfillmentSelector } from './shipping/ShippingFulfillmentSelector';
 import { ShippingOrchestrator } from '../services/shippingOrchestrator';
@@ -149,6 +150,7 @@ export const CatalogoPublico: React.FC = () => {
 
   // Controle do modal de detalhes do produto e assistente Rubi IA
   const [produtoDetalhesModal, setProdutoDetalhesModal] = useState<Produto | null>(null);
+  const [itensComboPorProduto, setItensComboPorProduto] = useState<Map<string, ItemCombo[]>>(() => new Map());
   const [mensagemRubiExterna, setMensagemRubiExterna] = useState<{ id: number; texto: string; produto?: Produto } | null>(null);
   const [rubiAbertaExterna, setRubiAbertaExterna] = useState<boolean>(false);
 
@@ -1093,6 +1095,18 @@ export const CatalogoPublico: React.FC = () => {
               shieldCfg.secretSeed
             );
             setProdutos(produtosSeguros);
+
+            const comboIds = produtosSeguros.filter((p) => p.eh_combo).map((p) => p.id);
+            if (comboIds.length > 0) {
+              try {
+                const mapaCombos = await comboService.listarItensCombosLoja(l.id, comboIds, { publico: true });
+                setItensComboPorProduto(mapaCombos);
+              } catch {
+                setItensComboPorProduto(new Map());
+              }
+            } else {
+              setItensComboPorProduto(new Map());
+            }
           }
 
           const { data: cats } = await supabase
@@ -2047,27 +2061,59 @@ export const CatalogoPublico: React.FC = () => {
       for (const it of carrinho) {
         if (it.agendamento) {
           try {
-            const slotsLivres = await agendamentoService.calcularSlotsDisponiveis(
-              loja.id,
-              it.produto.id,
-              it.agendamento.profissional_id,
-              it.agendamento.data_agendamento,
-              it.produto.duracao_estimada_minutos || 30
-            );
-            const slotContinuaLivre = slotsLivres.some(
-              (s) => s.hora_inicio === it.agendamento?.hora_inicio && s.disponivel
-            );
-            if (!slotContinuaLivre) {
-              alert(
-                `⚠️ O horário das ${it.agendamento.hora_inicio} em ${formatarDataPtBr(
-                  it.agendamento.data_agendamento
-                )} para o serviço "${it.produto.nome}" com ${
-                  it.agendamento.profissional_nome
-                } não está mais disponível. Por favor, escolha outro horário.`
+            const ehEquipeItem =
+              it.agendamento.modo_atendimento === 'equipe' ||
+              it.produto.modo_atendimento === 'equipe';
+
+            if (ehEquipeItem) {
+              const slotsEquipeLivres = await agendamentoService.calcularDisponibilidadeEquipe(
+                loja.id,
+                it.produto.id,
+                it.agendamento.data_agendamento,
+                it.produto.duracao_estimada_minutos || 60
               );
-              setServicoParaAgendamento(it.produto);
-              setEnviandoPedido(false);
-              return;
+              const slotEquipeAtual = slotsEquipeLivres.find(
+                (s) => s.hora_inicio === it.agendamento?.hora_inicio
+              );
+              if (slotEquipeAtual) {
+                const primeiraAlocada = slotEquipeAtual.alocacoesSugeridas.find((a) => a.profissional_id);
+                it.agendamento = {
+                  ...it.agendamento,
+                  modo_atendimento: 'equipe',
+                  profissional_id: primeiraAlocada?.profissional_id || null,
+                  profissional_nome: slotEquipeAtual.disponivelCompleto
+                    ? 'Equipe Especializada'
+                    : 'Equipe (Confirmação prioritária da gerência)',
+                  requer_acao_gerencia: !slotEquipeAtual.disponivelCompleto,
+                  motivo_escalonamento: !slotEquipeAtual.disponivelCompleto
+                    ? `Etapa(s) sem profissional livre no horário escolhido: ${slotEquipeAtual.etapasDescobertas.join(', ')}`
+                    : null,
+                  alocacoes_equipe: slotEquipeAtual.alocacoesSugeridas
+                };
+              }
+            } else {
+              const slotsLivres = await agendamentoService.calcularSlotsDisponiveis(
+                loja.id,
+                it.produto.id,
+                it.agendamento.profissional_id || '',
+                it.agendamento.data_agendamento,
+                it.produto.duracao_estimada_minutos || 30
+              );
+              const slotContinuaLivre = slotsLivres.some(
+                (s) => s.hora_inicio === it.agendamento?.hora_inicio && s.disponivel
+              );
+              if (!slotContinuaLivre) {
+                alert(
+                  `⚠️ O horário das ${it.agendamento.hora_inicio} em ${formatarDataPtBr(
+                    it.agendamento.data_agendamento
+                  )} para o serviço "${it.produto.nome}" com ${
+                    it.agendamento.profissional_nome
+                  } não está mais disponível. Por favor, escolha outro horário.`
+                );
+                setServicoParaAgendamento(it.produto);
+                setEnviandoPedido(false);
+                return;
+              }
             }
           } catch (slotCheckErr) {
             console.warn('Erro ao checar concorrência do slot:', slotCheckErr);
@@ -2385,75 +2431,37 @@ export const CatalogoPublico: React.FC = () => {
         await ShippingOrchestrator.salvarPedidoEntrega(pedidoCriado.id, entregaPayload);
       }
 
-      // Gravação dos agendamentos de serviços
+      // Gravação dos agendamentos de serviços (Individual e Equipe + Alerta Gerencial / WhatsApp)
       try {
-        const agendamentosParaGravar: any[] = [];
-        carrinho.forEach((cartItem, idx) => {
-          if (cartItem.agendamento && itensInseridos && itensInseridos[idx]) {
-            const itemDb = itensInseridos[idx];
-            const tokenUnico = typeof crypto !== 'undefined' && crypto.randomUUID
-              ? crypto.randomUUID()
-              : `tok_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+        const itensParaAgendar = carrinho
+          .map((cartItem, idx) => {
+            if (!cartItem.agendamento || !itensInseridos || !itensInseridos[idx]) return null;
+            return {
+              itemPedidoId: itensInseridos[idx].id as string,
+              produto: cartItem.produto,
+              agendamento: cartItem.agendamento
+            };
+          })
+          .filter(
+            (
+              x
+            ): x is {
+              itemPedidoId: string;
+              produto: Produto;
+              agendamento: ItemAgendamentoInfo;
+            } => x !== null
+          );
 
-            const duracaoEstimada = cartItem.produto.duracao_estimada_minutos || 30;
-            const dataHoraInicio = new Date(`${cartItem.agendamento.data_agendamento}T${cartItem.agendamento.hora_inicio}:00`).toISOString();
-            const dataHoraFim = new Date(`${cartItem.agendamento.data_agendamento}T${cartItem.agendamento.hora_fim}:00`).toISOString();
-
-            agendamentosParaGravar.push({
-              loja_id: loja.id,
-              pedido_id: pedidoCriado.id,
-              item_pedido_id: itemDb.id,
-              cliente_id: (clienteFinalId && isUuidValido(clienteFinalId)) ? clienteFinalId : null,
-              produto_id: cartItem.produto.id,
-              usuario_id: cartItem.agendamento.profissional_id,
-              cliente_nome: nomeCliente.trim() || 'Cliente',
-              cliente_whatsapp: whatsappCliente.trim(),
-              data_agendamento: cartItem.agendamento.data_agendamento,
-              hora_inicio: cartItem.agendamento.hora_inicio,
-              hora_fim: cartItem.agendamento.hora_fim,
-              data_hora_inicio: dataHoraInicio,
-              data_hora_fim: dataHoraFim,
-              duracao_minutos: duracaoEstimada,
-              modalidade_local: cartItem.agendamento.modalidade_local,
-              cliente_endereco_id: cartItem.agendamento.modalidade_local === 'externo'
-                ? (cartItem.agendamento.cliente_endereco_id || null)
-                : null,
-              endereco_prestacao_snapshot: cartItem.agendamento.modalidade_local === 'externo'
-                ? (enderecoEntrega || pedidoEntrega?.destino_logradouro || null)
-                : null,
-              status_agendamento: 'confirmado',
-              observacoes_internas: cartItem.agendamento.observacoes || null,
-              token_confirmacao: tokenUnico
-            });
-          }
-        });
-
-        if (agendamentosParaGravar.length > 0) {
-          const { data: agsGravados, error: erroAgs } = await supabase
-            .from('agendamentos_servicos')
-            .insert(agendamentosParaGravar)
-            .select(`${SELECT_AGENDAMENTO_PUBLICO}, produto:produtos(nome), profissional:usuarios_loja(nome_completo)`);
-
-          if (erroAgs) {
-            console.error('Erro ao gravar agendamentos no catálogo:', erroAgs);
-          } else if (agsGravados && loja.wpp_auto_agendamento_criado && loja.whatsapp_auto_ativo) {
-            for (const ag of agsGravados) {
-              try {
-                const msgWpp = agendamentoService.gerarMensagemWhatsappAgendamento(ag as any, loja, 'confirmacao_criacao');
-                await whatsappWalletService.dispararNotificacaoHibrida({
-                  lojaId: loja.id,
-                  loja,
-                  telefoneDestino: whatsappCliente,
-                  mensagem: msgWpp,
-                  eventoGatilho: 'agendamento_criado',
-                  pedidoId: pedidoCriado.id,
-                  clienteId: clienteFinalId
-                });
-              } catch (errWpp) {
-                console.warn('Erro ao disparar WhatsApp de agendamento criado:', errWpp);
-              }
-            }
-          }
+        if (itensParaAgendar.length > 0) {
+          await agendamentoService.criarAgendamentosPedidoCatalogo({
+            loja,
+            pedidoId: pedidoCriado.id,
+            clienteId: clienteFinalId && isUuidValido(clienteFinalId) ? clienteFinalId : null,
+            clienteNome: nomeCliente.trim() || 'Cliente',
+            clienteWhatsapp: whatsappCliente.trim(),
+            enderecoEntregaSnapshot: enderecoEntrega || pedidoEntrega?.destino_logradouro || null,
+            itens: itensParaAgendar
+          });
         }
       } catch (errAgendamentoDb) {
         console.error('Exceção ao persistir agendamentos do catálogo:', errAgendamentoDb);
@@ -2799,6 +2807,19 @@ Fico no aguardo da confirmação! ✨`;
   };
 
   const getEstoqueTotal = (p: Produto) => {
+    if (p.tipo_item !== 'servico' && p.eh_combo) {
+      const composicao = itensComboPorProduto.get(p.id);
+      if (composicao && composicao.length > 0) {
+        return calcularEstoqueVirtualCombo(
+          composicao.map((ic) => ({
+            quantidade: Number(ic.quantidade || 1),
+            estoqueDisponivel: ic.variacao_filho
+              ? Number(ic.variacao_filho.quantidade_estoque || 0)
+              : Number(ic.produto_filho?.quantidade_estoque || 0)
+          }))
+        );
+      }
+    }
     if (p.tem_variacoes && Array.isArray(p.variacoes) && p.variacoes.length > 0) {
       return p.variacoes.reduce((acc, v) => acc + Number(v.quantidade_estoque || 0), 0);
     }
@@ -3717,11 +3738,18 @@ Fico no aguardo da confirmação! ✨`;
                             </div>
 
                             <div className="min-w-0">
-                              {badgeCatTexto && (
-                                <span className="inline-block mb-0.5 px-1.5 py-0.2 rounded text-[9px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase tracking-wider">
-                                  {badgeCatTexto}
-                                </span>
-                              )}
+                              <div className="flex items-center gap-1.5 flex-wrap mb-0.5">
+                                {badgeCatTexto && (
+                                  <span className="inline-block px-1.5 py-0.2 rounded text-[9px] font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 uppercase tracking-wider">
+                                    {badgeCatTexto}
+                                  </span>
+                                )}
+                                {produto.eh_combo && (
+                                  <span className="inline-block px-1.5 py-0.2 rounded text-[9px] font-bold bg-emerald-300 text-black border border-emerald-400 uppercase tracking-wider">
+                                    Kit / Combo
+                                  </span>
+                                )}
+                              </div>
                               <h3
                                 onClick={() => setProdutoDetalhesModal(produto)}
                                 className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 truncate cursor-pointer hover:underline"
@@ -3853,6 +3881,11 @@ Fico no aguardo da confirmação! ✨`;
                                 </span>
                               </div>
                             )}
+                            {produto.eh_combo && (
+                              <span className="absolute top-3 left-3 z-10 bg-emerald-300 text-black border border-emerald-400 font-bold text-[10px] px-2.5 py-0.5 rounded-full shadow">
+                                Kit / Combo
+                              </span>
+                            )}
                             {produto.destaque && (
                               <span className="absolute bottom-3 left-3 bg-amber-500 text-slate-950 font-black text-[10px] px-2.5 py-0.5 rounded-full shadow">
                                 ★ Destaque
@@ -3978,6 +4011,11 @@ Fico no aguardo da confirmação! ✨`;
                                   }`}
                                 />
                               </button>
+                              {produto.eh_combo && (
+                                <span className="absolute top-2 left-2 z-10 bg-emerald-300 text-black border border-emerald-400 text-[9px] font-bold px-1.5 py-0.5 rounded shadow">
+                                  Kit / Combo
+                                </span>
+                              )}
                               {esgotado ? (
                                 <div className="absolute inset-0 bg-black/70 flex items-center justify-center">
                                   <span className="bg-rose-600 text-white font-black text-[9px] px-2 py-0.5 rounded shadow">
@@ -5116,6 +5154,7 @@ Fico no aguardo da confirmação! ✨`;
           isOpen={Boolean(produtoDetalhesModal)}
           onClose={() => setProdutoDetalhesModal(null)}
           produto={produtoDetalhesModal}
+          itensCombo={itensComboPorProduto.get(produtoDetalhesModal.id) || []}
           categoriaNome={
             produtoDetalhesModal.categoria_id
               ? mapaCategorias.get(produtoDetalhesModal.categoria_id)?.nome

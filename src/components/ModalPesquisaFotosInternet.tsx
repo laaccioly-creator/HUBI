@@ -12,7 +12,8 @@ import {
 import {
   extrairRamoCurtoLoja,
   montarQueryEnriquecidaComRamo,
-  montarQueryFotoServico
+  montarQueryFotoServico,
+  ranquearEFiltrarFotosParaServico
 } from '../services/serpApiService';
 import { obterTermoEspecificoTaxonomia } from '../utils/categoriasHierarquia';
 import { SpinnerPesquisandoIA } from './SpinnerPesquisandoIA';
@@ -67,6 +68,7 @@ interface ModalPesquisaFotosInternetProps {
   fotoReferencia?: string;
   fotoReferenciaBase64?: PayloadBase64IA | null;
   segmentoLoja?: string;
+  especialidadeLoja?: string;
   loja?: any;
   tipoItem?: 'produto' | 'servico';
   categoriaNome?: string;
@@ -87,6 +89,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   fotoReferencia,
   fotoReferenciaBase64,
   segmentoLoja,
+  especialidadeLoja,
   loja,
   tipoItem = 'produto',
   categoriaNome,
@@ -126,7 +129,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
     !ehServico && /^\d{8,14}$/.test(codigoBarrasInicial.trim())
       ? codigoBarrasInicial.trim()
       : '';
-  const especialidadeLoja = obterEspecialidadeLoja(loja);
+  const especialidadeEfetiva = especialidadeLoja || obterEspecialidadeLoja(loja);
   const contextoCategoriaBusca = obterTermoEspecificoTaxonomia({
     categoriaNome,
     subcategoriaNome,
@@ -138,7 +141,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
       ? montarQueryFotoServico(
           termoBusca,
           segmentoEfetivo,
-          especialidadeLoja,
+          especialidadeEfetiva,
           contextoCategoriaBusca || undefined
         )
       : montarQueryEnriquecidaComRamo(
@@ -252,6 +255,10 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
               )
             ).filter((f) => !ehFotoDominioBloqueado(f));
           }
+        }
+
+        if (tipoItem === 'servico') {
+          resultados = ranquearEFiltrarFotosParaServico(resultados);
         }
 
         setFotosEncontradas(resultados);

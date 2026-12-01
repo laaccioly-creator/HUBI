@@ -136,6 +136,7 @@ serve(async (req: Request) => {
     let engine = "google_images";
     let ramoAtividade = "";
     let safeParam = "";
+    let tipoItem = "";
 
     if (req.method === "POST") {
       const body = await req.json().catch(() => ({}));
@@ -146,6 +147,7 @@ serve(async (req: Request) => {
       engine = body.engine || "google_images";
       ramoAtividade = String(body.ramo_atividade || body.ramoAtividade || body.segmento || "").trim();
       safeParam = String(body.safe || "").trim().toLowerCase();
+      tipoItem = String(body.tipo_item || body.tipoItem || "").trim().toLowerCase();
     } else {
       const url = new URL(req.url);
       q = url.searchParams.get("q") || url.searchParams.get("termo") || "";
@@ -160,6 +162,7 @@ serve(async (req: Request) => {
           ""
       ).trim();
       safeParam = String(url.searchParams.get("safe") || "").trim().toLowerCase();
+      tipoItem = String(url.searchParams.get("tipo_item") || url.searchParams.get("tipoItem") || "").trim().toLowerCase();
     }
 
     // 1. Resolução da Chave de API (própria -> herdada da organização -> plataforma/env) e contexto do segmento:
@@ -275,8 +278,11 @@ serve(async (req: Request) => {
 
     const ramoCurto = extrairRamoCurto(ramoAtividade);
     let queryFinal = q.trim();
+    const possuiOperadoresNegativos = /\s-[a-zà-ú]/i.test(queryFinal);
     if (
       engine === "google_images" &&
+      tipoItem !== "servico" &&
+      !possuiOperadoresNegativos &&
       ramoCurto &&
       !normalizarSemAcentos(queryFinal).includes(normalizarSemAcentos(ramoCurto))
     ) {

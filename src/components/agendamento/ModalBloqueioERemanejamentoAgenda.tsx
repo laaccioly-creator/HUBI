@@ -422,10 +422,10 @@ export const ModalBloqueioERemanejamentoAgenda: React.FC<ModalBloqueioERemanejam
 
     const primeiroLivre = itemAlvo.substitutosLivres[0];
     const outroProf = profissionais.find((p) => p.id !== itemAlvo.agendamento.profissional_id);
-    const profAlvo =
+    const profAlvo: string =
       novaAcao === 'transferir_profissional'
         ? primeiroLivre?.id || atual.novoProfissionalId || ''
-        : atual.novoProfissionalId || outroProf?.id || itemAlvo.agendamento.profissional_id;
+        : atual.novoProfissionalId || outroProf?.id || itemAlvo.agendamento.profissional_id || '';
     const dataAlvo = atual.novaData || somarDiasYYYYMMDD(dataFim || itemAlvo.agendamento.data_agendamento, 1);
 
     setAcoesPorId((prev) => ({

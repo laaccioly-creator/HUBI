@@ -297,6 +297,7 @@ export type EventoGatilhoWhatsapp =
   | 'agendamento_criado'
   | 'lembrete_agendamento'
   | 'remanejamento_agenda'
+  | 'escalonamento_equipe_gerencia'
   | 'lembrete_vencimento_caderneta'
   | 'lembrete_vencimento_fiado';
 
@@ -576,6 +577,7 @@ export interface Fornecedor {
 }
 
 export type TipoItem = 'produto' | 'servico';
+export type ModoAtendimentoServico = 'individual' | 'equipe';
 export type ModoTaxaDomicilio = 'padrao' | 'especifico' | 'gratis';
 
 export interface Produto {
@@ -591,6 +593,8 @@ export interface Produto {
   nome: string;
   tipo_item?: TipoItem;
   requer_agendamento?: boolean;
+  modo_atendimento?: ModoAtendimentoServico;
+  permite_escalonamento_gerencia?: boolean;
   duracao_estimada_minutos?: number;
   local_prestacao_servico?: LocalPrestacaoServico;
   taxa_deslocamento_domicilio?: number | null;
@@ -668,7 +672,22 @@ export interface ItemCombo {
   produto_filho_id: string;
   variacao_filho_id?: string | null;
   quantidade: number;
+  ordem?: number;
+  offset_minutos?: number;
+  duracao_override_minutos?: number | null;
   criado_em?: string;
+  produto_filho?: Produto;
+  variacao_filho?: VariacaoProduto | null;
+  profissionais_herdados?: UsuarioLoja[];
+}
+
+export interface ItemComboInput {
+  produto_filho_id: string;
+  variacao_filho_id?: string | null;
+  quantidade: number;
+  ordem: number;
+  offset_minutos: number;
+  duracao_override_minutos?: number | null;
 }
 
 export interface Cliente {

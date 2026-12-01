@@ -146,10 +146,56 @@ export const montarQueryEnriquecidaComRamo = (
   return `${baseComCategoria} ${ramoCurto}`.trim();
 };
 
+const OPERADORES_NEGATIVOS_FOTO_SERVICO =
+  '-kit -pente -peças -comprar -loja -produto -frasco -embalagem -mercadolivre -shopee';
+
+const REGEX_UTENSILIO_OU_ECOMMERCE_SERVICO =
+  /(?:\bkit\b|\bpe[cç]as\b|\bconjunto\s+pentes?\b|\bpentes?\b|\braquete\b|\bavon\b|\bfrasco\b|\bembalagem\b|\bcompre\b|\bcomprar\b|\b\d+\s*(?:ml|g|kg|un)\b|\bescova\s+(?:rotativa|secadora|alisadora|modeladora|el[eé]trica|t[eé]rmica)\b|mercadolivre|shopee|amazon|magalu|americanas|casasbahia|belezanaweb|epocacosmeticos|sephora|boticario|natura)/i;
+
+const REGEX_SINAL_PRESTACAO_SERVICO =
+  /(?:\bsal[aã]o\b|\bcabeleireir|\bcabelo|\bresultado\b|antes\s+e\s+depois|\bprocedimento\b|\batendimento\b|\bpenteado|\best[eé]tica|\bstudio\b|\bcl[ií]nica\b|\bprofissional\b|\btratamento\b|\bspa\b|\bmanicure\b|\bpedicure\b|\bsobrancelha|\bbarbearia\b)/i;
+
+/**
+ * Ranqueia e filtra resultados de imagem para serviços:
+ * rebaixa ou remove anúncios de kits, utensílios, embalagens e marketplaces físicos,
+ * priorizando fotos reais de atendimento, procedimento e resultado em clientes.
+ */
+export const ranquearEFiltrarFotosParaServico = <
+  T extends { titulo?: string; fonte?: string; urlOriginal?: string; url?: string }
+>(
+  fotos: T[]
+): T[] => {
+  if (!Array.isArray(fotos) || fotos.length === 0) return [];
+
+  const prioritarias: T[] = [];
+  const neutras: T[] = [];
+  const penalizadas: T[] = [];
+
+  for (const foto of fotos) {
+    const textoAnalise = [foto.titulo, foto.fonte, foto.urlOriginal, foto.url]
+      .filter(Boolean)
+      .join(' ');
+    const ehEcommerceOuUtensilio = REGEX_UTENSILIO_OU_ECOMMERCE_SERVICO.test(textoAnalise);
+    if (ehEcommerceOuUtensilio) {
+      penalizadas.push(foto);
+    } else if (REGEX_SINAL_PRESTACAO_SERVICO.test(textoAnalise)) {
+      prioritarias.push(foto);
+    } else {
+      neutras.push(foto);
+    }
+  }
+
+  const aprovadas = [...prioritarias, ...neutras];
+  if (aprovadas.length >= 6) {
+    return aprovadas;
+  }
+  return [...aprovadas, ...penalizadas];
+};
+
 /**
  * Monta query limpa e natural focada em procedimentos/atendimentos presenciais
- * quando `tipoItem === 'servico'`, incorporando subcategoria/grupo quando disponível
- * para evitar resultados de nichos errados.
+ * quando `tipoItem === 'servico'`, incorporando subcategoria/grupo e operadores
+ * negativos de exclusão de utensílios/e-commerce para evitar resultados de objetos físicos.
  */
 export const montarQueryFotoServico = (
   termo: string,
@@ -160,36 +206,42 @@ export const montarQueryFotoServico = (
   const termoLimpo = limparTermoParaBuscaGoogle(termo) || String(termo || '').trim();
   if (!termoLimpo) return '';
 
+  const termoParaBusca = termoLimpo
+    .replace(/[()]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!termoParaBusca) return '';
+
   const categoriaLimpa = String(contextoCategoria || '').trim();
   const contextoCombinado = normalizarSemAcentos(
-    `${ramoAtividade || ''} ${especialidadeLoja || ''} ${categoriaLimpa} ${termoLimpo}`
+    `${ramoAtividade || ''} ${especialidadeLoja || ''} ${categoriaLimpa} ${termoParaBusca}`
   );
   const ramoCurto = extrairRamoCurtoLoja(ramoAtividade);
 
-  let contextoServico = `${ramoCurto ? `${ramoCurto} ` : ''}procedimento`.trim();
+  let contextoServico = `${ramoCurto ? `${ramoCurto} ` : ''}procedimento atendimento`.trim();
 
   if (
-    /\b(salao|cabeleireir|cabelo|capilar|hidratacao|escova|mechas|progressiva|selagem|botox|luzes|penteado|coloracao|tintura|corte feminino)\b/.test(
-      contextoCombinado
-    )
-  ) {
-    contextoServico = 'salao de beleza procedimento';
-  } else if (
     /\b(barbearia|barber|barba|bigode|corte masculino|degrade|navalhado|sobrancelha masculina)\b/.test(
       contextoCombinado
     )
   ) {
-    contextoServico = 'barbearia procedimento';
+    contextoServico = 'barbearia atendimento procedimento';
   } else if (
-    /\b(estetica|manicure|pedicure|sobrancelha|cilios|depilacao|maquiagem|limpeza de pele|unhas|unha|design de sobrancelha|podologia|massagem|spa)\b/.test(
+    /\b(estetica|sobrancelha|cilios|manicure|pedicure|podologia|massagem|depilacao|maquiagem|limpeza de pele|unhas|unha|design de sobrancelha|spa)\b/.test(
       contextoCombinado
     )
   ) {
-    contextoServico = 'estetica procedimento';
+    contextoServico = 'estetica procedimento atendimento';
+  } else if (
+    /\b(cabelo|salao|cabeleireir|escova|penteado|hidratacao|progressiva|mechas|selagem|botox|luzes|coloracao|tintura|corte feminino|capilar|beleza)\b/.test(
+      contextoCombinado
+    )
+  ) {
+    contextoServico = 'cabelo salao de beleza';
   } else if (
     /\b(pet shop|petshop|banho e tosa|tosa|veterinari|pet)\b/.test(contextoCombinado)
   ) {
-    contextoServico = 'pet shop procedimento';
+    contextoServico = 'pet shop atendimento procedimento';
   } else if (
     /\b(oficina|mecanica|assistencia tecnica|celular|informatica|refrigeracao|eletrica|conserto|manutencao|instalacao)\b/.test(
       contextoCombinado
@@ -198,13 +250,25 @@ export const montarQueryFotoServico = (
     contextoServico = 'servico tecnico atendimento';
   }
 
-  const termoNorm = normalizarSemAcentos(termoLimpo);
-  const categoriaNorm = normalizarSemAcentos(categoriaLimpa);
-  const incluiCategoria = Boolean(categoriaLimpa && categoriaNorm && !termoNorm.includes(categoriaNorm));
+  const palavrasTermoNorm = new Set(
+    normalizarSemAcentos(termoParaBusca)
+      .split(/\s+/)
+      .filter(Boolean)
+      .flatMap((p) => (p.length > 3 && p.endsWith('s') ? [p, p.slice(0, -1)] : [p]))
+  );
+  const palavrasCategoriaUnicas = categoriaLimpa
+    .split(/\s+/)
+    .filter((p) => {
+      const norm = normalizarSemAcentos(p);
+      if (!norm) return false;
+      const singular = norm.length > 3 && norm.endsWith('s') ? norm.slice(0, -1) : norm;
+      return !palavrasTermoNorm.has(norm) && !palavrasTermoNorm.has(singular);
+    });
+  const categoriaExtra = palavrasCategoriaUnicas.join(' ').trim();
 
-  return incluiCategoria
-    ? `"${termoLimpo}" ${categoriaLimpa} ${contextoServico}`.trim()
-    : `"${termoLimpo}" ${contextoServico}`.trim();
+  return `${termoParaBusca} ${categoriaExtra} ${contextoServico} ${OPERADORES_NEGATIVOS_FOTO_SERVICO}`
+    .replace(/\s+/g, ' ')
+    .trim();
 };
 
 /**
@@ -674,7 +738,7 @@ export const testarConexaoSerpApi = async (
 const cacheSerpMemoria = new Map<string, { timestamp: number; fotos: FotoResultadoSerpApi[] }>();
 
 export const obterCacheSerp = (termo: string): FotoResultadoSerpApi[] | null => {
-  const chave = `hubi_serp_cache_v21_${termo.toLowerCase().trim()}`;
+  const chave = `hubi_serp_cache_v22_${termo.toLowerCase().trim()}`;
   const emMemoria = cacheSerpMemoria.get(chave);
   if (emMemoria && Date.now() - emMemoria.timestamp < 1000 * 60 * 60 * 6) {
     return emMemoria.fotos;
@@ -694,7 +758,7 @@ export const obterCacheSerp = (termo: string): FotoResultadoSerpApi[] | null => 
 
 export const salvarCacheSerp = (termo: string, fotos: FotoResultadoSerpApi[]) => {
   if (!fotos || fotos.length === 0) return;
-  const chave = `hubi_serp_cache_v21_${termo.toLowerCase().trim()}`;
+  const chave = `hubi_serp_cache_v22_${termo.toLowerCase().trim()}`;
   const item = { timestamp: Date.now(), fotos };
   cacheSerpMemoria.set(chave, item);
   try {
@@ -848,7 +912,9 @@ export const buscarFotosGoogleImagesSerpApi = async (
     api_key: chaveLimpa,
     num: String(num)
   });
-  if (ramoCurto) {
+  if (tipoItem === 'servico') {
+    params.set('tipo_item', 'servico');
+  } else if (ramoCurto) {
     params.set('ramo_atividade', ramoCurto);
   }
   if (safeOff) {
@@ -890,7 +956,8 @@ export const buscarFotosGoogleImagesSerpApi = async (
           throw new SerpApiAuthError(rawJson.error || 'Chave do Serper.dev inválida ou expirada.');
         } else if (response.ok && (Array.isArray(rawJson.images_results) || Array.isArray(rawJson.results))) {
           const itens = rawJson.images_results || rawJson.results;
-          const fotos = formatarResultadosSerpApi(itens, queryFinal, num);
+          const fotosBrutas = formatarResultadosSerpApi(itens, queryFinal, num);
+          const fotos = tipoItem === 'servico' ? ranquearEFiltrarFotosParaServico(fotosBrutas) : fotosBrutas;
           if (fotos.length > 0) {
             logSerpSucesso(`Encontradas ${fotos.length} fotos via proxy local!`, fotos);
             salvarCacheSerp(chaveCache, fotos);
@@ -916,7 +983,8 @@ export const buscarFotosGoogleImagesSerpApi = async (
       const { data: edgeData, error: edgeError } = await supabase.functions.invoke('buscar-fotos-serpapi', {
         body: {
           q: queryFinal,
-          ramo_atividade: ramoCurto || undefined,
+          tipo_item: tipoItem,
+          ramo_atividade: tipoItem === 'servico' ? undefined : (ramoCurto || undefined),
           safe: safeOff ? 'off' : undefined,
           serpApiKey: chaveLimpa,
           api_key: chaveLimpa,
@@ -958,7 +1026,8 @@ export const buscarFotosGoogleImagesSerpApi = async (
         }
         const listaResultados = edgeData.results || edgeData.images || [];
         if (Array.isArray(listaResultados) && listaResultados.length > 0) {
-          return formatarResultadosSerpApi(listaResultados, queryFinal, num);
+          const fotosBrutas = formatarResultadosSerpApi(listaResultados, queryFinal, num);
+          return tipoItem === 'servico' ? ranquearEFiltrarFotosParaServico(fotosBrutas) : fotosBrutas;
         }
       }
       return [];
