@@ -3888,6 +3888,7 @@ export const PosCheckout: React.FC = () => {
           onClose={() => setAgendamentoModal(null)}
           produto={agendamentoModal.produto}
           lojaId={loja?.id || ''}
+          limiteHorasComboDia={Number(loja?.limite_horas_combo_dia || 6)}
           cliente={clienteSelecionado}
           clientesDisponiveis={clientes}
           onClienteCadastrado={(novoCliente) => {

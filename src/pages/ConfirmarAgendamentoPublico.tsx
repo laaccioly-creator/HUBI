@@ -18,9 +18,10 @@ import {
   Scissors,
   Check,
   RefreshCw,
-  Info
+  Info,
+  Users
 } from 'lucide-react';
-import { agendamentoService, formatarDataPtBr } from '../services/agendamentoService';
+import { agendamentoService, extrairDataExecucaoDeAlocacao, formatarDataPtBr } from '../services/agendamentoService';
 import { supabase } from '../lib/supabase';
 import type {
   AgendamentoPublicoDetalhes,
@@ -409,20 +410,49 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
         ? (enderecoLojaStr || agendamento.loja_nome)
         : (agendamento.endereco_prestacao_snapshot || 'A Domicílio');
 
+      const eventosIcs: string[] = [];
+      if (agendamento.alocacoes_equipe && agendamento.alocacoes_equipe.length > 0) {
+        agendamento.alocacoes_equipe.forEach((al, idx) => {
+          const dtIniEt = new Date(al.data_hora_inicio);
+          const dtFimEt = new Date(al.data_hora_fim);
+          const profNomeEt = al.profissional_nome || 'Equipe da Loja';
+          eventosIcs.push(
+            [
+              'BEGIN:VEVENT',
+              `UID:${agendamento.id}-${al.alocacao_id || idx}@rubi.ia.br`,
+              `DTSTAMP:${formatIsoUtc(new Date())}`,
+              `DTSTART:${formatIsoUtc(dtIniEt)}`,
+              `DTEND:${formatIsoUtc(dtFimEt)}`,
+              `SUMMARY:${nomeServico} (${al.nome_etapa}) - ${agendamento.loja_nome}`,
+              `DESCRIPTION:Etapa: ${al.nome_etapa}\\nProfissional: ${profNomeEt}\\nLocal: ${localEfetivo}`,
+              `LOCATION:${localEfetivo}`,
+              'STATUS:CONFIRMED',
+              'END:VEVENT'
+            ].join('\r\n')
+          );
+        });
+      } else {
+        eventosIcs.push(
+          [
+            'BEGIN:VEVENT',
+            `UID:${agendamento.id}@rubi.ia.br`,
+            `DTSTAMP:${formatIsoUtc(new Date())}`,
+            `DTSTART:${formatIsoUtc(dataInicio)}`,
+            `DTEND:${formatIsoUtc(dataFim)}`,
+            `SUMMARY:${nomeServico} - ${agendamento.loja_nome}`,
+            `DESCRIPTION:Profissional: ${agendamento.profissional_nome}\\nLocal: ${localEfetivo}`,
+            `LOCATION:${localEfetivo}`,
+            'STATUS:CONFIRMED',
+            'END:VEVENT'
+          ].join('\r\n')
+        );
+      }
+
       const icsContent = [
         'BEGIN:VCALENDAR',
         'VERSION:2.0',
         'PRODID:-//Rubi//Agendamento Omnichannel//PT',
-        'BEGIN:VEVENT',
-        `UID:${agendamento.id}@rubi.ia.br`,
-        `DTSTAMP:${formatIsoUtc(new Date())}`,
-        `DTSTART:${formatIsoUtc(dataInicio)}`,
-        `DTEND:${formatIsoUtc(dataFim)}`,
-        `SUMMARY:${nomeServico} - ${agendamento.loja_nome}`,
-        `DESCRIPTION:Profissional: ${agendamento.profissional_nome}\\nLocal: ${localEfetivo}`,
-        `LOCATION:${localEfetivo}`,
-        'STATUS:CONFIRMED',
-        'END:VEVENT',
+        ...eventosIcs,
         'END:VCALENDAR'
       ].join('\r\n');
 
@@ -660,6 +690,80 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
               )}
             </div>
           </div>
+
+          {/* Cronograma de Etapas do Combo (Multi-Dias / Equipe) */}
+          {agendamento.alocacoes_equipe && agendamento.alocacoes_equipe.length > 0 && (
+            <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <span className="text-xs font-extrabold text-black flex items-center gap-1.5">
+                  <Users className="w-4 h-4 text-emerald-700" />
+                  Cronograma de Etapas do Combo ({agendamento.alocacoes_equipe.length})
+                </span>
+                {agendamento.combo_multi_dias && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-bold">
+                    Multi-Dias
+                  </span>
+                )}
+              </div>
+
+              {agendamento.requer_acao_gerencia && (
+                <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-300 text-black text-xs flex items-start gap-2">
+                  <Clock className="w-4 h-4 text-amber-800 shrink-0 mt-0.5" />
+                  <span>
+                    Nossa equipe está finalizando a organização dos horários detalhados de cada etapa e confirmará tudo pelo WhatsApp em breve.
+                  </span>
+                </div>
+              )}
+
+              <div className="space-y-2">
+                {Array.from(
+                  [...agendamento.alocacoes_equipe]
+                    .sort(
+                      (a, b) =>
+                        (a.data_execucao || extrairDataExecucaoDeAlocacao(a.data_hora_inicio, agendamento.data_agendamento)).localeCompare(
+                          b.data_execucao || extrairDataExecucaoDeAlocacao(b.data_hora_inicio, agendamento.data_agendamento)
+                        ) ||
+                        a.data_hora_inicio.localeCompare(b.data_hora_inicio)
+                    )
+                    .reduce((acc, al) => {
+                      const dt =
+                        al.data_execucao ||
+                        extrairDataExecucaoDeAlocacao(al.data_hora_inicio, agendamento.data_agendamento);
+                      const arr = acc.get(dt) || [];
+                      arr.push(al);
+                      acc.set(dt, arr);
+                      return acc;
+                    }, new Map<string, typeof agendamento.alocacoes_equipe>())
+                ).map(([dtExec, etapasDia]) => (
+                  <div key={dtExec} className="bg-white border border-slate-200 rounded-xl p-3 space-y-1.5">
+                    <div className="text-xs font-extrabold text-black">
+                      📅 {formatarDataPtBr(dtExec)}
+                    </div>
+                    {etapasDia.map((al) => {
+                      const dIni = new Date(al.data_hora_inicio);
+                      const dFim = new Date(al.data_hora_fim);
+                      const hiFmt = Number.isNaN(dIni.getTime())
+                        ? '--:--'
+                        : `${String(dIni.getHours()).padStart(2, '0')}:${String(dIni.getMinutes()).padStart(2, '0')}`;
+                      const hfFmt = Number.isNaN(dFim.getTime())
+                        ? '--:--'
+                        : `${String(dFim.getHours()).padStart(2, '0')}:${String(dFim.getMinutes()).padStart(2, '0')}`;
+                      return (
+                        <div key={al.alocacao_id} className="flex items-center justify-between gap-2 text-xs flex-wrap">
+                          <span className="font-semibold text-slate-900">
+                            • {hiFmt}–{hfFmt} — {al.nome_etapa}
+                          </span>
+                          <span className="text-[11px] font-bold text-emerald-800">
+                            {al.profissional_nome || 'A definir pela equipe'}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Local de Prestação */}
           <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 space-y-1">

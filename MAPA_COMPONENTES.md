@@ -425,6 +425,8 @@
 | **ConfirmarAgendamentoPublico** | `src/pages/ConfirmarAgendamentoPublico.tsx` | `/confirmar-agendamento/:token` | Página wrapper de rota pública autônoma do cliente (sem login) para confirmação, remarcação e cancelamento via RPC atômica. |
 | **ConfirmacaoAgendamentoPublico** | `src/components/agendamento/ConfirmacaoAgendamentoPublico.tsx` | `/confirmar-agendamento/:token` | Componente visual de confirmação, remarcação de horários livres e cancelamento do agendamento pelo cliente final. |
 | **ModalLembretesPendentesAgenda** | `src/components/agendamento/ModalLembretesPendentesAgenda.tsx` | Agenda (`AgendaServicosLoja.tsx`) | Fila de lembretes de atendimento do dia seguinte com opção de disparo em lote automático via WhatsApp Wallet ou disparo manual gratuito item a item via WhatsApp Web (`wa.me`). |
+| **ModalGerenciarAgendaCombo** | `src/components/agendamento/ModalGerenciarAgendaCombo.tsx` | Agenda (`AgendaServicosLoja.tsx`) | Editor completo do cronograma de combos de serviço (data por etapa, horários, troca de profissional com detecção de conflitos multi-datas, soft limit de horas/dia e confirmação WhatsApp híbrida). |
+| **ModalAgendaClienteCatalogo** | `src/components/catalogo/ModalAgendaClienteCatalogo.tsx` | Catálogo (`CatalogoPublico.tsx`, `ModalPedidosCliente.tsx`) | Visão "Minha Agenda" desacoplada para o cliente do Catálogo Online (próximos agendamentos, histórico, cronograma multi-dias por etapa, Google Agenda / `.ics` e link público de confirmação). |
 | **PainelGatilhosWhatsapp** | `src/components/configuracoes/PainelGatilhosWhatsapp.tsx` | Configurações da Loja | Parametrização dos gatilhos de criação e lembrete de agendamento (antecedência em horas, limite de remarcações pelo cliente e antecedência mínima). |
 
 ---

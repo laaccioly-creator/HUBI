@@ -1,0 +1,588 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  X,
+  Calendar,
+  Clock,
+  Users,
+  AlertTriangle,
+  CheckCircle2,
+  Loader2,
+  Send,
+  MessageCircle,
+  Sparkles,
+  UserCheck
+} from 'lucide-react';
+import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
+import { useTheme } from '../../contexts/ThemeContext';
+import {
+  agendamentoService,
+  extrairDataExecucaoDeAlocacao,
+  formatarDataPtBr
+} from '../../services/agendamentoService';
+import { obterModoEnvioPrevistoWhatsapp } from '../../services/whatsappWalletService';
+import type { AgendamentoServico, ConflitoProfissionalEtapa } from '../../types/agendamento';
+import type { Loja, UsuarioLoja } from '../../types';
+
+interface EtapaAgendaDraft {
+  key: string;
+  alocacaoId?: string;
+  etapaId: string;
+  ordem: number;
+  nomeEtapa: string;
+  duracaoMinutos: number;
+  diasAntecedencia: number;
+  dataExecucao: string;
+  horaInicio: string;
+  horaFim: string;
+  profissionalId: string;
+}
+
+interface ModalGerenciarAgendaComboProps {
+  isOpen: boolean;
+  onClose: () => void;
+  agendamento: AgendamentoServico;
+  loja: Loja;
+  usuarioResponsavelId?: string | null;
+  colaboradoresPrestadores: UsuarioLoja[];
+  onAgendaConfirmada: (agendamentoAtualizado: AgendamentoServico) => void;
+}
+
+const timeToMin = (hhmm: string): number => {
+  const [h, m] = (hhmm || '00:00').split(':').map(Number);
+  return (Number.isFinite(h) ? h : 0) * 60 + (Number.isFinite(m) ? m : 0);
+};
+
+const minToTime = (mins: number): string => {
+  const clamped = Math.max(0, Math.min(23 * 60 + 59, Math.round(mins)));
+  const hh = String(Math.floor(clamped / 60)).padStart(2, '0');
+  const mm = String(clamped % 60).padStart(2, '0');
+  return `${hh}:${mm}`;
+};
+
+const formatHoraDeIso = (iso?: string | null, fallback?: string): string => {
+  if (iso) {
+    const dt = new Date(iso);
+    if (!Number.isNaN(dt.getTime())) {
+      return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+    }
+  }
+  return (fallback || '09:00').slice(0, 5);
+};
+
+export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps> = ({
+  isOpen,
+  onClose,
+  agendamento,
+  loja,
+  usuarioResponsavelId,
+  colaboradoresPrestadores,
+  onAgendaConfirmada
+}) => {
+  useRegisterOverlay(isOpen, onClose, 'modal-gerenciar-agenda-combo');
+  const { isDark } = useTheme();
+
+  const [etapasDraft, setEtapasDraft] = useState<EtapaAgendaDraft[]>([]);
+  const [conflitos, setConflitos] = useState<Record<string, Record<string, ConflitoProfissionalEtapa>>>({});
+  const [verificandoConflitos, setVerificandoConflitos] = useState(false);
+  const [salvando, setSalvando] = useState(false);
+  const [erro, setErro] = useState<string | null>(null);
+  const [resultadoEnvio, setResultadoEnvio] = useState<{
+    agendamentoAtualizado: AgendamentoServico;
+    manualUrl: string | null;
+    envioAutomatico: boolean;
+  } | null>(null);
+
+  const limiteHorasDia = Math.max(1, Number(loja?.limite_horas_combo_dia || 6));
+  const modoWhatsappPrevisto = useMemo(
+    () => obterModoEnvioPrevistoWhatsapp(loja, 'agenda_combo_confirmada'),
+    [loja]
+  );
+
+  // Hidrata rascunho inicial a partir das alocações atuais
+  useEffect(() => {
+    if (!isOpen || !agendamento) return;
+    setErro(null);
+    setResultadoEnvio(null);
+
+    const alocs = [...(agendamento.alocacoes_equipe || [])].sort(
+      (a, b) =>
+        (a.data_execucao || extrairDataExecucaoDeAlocacao(a.data_hora_inicio, agendamento.data_agendamento)).localeCompare(
+          b.data_execucao || extrairDataExecucaoDeAlocacao(b.data_hora_inicio, agendamento.data_agendamento)
+        ) ||
+        (a.etapa?.ordem ?? 999) - (b.etapa?.ordem ?? 999) ||
+        a.data_hora_inicio.localeCompare(b.data_hora_inicio)
+    );
+
+    const drafts: EtapaAgendaDraft[] = alocs.map((al, idx) => {
+      const hIni = formatHoraDeIso(al.data_hora_inicio, agendamento.hora_inicio);
+      const hFim = formatHoraDeIso(al.data_hora_fim, agendamento.hora_fim);
+      const dur = Math.max(5, Number(al.etapa?.duracao_minutos || timeToMin(hFim) - timeToMin(hIni) || 30));
+      const dtExec =
+        al.data_execucao ||
+        extrairDataExecucaoDeAlocacao(al.data_hora_inicio, agendamento.data_agendamento) ||
+        agendamento.data_agendamento;
+
+      return {
+        key: al.id || `${al.etapa_id}_${idx}`,
+        alocacaoId: al.id,
+        etapaId: al.etapa_id,
+        ordem: Number(al.etapa?.ordem || idx + 1),
+        nomeEtapa: al.etapa?.nome_etapa || `Etapa ${idx + 1}`,
+        duracaoMinutos: dur,
+        diasAntecedencia: Number(al.dias_antecedencia || 0),
+        dataExecucao: dtExec,
+        horaInicio: hIni,
+        horaFim: hFim,
+        profissionalId: al.profissional_id || ''
+      };
+    });
+
+    setEtapasDraft(drafts);
+  }, [isOpen, agendamento]);
+
+  // Verifica conflitos em tempo real sempre que datas/horários mudam
+  useEffect(() => {
+    if (!isOpen || !loja?.id || !agendamento?.id || etapasDraft.length === 0) return;
+
+    let ativo = true;
+    const timer = window.setTimeout(() => {
+      setVerificandoConflitos(true);
+      agendamentoService
+        .buscarConflitosMultiDatasGerencia(
+          loja.id,
+          agendamento.id,
+          etapasDraft.map((e) => ({
+            key: e.key,
+            etapaId: e.etapaId,
+            dataExecucao: e.dataExecucao,
+            horaInicio: e.horaInicio,
+            horaFim: e.horaFim
+          }))
+        )
+        .then((res) => {
+          if (ativo) setConflitos(res);
+        })
+        .catch(() => undefined)
+        .finally(() => {
+          if (ativo) setVerificandoConflitos(false);
+        });
+    }, 220);
+
+    return () => {
+      ativo = false;
+      window.clearTimeout(timer);
+    };
+  }, [isOpen, loja?.id, agendamento?.id, etapasDraft]);
+
+  const atualizarEtapa = (
+    key: string,
+    campo: 'dataExecucao' | 'horaInicio' | 'horaFim' | 'profissionalId',
+    valor: string
+  ) => {
+    setEtapasDraft((prev) =>
+      prev.map((et) => {
+        if (et.key !== key) return et;
+        if (campo === 'horaInicio') {
+          const novoFim = minToTime(timeToMin(valor) + et.duracaoMinutos);
+          return { ...et, horaInicio: valor, horaFim: novoFim };
+        }
+        if (campo === 'horaFim') {
+          const durCalc = Math.max(5, timeToMin(valor) - timeToMin(et.horaInicio));
+          return { ...et, horaFim: valor, duracaoMinutos: durCalc };
+        }
+        return { ...et, [campo]: valor };
+      })
+    );
+  };
+
+  // Resumo por dia + detecção de soft limit diário
+  const resumoPorDia = useMemo(() => {
+    const mapa = new Map<string, { data: string; totalMinutos: number; etapas: EtapaAgendaDraft[] }>();
+    const ordenadas = [...etapasDraft].sort(
+      (a, b) => a.dataExecucao.localeCompare(b.dataExecucao) || a.horaInicio.localeCompare(b.horaInicio)
+    );
+    for (const et of ordenadas) {
+      const dt = et.dataExecucao || agendamento.data_agendamento;
+      const atual = mapa.get(dt) || { data: dt, totalMinutos: 0, etapas: [] };
+      const dur = Math.max(5, timeToMin(et.horaFim) - timeToMin(et.horaInicio));
+      atual.totalMinutos += dur;
+      atual.etapas.push(et);
+      mapa.set(dt, atual);
+    }
+    const limiteMin = limiteHorasDia * 60;
+    return Array.from(mapa.values()).map((d) => ({
+      ...d,
+      excedeTeto: d.totalMinutos > limiteMin
+    }));
+  }, [etapasDraft, agendamento.data_agendamento, limiteHorasDia]);
+
+  const algumDiaExcedeTeto = resumoPorDia.some((d) => d.excedeTeto);
+  const todasAlocadas =
+    etapasDraft.length > 0 &&
+    etapasDraft.every(
+      (e) =>
+        Boolean(e.profissionalId) &&
+        Boolean(e.dataExecucao) &&
+        Boolean(e.horaInicio) &&
+        Boolean(e.horaFim) &&
+        timeToMin(e.horaFim) > timeToMin(e.horaInicio)
+    );
+
+  const handleSalvarEConfirmar = async () => {
+    setErro(null);
+    if (!todasAlocadas) {
+      setErro('Preencha data, horário válido e profissional para todas as etapas do combo.');
+      return;
+    }
+
+    setSalvando(true);
+    try {
+      const res = await agendamentoService.confirmarESalvarAgendaCombo({
+        lojaId: loja.id,
+        loja,
+        agendamento,
+        usuarioResponsavelId,
+        enviarWhatsapp: true,
+        etapasEditadas: etapasDraft.map((e) => ({
+          alocacaoId: e.alocacaoId,
+          etapaId: e.etapaId,
+          profissionalId: e.profissionalId,
+          dataExecucao: e.dataExecucao,
+          horaInicio: e.horaInicio,
+          horaFim: e.horaFim,
+          diasAntecedencia: e.diasAntecedencia
+        }))
+      });
+
+      onAgendaConfirmada(res.agendamentoAtualizado);
+      setResultadoEnvio({
+        agendamentoAtualizado: res.agendamentoAtualizado,
+        manualUrl: res.manualUrl,
+        envioAutomatico: res.envioAutomatico
+      });
+    } catch (err: any) {
+      setErro(err?.message || 'Não foi possível salvar e confirmar a agenda do combo.');
+    } finally {
+      setSalvando(false);
+    }
+  };
+
+  if (!isOpen) return null;
+
+  return (
+    <div
+      className="fixed inset-0 z-110 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4"
+      onClick={(e) => {
+        if (e.target === e.currentTarget && !salvando) onClose();
+      }}
+    >
+      <div
+        className={`w-full max-w-3xl max-h-[92vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden ${
+          isDark
+            ? 'bg-slate-900 border-slate-700 text-white'
+            : 'bg-white border-slate-200 text-black'
+        }`}
+      >
+        {/* Cabeçalho limpo de alto contraste */}
+        <div
+          className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${
+            isDark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-slate-50'
+          }`}
+        >
+          <div className="min-w-0">
+            <div className="flex items-center gap-2">
+              <Calendar className="w-5 h-5 text-emerald-700 shrink-0" />
+              <h3 className="text-base font-extrabold truncate">
+                Editar & Confirmar Agenda do Combo
+              </h3>
+            </div>
+            <p className={`text-xs mt-0.5 truncate ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+              {agendamento.produto?.nome || 'Combo de Serviços'} • Cliente: <strong>{agendamento.cliente_nome}</strong>
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={salvando}
+            onClick={onClose}
+            className="p-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-black transition cursor-pointer shrink-0"
+            title="Fechar"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        {/* Corpo */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {resultadoEnvio ? (
+            <div className="space-y-4">
+              <div className="p-4 rounded-2xl border border-emerald-300 bg-emerald-50 text-black space-y-2">
+                <div className="flex items-center gap-2 font-extrabold text-sm">
+                  <CheckCircle2 className="w-5 h-5 text-emerald-700 shrink-0" />
+                  <span>Cronograma do combo salvo e confirmado!</span>
+                </div>
+                <p className="text-xs text-slate-800 leading-relaxed">
+                  {resultadoEnvio.envioAutomatico
+                    ? 'A notificação completa com o cronograma foi enviada automaticamente ao WhatsApp do cliente.'
+                    : 'O cronograma foi confirmado na agenda da loja. Clique abaixo para enviar a confirmação pronta ao WhatsApp do cliente.'}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                {resultadoEnvio.manualUrl && (
+                  <button
+                    type="button"
+                    onClick={() => window.open(resultadoEnvio.manualUrl!, '_blank', 'noopener,noreferrer')}
+                    className="bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold rounded-xl px-4 py-2.5 text-xs inline-flex items-center gap-2 cursor-pointer transition"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    <span>
+                      {resultadoEnvio.envioAutomatico
+                        ? 'Abrir / Reenviar no WhatsApp'
+                        : 'Enviar Cronograma no WhatsApp'}
+                    </span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-semibold rounded-xl px-4 py-2.5 text-xs cursor-pointer transition"
+                >
+                  Concluir e Fechar
+                </button>
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Modo de envio WhatsApp previsto */}
+              <div
+                className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 ${
+                  modoWhatsappPrevisto.automatico
+                    ? 'bg-emerald-50 border-emerald-300 text-black'
+                    : 'bg-slate-50 border-slate-300 text-black'
+                }`}
+              >
+                {modoWhatsappPrevisto.automatico ? (
+                  <Sparkles className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                ) : (
+                  <Send className="w-4 h-4 text-slate-700 shrink-0 mt-0.5" />
+                )}
+                <div>
+                  <span className="font-bold block">
+                    Disparo de Confirmação via WhatsApp: {modoWhatsappPrevisto.rotulo}
+                  </span>
+                  <span className="text-[11px] text-slate-700">
+                    {modoWhatsappPrevisto.detalhe}
+                  </span>
+                </div>
+              </div>
+
+              {/* Alerta informativo de Soft Limit diário */}
+              {algumDiaExcedeTeto && (
+                <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-black text-xs flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-bold block">
+                      Aviso informativo: carga diária acima do limite automático ({limiteHorasDia}h/dia)
+                    </span>
+                    <span className="text-[11px] text-slate-800">
+                      Você pode ajustar datas ou manter o encaixe manual normalmente; o sistema não bloqueia a gravação pela equipe autorizada.
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Lista editável de etapas */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="text-xs font-extrabold uppercase tracking-wide flex items-center gap-1.5">
+                    <Users className="w-4 h-4 text-emerald-700" />
+                    <span>Etapas & Execução ({etapasDraft.length})</span>
+                  </h4>
+                  {verificandoConflitos && (
+                    <span className="text-[11px] text-slate-600 inline-flex items-center gap-1">
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      Verificando conflitos...
+                    </span>
+                  )}
+                </div>
+
+                {etapasDraft.map((et, idx) => {
+                  const conflitosEtapa = conflitos[et.key] || conflitos[et.etapaId] || {};
+                  const conflitoAtual = et.profissionalId ? conflitosEtapa[et.profissionalId] : undefined;
+
+                  return (
+                    <div
+                      key={et.key}
+                      className={`p-3.5 rounded-xl border space-y-3 ${
+                        isDark ? 'bg-slate-800/70 border-slate-700' : 'bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="px-2 py-0.5 rounded-lg bg-white text-black border border-slate-300 text-[11px] font-black">
+                            #{idx + 1}
+                          </span>
+                          <span className="text-sm font-bold truncate">{et.nomeEtapa}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-[11px]">
+                          {et.diasAntecedencia > 0 && (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-100 text-black border border-amber-300 font-bold">
+                              Antecedência: -{et.diasAntecedencia}d
+                            </span>
+                          )}
+                          <span className="px-2 py-0.5 rounded-md bg-white text-black border border-slate-300 font-semibold inline-flex items-center gap-1">
+                            <Clock className="w-3 h-3 text-emerald-700" />
+                            {Math.max(5, timeToMin(et.horaFim) - timeToMin(et.horaInicio))} min
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-bold mb-1">Data de Execução</label>
+                          <input
+                            type="date"
+                            value={et.dataExecucao}
+                            onChange={(e) => atualizarEtapa(et.key, 'dataExecucao', e.target.value)}
+                            className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-black text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold mb-1">Início</label>
+                          <input
+                            type="time"
+                            value={et.horaInicio}
+                            onChange={(e) => atualizarEtapa(et.key, 'horaInicio', e.target.value)}
+                            className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-black text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold mb-1">Término</label>
+                          <input
+                            type="time"
+                            value={et.horaFim}
+                            onChange={(e) => atualizarEtapa(et.key, 'horaFim', e.target.value)}
+                            className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-black text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold mb-1">Profissional</label>
+                          <select
+                            value={et.profissionalId}
+                            onChange={(e) => atualizarEtapa(et.key, 'profissionalId', e.target.value)}
+                            className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-black text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                          >
+                            <option value="">Selecionar profissional...</option>
+                            {colaboradoresPrestadores.map((prof) => {
+                              const conf = conflitosEtapa[prof.id];
+                              return (
+                                <option key={prof.id} value={prof.id}>
+                                  {prof.nome_completo}
+                                  {conf?.ocupado ? ` (${conf.motivo || 'Ocupado'})` : ' (Livre)'}
+                                </option>
+                              );
+                            })}
+                          </select>
+                        </div>
+                      </div>
+
+                      {conflitoAtual?.ocupado && (
+                        <div className="p-2 rounded-lg bg-amber-100 border border-amber-300 text-black text-[11px] font-semibold flex items-center gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 text-amber-800 shrink-0" />
+                          <span>Atenção: {conflitoAtual.motivo}. Encaixe manual permitido mediante sua validação.</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Resumo Agrupado por Dia */}
+              {resumoPorDia.length > 0 && (
+                <div className="space-y-2 pt-2 border-t border-slate-200">
+                  <h4 className="text-xs font-extrabold uppercase tracking-wide">
+                    Resumo da Carga por Dia
+                  </h4>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {resumoPorDia.map((dia) => {
+                      const horas = Math.floor(dia.totalMinutos / 60);
+                      const mins = dia.totalMinutos % 60;
+                      const cargaFmt = mins > 0 ? `${horas}h ${mins}min` : `${horas}h`;
+                      return (
+                        <div
+                          key={dia.data}
+                          className={`p-2.5 rounded-xl border text-xs flex items-center justify-between gap-2 ${
+                            dia.excedeTeto
+                              ? 'bg-amber-50 border-amber-300 text-black'
+                              : 'bg-white border-slate-200 text-black'
+                          }`}
+                        >
+                          <div className="min-w-0">
+                            <span className="font-bold block">{formatarDataPtBr(dia.data)}</span>
+                            <span className="text-[11px] text-slate-600">
+                              {dia.etapas.length} etapa(s)
+                            </span>
+                          </div>
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[11px] font-extrabold border ${
+                              dia.excedeTeto
+                                ? 'bg-amber-200 text-black border-amber-400'
+                                : 'bg-emerald-50 text-emerald-900 border-emerald-300'
+                            }`}
+                          >
+                            {cargaFmt}
+                          </span>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {erro && (
+                <div className="p-3 rounded-xl border border-rose-300 bg-rose-50 text-rose-900 text-xs font-semibold flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
+                  <span>{erro}</span>
+                </div>
+              )}
+            </>
+          )}
+        </div>
+
+        {/* Rodapé */}
+        {!resultadoEnvio && (
+          <div
+            className={`px-5 py-3.5 border-t flex items-center justify-end gap-2 ${
+              isDark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-slate-50'
+            }`}
+          >
+            <button
+              type="button"
+              disabled={salvando}
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 text-black border border-slate-300 text-xs font-semibold cursor-pointer transition"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={salvando || !todasAlocadas}
+              onClick={handleSalvarEConfirmar}
+              className="px-4 py-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition"
+            >
+              {salvando ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <UserCheck className="w-4 h-4" />
+              )}
+              <span>Salvar & Confirmar Agenda do Combo</span>
+            </button>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};

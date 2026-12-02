@@ -198,9 +198,54 @@ export function verificarPermissaoGatilhoWhatsapp(
       return loja.wpp_auto_lembrete_agendamento ?? true;
     case 'remanejamento_agenda':
       return loja.wpp_auto_remanejamento_agenda ?? true;
+    case 'agenda_combo_confirmada':
+      return loja.wpp_auto_agenda_combo_confirmada ?? true;
     default:
       return true;
   }
+}
+
+/**
+ * Informa ao operador se o evento selecionado está apto para disparo automático em segundo plano
+ * (Meta Cloud API própria ou saldo pré-pago) ou se cairá em envio manual via WhatsApp Web.
+ */
+export function obterModoEnvioPrevistoWhatsapp(
+  loja: Partial<Loja> | null | undefined,
+  eventoGatilho: EventoGatilhoWhatsapp | string
+): { automatico: boolean; rotulo: string; detalhe: string } {
+  const mestreAtivo = Boolean(loja?.whatsapp_auto_ativo);
+  const gatilhoAtivo = verificarPermissaoGatilhoWhatsapp(loja, eventoGatilho);
+  const metaPropria = possuiCredenciaisMetaProprias(loja);
+  const temSaldo = Number(loja?.whatsapp_saldo || 0) > 0;
+
+  if (!mestreAtivo) {
+    return {
+      automatico: false,
+      rotulo: 'Manual via WhatsApp Web',
+      detalhe: 'O Envio Automático Geral está desativado nas configurações.'
+    };
+  }
+  if (!gatilhoAtivo) {
+    return {
+      automatico: false,
+      rotulo: 'Manual via WhatsApp Web',
+      detalhe: 'O gatilho "Agenda de Combo Fechada / Confirmada" está desligado.'
+    };
+  }
+  if (!metaPropria && !temSaldo) {
+    return {
+      automatico: false,
+      rotulo: 'Manual via WhatsApp Web',
+      detalhe: 'Sem Meta API própria ou saldo na Carteira WhatsApp.'
+    };
+  }
+  return {
+    automatico: true,
+    rotulo: metaPropria ? 'Automático (Meta Cloud API própria)' : 'Automático (Meta API • Carteira WhatsApp)',
+    detalhe: metaPropria
+      ? 'Será enviado em segundo plano pela sua conta oficial da Meta.'
+      : 'Será enviado automaticamente em segundo plano ao confirmar.'
+  };
 }
 
 export interface RegistroLembreteVencimentoHoje {

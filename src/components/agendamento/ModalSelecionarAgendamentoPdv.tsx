@@ -67,6 +67,7 @@ interface ModalSelecionarAgendamentoPdvProps {
   onClose: () => void;
   produto: Produto;
   lojaId: string;
+  limiteHorasComboDia?: number;
   cliente?: Cliente | null;
   clientesDisponiveis?: Cliente[];
   onClienteCadastrado?: (novoCliente: Cliente) => void;
@@ -81,6 +82,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
   onClose,
   produto,
   lojaId,
+  limiteHorasComboDia = 6,
   cliente,
   clientesDisponiveis,
   onClienteCadastrado,
@@ -307,7 +309,14 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
       setErro(null);
 
       agendamentoService
-        .calcularDisponibilidadeEquipe(lojaId, produto.id, dataSelecionada, duracao)
+        .calcularDisponibilidadeEquipe(
+          lojaId,
+          produto.id,
+          dataSelecionada,
+          duracao,
+          0,
+          limiteHorasComboDia
+        )
         .then((listaEquipe) => {
           if (!montado) return;
           setSlotsEquipe(listaEquipe);
@@ -376,7 +385,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
     return () => {
       montado = false;
     };
-  }, [isOpen, lojaId, produto?.id, ehModoEquipe, profissionalId, dataSelecionada, duracao, agendamentoExistente]);
+  }, [isOpen, lojaId, produto?.id, ehModoEquipe, profissionalId, dataSelecionada, duracao, agendamentoExistente, limiteHorasComboDia]);
 
   // Atalhos de Data
   const aplicarAtalhoData = (diasAdicionais: number) => {
@@ -427,18 +436,37 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
 
       const listaFinal = slotEquipeSelecionado.alocacoesSugeridas;
       const etapasPendentes = listaFinal.filter((a) => !a.profissional_id).map((a) => a.nome_etapa);
-      const requerGerencia = !slotEquipeSelecionado.disponivelCompleto || etapasPendentes.length > 0;
+      const ehMultiDias = Boolean(slotEquipeSelecionado.comboMultiDias);
+      const requerGerencia =
+        !slotEquipeSelecionado.disponivelCompleto || etapasPendentes.length > 0 || ehMultiDias;
       const primeiraAlocada = listaFinal.find((a) => a.profissional_id);
+      const etapasSemProf =
+        slotEquipeSelecionado.etapasDescobertas.length > 0
+          ? slotEquipeSelecionado.etapasDescobertas
+          : etapasPendentes;
+      const motivosTexto = [
+        ...(slotEquipeSelecionado.motivosEscalonamento || []),
+        ...(etapasSemProf.length > 0
+          ? [
+              `Sem profissional livre em ${formatarDataPtBr(dataSelecionada)} às ${slotEquipeSelecionado.hora_inicio} para: ${etapasSemProf.join(', ')}`
+            ]
+          : [])
+      ]
+        .filter(Boolean)
+        .join(' | ');
 
       const dadosEquipe: ItemAgendamentoInfo = {
         profissional_id: primeiraAlocada?.profissional_id || null,
         profissional_nome: requerGerencia
-          ? 'Equipe (Aguardando Gerência)'
+          ? ehMultiDias
+            ? 'Equipe (Pré-Agenda Multi-Dias)'
+            : 'Equipe (Aguardando Gerência)'
           : listaFinal.map((a) => a.profissional_nome).filter(Boolean).join(' + ') || 'Equipe Especializada',
         modo_atendimento: 'equipe',
+        combo_multi_dias: ehMultiDias,
         requer_acao_gerencia: requerGerencia,
         motivo_escalonamento: requerGerencia
-          ? `Sem profissional livre em ${formatarDataPtBr(dataSelecionada)} às ${slotEquipeSelecionado.hora_inicio} para: ${(slotEquipeSelecionado.etapasDescobertas.length > 0 ? slotEquipeSelecionado.etapasDescobertas : etapasPendentes).join(', ')}`
+          ? motivosTexto || 'Aguardando confirmação da equipe responsável.'
           : null,
         alocacoes_equipe: listaFinal,
         data_agendamento: dataSelecionada,
@@ -1044,6 +1072,19 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                         )}
                       </div>
 
+                      {slotEquipeSelecionado.comboMultiDias && (
+                        <div className="p-2.5 rounded-xl border border-emerald-300 bg-emerald-50 text-black text-xs flex items-start gap-2">
+                          <Calendar className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                          <span>
+                            <strong>Pré-Agenda Multi-Dias:</strong>{' '}
+                            {slotEquipeSelecionado.excedeLimiteHorasDia
+                              ? `A carga diária ultrapassa ${limiteHorasComboDia}h/dia ou possui etapas com antecedência. `
+                              : 'Este combo possui etapas em datas anteriores ao atendimento principal. '}
+                            O cronograma será salvo como pré-agenda para confirmação ou ajuste manual na tela de Agenda.
+                          </span>
+                        </div>
+                      )}
+
                       {!slotEquipeSelecionado.disponivelCompleto && (
                         <div className="p-2.5 rounded-xl border border-amber-300 bg-amber-50 text-black text-xs flex items-start gap-2">
                           <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
@@ -1063,9 +1104,16 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                               <span className="text-xs font-bold text-black dark:text-white block truncate">
                                 {idx + 1}. {aloc.nome_etapa}
                               </span>
-                              <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
-                                {aloc.hora_inicio} – {aloc.hora_fim} ({aloc.duracao_minutos} min)
-                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
+                                {slotEquipeSelecionado.comboMultiDias && aloc.data_execucao && (
+                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-black border border-slate-300 text-[10px] font-bold">
+                                    {formatarDataPtBr(aloc.data_execucao)}
+                                  </span>
+                                )}
+                                <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                                  {aloc.hora_inicio} – {aloc.hora_fim} ({aloc.duracao_minutos} min)
+                                </span>
+                              </div>
                             </div>
                             {aloc.profissional_id && aloc.profissional_nome ? (
                               <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-300 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30 text-[11px] font-bold shrink-0">

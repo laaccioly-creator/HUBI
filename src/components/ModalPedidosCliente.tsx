@@ -1,7 +1,8 @@
 import React, { useEffect, useState } from 'react';
-import { X, Package, Clock, ExternalLink, Loader2, AlertCircle, ShoppingBag, CheckCircle, Truck, Receipt, Scale, CreditCard, Paperclip, Upload, Share2, FileText } from 'lucide-react';
+import { X, Package, Clock, ExternalLink, Loader2, AlertCircle, ShoppingBag, CheckCircle, Truck, Receipt, Scale, CreditCard, Paperclip, Upload, Share2, FileText, Calendar } from 'lucide-react';
 import { Pedido, Loja } from '../types';
 import { ClienteCatalogoService } from '../services/clienteCatalogoService';
+import { agendamentoService } from '../services/agendamentoService';
 import { ReciboPedidoModal } from './pedidos/ReciboPedidoModal';
 import { ModalPagamentoFechamentoCatalogo } from './catalogo/ModalPagamentoFechamentoCatalogo';
 import { supabase } from '../lib/supabase';
@@ -22,6 +23,7 @@ interface ModalPedidosClienteProps {
   corTema?: string;
   onExplorarCatalogo?: () => void;
   onPagarPedido?: (pedido: Pedido) => void;
+  onAbrirMinhaAgenda?: () => void;
 }
 
 function obterInfoPagamentoEntregaCliente(ped: Pedido): { ehPresencial: boolean; tipo: 'credito' | 'debito' | 'dinheiro' | null; label: string } {
@@ -114,9 +116,11 @@ export const ModalPedidosCliente: React.FC<ModalPedidosClienteProps> = ({
   clienteId,
   corTema = '#10B981',
   onExplorarCatalogo,
-  onPagarPedido
+  onPagarPedido,
+  onAbrirMinhaAgenda
 }) => {
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
+  const [pedidoIdsComAgendamento, setPedidoIdsComAgendamento] = useState<Set<string>>(new Set());
   const [pedidoReciboModal, setPedidoReciboModal] = useState<Pedido | null>(null);
   const [pedidoPagamentoModal, setPedidoPagamentoModal] = useState<Pedido | null>(null);
   const [pedidoEnvioComprovante, setPedidoEnvioComprovante] = useState<Pedido | null>(null);
@@ -211,9 +215,17 @@ export const ModalPedidosCliente: React.FC<ModalPedidosClienteProps> = ({
       try {
         setCarregando(true);
         setErro(null);
-        const data = await ClienteCatalogoService.listarPedidosCliente(lojaId, clienteId);
+        const [data, ags] = await Promise.all([
+          ClienteCatalogoService.listarPedidosCliente(lojaId, clienteId),
+          loja?.trabalha_com_agenda
+            ? agendamentoService.listarAgendamentosClienteCatalogo(lojaId, clienteId).catch(() => [])
+            : Promise.resolve([])
+        ]);
         if (ativo) {
           setPedidos(data);
+          setPedidoIdsComAgendamento(
+            new Set(ags.map((a) => a.pedido_id).filter((id): id is string => Boolean(id)))
+          );
         }
       } catch (e: any) {
         if (ativo) {
@@ -484,6 +496,23 @@ export const ModalPedidosCliente: React.FC<ModalPedidosClienteProps> = ({
                       <Receipt className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
                       <span>Recibo</span>
                     </button>
+
+                    {onAbrirMinhaAgenda &&
+                      (pedidoIdsComAgendamento.has(ped.id) ||
+                        (ped as any).itens?.some((it: any) => it.produto?.tipo_item === 'servico')) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onAbrirMinhaAgenda();
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black font-bold text-[11px] border border-emerald-400 transition cursor-pointer shadow-xs whitespace-nowrap"
+                          title="Abrir Minha Agenda de Serviços"
+                        >
+                          <Calendar className="w-3 h-3" />
+                          <span>Ver Minha Agenda</span>
+                        </button>
+                      )}
 
                     <a
                       href={`/order-tracking/${ped.id || ped.numero_pedido}`}

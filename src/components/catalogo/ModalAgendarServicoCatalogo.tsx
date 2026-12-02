@@ -41,6 +41,7 @@ export interface ModalAgendarServicoCatalogoProps {
   produto: Produto;
   lojaId: string;
   profissionalInicialId?: string | null;
+  limiteHorasComboDia?: number;
   onConfirmarAgendamento: (dadosAgendamento: ItemAgendamentoInfo) => void;
 }
 
@@ -50,6 +51,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
   produto,
   lojaId,
   profissionalInicialId,
+  limiteHorasComboDia = 6,
   onConfirmarAgendamento
 }) => {
   useRegisterOverlay(isOpen, onClose, 'modal-agendar-servico-catalogo');
@@ -143,7 +145,14 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
       const duracao = produto.duracao_estimada_minutos || 60;
 
       agendamentoService
-        .calcularDisponibilidadeEquipe(lojaId, produto.id, dataSelecionada, duracao)
+        .calcularDisponibilidadeEquipe(
+          lojaId,
+          produto.id,
+          dataSelecionada,
+          duracao,
+          0,
+          limiteHorasComboDia
+        )
         .then((listaEquipe) => {
           if (ativo) {
             setSlotsEquipe(listaEquipe);
@@ -190,7 +199,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
     return () => {
       ativo = false;
     };
-  }, [isOpen, lojaId, produto?.id, produto.duracao_estimada_minutos, ehModoEquipe, profissionalSelecionado?.id, dataSelecionada]);
+  }, [isOpen, lojaId, produto?.id, produto.duracao_estimada_minutos, ehModoEquipe, profissionalSelecionado?.id, dataSelecionada, limiteHorasComboDia]);
 
   // Gera lista dos próximos 14 dias para o carrossel horizontal
   const diasCarrossel = useMemo(() => {
@@ -224,17 +233,31 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
         return;
       }
       const primeiraAlocada = slotEquipeSelecionado.alocacoesSugeridas.find((a) => a.profissional_id);
-      const requerGerencia = !slotEquipeSelecionado.disponivelCompleto;
+      const ehMultiDias = Boolean(slotEquipeSelecionado.comboMultiDias);
+      const requerGerencia = !slotEquipeSelecionado.disponivelCompleto || ehMultiDias;
+      const motivosTexto = [
+        ...(slotEquipeSelecionado.motivosEscalonamento || []),
+        ...(!slotEquipeSelecionado.disponivelCompleto && slotEquipeSelecionado.etapasDescobertas.length > 0
+          ? [
+              `Sem profissional livre em ${formatarDataPtBr(dataSelecionada)} às ${slotEquipeSelecionado.hora_inicio} para: ${slotEquipeSelecionado.etapasDescobertas.join(', ')}`
+            ]
+          : [])
+      ]
+        .filter(Boolean)
+        .join(' | ');
 
       onConfirmarAgendamento({
         profissional_id: primeiraAlocada?.profissional_id || null,
         profissional_nome: requerGerencia
-          ? 'Equipe (Confirmação prioritária da gerência)'
+          ? ehMultiDias
+            ? 'Equipe (Cronograma Multi-Dias em Pré-Agenda)'
+            : 'Equipe (Confirmação prioritária da gerência)'
           : 'Equipe Especializada',
         modo_atendimento: 'equipe',
+        combo_multi_dias: ehMultiDias,
         requer_acao_gerencia: requerGerencia,
         motivo_escalonamento: requerGerencia
-          ? `Sem profissional livre em ${formatarDataPtBr(dataSelecionada)} às ${slotEquipeSelecionado.hora_inicio} para: ${slotEquipeSelecionado.etapasDescobertas.join(', ')}`
+          ? motivosTexto || 'Aguardando confirmação da coordenação da equipe.'
           : null,
         alocacoes_equipe: slotEquipeSelecionado.alocacoesSugeridas,
         data_agendamento: dataSelecionada,
@@ -614,6 +637,46 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                       );
                     })}
                   </div>
+
+                  {slotEquipeSelecionado && slotEquipeSelecionado.comboMultiDias && (
+                    <div className="p-3 rounded-xl border border-emerald-300 bg-white text-black text-xs space-y-2 shadow-xs">
+                      <div className="flex items-start gap-2">
+                        <Calendar className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                        <span className="font-semibold leading-snug">
+                          Sua solicitação de pacote multi-dias foi pré-montada. Nossa equipe revisará e confirmará os horários exatos de cada etapa pelo WhatsApp antes de liberar o pagamento.
+                        </span>
+                      </div>
+                      <div className="space-y-1.5 pt-1 border-t border-slate-200">
+                        {Array.from(
+                          slotEquipeSelecionado.alocacoesSugeridas.reduce((acc, al) => {
+                            const dt = al.data_execucao || dataSelecionada;
+                            const lista = acc.get(dt) || [];
+                            lista.push(al);
+                            acc.set(dt, lista);
+                            return acc;
+                          }, new Map<string, typeof slotEquipeSelecionado.alocacoesSugeridas>())
+                        )
+                          .sort(([a], [b]) => a.localeCompare(b))
+                          .map(([dt, etapasDia]) => (
+                            <div key={dt} className="bg-slate-50 border border-slate-200 rounded-lg p-2 space-y-1">
+                              <div className="text-[11px] font-extrabold text-black">
+                                📅 {formatarDataPtBr(dt)}
+                              </div>
+                              {etapasDia.map((al) => (
+                                <div key={al.etapa_id} className="flex items-center justify-between gap-2 text-[11px] text-slate-800">
+                                  <span className="truncate font-medium">
+                                    • {al.nome_etapa}
+                                  </span>
+                                  <span className="font-mono font-bold text-black shrink-0">
+                                    {al.hora_inicio}–{al.hora_fim}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          ))}
+                      </div>
+                    </div>
+                  )}
 
                   {slotEquipeSelecionado && !slotEquipeSelecionado.disponivelCompleto && (
                     <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-black text-xs flex items-start gap-2">

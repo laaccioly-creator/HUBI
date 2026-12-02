@@ -17,7 +17,8 @@ import {
   ArrowDown,
   RefreshCw,
   ExternalLink,
-  CheckCircle2
+  CheckCircle2,
+  Calendar
 } from 'lucide-react';
 import {
   calcularDuracaoTotalComboServicos,
@@ -41,6 +42,7 @@ interface ConstrutorKitComboProps {
   onChangeItens: (novosItens: ItemComboInput[]) => void;
   permiteEscalonamentoGerencia?: boolean;
   onChangePermiteEscalonamentoGerencia?: (valor: boolean) => void;
+  limiteHorasComboDia?: number;
   onAplicarCustoCalculado?: (custo: number) => void;
   onAplicarPrecoSugerido?: (precoAvulso: number) => void;
   onDuracaoTotalCalculada?: (duracaoMin: number) => void;
@@ -65,6 +67,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
   onChangeItens,
   permiteEscalonamentoGerencia = true,
   onChangePermiteEscalonamentoGerencia,
+  limiteHorasComboDia = 6,
   onAplicarCustoCalculado,
   onAplicarPrecoSugerido,
   onDuracaoTotalCalculada,
@@ -206,7 +209,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
     };
   }, [tipoItem, ehCombo, itens, mapaProdutosFilho, mapaVariacoesFilho]);
 
-  // Totais e Linha do Tempo para Combo de Serviços
+  // Totais e Linha do Tempo Agrupada por Dia para Combo de Serviços
   const resumoServicos = useMemo(() => {
     if (tipoItem !== 'servico' || !ehCombo || itens.length === 0) {
       return {
@@ -214,23 +217,26 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
         precoAvulsoTotal: 0,
         custoTotal: 0,
         timelineTexto: '',
+        diasResumo: [] as Array<{
+          diasAntecedencia: number;
+          rotuloDia: string;
+          duracaoDiaMinutos: number;
+          excedeLimite: boolean;
+          timelineDia: string;
+        }>,
+        temDiaAcimaLimite: false,
+        temMultiDias: false,
         servicosSemProfissional: [] as Produto[]
       };
     }
 
-    const ordenados = [...itens].sort((a, b) => a.ordem - b.ordem || a.offset_minutos - b.offset_minutos);
-    const baseDuracao = ordenados.map((item) => {
-      const prod = mapaProdutosFilho.get(item.produto_filho_id);
-      const dur =
-        item.duracao_override_minutos ??
-        (prod?.duracao_estimada_minutos ? Number(prod.duracao_estimada_minutos) : 30);
-      return {
-        offset_minutos: Number(item.offset_minutos || 0),
-        duracao_efetiva_minutos: dur
-      };
-    });
+    const ordenados = [...itens].sort(
+      (a, b) =>
+        (Number(b.dias_antecedencia || 0) - Number(a.dias_antecedencia || 0)) ||
+        a.ordem - b.ordem ||
+        a.offset_minutos - b.offset_minutos
+    );
 
-    const duracaoTotal = calcularDuracaoTotalComboServicos(baseDuracao);
     const precoAvulsoTotal = Number(
       ordenados
         .reduce((acc, item) => {
@@ -250,23 +256,19 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
         .toFixed(2)
     );
 
-    // Agrupa itens por janela de horário para exibição em Linha do Tempo legível
-    const gruposPorJanela = new Map<string, { ini: number; fim: number; nomes: string[] }>();
+    const limiteDiaMin = Math.max(1, Number(limiteHorasComboDia || 6)) * 60;
+    const itensPorDia = new Map<number, ItemComboInput[]>();
     const semProfMap = new Map<string, Produto>();
 
     ordenados.forEach((item) => {
       const prod = mapaProdutosFilho.get(item.produto_filho_id);
-      const nome = prod?.nome || 'Serviço';
-      const dur =
-        item.duracao_override_minutos ??
-        (prod?.duracao_estimada_minutos ? Number(prod.duracao_estimada_minutos) : 30);
-      const ini = Math.max(0, Number(item.offset_minutos || 0));
-      const fim = ini + Math.max(5, dur);
-      const chave = `${ini}-${fim}`;
-
-      const grp = gruposPorJanela.get(chave) || { ini, fim, nomes: [] };
-      grp.nomes.push(nome);
-      gruposPorJanela.set(chave, grp);
+      if (prod?.tipo_item && prod.tipo_item !== 'servico') {
+        return;
+      }
+      const diasAnt = Math.max(0, Math.round(Number(item.dias_antecedencia) || 0));
+      const lista = itensPorDia.get(diasAnt) || [];
+      lista.push(item);
+      itensPorDia.set(diasAnt, lista);
 
       const profs = profissionaisPorServicoId[item.produto_filho_id] || [];
       if (prod && profs.length === 0) {
@@ -274,21 +276,85 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
       }
     });
 
-    const blocosTimeline = Array.from(gruposPorJanela.values())
-      .sort((a, b) => a.ini - b.ini || a.fim - b.fim)
-      .map((g) => {
-        const tag = g.nomes.length > 1 ? ' [Simultâneos]' : '';
-        return `${formatarRelogioOffset(g.ini)}–${formatarRelogioOffset(g.fim)} ${g.nomes.join(' + ')}${tag}`;
+    const diasOrdenados = Array.from(itensPorDia.keys()).sort((a, b) => b - a);
+    const diasResumo: Array<{
+      diasAntecedencia: number;
+      rotuloDia: string;
+      duracaoDiaMinutos: number;
+      excedeLimite: boolean;
+      timelineDia: string;
+    }> = [];
+
+    let duracaoTotalGeral = 0;
+
+    for (const diasAnt of diasOrdenados) {
+      const itensDia = itensPorDia.get(diasAnt) || [];
+      const duracaoDia = calcularDuracaoTotalComboServicos(
+        itensDia.map((item) => {
+          const prod = mapaProdutosFilho.get(item.produto_filho_id);
+          const dur =
+            item.duracao_override_minutos ??
+            (prod?.duracao_estimada_minutos ? Number(prod.duracao_estimada_minutos) : 30);
+          return {
+            offset_minutos: Number(item.offset_minutos || 0),
+            duracao_efetiva_minutos: dur
+          };
+        })
+      );
+      duracaoTotalGeral += duracaoDia;
+
+      const gruposPorJanela = new Map<string, { ini: number; fim: number; nomes: string[] }>();
+      itensDia.forEach((item) => {
+        const prod = mapaProdutosFilho.get(item.produto_filho_id);
+        const nome = prod?.nome || 'Serviço';
+        const dur =
+          item.duracao_override_minutos ??
+          (prod?.duracao_estimada_minutos ? Number(prod.duracao_estimada_minutos) : 30);
+        const ini = Math.max(0, Number(item.offset_minutos || 0));
+        const fim = ini + Math.max(5, dur);
+        const chave = `${ini}-${fim}`;
+        const grp = gruposPorJanela.get(chave) || { ini, fim, nomes: [] };
+        grp.nomes.push(nome);
+        gruposPorJanela.set(chave, grp);
       });
 
+      const blocosDia = Array.from(gruposPorJanela.values())
+        .sort((a, b) => a.ini - b.ini || a.fim - b.fim)
+        .map((g) => {
+          const tag = g.nomes.length > 1 ? ' [Simultâneos]' : '';
+          return `${formatarRelogioOffset(g.ini)}–${formatarRelogioOffset(g.fim)} ${g.nomes.join(' + ')}${tag}`;
+        });
+
+      const rotuloDia =
+        diasAnt === 0
+          ? 'Dia do Evento (0d)'
+          : diasAnt === 1
+            ? '1 dia antes (-1d)'
+            : `${diasAnt} dias antes (-${diasAnt}d)`;
+
+      diasResumo.push({
+        diasAntecedencia: diasAnt,
+        rotuloDia,
+        duracaoDiaMinutos: duracaoDia,
+        excedeLimite: duracaoDia > limiteDiaMin,
+        timelineDia: blocosDia.join('  →  ')
+      });
+    }
+
+    const temDiaAcimaLimite = diasResumo.some((d) => d.excedeLimite);
+    const temMultiDias = diasResumo.some((d) => d.diasAntecedencia > 0) || temDiaAcimaLimite;
+
     return {
-      duracaoTotal,
+      duracaoTotal: duracaoTotalGeral,
       precoAvulsoTotal,
       custoTotal,
-      timelineTexto: blocosTimeline.join('  →  '),
+      timelineTexto: diasResumo.map((d) => `${d.rotuloDia}: ${d.timelineDia}`).join('  |  '),
+      diasResumo,
+      temDiaAcimaLimite,
+      temMultiDias,
       servicosSemProfissional: Array.from(semProfMap.values())
     };
-  }, [tipoItem, ehCombo, itens, mapaProdutosFilho, profissionaisPorServicoId]);
+  }, [tipoItem, ehCombo, itens, mapaProdutosFilho, profissionaisPorServicoId, limiteHorasComboDia]);
 
   useEffect(() => {
     if (!onTotaisReferenciaCalculados) return;
@@ -371,15 +437,22 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
       return;
     }
 
-    // Serviço: calcula sugestão sequencial padrão (ou 0 para o primeiro)
+    // Serviço: herda dias_antecedencia_padrao do filho e calcula offset dentro do mesmo dia
+    const diasAntecedenciaHerdado = Math.max(
+      0,
+      Math.round(Number(produtoSelecionado.dias_antecedencia_padrao || 0))
+    );
+    const itensMesmoDia = itens.filter(
+      (it) => Math.max(0, Math.round(Number(it.dias_antecedencia) || 0)) === diasAntecedenciaHerdado
+    );
     let offsetSugerido = 0;
-    if (itens.length > 0) {
-      const ultimo = itens[itens.length - 1];
-      const prodUltimo = mapaProdutosFilho.get(ultimo.produto_filho_id);
+    if (itensMesmoDia.length > 0) {
+      const ultimoMesmoDia = itensMesmoDia[itensMesmoDia.length - 1];
+      const prodUltimo = mapaProdutosFilho.get(ultimoMesmoDia.produto_filho_id);
       const durUltimo =
-        ultimo.duracao_override_minutos ??
+        ultimoMesmoDia.duracao_override_minutos ??
         (prodUltimo?.duracao_estimada_minutos ? Number(prodUltimo.duracao_estimada_minutos) : 30);
-      offsetSugerido = Number(ultimo.offset_minutos || 0) + Math.max(5, durUltimo);
+      offsetSugerido = Number(ultimoMesmoDia.offset_minutos || 0) + Math.max(5, durUltimo);
     }
 
     onChangeItens([
@@ -390,7 +463,8 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
         quantidade: 1,
         ordem: itens.length + 1,
         offset_minutos: offsetSugerido,
-        duracao_override_minutos: null
+        duracao_override_minutos: null,
+        dias_antecedencia: diasAntecedenciaHerdado
       }
     ]);
     setFilhoSelecionadoId('');
@@ -752,17 +826,19 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                   const duracaoEfetiva = item.duracao_override_minutos ?? duracaoPadraoFilho;
                   const profsHerdados = profissionaisPorServicoId[item.produto_filho_id] || [];
 
-                  const anteriorOffsetFim =
-                    idx > 0
-                      ? (() => {
-                          const ant = itens[idx - 1];
-                          const prodAnt = mapaProdutosFilho.get(ant.produto_filho_id);
-                          const durAnt =
-                            ant.duracao_override_minutos ??
-                            (prodAnt?.duracao_estimada_minutos ? Number(prodAnt.duracao_estimada_minutos) : 30);
-                          return Math.max(0, Number(ant.offset_minutos || 0)) + Math.max(5, durAnt);
-                        })()
-                      : 0;
+                  const diasAntEtapa = Math.max(0, Math.round(Number(item.dias_antecedencia) || 0));
+                  const anteriorMesmoDia = [...itens.slice(0, idx)]
+                    .reverse()
+                    .find((ant) => Math.max(0, Math.round(Number(ant.dias_antecedencia) || 0)) === diasAntEtapa);
+                  const anteriorOffsetFim = anteriorMesmoDia
+                    ? (() => {
+                        const prodAnt = mapaProdutosFilho.get(anteriorMesmoDia.produto_filho_id);
+                        const durAnt =
+                          anteriorMesmoDia.duracao_override_minutos ??
+                          (prodAnt?.duracao_estimada_minutos ? Number(prodAnt.duracao_estimada_minutos) : 30);
+                        return Math.max(0, Number(anteriorMesmoDia.offset_minutos || 0)) + Math.max(5, durAnt);
+                      })()
+                    : 0;
 
                   return (
                     <div
@@ -775,9 +851,18 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                             {idx + 1}
                           </span>
                           <div className="min-w-0">
-                            <span className="font-bold text-sm text-black block truncate">
-                              {prod?.nome || 'Serviço'}
-                            </span>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              <span className="font-bold text-sm text-black truncate">
+                                {prod?.nome || 'Serviço'}
+                              </span>
+                              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-white border border-slate-300 text-black">
+                                {diasAntEtapa === 0
+                                  ? 'Dia do Evento (0d)'
+                                  : diasAntEtapa === 1
+                                    ? '1 dia antes (-1d)'
+                                    : `${diasAntEtapa} dias antes (-${diasAntEtapa}d)`}
+                              </span>
+                            </div>
                             <span className="text-[11px] text-slate-600">
                               Janela relativa: {formatarRelogioOffset(item.offset_minutos)} –{' '}
                               {formatarRelogioOffset(Number(item.offset_minutos || 0) + duracaoEfetiva)} • Avulso: R${' '}
@@ -838,69 +923,117 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                         )}
                       </div>
 
-                      {/* Controles de Início (Offset) e Duração */}
-                      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end pt-1">
-                        <div className="sm:col-span-5">
-                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                            Início após (min)
-                          </label>
-                          <div className="flex items-center gap-1.5">
-                            <input
-                              type="number"
-                              min="0"
-                              step="5"
-                              value={item.offset_minutos}
-                              onChange={(e) =>
-                                handleAtualizarItem(idx, {
-                                  offset_minutos: Math.max(0, Number(e.target.value) || 0)
-                                })
-                              }
-                              className="w-24 h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-black"
-                            />
-                            <button
-                              type="button"
-                              onClick={() => handleAtualizarItem(idx, { offset_minutos: 0 })}
-                              className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
-                                item.offset_minutos === 0
-                                  ? 'bg-emerald-300 border-emerald-400 text-black'
-                                  : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-black'
-                              }`}
-                            >
-                              Junto com início (0 min)
-                            </button>
-                            {idx > 0 && (
+                      {/* Controles de Dia de Antecedência, Início (Offset) e Duração */}
+                      <div className="space-y-2 pt-1">
+                        <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-white border border-slate-200">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-black">
+                            <Calendar className="w-3.5 h-3.5 text-emerald-700" />
+                            Dia de execução:
+                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {[
+                              { dias: 0, label: 'No dia do evento (0d)' },
+                              { dias: 1, label: '1 dia antes (-1d)' },
+                              { dias: 7, label: '7 dias antes (-7d)' }
+                            ].map((op) => {
+                              const atualDias = Math.max(0, Math.round(Number(item.dias_antecedencia) || 0));
+                              return (
+                                <button
+                                  key={op.dias}
+                                  type="button"
+                                  onClick={() => handleAtualizarItem(idx, { dias_antecedencia: op.dias })}
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                                    atualDias === op.dias
+                                      ? 'bg-emerald-300 border-emerald-400 text-black'
+                                      : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-black'
+                                  }`}
+                                >
+                                  {op.label}
+                                </button>
+                              );
+                            })}
+                            <div className="inline-flex items-center gap-1">
+                              <input
+                                type="number"
+                                min="0"
+                                max="365"
+                                value={Math.max(0, Math.round(Number(item.dias_antecedencia) || 0))}
+                                onChange={(e) =>
+                                  handleAtualizarItem(idx, {
+                                    dias_antecedencia: Math.max(0, Math.round(Number(e.target.value) || 0))
+                                  })
+                                }
+                                className="w-16 h-7 px-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-black text-center"
+                                title="Dias antes do evento (0 = no dia)"
+                              />
+                              <span className="text-[10px] font-semibold text-slate-600">dias antes</span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                          <div className="sm:col-span-5">
+                            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                              Início após (min)
+                            </label>
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="number"
+                                min="0"
+                                step="5"
+                                value={item.offset_minutos}
+                                onChange={(e) =>
+                                  handleAtualizarItem(idx, {
+                                    offset_minutos: Math.max(0, Number(e.target.value) || 0)
+                                  })
+                                }
+                                className="w-24 h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-black"
+                              />
                               <button
                                 type="button"
-                                onClick={() => handleAtualizarItem(idx, { offset_minutos: anteriorOffsetFim })}
+                                onClick={() => handleAtualizarItem(idx, { offset_minutos: 0 })}
                                 className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
-                                  item.offset_minutos === anteriorOffsetFim
+                                  item.offset_minutos === 0
                                     ? 'bg-emerald-300 border-emerald-400 text-black'
                                     : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-black'
                                 }`}
                               >
-                                Após anterior ({anteriorOffsetFim}m)
+                                Junto com início (0 min)
                               </button>
-                            )}
+                              {idx > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => handleAtualizarItem(idx, { offset_minutos: anteriorOffsetFim })}
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                                    item.offset_minutos === anteriorOffsetFim
+                                      ? 'bg-emerald-300 border-emerald-400 text-black'
+                                      : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-black'
+                                  }`}
+                                >
+                                  Após anterior ({anteriorOffsetFim}m)
+                                </button>
+                              )}
+                            </div>
                           </div>
-                        </div>
 
-                        <div className="sm:col-span-3">
-                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                            Duração (min)
-                          </label>
-                          <input
-                            type="number"
-                            min="5"
-                            step="5"
-                            value={duracaoEfetiva}
-                            onChange={(e) => {
-                              const val = Math.max(5, Number(e.target.value) || 5);
-                              handleAtualizarItem(idx, {
-                                duracao_override_minutos: val === duracaoPadraoFilho ? null : val
-                              });
-                            }}
-                            className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-black"
-                          />
+                          <div className="sm:col-span-3">
+                            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                              Duração (min)
+                            </label>
+                            <input
+                              type="number"
+                              min="5"
+                              step="5"
+                              value={duracaoEfetiva}
+                              onChange={(e) => {
+                                const val = Math.max(5, Number(e.target.value) || 5);
+                                handleAtualizarItem(idx, {
+                                  duracao_override_minutos: val === duracaoPadraoFilho ? null : val
+                                });
+                              }}
+                              className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-black"
+                            />
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -908,12 +1041,17 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                 })}
               </div>
 
-              {/* Linha do Tempo Visual + Duração Total + Soma Avulsa */}
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 space-y-2">
+              {/* Linha do Tempo Visual Agrupada por Dia + Duração Total + Soma Avulsa */}
+              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-bold text-black">
                     <Clock className="w-4 h-4 text-emerald-700" />
-                    <span>Duração Total do Combo: {resumoServicos.duracaoTotal} min</span>
+                    <span>Duração Total Geral: {resumoServicos.duracaoTotal} min</span>
+                    {resumoServicos.diasResumo.length > 1 && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-emerald-300 text-black">
+                        {resumoServicos.diasResumo.length} dias de cronograma
+                      </span>
+                    )}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-bold text-black">
@@ -941,10 +1079,42 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                     )}
                   </div>
                 </div>
-                {resumoServicos.timelineTexto && (
-                  <p className="text-xs font-semibold text-black bg-white/90 px-3 py-2 rounded-lg border border-emerald-200">
-                    Linha do Tempo: {resumoServicos.timelineTexto}
-                  </p>
+
+                {resumoServicos.diasResumo.length > 0 && (
+                  <div className="space-y-1.5">
+                    {resumoServicos.diasResumo.map((dia) => (
+                      <div
+                        key={dia.diasAntecedencia}
+                        className={`px-3 py-2 rounded-lg border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1 ${
+                          dia.excedeLimite
+                            ? 'bg-amber-50 border-amber-300 text-black'
+                            : 'bg-white/95 border-emerald-200 text-black'
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <span className="font-bold text-black">{dia.rotuloDia}: </span>
+                          <span className="font-medium text-slate-800">{dia.timelineDia}</span>
+                        </div>
+                        <span
+                          className={`text-[11px] font-bold whitespace-nowrap shrink-0 ${
+                            dia.excedeLimite ? 'text-amber-900' : 'text-emerald-800'
+                          }`}
+                        >
+                          {dia.duracaoDiaMinutos} min ({(dia.duracaoDiaMinutos / 60).toFixed(1).replace('.0', '')}h)
+                          {dia.excedeLimite ? ` • Acima de ${limiteHorasComboDia}h` : ''}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {resumoServicos.temDiaAcimaLimite && (
+                  <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-xs text-black">
+                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <span>
+                      Há dia(s) com carga superior ao limite automático de <strong>{limiteHorasComboDia}h/dia</strong>. Na contratação, o combo entrará automaticamente como pré-agenda para confirmação/fracionamento pela equipe.
+                    </span>
+                  </div>
                 )}
               </div>
 

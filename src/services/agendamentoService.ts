@@ -32,6 +32,7 @@ import type {
   ServicoEtapaEquipeInput,
   AgendamentoAlocacaoEquipe,
   AlocacaoEtapaSugerida,
+  AlocacaoPublicaEtapa,
   SlotDisponibilidadeEquipe,
   ConflitoProfissionalEtapa
 } from '../types/agendamento';
@@ -236,6 +237,29 @@ export function normalizarHoraComSegundos(hora: string): string {
   return `${limpa.slice(0, 5).padEnd(5, '0')}:00`;
 }
 
+export function somarDiasYmd(dataYmd: string, deltaDias: number): string {
+  const partes = (dataYmd || '').split('-').map(Number);
+  if (partes.length !== 3 || !partes[0] || !partes[1] || !partes[2]) return dataYmd;
+  const dt = new Date(partes[0], partes[1] - 1, partes[2] + deltaDias);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+}
+
+export function extrairDataExecucaoDeAlocacao(
+  dataHoraInicio?: string | null,
+  dataFallback?: string | null
+): string {
+  if (dataHoraInicio) {
+    const dt = new Date(dataHoraInicio);
+    if (!Number.isNaN(dt.getTime())) {
+      return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
+    }
+    if (/^\d{4}-\d{2}-\d{2}/.test(dataHoraInicio)) {
+      return dataHoraInicio.slice(0, 10);
+    }
+  }
+  return dataFallback || '';
+}
+
 /**
  * Motor puro de alocação automática de equipe para um horário candidato T (em minutos desde 00:00).
  * Evita alocar o mesmo profissional em duas etapas sobrepostas, respeita expediente/intervalo/bloqueios/ocupados
@@ -243,12 +267,15 @@ export function normalizarHoraComSegundos(hora: string): string {
  */
 export function alocarEquipeParaHorarioCandidato(params: {
   inicioBaseMinutos: number;
+  dataStr?: string;
   etapas: Array<{
     id: string;
     ordem: number;
     nome_etapa: string;
     offset_minutos: number;
     duracao_minutos: number;
+    dias_antecedencia?: number;
+    data_execucao?: string;
     candidatos: UsuarioLoja[];
   }>;
   expedientePorProfissional: Map<string, RegraExpedienteDiaEquipe | null>;
@@ -260,6 +287,7 @@ export function alocarEquipeParaHorarioCandidato(params: {
 }): SlotDisponibilidadeEquipe {
   const {
     inicioBaseMinutos,
+    dataStr,
     etapas,
     expedientePorProfissional,
     diaInteiroBloqueadoPorProfissional,
@@ -365,6 +393,8 @@ export function alocarEquipeParaHorarioCandidato(params: {
         duracao_minutos: etDur,
         hora_inicio: minutesToTimeString(etIni),
         hora_fim: minutesToTimeString(etFim),
+        data_execucao: etapa.data_execucao || dataStr,
+        dias_antecedencia: Number(etapa.dias_antecedencia || 0),
         profissional_id: escolhido.id,
         profissional_nome: escolhido.nome_completo || escolhido.nome || 'Profissional',
         status_alocacao: 'alocado'
@@ -379,6 +409,8 @@ export function alocarEquipeParaHorarioCandidato(params: {
         duracao_minutos: etDur,
         hora_inicio: minutesToTimeString(etIni),
         hora_fim: minutesToTimeString(etFim),
+        data_execucao: etapa.data_execucao || dataStr,
+        dias_antecedencia: Number(etapa.dias_antecedencia || 0),
         profissional_id: null,
         profissional_nome: null,
         status_alocacao: 'pendente_gerencia'
@@ -387,7 +419,12 @@ export function alocarEquipeParaHorarioCandidato(params: {
   }
 
   const alocacoesSugeridas = [...etapas]
-    .sort((a, b) => a.ordem - b.ordem || a.offset_minutos - b.offset_minutos)
+    .sort(
+      (a, b) =>
+        (a.data_execucao || '').localeCompare(b.data_execucao || '') ||
+        a.ordem - b.ordem ||
+        a.offset_minutos - b.offset_minutos
+    )
     .map((e) => alocacoesMap.get(e.id)!)
     .filter(Boolean);
 
@@ -1182,8 +1219,12 @@ export const agendamentoService = {
           for (const row of alocsData as any[]) {
             const agId = String(row.agendamento_id || '');
             const lista = alocacoesPorAgendamento.get(agId) || [];
+            const dataExecDerivada =
+              row.data_execucao || extrairDataExecucaoDeAlocacao(row.data_hora_inicio, null) || undefined;
             lista.push({
               ...(row as AgendamentoAlocacaoEquipe),
+              data_execucao: dataExecDerivada,
+              dias_antecedencia: Number(row.dias_antecedencia || 0),
               etapa: etapaMap.get(row.etapa_id),
               profissional: row.profissional_id ? (profAlocMap.get(row.profissional_id) || null) : null
             });
@@ -1193,6 +1234,7 @@ export const agendamentoService = {
           alocacoesPorAgendamento.forEach((lista, agId) => {
             lista.sort(
               (a, b) =>
+                (a.data_execucao || '').localeCompare(b.data_execucao || '') ||
                 (a.etapa?.ordem ?? 999) - (b.etapa?.ordem ?? 999) ||
                 a.data_hora_inicio.localeCompare(b.data_hora_inicio)
             );
@@ -1206,11 +1248,16 @@ export const agendamentoService = {
 
     return agendamentos.map(a => {
       const agId = String(a.id || '');
+      const alocs = alocacoesPorAgendamento.get(agId);
+      const datasDistintas = alocs
+        ? new Set(alocs.map((al) => al.data_execucao || extrairDataExecucaoDeAlocacao(al.data_hora_inicio, String(a.data_agendamento || ''))).filter(Boolean)).size
+        : 0;
       return {
         ...(a as unknown as AgendamentoServico),
+        combo_multi_dias: Boolean(a.combo_multi_dias) || datasDistintas > 1,
         produto: (a.produto as Produto) || prodMap.get(String(a.produto_id)) || undefined,
         profissional: (a.profissional as UsuarioLoja) || (a.profissional_id ? profMap.get(String(a.profissional_id)) : undefined) || null,
-        alocacoes_equipe: alocacoesPorAgendamento.get(agId) || undefined
+        alocacoes_equipe: alocs || undefined
       };
     });
   },
@@ -1363,7 +1410,11 @@ export const agendamentoService = {
     const payloads = itensAgendados.map((it) => {
       const ag = it.agendamento;
       const ehEquipe = ag.modo_atendimento === 'equipe' || (ag.alocacoes_equipe?.length || 0) > 0;
-      const requerGerencia = Boolean(ag.requer_acao_gerencia);
+      const datasAloc = new Set(
+        (ag.alocacoes_equipe || []).map((al) => al.data_execucao || ag.data_agendamento).filter(Boolean)
+      );
+      const comboMultiDias = Boolean(ag.combo_multi_dias) || datasAloc.size > 1;
+      const requerGerencia = Boolean(ag.requer_acao_gerencia) || comboMultiDias;
       const horaInicio = normalizarHoraComSegundos(ag.hora_inicio);
       const horaFim = normalizarHoraComSegundos(ag.hora_fim);
       const primeiraAlocada = ag.alocacoes_equipe?.find((a) => a.profissional_id);
@@ -1375,8 +1426,11 @@ export const agendamentoService = {
         produto_id: it.produtoId,
         profissional_id: ag.profissional_id || primeiraAlocada?.profissional_id || null,
         modo_atendimento: ehEquipe ? 'equipe' : 'individual',
+        combo_multi_dias: comboMultiDias,
         requer_acao_gerencia: requerGerencia,
-        motivo_escalonamento: requerGerencia ? (ag.motivo_escalonamento || 'Equipe incompleta no horário selecionado') : null,
+        motivo_escalonamento: requerGerencia
+          ? (ag.motivo_escalonamento || (comboMultiDias ? 'Combo multi-dias pré-montado — aguarda revisão/confirmação da equipe' : 'Equipe incompleta no horário selecionado'))
+          : null,
         cliente_id: ag.cliente_id || params.clienteId || null,
         cliente_nome: nomeCliente,
         cliente_whatsapp: whatsappCliente,
@@ -1408,10 +1462,20 @@ export const agendamentoService = {
         });
       }
 
-      const { data: inseridosRows, error } = await supabase
+      let { data: inseridosRows, error } = await supabase
         .from('agendamentos_servicos')
         .insert(payloads)
         .select('*');
+
+      if (error && (error.message || '').toLowerCase().includes('combo_multi_dias')) {
+        const payloadsSemCombo = payloads.map(({ combo_multi_dias: _omit, ...rest }) => rest);
+        const retryRes = await supabase
+          .from('agendamentos_servicos')
+          .insert(payloadsSemCombo)
+          .select('*');
+        inseridosRows = retryRes.data;
+        error = retryRes.error;
+      }
 
       if (error) {
         const detalheBanco = [error.message, error.details, error.hint].filter(Boolean).join(' — ');
@@ -1439,13 +1503,16 @@ export const agendamentoService = {
           for (const aloc of agInfo.alocacoes_equipe) {
             const hi = normalizarHoraComSegundos(aloc.hora_inicio);
             const hf = normalizarHoraComSegundos(aloc.hora_fim);
+            const dataExec = aloc.data_execucao || agInfo.data_agendamento;
             alocacoesInserir.push({
               loja_id: params.lojaId,
               agendamento_id: agDb.id,
               etapa_id: aloc.etapa_id,
               profissional_id: aloc.profissional_id || null,
-              data_hora_inicio: `${agInfo.data_agendamento}T${hi}${offsetLocal}`,
-              data_hora_fim: `${agInfo.data_agendamento}T${hf}${offsetLocal}`,
+              data_execucao: dataExec,
+              dias_antecedencia: Math.max(0, Math.round(Number(aloc.dias_antecedencia || 0))),
+              data_hora_inicio: `${dataExec}T${hi}${offsetLocal}`,
+              data_hora_fim: `${dataExec}T${hf}${offsetLocal}`,
               status_alocacao: aloc.profissional_id ? 'alocado' : 'pendente_gerencia'
             });
           }
@@ -1453,9 +1520,22 @@ export const agendamentoService = {
       });
 
       if (alocacoesInserir.length > 0) {
-        const { error: alocErr } = await supabase
+        let { error: alocErr } = await supabase
           .from('agendamento_alocacoes_equipe')
           .insert(alocacoesInserir);
+        if (
+          alocErr &&
+          ((alocErr.message || '').toLowerCase().includes('data_execucao') ||
+            (alocErr.message || '').toLowerCase().includes('dias_antecedencia'))
+        ) {
+          const alocsFallback = alocacoesInserir.map(
+            ({ data_execucao: _d, dias_antecedencia: _da, ...rest }) => rest
+          );
+          const retryAloc = await supabase
+            .from('agendamento_alocacoes_equipe')
+            .insert(alocsFallback);
+          alocErr = retryAloc.error;
+        }
         if (alocErr) {
           logger.error('AgendamentoService', 'sincronizar_alocacoes_equipe_pdv', alocErr, {
             loja_id: params.lojaId
@@ -1782,6 +1862,38 @@ export const agendamentoService = {
     const nomeLoja = loja.nome_fantasia || 'Nossa Loja';
     const dataFormatada = formatarDataPtBr(agendamento.data_agendamento);
     const nomeServico = agendamento.produto?.nome || 'Serviço Agendado';
+    const alocsOrdenadas = [...(agendamento.alocacoes_equipe || [])].sort(
+      (a, b) =>
+        (a.data_execucao || agendamento.data_agendamento).localeCompare(
+          b.data_execucao || agendamento.data_agendamento
+        ) ||
+        a.data_hora_inicio.localeCompare(b.data_hora_inicio)
+    );
+    const datasDistintasAloc = new Set(
+      alocsOrdenadas.map((al) => al.data_execucao || extrairDataExecucaoDeAlocacao(al.data_hora_inicio, agendamento.data_agendamento))
+    );
+    const ehMultiDias = Boolean(agendamento.combo_multi_dias) || datasDistintasAloc.size > 1;
+    const blocoCronogramaMultiDias =
+      ehMultiDias && alocsOrdenadas.length > 0
+        ? alocsOrdenadas
+            .map((al) => {
+              const dtExec = formatarDataPtBr(
+                al.data_execucao || extrairDataExecucaoDeAlocacao(al.data_hora_inicio, agendamento.data_agendamento)
+              );
+              const hi = new Date(al.data_hora_inicio);
+              const hf = new Date(al.data_hora_fim);
+              const hIniFmt = Number.isNaN(hi.getTime())
+                ? '--:--'
+                : `${String(hi.getHours()).padStart(2, '0')}:${String(hi.getMinutes()).padStart(2, '0')}`;
+              const hFimFmt = Number.isNaN(hf.getTime())
+                ? '--:--'
+                : `${String(hf.getHours()).padStart(2, '0')}:${String(hf.getMinutes()).padStart(2, '0')}`;
+              const etNome = al.etapa?.nome_etapa || 'Etapa';
+              const profNome = al.profissional?.nome_completo || 'A confirmar';
+              return `• ${dtExec} (${hIniFmt}–${hFimFmt}) — ${etNome} (${profNome})`;
+            })
+            .join('\n')
+        : null;
     const resumoEquipe =
       agendamento.modo_atendimento === 'equipe' && agendamento.alocacoes_equipe && agendamento.alocacoes_equipe.length > 0
         ? agendamento.alocacoes_equipe
@@ -1808,11 +1920,11 @@ export const agendamentoService = {
 
 Olá, *${agendamento.cliente_nome}*! Seu horário foi reservado com sucesso:
 
-📅 *Data:* ${dataFormatada}
+📅 *Data Principal:* ${dataFormatada}
 ⏰ *Horário:* ${horaInicioFmt} às ${horaFimFmt}
 ✂️ *Serviço:* ${nomeServico}
-👤 *Profissional:* ${nomeProfissional}
-📍 *Local:* ${localTexto}
+👤 *Profissional / Equipe:* ${nomeProfissional}
+📍 *Local:* ${localTexto}${blocoCronogramaMultiDias ? `\n\n🗓️ *Cronograma das Etapas:*\n${blocoCronogramaMultiDias}` : ''}
 
 📲 *Gerencie seu agendamento (Confirmar / Remarcar / Cancelar):*
 ${linkPublico}
@@ -1852,6 +1964,67 @@ Esperamos por você!`.trim();
     const tokenLimpo = token?.trim();
     if (!tokenLimpo) return null;
 
+    const carregarEtapasPublicas = async (agId?: string, lojaIdFallback?: string): Promise<AlocacaoPublicaEtapa[]> => {
+      try {
+        const { data: etRpc, error: etErr } = await supabase.rpc('obter_alocacoes_agendamento_publico', {
+          p_token: tokenLimpo
+        });
+        if (!etErr && Array.isArray(etRpc)) {
+          return etRpc as AlocacaoPublicaEtapa[];
+        }
+      } catch {
+        // Fallback direto abaixo
+      }
+
+      if (!agId || !lojaIdFallback) return [];
+      try {
+        const { data: alocsDir } = await supabase
+          .from('agendamento_alocacoes_equipe')
+          .select('id, etapa_id, profissional_id, data_execucao, dias_antecedencia, data_hora_inicio, data_hora_fim, status_alocacao')
+          .eq('loja_id', lojaIdFallback)
+          .eq('agendamento_id', agId)
+          .order('data_hora_inicio', { ascending: true });
+
+        if (!Array.isArray(alocsDir) || alocsDir.length === 0) return [];
+        const etIds = Array.from(new Set(alocsDir.map((r: any) => String(r.etapa_id || '')).filter(Boolean)));
+        const profIds = Array.from(new Set(alocsDir.map((r: any) => String(r.profissional_id || '')).filter(Boolean)));
+
+        const [etsRes, profsRes] = await Promise.all([
+          etIds.length > 0
+            ? supabase.from('servico_etapas_equipe').select('id, nome_etapa, ordem, duracao_minutos').eq('loja_id', lojaIdFallback).in('id', etIds)
+            : Promise.resolve({ data: [] }),
+          profIds.length > 0
+            ? supabase.from('usuarios_loja').select('id, nome_completo').eq('loja_id', lojaIdFallback).in('id', profIds)
+            : Promise.resolve({ data: [] })
+        ]);
+
+        const etMap = new Map<string, any>((etsRes.data || []).map((e: any) => [e.id, e]));
+        const pfMap = new Map<string, any>((profsRes.data || []).map((p: any) => [p.id, p]));
+
+        return alocsDir.map((r: any) => {
+          const et = etMap.get(r.etapa_id);
+          const pf = r.profissional_id ? pfMap.get(r.profissional_id) : null;
+          return {
+            alocacao_id: r.id,
+            agendamento_id: agId,
+            etapa_id: r.etapa_id,
+            nome_etapa: et?.nome_etapa || 'Etapa',
+            ordem: Number(et?.ordem || 1),
+            duracao_minutos: Number(et?.duracao_minutos || 30),
+            dias_antecedencia: Number(r.dias_antecedencia || 0),
+            data_execucao: r.data_execucao || extrairDataExecucaoDeAlocacao(r.data_hora_inicio, null),
+            data_hora_inicio: r.data_hora_inicio,
+            data_hora_fim: r.data_hora_fim,
+            status_alocacao: r.status_alocacao,
+            profissional_id: r.profissional_id || null,
+            profissional_nome: pf?.nome_completo || null
+          };
+        });
+      } catch {
+        return [];
+      }
+    };
+
     const { data, error } = await supabase.rpc('obter_agendamento_por_token_publico', {
       p_token: tokenLimpo
     });
@@ -1861,10 +2034,12 @@ Esperamos por você!`.trim();
         servico_nome?: string;
         duracao_estimada_minutos?: number;
       };
+      const alocacoesPublicas = await carregarEtapasPublicas(registro.id, registro.loja_id);
       return {
         ...registro,
         produto_nome: registro.produto_nome || registro.servico_nome || 'Serviço Agendado',
-        duracao_minutos: Number(registro.duracao_minutos || registro.duracao_estimada_minutos || 30)
+        duracao_minutos: Number(registro.duracao_minutos || registro.duracao_estimada_minutos || 30),
+        alocacoes_equipe: alocacoesPublicas
       };
     }
 
@@ -1889,7 +2064,7 @@ Esperamos por você!`.trim();
         return null;
       }
 
-      const [lojaRes, prodRes, profRes, vinculoRes] = await Promise.all([
+      const [lojaRes, prodRes, profRes, vinculoRes, alocacoesPublicas] = await Promise.all([
         supabase
           .from('lojas')
           .select('id, nome_fantasia, whatsapp, slug_catalogo, url_logo, cor_primaria, endereco_logradouro, endereco_numero, endereco_bairro, endereco_cidade, endereco_estado, limite_remarcacoes_cliente, antecedencia_minima_remarcacao_horas')
@@ -1914,7 +2089,8 @@ Esperamos por você!`.trim();
           .eq('produto_id', agRaw.produto_id)
           .eq('usuario_id', agRaw.profissional_id)
           .eq('ativo', true)
-          .maybeSingle()
+          .maybeSingle(),
+        carregarEtapasPublicas(agRaw.id, agRaw.loja_id)
       ]);
 
       const lojaRow = lojaRes.data;
@@ -1960,6 +2136,9 @@ Esperamos por você!`.trim();
         profissional_id: agRaw.profissional_id,
         profissional_nome: profRow?.nome_completo || 'Profissional',
         especialidade_cargo: profRow?.especialidade_cargo || null,
+        modo_atendimento: agRaw.modo_atendimento || 'individual',
+        combo_multi_dias: Boolean(agRaw.combo_multi_dias) || alocacoesPublicas.length > 1,
+        requer_acao_gerencia: Boolean(agRaw.requer_acao_gerencia),
         cliente_id: agRaw.cliente_id || null,
         cliente_nome: agRaw.cliente_nome,
         cliente_whatsapp: agRaw.cliente_whatsapp,
@@ -1982,7 +2161,8 @@ Esperamos por você!`.trim();
         data_hora_anterior: agRaw.data_hora_anterior || null,
         remarcado_em: agRaw.remarcado_em || null,
         observacoes: agRaw.observacoes || null,
-        criado_em: agRaw.criado_em
+        criado_em: agRaw.criado_em,
+        alocacoes_equipe: alocacoesPublicas
       };
 
       return resultadoFallback;
@@ -2791,61 +2971,91 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
   ): Promise<ServicoEtapaEquipe[]> {
     if (!lojaId || !produtoId) return [];
 
-    const [etapasRes, comboRes] = await Promise.all([
-      supabase
-        .from('servico_etapas_equipe')
-        .select('*')
-        .eq('loja_id', lojaId)
-        .eq('produto_id', produtoId)
-        .eq('ativo', true)
-        .order('ordem', { ascending: true })
-        .order('offset_minutos', { ascending: true }),
-      supabase
+    let comboItensRes = await supabase
+      .from('itens_combo')
+      .select('id, produto_filho_id, ordem, offset_minutos, duracao_override_minutos, dias_antecedencia')
+      .eq('loja_id', lojaId)
+      .eq('produto_combo_id', produtoId)
+      .order('ordem', { ascending: true })
+      .order('offset_minutos', { ascending: true });
+
+    if (
+      comboItensRes.error &&
+      (comboItensRes.error.message || '').toLowerCase().includes('dias_antecedencia')
+    ) {
+      comboItensRes = (await supabase
         .from('itens_combo')
         .select('id, produto_filho_id, ordem, offset_minutos, duracao_override_minutos')
         .eq('loja_id', lojaId)
         .eq('produto_combo_id', produtoId)
         .order('ordem', { ascending: true })
-        .order('offset_minutos', { ascending: true })
-    ]);
+        .order('offset_minutos', { ascending: true })) as any;
+    }
+
+    const etapasRes = await supabase
+      .from('servico_etapas_equipe')
+      .select('*')
+      .eq('loja_id', lojaId)
+      .eq('produto_id', produtoId)
+      .eq('ativo', true)
+      .order('ordem', { ascending: true })
+      .order('offset_minutos', { ascending: true });
 
     let etapasRaw = (!etapasRes.error && Array.isArray(etapasRes.data) ? etapasRes.data : []) as any[];
-    const comboItens = (!comboRes.error && Array.isArray(comboRes.data) ? comboRes.data : []) as Array<{
+    const comboItens = (!comboItensRes.error && Array.isArray(comboItensRes.data) ? comboItensRes.data : []) as Array<{
       id: string;
       produto_filho_id: string;
       ordem?: number;
       offset_minutos?: number;
       duracao_override_minutos?: number | null;
+      dias_antecedencia?: number | null;
     }>;
 
-    // Resolver profissionais vivos a partir de `itens_combo` -> `servico_profissionais`
+    // Resolver profissionais vivos e antecedência a partir de `itens_combo` -> `servico_profissionais` + `produtos`
     const profsVivosPorOrdem = new Map<number, string[]>();
+    const diasAntecedenciaPorOrdem = new Map<number, number>();
     if (comboItens.length > 0) {
       const filhosIds = Array.from(new Set(comboItens.map((c) => c.produto_filho_id).filter(Boolean)));
-      const [filhosProdsRes, filhosVincsRes] = await Promise.all([
+      let filhosProdsRes =
         filhosIds.length > 0
-          ? supabase
+          ? await supabase
               .from('produtos')
-              .select('id, nome, tipo_item, duracao_estimada_minutos')
+              .select('id, nome, tipo_item, duracao_estimada_minutos, dias_antecedencia_padrao')
               .eq('loja_id', lojaId)
               .in('id', filhosIds)
-          : Promise.resolve({ data: [] }),
+          : ({ data: [], error: null } as any);
+
+      if (
+        filhosProdsRes.error &&
+        (filhosProdsRes.error.message || '').toLowerCase().includes('dias_antecedencia_padrao')
+      ) {
+        filhosProdsRes = await supabase
+          .from('produtos')
+          .select('id, nome, tipo_item, duracao_estimada_minutos')
+          .eq('loja_id', lojaId)
+          .in('id', filhosIds);
+      }
+
+      const filhosVincsRes =
         filhosIds.length > 0
-          ? supabase
+          ? await supabase
               .from('servico_profissionais')
               .select('produto_id, usuario_id')
               .eq('loja_id', lojaId)
               .eq('ativo', true)
               .in('produto_id', filhosIds)
-          : Promise.resolve({ data: [] })
-      ]);
+          : { data: [] };
 
-      const mapaFilhos = new Map<string, { nome: string; tipo_item?: string; duracao_estimada_minutos?: number | null }>();
+      const mapaFilhos = new Map<
+        string,
+        { nome: string; tipo_item?: string; duracao_estimada_minutos?: number | null; dias_antecedencia_padrao?: number | null }
+      >();
       for (const fp of (filhosProdsRes.data || []) as Array<{
         id: string;
         nome: string;
         tipo_item?: string;
         duracao_estimada_minutos?: number | null;
+        dias_antecedencia_padrao?: number | null;
       }>) {
         mapaFilhos.set(fp.id, fp);
       }
@@ -2866,8 +3076,14 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
           const fp = mapaFilhos.get(c.produto_filho_id);
           const ordemEtapa = Number(c.ordem || idx + 1);
           const profsIds = mapaProfsPorFilho.get(c.produto_filho_id) || [];
+          const diasAnt = Math.max(
+            0,
+            Math.round(Number(c.dias_antecedencia ?? fp?.dias_antecedencia_padrao ?? 0))
+          );
           profsVivosPorOrdem.set(idx + 1, profsIds);
           profsVivosPorOrdem.set(ordemEtapa, profsIds);
+          diasAntecedenciaPorOrdem.set(idx + 1, diasAnt);
+          diasAntecedenciaPorOrdem.set(ordemEtapa, diasAnt);
           const duracaoEfetiva =
             c.duracao_override_minutos && Number(c.duracao_override_minutos) > 0
               ? Math.round(Number(c.duracao_override_minutos))
@@ -2877,6 +3093,7 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
             nome_etapa: (fp?.nome || '').trim() || `Etapa ${idx + 1}`,
             offset_minutos: Math.max(0, Math.round(Number(c.offset_minutos) || 0)),
             duracao_minutos: duracaoEfetiva,
+            dias_antecedencia: diasAnt,
             profissionais_ids: profsIds
           };
         });
@@ -2884,7 +3101,12 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
       // Backfill automático caso seja um combo legado sem linhas em `servico_etapas_equipe`
       if (etapasRaw.length === 0 && etapasMontadasDoCombo.length > 0) {
         try {
-          return await this.salvarEtapasEquipeServico(lojaId, produtoId, etapasMontadasDoCombo);
+          const salvas = await this.salvarEtapasEquipeServico(lojaId, produtoId, etapasMontadasDoCombo);
+          return salvas.map((s, idx) => ({
+            ...s,
+            dias_antecedencia:
+              diasAntecedenciaPorOrdem.get(Number(s.ordem || idx + 1)) ?? Number(s.dias_antecedencia || 0)
+          }));
         } catch (errSync) {
           console.warn('[agendamentoService] Falha secundária ao sincronizar etapas do combo:', errSync);
         }
@@ -2936,8 +3158,11 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
       const idsVivos = profsVivosPorOrdem.get(Number(e.ordem || idx + 1));
       const idsFallback = vinculosPorEtapa.get(e.id) || [];
       const ids = idsVivos && idsVivos.length > 0 ? idsVivos : idsFallback;
+      const diasAnt =
+        diasAntecedenciaPorOrdem.get(Number(e.ordem || idx + 1)) ?? Number(e.dias_antecedencia ?? 0);
       return {
         ...(e as ServicoEtapaEquipe),
+        dias_antecedencia: Math.max(0, Math.round(diasAnt)),
         profissionais_ids: ids,
         profissionais: ids.map((id) => profsMap.get(id)).filter((p): p is UsuarioLoja => Boolean(p))
       };
@@ -3146,14 +3371,14 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     produtoId: string,
     dataStr: string,
     duracaoFallbackMinutos = 60,
-    antecedenciaMinimaHoras = 0
+    antecedenciaMinimaHoras = 0,
+    limiteHorasComboDia = 6
   ): Promise<SlotDisponibilidadeEquipe[]> {
     if (!lojaId || !produtoId || !dataStr) return [];
 
     const partesData = dataStr.split('-').map(Number);
     const [ano, mes, dia] = partesData;
     if (!ano || !mes || !dia || partesData.length !== 3) return [];
-    const diaSemana = new Date(ano, mes - 1, dia).getDay() as DiaSemana;
 
     const etapas = await this.listarEtapasEquipeServico(lojaId, produtoId);
     if (etapas.length === 0) return [];
@@ -3179,135 +3404,299 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
           et.profissionais && et.profissionais.length > 0
             ? et.profissionais
             : await obterPrestadoresFallback();
+        const diasAnt = Math.max(0, Math.round(Number(et.dias_antecedencia || 0)));
+        const dataExec = diasAnt > 0 ? somarDiasYmd(dataStr, -diasAnt) : dataStr;
         return {
           id: et.id,
           ordem: et.ordem,
           nome_etapa: et.nome_etapa,
-          offset_minutos: et.offset_minutos,
-          duracao_minutos: et.duracao_minutos,
+          offset_minutos: Math.max(0, Number(et.offset_minutos) || 0),
+          duracao_minutos: Math.max(5, Number(et.duracao_minutos) || 30),
+          dias_antecedencia: diasAnt,
+          data_execucao: dataExec,
           candidatos
         };
       })
     );
 
+    const duracaoPorDia = new Map<string, number>();
+    etapasComCandidatos.forEach((e) => {
+      duracaoPorDia.set(e.data_execucao, (duracaoPorDia.get(e.data_execucao) || 0) + e.duracao_minutos);
+    });
+    const duracaoMaximaDiaMinutos = Math.max(...Array.from(duracaoPorDia.values()), 0);
+    const limiteMinutosDia = Math.max(60, Math.round(Number(limiteHorasComboDia || 6) * 60));
+    const excedeLimiteHorasDia = duracaoMaximaDiaMinutos > limiteMinutosDia;
+
+    const etapasDiaPrincipalBruto = etapasComCandidatos.filter((e) => e.dias_antecedencia === 0);
+    const minOffsetDiaPrincipal =
+      etapasDiaPrincipalBruto.length > 0
+        ? Math.min(...etapasDiaPrincipalBruto.map((e) => e.offset_minutos))
+        : 0;
+    const etapasDiaPrincipal = etapasDiaPrincipalBruto.map((e) => ({
+      ...e,
+      offset_minutos: Math.max(0, e.offset_minutos - minOffsetDiaPrincipal)
+    }));
+    const etapasDiasAnteriores = etapasComCandidatos.filter((e) => e.dias_antecedencia > 0);
+    const comboMultiDias = etapasDiasAnteriores.length > 0 || excedeLimiteHorasDia;
+
+    const motivosEscalonamento: string[] = [];
+    if (etapasDiasAnteriores.length > 0) {
+      motivosEscalonamento.push(
+        `Combo multi-dias (${etapasDiasAnteriores.length} etapa(s) com antecedência prévia).`
+      );
+    }
+    if (excedeLimiteHorasDia) {
+      const maxH = (duracaoMaximaDiaMinutos / 60).toFixed(1).replace('.', ',');
+      motivosEscalonamento.push(
+        `Carga diária estimada (${maxH}h) excede o teto automático de ${limiteHorasComboDia}h/dia — requer revisão/confirmação da equipe.`
+      );
+    }
+
     const todosCandidatosIds = Array.from(
       new Set(etapasComCandidatos.flatMap((e) => e.candidatos.map((c) => c.id)))
     );
+    const datasNecessarias = Array.from(
+      new Set([dataStr, ...etapasDiasAnteriores.map((e) => e.data_execucao)])
+    ).sort();
 
-    const expedientePorProfissional = new Map<string, RegraExpedienteDiaEquipe | null>();
-    const diaInteiroBloqueadoPorProfissional = new Set<string>();
-    const bloqueiosParciaisPorProfissional = new Map<string, FaixaMinutosBloqueio[]>();
-    const ocupadosPorProfissional = new Map<string, FaixaMinutosBloqueio[]>();
-    const contagemAtendimentosDia = new Map<string, number>();
+    const horariosPorUsuario = new Map<string, any[]>();
+    const contextoPorData = new Map<
+      string,
+      {
+        expedientePorProfissional: Map<string, RegraExpedienteDiaEquipe | null>;
+        diaInteiroBloqueadoPorProfissional: Set<string>;
+        bloqueiosParciaisPorProfissional: Map<string, FaixaMinutosBloqueio[]>;
+        ocupadosPorProfissional: Map<string, FaixaMinutosBloqueio[]>;
+        contagemAtendimentosDia: Map<string, number>;
+      }
+    >();
 
-    if (todosCandidatosIds.length > 0) {
-      const [horariosRes, bloqueiosRes, ocupadosLista] = await Promise.all([
-        supabase
-          .from('profissional_horarios')
-          .select('usuario_id, dia_semana, hora_inicio, hora_fim, tem_intervalo, intervalo_inicio, intervalo_fim, ativo')
-          .eq('loja_id', lojaId)
-          .in('usuario_id', todosCandidatosIds),
-        supabase
-          .from('profissional_bloqueios_agenda')
-          .select('usuario_id, dia_inteiro, hora_inicio, hora_fim')
-          .eq('loja_id', lojaId)
-          .in('usuario_id', todosCandidatosIds)
-          .eq('ativo', true)
-          .lte('data_inicio', dataStr)
-          .gte('data_fim', dataStr),
-        Promise.all(
-          todosCandidatosIds.map(async (uid) => {
-            const { data: occData, error: rpcErr } = await supabase.rpc(
-              'obter_horarios_ocupados_profissional',
-              {
-                p_loja_id: lojaId,
-                p_profissional_id: uid,
-                p_data: dataStr
-              }
-            );
-            if (!rpcErr && Array.isArray(occData)) {
-              return { uid, faixas: occData as HorarioOcupado[] };
-            }
-            const { data: dirData } = await supabase
-              .from('agendamentos_servicos')
-              .select('hora_inicio, hora_fim')
+    const horariosRes =
+      todosCandidatosIds.length > 0
+        ? await supabase
+            .from('profissional_horarios')
+            .select('usuario_id, dia_semana, hora_inicio, hora_fim, tem_intervalo, intervalo_inicio, intervalo_fim, ativo')
+            .eq('loja_id', lojaId)
+            .in('usuario_id', todosCandidatosIds)
+        : { data: [] };
+
+    (horariosRes.data || []).forEach((h: any) => {
+      const arr = horariosPorUsuario.get(h.usuario_id) || [];
+      arr.push(h);
+      horariosPorUsuario.set(h.usuario_id, arr);
+    });
+
+    await Promise.all(
+      datasNecessarias.map(async (dataAlvo) => {
+        const [a, m, d] = dataAlvo.split('-').map(Number);
+        const diaSemanaAlvo = new Date(a, m - 1, d).getDay() as DiaSemana;
+        const expedientePorProfissional = new Map<string, RegraExpedienteDiaEquipe | null>();
+        const diaInteiroBloqueadoPorProfissional = new Set<string>();
+        const bloqueiosParciaisPorProfissional = new Map<string, FaixaMinutosBloqueio[]>();
+        const ocupadosPorProfissional = new Map<string, FaixaMinutosBloqueio[]>();
+        const contagemAtendimentosDia = new Map<string, number>();
+
+        if (todosCandidatosIds.length > 0) {
+          const [bloqueiosRes, ocupadosLista] = await Promise.all([
+            supabase
+              .from('profissional_bloqueios_agenda')
+              .select('usuario_id, dia_inteiro, hora_inicio, hora_fim')
               .eq('loja_id', lojaId)
-              .eq('profissional_id', uid)
-              .eq('data_agendamento', dataStr)
-              .not('status_agendamento', 'in', '(cancelado,nao_compareceu)');
-            return { uid, faixas: (dirData || []) as HorarioOcupado[] };
-          })
-        )
-      ]);
+              .in('usuario_id', todosCandidatosIds)
+              .eq('ativo', true)
+              .lte('data_inicio', dataAlvo)
+              .gte('data_fim', dataAlvo),
+            Promise.all(
+              todosCandidatosIds.map(async (uid) => {
+                const { data: occData, error: rpcErr } = await supabase.rpc(
+                  'obter_horarios_ocupados_profissional',
+                  {
+                    p_loja_id: lojaId,
+                    p_profissional_id: uid,
+                    p_data: dataAlvo
+                  }
+                );
+                if (!rpcErr && Array.isArray(occData)) {
+                  return { uid, faixas: occData as HorarioOcupado[] };
+                }
+                const { data: dirData } = await supabase
+                  .from('agendamentos_servicos')
+                  .select('hora_inicio, hora_fim')
+                  .eq('loja_id', lojaId)
+                  .eq('profissional_id', uid)
+                  .eq('data_agendamento', dataAlvo)
+                  .not('status_agendamento', 'in', '(cancelado,nao_compareceu)');
+                return { uid, faixas: (dirData || []) as HorarioOcupado[] };
+              })
+            )
+          ]);
 
-      // Agrupa horários por colaborador
-      const horariosPorUsuario = new Map<string, any[]>();
-      (horariosRes.data || []).forEach((h: any) => {
-        const arr = horariosPorUsuario.get(h.usuario_id) || [];
-        arr.push(h);
-        horariosPorUsuario.set(h.usuario_id, arr);
-      });
-
-      const ehDiaUtilPadrao = Number(diaSemana) >= 1 && Number(diaSemana) <= 5;
-      for (const uid of todosCandidatosIds) {
-        const listaH = horariosPorUsuario.get(uid) || [];
-        if (listaH.length > 0) {
-          const regraDia = listaH.find((h) => Number(h.dia_semana) === Number(diaSemana));
-          if (!regraDia || regraDia.ativo === false || !regraDia.hora_inicio || !regraDia.hora_fim) {
-            expedientePorProfissional.set(uid, null);
-          } else {
-            expedientePorProfissional.set(uid, {
-              ativo: true,
-              hora_inicio: String(regraDia.hora_inicio).slice(0, 5),
-              hora_fim: String(regraDia.hora_fim).slice(0, 5),
-              tem_intervalo: Boolean(regraDia.tem_intervalo),
-              intervalo_inicio: regraDia.intervalo_inicio ? String(regraDia.intervalo_inicio).slice(0, 5) : null,
-              intervalo_fim: regraDia.intervalo_fim ? String(regraDia.intervalo_fim).slice(0, 5) : null
-            });
+          const ehDiaUtilPadrao = Number(diaSemanaAlvo) >= 1 && Number(diaSemanaAlvo) <= 5;
+          for (const uid of todosCandidatosIds) {
+            const listaH = horariosPorUsuario.get(uid) || [];
+            if (listaH.length > 0) {
+              const regraDia = listaH.find((h) => Number(h.dia_semana) === Number(diaSemanaAlvo));
+              if (!regraDia || regraDia.ativo === false || !regraDia.hora_inicio || !regraDia.hora_fim) {
+                expedientePorProfissional.set(uid, null);
+              } else {
+                expedientePorProfissional.set(uid, {
+                  ativo: true,
+                  hora_inicio: String(regraDia.hora_inicio).slice(0, 5),
+                  hora_fim: String(regraDia.hora_fim).slice(0, 5),
+                  tem_intervalo: Boolean(regraDia.tem_intervalo),
+                  intervalo_inicio: regraDia.intervalo_inicio ? String(regraDia.intervalo_inicio).slice(0, 5) : null,
+                  intervalo_fim: regraDia.intervalo_fim ? String(regraDia.intervalo_fim).slice(0, 5) : null
+                });
+              }
+            } else if (ehDiaUtilPadrao) {
+              expedientePorProfissional.set(uid, {
+                ativo: true,
+                hora_inicio: '08:00',
+                hora_fim: '18:00',
+                tem_intervalo: true,
+                intervalo_inicio: '12:00',
+                intervalo_fim: '13:00'
+              });
+            } else {
+              expedientePorProfissional.set(uid, null);
+            }
           }
-        } else if (ehDiaUtilPadrao) {
-          expedientePorProfissional.set(uid, {
-            ativo: true,
-            hora_inicio: '08:00',
-            hora_fim: '18:00',
-            tem_intervalo: true,
-            intervalo_inicio: '12:00',
-            intervalo_fim: '13:00'
+
+          (bloqueiosRes.data || []).forEach((b: any) => {
+            if (b.dia_inteiro === true) {
+              diaInteiroBloqueadoPorProfissional.add(b.usuario_id);
+            } else if (b.hora_inicio && b.hora_fim) {
+              const arr = bloqueiosParciaisPorProfissional.get(b.usuario_id) || [];
+              arr.push({
+                inicio: timeStringToMinutes(String(b.hora_inicio)),
+                fim: timeStringToMinutes(String(b.hora_fim))
+              });
+              bloqueiosParciaisPorProfissional.set(b.usuario_id, arr);
+            }
           });
-        } else {
-          expedientePorProfissional.set(uid, null);
+
+          for (const item of ocupadosLista) {
+            const faixas = item.faixas.map((f) => ({
+              inicio: timeStringToMinutes(f.hora_inicio),
+              fim: timeStringToMinutes(f.hora_fim)
+            }));
+            ocupadosPorProfissional.set(item.uid, faixas);
+            contagemAtendimentosDia.set(item.uid, faixas.length);
+          }
         }
+
+        contextoPorData.set(dataAlvo, {
+          expedientePorProfissional,
+          diaInteiroBloqueadoPorProfissional,
+          bloqueiosParciaisPorProfissional,
+          ocupadosPorProfissional,
+          contagemAtendimentosDia
+        });
+      })
+    );
+
+    // Pré-montagem das etapas com antecedência em dias prévios (D - N)
+    const alocacoesDiasAnteriores: AlocacaoEtapaSugerida[] = [];
+    const etapasDescobertasAntecedencia: string[] = [];
+
+    if (etapasDiasAnteriores.length > 0) {
+      const porDataPrev = new Map<string, typeof etapasDiasAnteriores>();
+      for (const et of etapasDiasAnteriores) {
+        const arr = porDataPrev.get(et.data_execucao) || [];
+        arr.push(et);
+        porDataPrev.set(et.data_execucao, arr);
       }
 
-      // Bloqueios manuais
-      (bloqueiosRes.data || []).forEach((b: any) => {
-        if (b.dia_inteiro === true) {
-          diaInteiroBloqueadoPorProfissional.add(b.usuario_id);
-        } else if (b.hora_inicio && b.hora_fim) {
-          const arr = bloqueiosParciaisPorProfissional.get(b.usuario_id) || [];
-          arr.push({
-            inicio: timeStringToMinutes(String(b.hora_inicio)),
-            fim: timeStringToMinutes(String(b.hora_fim))
-          });
-          bloqueiosParciaisPorProfissional.set(b.usuario_id, arr);
-        }
-      });
+      Array.from(porDataPrev.entries())
+        .sort(([a], [b]) => a.localeCompare(b))
+        .forEach(([dataPrev, etapasDia]) => {
+          const ctxPrev = contextoPorData.get(dataPrev);
+          let cursorMin = 8 * 60;
+          let maxFimPrev = 18 * 60;
+          if (ctxPrev) {
+            let minIni = Infinity;
+            let maxF = 0;
+            ctxPrev.expedientePorProfissional.forEach((exp) => {
+              if (exp && exp.ativo) {
+                minIni = Math.min(minIni, timeStringToMinutes(exp.hora_inicio));
+                maxF = Math.max(maxF, timeStringToMinutes(exp.hora_fim));
+              }
+            });
+            if (Number.isFinite(minIni) && maxF > minIni) {
+              cursorMin = minIni;
+              maxFimPrev = maxF;
+            }
+          }
 
-      // Ocupados por profissional + contagem de atendimentos no dia
-      for (const item of ocupadosLista) {
-        const faixas = item.faixas.map((f) => ({
-          inicio: timeStringToMinutes(f.hora_inicio),
-          fim: timeStringToMinutes(f.hora_fim)
-        }));
-        ocupadosPorProfissional.set(item.uid, faixas);
-        contagemAtendimentosDia.set(item.uid, faixas.length);
-      }
+          const etapasOrd = [...etapasDia].sort((a, b) => a.ordem - b.ordem);
+          const reservasDiaPrev = new Map<string, FaixaMinutosBloqueio[]>();
+
+          for (const et of etapasOrd) {
+            let alocadoSlot: AlocacaoEtapaSugerida | null = null;
+
+            if (ctxPrev) {
+              for (let candIni = cursorMin; candIni + et.duracao_minutos <= maxFimPrev; candIni += 30) {
+                const sim = alocarEquipeParaHorarioCandidato({
+                  inicioBaseMinutos: candIni,
+                  dataStr: dataPrev,
+                  etapas: [{ ...et, offset_minutos: 0 }],
+                  expedientePorProfissional: ctxPrev.expedientePorProfissional,
+                  diaInteiroBloqueadoPorProfissional: ctxPrev.diaInteiroBloqueadoPorProfissional,
+                  bloqueiosParciaisPorProfissional: ctxPrev.bloqueiosParciaisPorProfissional,
+                  ocupadosPorProfissional: new Map(
+                    Array.from(ctxPrev.ocupadosPorProfissional.entries()).map(([k, v]) => [
+                      k,
+                      [...v, ...(reservasDiaPrev.get(k) || [])]
+                    ])
+                  ),
+                  contagemAtendimentosDia: ctxPrev.contagemAtendimentosDia,
+                  duracaoFallbackMinutos: et.duracao_minutos
+                });
+                if (sim.disponivelCompleto && sim.alocacoesSugeridas[0]) {
+                  alocadoSlot = sim.alocacoesSugeridas[0];
+                  if (alocadoSlot.profissional_id) {
+                    const lst = reservasDiaPrev.get(alocadoSlot.profissional_id) || [];
+                    lst.push({ inicio: candIni, fim: candIni + et.duracao_minutos });
+                    reservasDiaPrev.set(alocadoSlot.profissional_id, lst);
+                  }
+                  cursorMin = candIni + et.duracao_minutos;
+                  break;
+                }
+              }
+            }
+
+            if (alocadoSlot) {
+              alocacoesDiasAnteriores.push(alocadoSlot);
+            } else {
+              const fallbackIni = cursorMin;
+              const fallbackFim = cursorMin + et.duracao_minutos;
+              cursorMin = fallbackFim;
+              etapasDescobertasAntecedencia.push(et.nome_etapa);
+              alocacoesDiasAnteriores.push({
+                etapa_id: et.id,
+                nome_etapa: et.nome_etapa,
+                ordem: et.ordem,
+                offset_minutos: et.offset_minutos,
+                duracao_minutos: et.duracao_minutos,
+                hora_inicio: minutesToTimeString(fallbackIni),
+                hora_fim: minutesToTimeString(fallbackFim),
+                data_execucao: dataPrev,
+                dias_antecedencia: et.dias_antecedencia,
+                profissional_id: null,
+                profissional_nome: null,
+                status_alocacao: 'pendente_gerencia'
+              });
+            }
+          }
+        });
     }
 
-    // Determinar janela de funcionamento geral da equipe no dia
+    const ctxPrincipal = contextoPorData.get(dataStr)!;
+
+    // Determinar janela de funcionamento geral da equipe no dia principal
     let minInicio = Infinity;
     let maxFim = 0;
-    expedientePorProfissional.forEach((exp) => {
+    ctxPrincipal.expedientePorProfissional.forEach((exp) => {
       if (exp && exp.ativo) {
         minInicio = Math.min(minInicio, timeStringToMinutes(exp.hora_inicio));
         maxFim = Math.max(maxFim, timeStringToMinutes(exp.hora_fim));
@@ -3315,17 +3704,17 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     });
 
     if (!Number.isFinite(minInicio) || maxFim <= minInicio) {
-      // Nenhum profissional da equipe trabalha neste dia: gera janela padrão para permitir escalonamento gerencial (Cenário B)
       minInicio = 8 * 60;
       maxFim = 18 * 60;
     }
 
-    const duracaoTotal = Math.max(
-      ...etapasComCandidatos.map(
-        (e) => Math.max(0, Number(e.offset_minutos) || 0) + Math.max(5, Number(e.duracao_minutos) || 30)
-      ),
-      duracaoFallbackMinutos || 30
-    );
+    const duracaoTotalPrincipal =
+      etapasDiaPrincipal.length > 0
+        ? Math.max(
+            ...etapasDiaPrincipal.map((e) => e.offset_minutos + e.duracao_minutos),
+            duracaoFallbackMinutos || 30
+          )
+        : Math.max(30, duracaoFallbackMinutos || 60);
 
     const agoraMs = Date.now();
     const horasAntecedencia = Math.max(0, Number(antecedenciaMinimaHoras || 0));
@@ -3333,25 +3722,60 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     const stepMin = 30;
     const slots: SlotDisponibilidadeEquipe[] = [];
 
-    for (let inicio = minInicio; inicio + duracaoTotal <= maxFim; inicio += stepMin) {
+    for (let inicio = minInicio; inicio + duracaoTotalPrincipal <= maxFim; inicio += stepMin) {
       const horaIniStr = minutesToTimeString(inicio);
       const slotInicioMs = new Date(`${dataStr}T${horaIniStr}:00-03:00`).getTime();
       if (slotInicioMs <= agoraMs || (horasAntecedencia > 0 && slotInicioMs < limiteAntecedenciaMs)) {
         continue;
       }
 
-      const resultadoSlot = alocarEquipeParaHorarioCandidato({
-        inicioBaseMinutos: inicio,
-        etapas: etapasComCandidatos,
-        expedientePorProfissional,
-        diaInteiroBloqueadoPorProfissional,
-        bloqueiosParciaisPorProfissional,
-        ocupadosPorProfissional,
-        contagemAtendimentosDia,
-        duracaoFallbackMinutos
-      });
+      if (etapasDiaPrincipal.length > 0) {
+        const resultadoSlot = alocarEquipeParaHorarioCandidato({
+          inicioBaseMinutos: inicio,
+          dataStr,
+          etapas: etapasDiaPrincipal,
+          expedientePorProfissional: ctxPrincipal.expedientePorProfissional,
+          diaInteiroBloqueadoPorProfissional: ctxPrincipal.diaInteiroBloqueadoPorProfissional,
+          bloqueiosParciaisPorProfissional: ctxPrincipal.bloqueiosParciaisPorProfissional,
+          ocupadosPorProfissional: ctxPrincipal.ocupadosPorProfissional,
+          contagemAtendimentosDia: ctxPrincipal.contagemAtendimentosDia,
+          duracaoFallbackMinutos
+        });
 
-      slots.push(resultadoSlot);
+        const todasAlocs = [...alocacoesDiasAnteriores, ...resultadoSlot.alocacoesSugeridas].sort(
+          (a, b) =>
+            (a.data_execucao || dataStr).localeCompare(b.data_execucao || dataStr) ||
+            a.ordem - b.ordem ||
+            a.offset_minutos - b.offset_minutos
+        );
+        const todasDescobertas = [...etapasDescobertasAntecedencia, ...resultadoSlot.etapasDescobertas];
+
+        slots.push({
+          ...resultadoSlot,
+          disponivelCompleto: todasDescobertas.length === 0 && todasAlocs.length > 0,
+          alocacoesSugeridas: todasAlocs,
+          etapasDescobertas: todasDescobertas,
+          comboMultiDias,
+          excedeLimiteHorasDia,
+          duracaoMaximaDiaMinutos,
+          motivosEscalonamento
+        });
+      } else {
+        // Todas as etapas ocorrem em dias prévios; dataStr atua como entrega/conclusão
+        const fimMin = inicio + Math.min(60, duracaoTotalPrincipal);
+        slots.push({
+          hora_inicio: minutesToTimeString(inicio),
+          hora_fim: minutesToTimeString(fimMin),
+          disponivelCompleto: etapasDescobertasAntecedencia.length === 0 && alocacoesDiasAnteriores.length > 0,
+          dentroExpediente: true,
+          alocacoesSugeridas: alocacoesDiasAnteriores,
+          etapasDescobertas: etapasDescobertasAntecedencia,
+          comboMultiDias: true,
+          excedeLimiteHorasDia,
+          duracaoMaximaDiaMinutos,
+          motivosEscalonamento
+        });
+      }
     }
 
     return slots;
@@ -3387,7 +3811,11 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
         agendamento.modo_atendimento === 'equipe' ||
         produto.modo_atendimento === 'equipe' ||
         (agendamento.alocacoes_equipe?.length || 0) > 0;
-      const requerGerencia = Boolean(agendamento.requer_acao_gerencia);
+      const datasAloc = new Set(
+        (agendamento.alocacoes_equipe || []).map((al) => al.data_execucao || agendamento.data_agendamento).filter(Boolean)
+      );
+      const comboMultiDias = Boolean(agendamento.combo_multi_dias) || datasAloc.size > 1;
+      const requerGerencia = Boolean(agendamento.requer_acao_gerencia) || comboMultiDias;
       const horaIni = normalizarHoraComSegundos(agendamento.hora_inicio);
       const horaFim = normalizarHoraComSegundos(agendamento.hora_fim);
       const primeiraAlocada = agendamento.alocacoes_equipe?.find((a) => a.profissional_id);
@@ -3400,9 +3828,13 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
         produto_id: produto.id,
         profissional_id: agendamento.profissional_id || primeiraAlocada?.profissional_id || null,
         modo_atendimento: ehEquipe ? 'equipe' : 'individual',
+        combo_multi_dias: comboMultiDias,
         requer_acao_gerencia: requerGerencia,
         motivo_escalonamento: requerGerencia
-          ? (agendamento.motivo_escalonamento || 'Equipe incompleta no horário solicitado pelo cliente')
+          ? (agendamento.motivo_escalonamento ||
+              (comboMultiDias
+                ? 'Combo multi-dias pré-montado — aguarda revisão/confirmação da equipe'
+                : 'Equipe incompleta no horário solicitado pelo cliente'))
           : null,
         cliente_nome: clienteNome.trim() || 'Cliente',
         cliente_whatsapp: clienteWhatsapp.trim(),
@@ -3424,10 +3856,20 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
       };
     });
 
-    const { data: gravadosRaw, error: erroAgs } = await supabase
+    let { data: gravadosRaw, error: erroAgs } = await supabase
       .from('agendamentos_servicos')
       .insert(payloads)
       .select('*');
+
+    if (erroAgs && (erroAgs.message || '').toLowerCase().includes('combo_multi_dias')) {
+      const payloadsSemCombo = payloads.map(({ combo_multi_dias: _omit, ...rest }) => rest);
+      const retryCat = await supabase
+        .from('agendamentos_servicos')
+        .insert(payloadsSemCombo)
+        .select('*');
+      gravadosRaw = retryCat.data;
+      erroAgs = retryCat.error;
+    }
 
     if (erroAgs || !gravadosRaw) {
       console.error('Erro ao gravar agendamentos no catálogo:', erroAgs);
@@ -3446,13 +3888,16 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
         for (const aloc of orig.agendamento.alocacoes_equipe) {
           const hi = normalizarHoraComSegundos(aloc.hora_inicio);
           const hf = normalizarHoraComSegundos(aloc.hora_fim);
+          const dataExec = aloc.data_execucao || orig.agendamento.data_agendamento;
           alocacoesInserir.push({
             loja_id: loja.id,
             agendamento_id: agDb.id,
             etapa_id: aloc.etapa_id,
             profissional_id: aloc.profissional_id || null,
-            data_hora_inicio: `${orig.agendamento.data_agendamento}T${hi}${offsetLocal}`,
-            data_hora_fim: `${orig.agendamento.data_agendamento}T${hf}${offsetLocal}`,
+            data_execucao: dataExec,
+            dias_antecedencia: Math.max(0, Math.round(Number(aloc.dias_antecedencia || 0))),
+            data_hora_inicio: `${dataExec}T${hi}${offsetLocal}`,
+            data_hora_fim: `${dataExec}T${hf}${offsetLocal}`,
             status_alocacao: aloc.profissional_id ? 'alocado' : 'pendente_gerencia'
           });
         }
@@ -3460,9 +3905,22 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     });
 
     if (alocacoesInserir.length > 0) {
-      const { error: alocErr } = await supabase
+      let { error: alocErr } = await supabase
         .from('agendamento_alocacoes_equipe')
         .insert(alocacoesInserir);
+      if (
+        alocErr &&
+        ((alocErr.message || '').toLowerCase().includes('data_execucao') ||
+          (alocErr.message || '').toLowerCase().includes('dias_antecedencia'))
+      ) {
+        const alocsFallback = alocacoesInserir.map(
+          ({ data_execucao: _d, dias_antecedencia: _da, ...rest }) => rest
+        );
+        const retryAloc = await supabase
+          .from('agendamento_alocacoes_equipe')
+          .insert(alocsFallback);
+        alocErr = retryAloc.error;
+      }
       if (alocErr) {
         console.warn('[agendamentoService] Erro ao gravar alocações de equipe no catálogo:', alocErr.message);
       }
@@ -3876,5 +4334,532 @@ Acesse a *Agenda de Serviços* no sistema e clique em *"Montar / Resolver Equipe
       manualUrl,
       envioAutomatico
     };
+  },
+
+  /**
+   * Verifica conflitos de agenda e bloqueios por colaborador em múltiplas datas
+   * para o editor manual de cronograma de combos (ModalGerenciarAgendaCombo).
+   */
+  async buscarConflitosMultiDatasGerencia(
+    lojaId: string,
+    agendamentoId: string,
+    etapasDraft: Array<{
+      key: string;
+      etapaId: string;
+      dataExecucao: string;
+      horaInicio: string;
+      horaFim: string;
+    }>
+  ): Promise<Record<string, Record<string, ConflitoProfissionalEtapa>>> {
+    if (!lojaId || !agendamentoId || etapasDraft.length === 0) return {};
+
+    const { data: prestadoresData } = await supabase
+      .from('usuarios_loja')
+      .select(SELECT_PROFISSIONAL_PUBLICO)
+      .eq('loja_id', lojaId)
+      .eq('ativo', true)
+      .eq('presta_servicos', true);
+
+    const prestadoresIds = ((prestadoresData || []) as UsuarioLoja[]).map((p) => p.id);
+    if (prestadoresIds.length === 0) return {};
+
+    const datasUnicas = Array.from(
+      new Set(etapasDraft.map((e) => e.dataExecucao).filter((d) => /^\d{4}-\d{2}-\d{2}$/.test(d)))
+    );
+    if (datasUnicas.length === 0) return {};
+
+    const mapaPorData = new Map<
+      string,
+      { ags: any[]; alocs: any[]; bloqs: any[] }
+    >();
+
+    await Promise.all(
+      datasUnicas.map(async (dataAlvo) => {
+        const [agsRes, alocsRes, bloqsRes] = await Promise.all([
+          supabase
+            .from('agendamentos_servicos')
+            .select('id, profissional_id, cliente_nome, hora_inicio, hora_fim, modo_atendimento')
+            .eq('loja_id', lojaId)
+            .eq('data_agendamento', dataAlvo)
+            .neq('id', agendamentoId)
+            .not('status_agendamento', 'in', '(cancelado,nao_compareceu)'),
+          supabase
+            .from('agendamento_alocacoes_equipe')
+            .select('agendamento_id, profissional_id, data_hora_inicio, data_hora_fim, status_alocacao')
+            .eq('loja_id', lojaId)
+            .neq('agendamento_id', agendamentoId)
+            .eq('status_alocacao', 'alocado')
+            .gte('data_hora_inicio', `${dataAlvo}T00:00:00`)
+            .lte('data_hora_inicio', `${dataAlvo}T23:59:59`),
+          supabase
+            .from('profissional_bloqueios_agenda')
+            .select('usuario_id, motivo, dia_inteiro, hora_inicio, hora_fim')
+            .eq('loja_id', lojaId)
+            .in('usuario_id', prestadoresIds)
+            .eq('ativo', true)
+            .lte('data_inicio', dataAlvo)
+            .gte('data_fim', dataAlvo)
+        ]);
+        mapaPorData.set(dataAlvo, {
+          ags: agsRes.data || [],
+          alocs: alocsRes.data || [],
+          bloqs: bloqsRes.data || []
+        });
+      })
+    );
+
+    const extrairMinutosLocalDeIso = (iso: string): number => {
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return 0;
+      return dt.getHours() * 60 + dt.getMinutes();
+    };
+    const extrairHoraLocalDeIso = (iso: string): string => {
+      const dt = new Date(iso);
+      if (Number.isNaN(dt.getTime())) return '';
+      return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+    };
+
+    const resultado: Record<string, Record<string, ConflitoProfissionalEtapa>> = {};
+
+    for (const draft of etapasDraft) {
+      const ctxData = mapaPorData.get(draft.dataExecucao);
+      if (!ctxData) continue;
+      const etIni = timeStringToMinutes(draft.horaInicio || '08:00');
+      const etFim = timeStringToMinutes(draft.horaFim || '09:00');
+      const agsMap = new Map<string, any>(ctxData.ags.map((a) => [a.id, a]));
+      const mapaEtapa: Record<string, ConflitoProfissionalEtapa> = {};
+
+      for (const uid of prestadoresIds) {
+        let motivoConflito: string | undefined;
+
+        const bloq = ctxData.bloqs.find((b: any) => {
+          if (b.usuario_id !== uid) return false;
+          if (b.dia_inteiro) return true;
+          const bi = timeStringToMinutes(String(b.hora_inicio || '00:00'));
+          const bf = timeStringToMinutes(String(b.hora_fim || '23:59'));
+          return etIni < bf && etFim > bi;
+        });
+        if (bloq) {
+          motivoConflito = `Bloqueio (${bloq.motivo})`;
+        }
+
+        if (!motivoConflito) {
+          const alocConflito = ctxData.alocs.find((row: any) => {
+            if (row.profissional_id !== uid) return false;
+            const ri = extrairMinutosLocalDeIso(row.data_hora_inicio);
+            const rf = extrairMinutosLocalDeIso(row.data_hora_fim);
+            return etIni < rf && etFim > ri;
+          });
+          if (alocConflito) {
+            const agInfo = agsMap.get(alocConflito.agendamento_id);
+            motivoConflito = `Ocupado ${extrairHoraLocalDeIso(alocConflito.data_hora_inicio)}–${extrairHoraLocalDeIso(alocConflito.data_hora_fim)}${agInfo?.cliente_nome ? ` (${agInfo.cliente_nome})` : ''}`;
+          }
+        }
+
+        if (!motivoConflito) {
+          const agConflito = ctxData.ags.find((row: any) => {
+            if (row.profissional_id !== uid || row.modo_atendimento === 'equipe') return false;
+            const ri = timeStringToMinutes(row.hora_inicio);
+            const rf = timeStringToMinutes(row.hora_fim);
+            return etIni < rf && etFim > ri;
+          });
+          if (agConflito) {
+            motivoConflito = `Com ${agConflito.cliente_nome || 'cliente'} (${String(agConflito.hora_inicio).slice(0, 5)}–${String(agConflito.hora_fim).slice(0, 5)})`;
+          }
+        }
+
+        mapaEtapa[uid] = {
+          profissional_id: uid,
+          ocupado: Boolean(motivoConflito),
+          motivo: motivoConflito
+        };
+      }
+
+      resultado[draft.key] = mapaEtapa;
+      if (!resultado[draft.etapaId]) {
+        resultado[draft.etapaId] = mapaEtapa;
+      }
+    }
+
+    return resultado;
+  },
+
+  /**
+   * Gera a mensagem estruturada em pt-BR de confirmação do cronograma completo de um Combo
+   * com link público interativo.
+   */
+  gerarMensagemWhatsappAgendaComboConfirmada(
+    agendamento: AgendamentoServico,
+    loja: Partial<Loja>
+  ): string {
+    const nomeLoja = loja.nome_fantasia || 'Nossa Loja';
+    const nomeCliente = agendamento.cliente_nome || 'Cliente';
+    const nomeServico = agendamento.produto?.nome || 'Combo de Serviços';
+    const linkPublico = `${obterUrlBasePublica()}/confirmar-agendamento/${agendamento.token_confirmacao}`;
+
+    const alocsOrdenadas = [...(agendamento.alocacoes_equipe || [])].sort(
+      (a, b) =>
+        (a.data_execucao || agendamento.data_agendamento).localeCompare(
+          b.data_execucao || agendamento.data_agendamento
+        ) ||
+        a.data_hora_inicio.localeCompare(b.data_hora_inicio)
+    );
+
+    const porDia = new Map<string, AgendamentoAlocacaoEquipe[]>();
+    for (const al of alocsOrdenadas) {
+      const dt =
+        al.data_execucao ||
+        extrairDataExecucaoDeAlocacao(al.data_hora_inicio, agendamento.data_agendamento);
+      const lst = porDia.get(dt) || [];
+      lst.push(al);
+      porDia.set(dt, lst);
+    }
+
+    const blocosDias = Array.from(porDia.entries())
+      .map(([dt, etapasDia]) => {
+        const linhas = etapasDia
+          .map((al) => {
+            const hi = new Date(al.data_hora_inicio);
+            const hf = new Date(al.data_hora_fim);
+            const hIni = Number.isNaN(hi.getTime())
+              ? '--:--'
+              : `${String(hi.getHours()).padStart(2, '0')}:${String(hi.getMinutes()).padStart(2, '0')}`;
+            const hFim = Number.isNaN(hf.getTime())
+              ? '--:--'
+              : `${String(hf.getHours()).padStart(2, '0')}:${String(hf.getMinutes()).padStart(2, '0')}`;
+            const etNome = al.etapa?.nome_etapa || 'Etapa';
+            const profNome = al.profissional?.nome_completo || 'Equipe Especializada';
+            return `  • ${hIni} às ${hFim} — *${etNome}* (${profNome})`;
+          })
+          .join('\n');
+        return `📅 *${formatarDataPtBr(dt)}*\n${linhas}`;
+      })
+      .join('\n\n');
+
+    const localTexto =
+      agendamento.modalidade_local === 'externo'
+        ? agendamento.endereco_prestacao_snapshot
+          ? `No seu endereço: ${agendamento.endereco_prestacao_snapshot}`
+          : 'No seu endereço'
+        : `Na nossa loja: ${loja.endereco_logradouro || ''} ${loja.endereco_numero || ''}`.trim();
+
+    return `✨ *Cronograma do Combo Confirmado - ${nomeLoja}*
+
+Olá, *${nomeCliente}*! Organizamos e confirmamos todos os horários do seu pacote *${nomeServico}*:
+
+${blocosDias || `📅 *${formatarDataPtBr(agendamento.data_agendamento)}* às ${(agendamento.hora_inicio || '').slice(0, 5)}`}
+
+📍 *Local:* ${localTexto}
+
+📲 *Acompanhe e confirme sua presença no link:*
+${linkPublico}
+
+Qualquer dúvida, estamos à disposição!`.trim();
+  },
+
+  /**
+   * Salva as edições manuais de datas/horários/profissionais do cronograma de um Combo,
+   * confirma o agendamento, registra histórico e dispara WhatsApp híbrido.
+   */
+  async confirmarESalvarAgendaCombo(params: {
+    lojaId: string;
+    loja: Partial<Loja>;
+    agendamento: AgendamentoServico;
+    usuarioResponsavelId?: string | null;
+    enviarWhatsapp?: boolean;
+    etapasEditadas: Array<{
+      alocacaoId?: string;
+      etapaId: string;
+      profissionalId: string;
+      dataExecucao: string;
+      horaInicio: string;
+      horaFim: string;
+      diasAntecedencia?: number;
+    }>;
+  }): Promise<{
+    agendamentoAtualizado: AgendamentoServico;
+    manualUrl: string | null;
+    envioAutomatico: boolean;
+    mensagemWhatsapp: string;
+  }> {
+    const { lojaId, loja, agendamento, usuarioResponsavelId, etapasEditadas, enviarWhatsapp = true } = params;
+    const offsetLocal = obterOffsetLocalIso();
+    const agoraIso = new Date().toISOString();
+
+    for (const et of etapasEditadas) {
+      if (!et.profissionalId) {
+        throw new Error('Selecione o profissional responsável por todas as etapas antes de confirmar.');
+      }
+      if (!et.dataExecucao || !et.horaInicio || !et.horaFim) {
+        throw new Error('Preencha data e horários válidos para todas as etapas do combo.');
+      }
+      if (timeStringToMinutes(et.horaFim) <= timeStringToMinutes(et.horaInicio)) {
+        throw new Error('O horário de término deve ser posterior ao horário de início em todas as etapas.');
+      }
+
+      const hi = normalizarHoraComSegundos(et.horaInicio);
+      const hf = normalizarHoraComSegundos(et.horaFim);
+      const updatePayload: Record<string, unknown> = {
+        profissional_id: et.profissionalId,
+        data_execucao: et.dataExecucao,
+        dias_antecedencia: Math.max(0, Math.round(Number(et.diasAntecedencia || 0))),
+        data_hora_inicio: `${et.dataExecucao}T${hi}${offsetLocal}`,
+        data_hora_fim: `${et.dataExecucao}T${hf}${offsetLocal}`,
+        status_alocacao: 'alocado',
+        atualizado_em: agoraIso
+      };
+
+      const aplicarUpdate = async (payload: Record<string, unknown>) => {
+        const query = et.alocacaoId
+          ? supabase
+              .from('agendamento_alocacoes_equipe')
+              .update(payload)
+              .eq('id', et.alocacaoId)
+              .eq('agendamento_id', agendamento.id)
+              .eq('loja_id', lojaId)
+          : supabase
+              .from('agendamento_alocacoes_equipe')
+              .update(payload)
+              .eq('etapa_id', et.etapaId)
+              .eq('agendamento_id', agendamento.id)
+              .eq('loja_id', lojaId);
+        return await query;
+      };
+
+      let { error: upErr } = await aplicarUpdate(updatePayload);
+      if (
+        upErr &&
+        ((upErr.message || '').toLowerCase().includes('data_execucao') ||
+          (upErr.message || '').toLowerCase().includes('dias_antecedencia'))
+      ) {
+        const { data_execucao: _d, dias_antecedencia: _da, ...fallbackPayload } = updatePayload;
+        const retryRes = await aplicarUpdate(fallbackPayload);
+        upErr = retryRes.error;
+      }
+
+      if (upErr) {
+        throw new Error(`Falha ao salvar etapa da agenda do combo: ${upErr.message}`);
+      }
+    }
+
+    const etapasOrdenadas = [...etapasEditadas].sort(
+      (a, b) => a.dataExecucao.localeCompare(b.dataExecucao) || a.horaInicio.localeCompare(b.horaInicio)
+    );
+    const datasDistintas = new Set(etapasOrdenadas.map((e) => e.dataExecucao));
+    const ehMultiDias = datasDistintas.size > 1;
+    const etapaPrincipal = etapasOrdenadas[0];
+    const ultimaEtapaDiaPrincipal =
+      etapasOrdenadas.filter((e) => e.dataExecucao === etapaPrincipal?.dataExecucao).pop() || etapaPrincipal;
+
+    const hiAg = normalizarHoraComSegundos(etapaPrincipal?.horaInicio || agendamento.hora_inicio);
+    const hfAg = normalizarHoraComSegundos(ultimaEtapaDiaPrincipal?.horaFim || agendamento.hora_fim);
+    const dataPrincipalAg = etapaPrincipal?.dataExecucao || agendamento.data_agendamento;
+
+    const agUpdatePayload: Record<string, unknown> = {
+      profissional_id: etapaPrincipal?.profissionalId || agendamento.profissional_id,
+      data_agendamento: dataPrincipalAg,
+      hora_inicio: hiAg,
+      hora_fim: hfAg,
+      data_hora_inicio: `${dataPrincipalAg}T${hiAg}${offsetLocal}`,
+      data_hora_fim: `${dataPrincipalAg}T${hfAg}${offsetLocal}`,
+      combo_multi_dias: ehMultiDias,
+      requer_acao_gerencia: false,
+      motivo_escalonamento: null,
+      status_agendamento: 'confirmado',
+      atualizado_em: agoraIso
+    };
+
+    let { data: agAtualizadoRaw, error: updAgErr } = await supabase
+      .from('agendamentos_servicos')
+      .update(agUpdatePayload)
+      .eq('id', agendamento.id)
+      .eq('loja_id', lojaId)
+      .select('*')
+      .single();
+
+    if (updAgErr && (updAgErr.message || '').toLowerCase().includes('combo_multi_dias')) {
+      const { combo_multi_dias: _omit, ...fallbackAgPayload } = agUpdatePayload;
+      const retryAg = await supabase
+        .from('agendamentos_servicos')
+        .update(fallbackAgPayload)
+        .eq('id', agendamento.id)
+        .eq('loja_id', lojaId)
+        .select('*')
+        .single();
+      agAtualizadoRaw = retryAg.data;
+      updAgErr = retryAg.error;
+    }
+
+    if (updAgErr || !agAtualizadoRaw) {
+      throw updAgErr || new Error('Não foi possível confirmar a agenda do combo.');
+    }
+
+    const hidratados = await this.hidratarAgendamentosEmMemoria(
+      [agAtualizadoRaw as Record<string, unknown>],
+      lojaId
+    );
+    const agendamentoAtualizado = hidratados[0] || (agAtualizadoRaw as unknown as AgendamentoServico);
+
+    if (agendamento.pedido_id) {
+      try {
+        await supabase.from('historico_pedidos').insert({
+          loja_id: lojaId,
+          pedido_id: agendamento.pedido_id,
+          usuario_id: usuarioResponsavelId || null,
+          tipo_evento: 'agenda_combo_confirmada',
+          status_anterior: agendamento.status_agendamento,
+          status_novo: 'confirmado',
+          descricao: `Agenda completa do combo "${agendamentoAtualizado.produto?.nome || 'Combo'}" confirmada (${etapasEditadas.length} etapa(s) em ${datasDistintas.size} dia(s)).`,
+          motivo: 'Definição/confirmação de cronograma de combo pela equipe autorizada'
+        });
+      } catch (errHist) {
+        console.warn('[agendamentoService] Aviso ao gravar histórico de agenda de combo:', errHist);
+      }
+    }
+
+    const mensagemWhatsapp = this.gerarMensagemWhatsappAgendaComboConfirmada(
+      agendamentoAtualizado,
+      loja
+    );
+    let manualUrl: string | null = agendamentoAtualizado.cliente_whatsapp
+      ? whatsappWalletService.construirLinkManualWhatsApp(
+          agendamentoAtualizado.cliente_whatsapp,
+          mensagemWhatsapp
+        )
+      : null;
+    let envioAutomatico = false;
+
+    if (enviarWhatsapp && agendamentoAtualizado.cliente_whatsapp) {
+      try {
+        const resWpp = await whatsappWalletService.dispararNotificacaoHibrida({
+          lojaId,
+          loja,
+          telefoneDestino: agendamentoAtualizado.cliente_whatsapp,
+          mensagem: mensagemWhatsapp,
+          eventoGatilho: 'agenda_combo_confirmada',
+          pedidoId: agendamentoAtualizado.pedido_id,
+          clienteId: agendamentoAtualizado.cliente_id,
+          usuarioId: usuarioResponsavelId || null
+        });
+        envioAutomatico = resWpp.sucesso && resWpp.modoEnvio !== 'manual_link';
+        if (resWpp.manualUrl) manualUrl = resWpp.manualUrl;
+      } catch (errWpp) {
+        console.warn('[agendamentoService] Aviso ao disparar WhatsApp de confirmação do combo:', errWpp);
+      }
+    }
+
+    return {
+      agendamentoAtualizado,
+      manualUrl,
+      envioAutomatico,
+      mensagemWhatsapp
+    };
+  },
+
+  /**
+   * Lista a agenda completa do cliente autenticado no Catálogo Online (incluindo etapas de combos multi-dias).
+   */
+  async listarAgendamentosClienteCatalogo(
+    lojaId: string,
+    clienteId?: string | null,
+    clienteWhatsapp?: string | null
+  ): Promise<AgendamentoServico[]> {
+    if (!lojaId || (!clienteId && !clienteWhatsapp)) return [];
+
+    try {
+      const { data: rpcAgs, error: rpcErr } = await supabase.rpc('obter_agendamentos_cliente_catalogo', {
+        p_loja_id: lojaId,
+        p_cliente_id: clienteId || null,
+        p_cliente_whatsapp: clienteWhatsapp || null
+      });
+
+      if (!rpcErr && Array.isArray(rpcAgs)) {
+        const agIds = rpcAgs.map((a: any) => String(a.id)).filter(Boolean);
+        let etapasMap = new Map<string, AgendamentoAlocacaoEquipe[]>();
+
+        if (agIds.length > 0) {
+          const { data: rpcEts, error: etErr } = await supabase.rpc(
+            'obter_etapas_agendamentos_cliente_catalogo',
+            {
+              p_loja_id: lojaId,
+              p_agendamento_ids: agIds
+            }
+          );
+
+          if (!etErr && Array.isArray(rpcEts)) {
+            for (const row of rpcEts as any[]) {
+              const agId = String(row.agendamento_id || '');
+              const lista = etapasMap.get(agId) || [];
+              lista.push({
+                id: row.alocacao_id,
+                loja_id: lojaId,
+                agendamento_id: agId,
+                etapa_id: row.etapa_id,
+                profissional_id: row.profissional_id || null,
+                data_execucao:
+                  row.data_execucao || extrairDataExecucaoDeAlocacao(row.data_hora_inicio, null),
+                dias_antecedencia: Number(row.dias_antecedencia || 0),
+                data_hora_inicio: row.data_hora_inicio,
+                data_hora_fim: row.data_hora_fim,
+                status_alocacao: row.status_alocacao,
+                etapa: {
+                  id: row.etapa_id,
+                  loja_id: lojaId,
+                  produto_id: '',
+                  ordem: Number(row.ordem || 1),
+                  nome_etapa: row.nome_etapa || 'Etapa',
+                  offset_minutos: 0,
+                  duracao_minutos: Number(row.duracao_minutos || 30),
+                  profissionais_ids: row.profissional_id ? [String(row.profissional_id)] : [],
+                  ativo: true
+                },
+                profissional: row.profissional_nome
+                  ? ({ id: row.profissional_id || '', nome_completo: row.profissional_nome } as UsuarioLoja)
+                  : null
+              });
+              etapasMap.set(agId, lista);
+            }
+          }
+        }
+
+        return rpcAgs.map((r: any) => ({
+          ...(r as AgendamentoServico),
+          produto: {
+            id: r.produto_id,
+            nome: r.produto_nome || 'Serviço Agendado',
+            preco_venda_varejo: Number(r.preco_venda_varejo || 0),
+            fotos_urls: r.produto_foto_url ? [r.produto_foto_url] : []
+          } as Produto,
+          profissional: r.profissional_nome
+            ? ({ id: r.profissional_id || '', nome_completo: r.profissional_nome } as UsuarioLoja)
+            : null,
+          alocacoes_equipe: etapasMap.get(String(r.id)) || undefined
+        }));
+      }
+    } catch {
+      // Fallback direto abaixo
+    }
+
+    // Fallback seguro de leitura direta isolada por loja_id
+    let query = supabase
+      .from('agendamentos_servicos')
+      .select('*')
+      .eq('loja_id', lojaId)
+      .order('data_agendamento', { ascending: true })
+      .order('hora_inicio', { ascending: true })
+      .limit(100);
+
+    const foneLimpo = (clienteWhatsapp || '').replace(/\D/g, '');
+    if (clienteId && foneLimpo) {
+      query = query.or(`cliente_id.eq.${clienteId},cliente_whatsapp.ilike.%${foneLimpo.slice(-8)}%`);
+    } else if (clienteId) {
+      query = query.eq('cliente_id', clienteId);
+    } else if (foneLimpo) {
+      query = query.ilike('cliente_whatsapp', `%${foneLimpo.slice(-8)}%`);
+    }
+
+    const { data: rawAgs, error: rawErr } = await query;
+    if (rawErr || !rawAgs) return [];
+    return await this.hidratarAgendamentosEmMemoria(rawAgs as Array<Record<string, unknown>>, lojaId);
   }
 };

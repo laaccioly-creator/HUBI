@@ -41,6 +41,7 @@ type ChaveFlagWhatsapp =
   | 'wpp_auto_agendamento_criado'
   | 'wpp_auto_lembrete_agendamento'
   | 'wpp_auto_remanejamento_agenda'
+  | 'wpp_auto_agenda_combo_confirmada'
   | 'wpp_auto_vencimento_caderneta'
   | 'wpp_auto_vencimento_fiado';
 
@@ -75,6 +76,7 @@ export const PainelGatilhosWhatsapp: React.FC<PainelGatilhosWhatsappProps> = ({
     wpp_auto_agendamento_criado: loja.wpp_auto_agendamento_criado ?? true,
     wpp_auto_lembrete_agendamento: loja.wpp_auto_lembrete_agendamento ?? true,
     wpp_auto_remanejamento_agenda: loja.wpp_auto_remanejamento_agenda ?? true,
+    wpp_auto_agenda_combo_confirmada: loja.wpp_auto_agenda_combo_confirmada ?? true,
     wpp_auto_vencimento_caderneta: loja.wpp_auto_vencimento_caderneta ?? true,
     wpp_auto_vencimento_fiado: loja.wpp_auto_vencimento_fiado ?? true,
   });
@@ -106,6 +108,7 @@ export const PainelGatilhosWhatsapp: React.FC<PainelGatilhosWhatsappProps> = ({
       wpp_auto_agendamento_criado: loja.wpp_auto_agendamento_criado ?? true,
       wpp_auto_lembrete_agendamento: loja.wpp_auto_lembrete_agendamento ?? true,
       wpp_auto_remanejamento_agenda: loja.wpp_auto_remanejamento_agenda ?? true,
+      wpp_auto_agenda_combo_confirmada: loja.wpp_auto_agenda_combo_confirmada ?? true,
       wpp_auto_vencimento_caderneta: loja.wpp_auto_vencimento_caderneta ?? true,
       wpp_auto_vencimento_fiado: loja.wpp_auto_vencimento_fiado ?? true,
     });
@@ -124,6 +127,7 @@ export const PainelGatilhosWhatsapp: React.FC<PainelGatilhosWhatsappProps> = ({
     loja.wpp_auto_agendamento_criado,
     loja.wpp_auto_lembrete_agendamento,
     loja.wpp_auto_remanejamento_agenda,
+    loja.wpp_auto_agenda_combo_confirmada,
     loja.wpp_auto_vencimento_caderneta,
     loja.wpp_auto_vencimento_fiado,
     loja.caderneta_ativa,
@@ -487,6 +491,19 @@ export const PainelGatilhosWhatsapp: React.FC<PainelGatilhosWhatsappProps> = ({
       badge: 'recomendado',
       badgeTexto: 'Recomendado',
       icone: CalendarClock,
+      defaultVal: true,
+    },
+    {
+      chave: 'wpp_auto_agenda_combo_confirmada',
+      titulo: 'Agenda de Combo Fechada / Confirmada',
+      descricao:
+        'Envia aviso ao cliente assim que a equipe confirmar os dias e horários do combo, com link para consulta no Catálogo Online.',
+      badge: 'recomendado',
+      badgeTexto:
+        autoAtivoGeral && (usaMetaPropria || Number(loja?.whatsapp_saldo || 0) > 0)
+          ? 'Automático (Meta API ativa com saldo)'
+          : 'Manual (link WhatsApp Web)',
+      icone: CheckCircle2,
       defaultVal: true,
     },
   ];

@@ -1227,26 +1227,36 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
                 </label>
               </div>
 
-              {/* 9. Gerenciar Férias, Ausências e Remanejar Agenda da Equipe */}
+              {/* 9. Gerenciar Agenda e Cronogramas de Combos */}
               <div className={`flex items-start justify-between gap-3 p-3.5 rounded-2xl transition border ${isDark ? 'bg-[#000000] border-slate-800 hover:border-slate-700' : 'bg-slate-50 border-2 border-slate-200 hover:border-slate-300'}`}>
-                <div className="space-y-0.5">
-                  <div className="flex items-center gap-1.5">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-1.5 flex-wrap">
                     <CalendarClock className="w-3.5 h-3.5 text-emerald-500" />
-                    <span className={`text-sm font-black ${isDark ? 'text-white' : 'text-black'}`}>Gerenciar Férias, Ausências e Remanejar Agenda da Equipe</span>
+                    <span className={`text-sm font-black ${isDark ? 'text-white' : 'text-black'}`}>
+                      Gerenciar Agenda e Cronogramas de Combos
+                    </span>
+                    {(ehOwner || ehAdmin || perfil === 'gerente') && (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-black border border-emerald-300">
+                        Ativo por padrão (Proprietário / Gerente)
+                      </span>
+                    )}
                   </div>
                   <p className={`text-sm leading-relaxed font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                    Permite registrar férias, atestados, ausências ou desligamento de profissionais e remanejar clientes agendados.
+                    Permite organizar dias e horários de combos multi-dias, confirmar pré-agendas, registrar ausências e remanejar clientes.
                   </p>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
                   <input
                     type="checkbox"
                     checked={ehOwner || ehAdmin || perfil === 'gerente' ? true : podeGerenciarAgendaEquipe}
-                    onChange={(e) => setPodeGerenciarAgendaEquipe(e.target.checked)}
-                    disabled={ehOwner || ehAdmin || perfil === 'gerente'}
+                    onChange={(e) => {
+                      if (!permissions.ehGerente) return;
+                      setPodeGerenciarAgendaEquipe(e.target.checked);
+                    }}
+                    disabled={ehOwner || ehAdmin || perfil === 'gerente' || !permissions.ehGerente}
                     className="sr-only peer"
                   />
-                  <div className={`w-9 h-5 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500 ${isDark ? 'bg-slate-700' : 'bg-slate-300'} ${(ehOwner || ehAdmin || perfil === 'gerente') ? 'opacity-80 cursor-not-allowed' : ''}`}></div>
+                  <div className={`w-9 h-5 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500 ${isDark ? 'bg-slate-700' : 'bg-slate-300'} ${(ehOwner || ehAdmin || perfil === 'gerente' || !permissions.ehGerente) ? 'opacity-80 cursor-not-allowed' : ''}`}></div>
                 </label>
               </div>
 

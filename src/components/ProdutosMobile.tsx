@@ -679,6 +679,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     requerAgendamento?: boolean;
     permiteEscalonamentoGerencia?: boolean;
     duracaoEstimadaMinutos?: number;
+    diasAntecedenciaPadrao?: number;
     localPrestacaoServico?: LocalPrestacaoServico;
     modoTaxaDomicilio: 'padrao' | 'especifico' | 'gratis';
     taxaDeslocamentoDomicilio: string;
@@ -726,6 +727,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     requerAgendamento: false,
     permiteEscalonamentoGerencia: true,
     duracaoEstimadaMinutos: 30,
+    diasAntecedenciaPadrao: 0,
     localPrestacaoServico: 'loja',
     modoTaxaDomicilio: 'padrao',
     taxaDeslocamentoDomicilio: '',
@@ -1284,6 +1286,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       requerAgendamento: false,
       permiteEscalonamentoGerencia: true,
       duracaoEstimadaMinutos: 30,
+      diasAntecedenciaPadrao: 0,
       localPrestacaoServico: 'loja' as LocalPrestacaoServico,
       modoTaxaDomicilio: 'padrao' as 'padrao' | 'especifico' | 'gratis',
       taxaDeslocamentoDomicilio: '',
@@ -1743,6 +1746,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       requerAgendamento: Boolean(p.requer_agendamento),
       permiteEscalonamentoGerencia: (p as any).permite_escalonamento_gerencia !== false,
       duracaoEstimadaMinutos: p.duracao_estimada_minutos || 30,
+      diasAntecedenciaPadrao: Math.max(0, Number((p as any).dias_antecedencia_padrao) || 0),
       localPrestacaoServico: p.local_prestacao_servico || 'loja',
       modoTaxaDomicilio: modoTaxa,
       taxaDeslocamentoDomicilio: taxaServico != null && Number(taxaServico) > 0 ? String(taxaServico) : '',
@@ -1761,7 +1765,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
               quantidade: Number(ic.quantidade || 1),
               ordem: Number(ic.ordem || idx + 1),
               offset_minutos: Number(ic.offset_minutos || 0),
-              duracao_override_minutos: ic.duracao_override_minutos ?? null
+              duracao_override_minutos: ic.duracao_override_minutos ?? null,
+              dias_antecedencia: Math.max(0, Number(ic.dias_antecedencia || 0))
             }))
           }));
         })
@@ -1954,6 +1959,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         modo_atendimento: isServico && formData.ehCombo ? 'equipe' : 'individual',
         permite_escalonamento_gerencia: isServico && formData.ehCombo ? formData.permiteEscalonamentoGerencia !== false : true,
         duracao_estimada_minutos: isServico ? (formData.duracaoEstimadaMinutos || 30) : 30,
+        dias_antecedencia_padrao:
+          isServico && formData.requerAgendamento && !formData.ehCombo
+            ? Math.max(0, Math.round(Number(formData.diasAntecedenciaPadrao) || 0))
+            : 0,
         local_prestacao_servico: isServico ? (formData.localPrestacaoServico || 'loja') : 'loja',
         taxa_deslocamento_domicilio: taxaDomicilioFinal,
         abater_taxa_domicilio_ao_fechar: abaterTaxaDomicilioFinal
@@ -1983,10 +1992,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           error.message?.includes('modo_atendimento') ||
           error.message?.includes('permite_escalonamento_gerencia') ||
           error.message?.includes('exclusivo_combo') ||
+          error.message?.includes('dias_antecedencia_padrao') ||
           (error as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando atualizar sem elas...');
-          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, exclusivo_combo, ...payloadBase } = payload;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, exclusivo_combo, dias_antecedencia_padrao, ...payloadBase } = payload;
           const retry = await supabase
             .from('produtos')
             .update({
@@ -2026,10 +2036,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           error.message?.includes('modo_atendimento') ||
           error.message?.includes('permite_escalonamento_gerencia') ||
           error.message?.includes('exclusivo_combo') ||
+          error.message?.includes('dias_antecedencia_padrao') ||
           (error as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando cadastrar sem elas...');
-          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, exclusivo_combo, ...payloadBase } = payload;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, exclusivo_combo, dias_antecedencia_padrao, ...payloadBase } = payload;
           const retry = await supabase
             .from('produtos')
             .insert([{
@@ -5489,6 +5500,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                             onChangePermiteEscalonamentoGerencia={(val) =>
                               setFormData(prev => ({ ...prev, permiteEscalonamentoGerencia: val }))
                             }
+                            limiteHorasComboDia={Number(loja?.limite_horas_combo_dia || 6)}
                             onAplicarCustoCalculado={(custo) =>
                               setFormData(prev => ({ ...prev, precoCusto: custo.toFixed(2).replace('.', ',') }))
                             }
@@ -5557,6 +5569,54 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                             <div className="w-9 h-5 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500 bg-slate-300 dark:bg-slate-700"></div>
                           </label>
                         </div>
+
+                        {formData.requerAgendamento && !formData.ehCombo && (
+                          <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-bold" style={{ color: temaCores.textoPrincipal }}>
+                                Antecedência padrão (dias antes do evento)
+                              </span>
+                              <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400">
+                                {(formData.diasAntecedenciaPadrao || 0) === 0
+                                  ? 'No mesmo dia (0)'
+                                  : `${formData.diasAntecedenciaPadrao}d antes`}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {[
+                                { dias: 0, label: 'Mesmo dia (0)' },
+                                { dias: 1, label: '1 dia antes' },
+                                { dias: 7, label: '7 dias antes' }
+                              ].map((opt) => (
+                                <button
+                                  key={opt.dias}
+                                  type="button"
+                                  onClick={() => setFormData(prev => ({ ...prev, diasAntecedenciaPadrao: opt.dias }))}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                                    (formData.diasAntecedenciaPadrao || 0) === opt.dias
+                                      ? 'bg-emerald-300 text-black border-emerald-400 shadow-xs'
+                                      : 'bg-transparent border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                              <input
+                                type="number"
+                                min="0"
+                                max="365"
+                                value={formData.diasAntecedenciaPadrao || 0}
+                                onChange={(e) =>
+                                  setFormData(prev => ({
+                                    ...prev,
+                                    diasAntecedenciaPadrao: Math.max(0, Math.round(Number(e.target.value) || 0))
+                                  }))
+                                }
+                                className="w-16 h-7 px-2 rounded-lg border border-slate-300 dark:border-slate-700 bg-transparent text-xs font-bold text-center"
+                              />
+                            </div>
+                          </div>
+                        )}
 
                         {formData.requerAgendamento && (
                           <div className="space-y-4 animate-in fade-in duration-200">

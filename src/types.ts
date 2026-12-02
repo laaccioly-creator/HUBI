@@ -298,6 +298,7 @@ export type EventoGatilhoWhatsapp =
   | 'lembrete_agendamento'
   | 'remanejamento_agenda'
   | 'escalonamento_equipe_gerencia'
+  | 'agenda_combo_confirmada'
   | 'lembrete_vencimento_caderneta'
   | 'lembrete_vencimento_fiado';
 
@@ -433,11 +434,13 @@ export interface Loja {
   wpp_auto_agendamento_criado?: boolean;
   wpp_auto_lembrete_agendamento?: boolean;
   wpp_auto_remanejamento_agenda?: boolean;
+  wpp_auto_agenda_combo_confirmada?: boolean;
   wpp_auto_vencimento_caderneta?: boolean;
   wpp_auto_vencimento_fiado?: boolean;
   antecedencia_lembrete_horas?: number;
   limite_remarcacoes_cliente?: number;
   antecedencia_minima_remarcacao_horas?: number;
+  limite_horas_combo_dia?: number;
   whatsapp_saldo?: number;
   whatsapp_bonus_expira_em?: string | null;
   whatsapp_alerta_saldo_baixo?: number;
@@ -596,6 +599,7 @@ export interface Produto {
   modo_atendimento?: ModoAtendimentoServico;
   permite_escalonamento_gerencia?: boolean;
   duracao_estimada_minutos?: number;
+  dias_antecedencia_padrao?: number;
   local_prestacao_servico?: LocalPrestacaoServico;
   taxa_deslocamento_domicilio?: number | null;
   abater_taxa_domicilio_ao_fechar?: boolean | null;
@@ -676,6 +680,7 @@ export interface ItemCombo {
   ordem?: number;
   offset_minutos?: number;
   duracao_override_minutos?: number | null;
+  dias_antecedencia?: number;
   criado_em?: string;
   produto_filho?: Produto;
   variacao_filho?: VariacaoProduto | null;
@@ -689,6 +694,7 @@ export interface ItemComboInput {
   ordem: number;
   offset_minutos: number;
   duracao_override_minutos?: number | null;
+  dias_antecedencia?: number;
 }
 
 export interface Cliente {

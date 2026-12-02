@@ -616,8 +616,13 @@ export const UsuariosGestao: React.FC = () => {
                             <Shield className="w-3.5 h-3.5 text-slate-400 shrink-0" />
                           )}
                         </div>
-                        <div className="flex items-center gap-1.5 mt-1 min-w-0">
+                        <div className="flex items-center flex-wrap gap-1.5 mt-1 min-w-0">
                           {renderBadgePerfilColaborador(u)}
+                          {(u.perfil === 'owner' || u.perfil === 'admin' || u.perfil === 'gerente' || u.pode_gerenciar_agenda_equipe) && (
+                            <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${isDark ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-emerald-50 text-black border-emerald-300'}`}>
+                              Gerencia Agenda / Combos
+                            </span>
+                          )}
                           <span className={`text-xs sm:text-sm leading-relaxed truncate font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
                             {u.whatsapp_atendimento ? formatarTelefone(u.whatsapp_atendimento) : ((u.email?.includes('@hubi.app') || u.email?.includes('@hubi.internal')) ? formatarTelefone(u.email.split('@')[0]) : (u.email || (isAdmin ? 'Administrador' : 'Vendedor')))}
                           </span>
@@ -987,6 +992,11 @@ export const UsuariosGestao: React.FC = () => {
                         <div className="flex items-center justify-between gap-4">
                           <div className="flex items-center flex-wrap gap-2.5 min-w-0">
                             {renderBadgePerfilColaborador(user)}
+                            {(user.perfil === 'owner' || user.perfil === 'admin' || user.perfil === 'gerente' || user.pode_gerenciar_agenda_equipe) && (
+                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${isDark ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-emerald-50 text-black border-emerald-300'}`}>
+                                Gerencia Agenda / Combos
+                              </span>
+                            )}
 
                             {contatoTexto && (
                               <span className={`inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium whitespace-nowrap ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>

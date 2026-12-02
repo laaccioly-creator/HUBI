@@ -1106,6 +1106,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
   const [atendimentoDomicilioAtivo, setAtendimentoDomicilioAtivo] = useState<boolean>(false);
   const [taxaPadraoDomicilio, setTaxaPadraoDomicilio] = useState<number | string>(0);
   const [abaterTaxaDomicilioAoFechar, setAbaterTaxaDomicilioAoFechar] = useState<boolean>(false);
+  const [limiteHorasComboDia, setLimiteHorasComboDia] = useState<number>(6);
 
   // 7. EXPORTAÇÃO DE RELATÓRIOS
   const [dataInicioExport, setDataInicioExport] = useState<string>(() => {
@@ -1328,6 +1329,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
       setAtendimentoDomicilioAtivo(atendimentoDomicilioIni);
       setTaxaPadraoDomicilio(taxaDomicilioIni);
       setAbaterTaxaDomicilioAoFechar(abaterTaxaIni);
+      setLimiteHorasComboDia(Math.max(1, Math.min(24, Number(loja.limite_horas_combo_dia ?? 6) || 6)));
 
       let retBalcaoFinal = retiradaAtivaIni;
       let freteGratisFinal = freteGratisAtivoIni;
@@ -1763,6 +1765,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
             ? taxaPadraoDomicilio
             : (parseFloat(String(taxaPadraoDomicilio).replace(',', '.')) || 0.00),
           abater_taxa_domicilio_ao_fechar: Boolean(abaterTaxaDomicilioAoFechar),
+          limite_horas_combo_dia: Math.max(1, Math.min(24, Math.round(Number(limiteHorasComboDia) || 6))),
           status_em_separacao: statusEmSeparacao,
           status_em_expedicao: statusEmExpedicao,
           status_aguardando_envio: statusAguardandoEnvio,
@@ -1965,6 +1968,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
         atendimento_domicilio_ativo: Boolean(trabalhaComAgenda && atendimentoDomicilioAtivo),
         taxa_padrao_domicilio: taxaDomicilioFinal,
         abater_taxa_domicilio_ao_fechar: Boolean(abaterTaxaDomicilioAoFechar),
+        limite_horas_combo_dia: Math.max(1, Math.min(24, Math.round(Number(limiteHorasComboDia) || 6))),
         configuracoes_extras: novasExtras
       });
       salvouRecenteRef.current = true;
@@ -2347,13 +2351,16 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
     const taxaAtual = typeof taxaPadraoDomicilio === 'number'
       ? taxaPadraoDomicilio
       : (parseFloat(String(taxaPadraoDomicilio).replace(',', '.')) || 0);
+    const limiteHorasOriginal = Math.max(1, Math.min(24, Number(loja?.limite_horas_combo_dia ?? 6) || 6));
+    const limiteHorasAtual = Math.max(1, Math.min(24, Math.round(Number(limiteHorasComboDia) || 6)));
     return (
       Boolean(trabalhaComAgenda) !== agendaOriginal ||
       Boolean(trabalhaComAgenda && atendimentoDomicilioAtivo) !== domicilioOriginal ||
       Math.abs(taxaAtual - taxaOriginal) > 0.001 ||
-      Boolean(abaterTaxaDomicilioAoFechar) !== abaterOriginal
+      Boolean(abaterTaxaDomicilioAoFechar) !== abaterOriginal ||
+      limiteHorasAtual !== limiteHorasOriginal
     );
-  }, [trabalhaComAgenda, atendimentoDomicilioAtivo, taxaPadraoDomicilio, abaterTaxaDomicilioAoFechar, loja]);
+  }, [trabalhaComAgenda, atendimentoDomicilioAtivo, taxaPadraoDomicilio, abaterTaxaDomicilioAoFechar, limiteHorasComboDia, loja]);
 
   const isSegmentoAlterado = useMemo(() => {
     const segOriginal =
@@ -2701,6 +2708,30 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                         </div>
                       </div>
                     )}
+
+                    {/* Limite automático de horas por dia para Combo de Serviço (Mobile) */}
+                    <div className="pt-3 border-t border-slate-100 space-y-2">
+                      <label className="block text-sm font-bold text-black">
+                        Limite automático de horas por dia para Combo de Serviço
+                      </label>
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="number"
+                          min="1"
+                          max="24"
+                          value={limiteHorasComboDia}
+                          onChange={(e) => {
+                            setLimiteHorasComboDia(Math.max(1, Math.min(24, Math.round(Number(e.target.value) || 6))));
+                            marcarInteracaoFisica();
+                          }}
+                          className="w-24 px-3 py-2 rounded-xl text-sm font-bold border border-slate-300 bg-white text-black focus:ring-2 focus:ring-emerald-500 outline-none text-center"
+                        />
+                        <span className="text-xs font-bold text-black">horas por dia</span>
+                      </div>
+                      <span className="text-xs text-slate-700 font-medium block leading-relaxed">
+                        Acima deste limite contínuo (ou quando o combo tiver serviços em dias anteriores), o sistema gera pré-agenda multi-dias para revisão da equipe.
+                      </span>
+                    </div>
                   </div>
                 )}
               </div>
@@ -4825,6 +4856,34 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                       </div>
                     </div>
                   )}
+
+                  {/* Limite automático de horas por dia para Combo de Serviço (Desktop) */}
+                  <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-2">
+                    <label className={`block text-sm font-bold ${isDark ? 'text-slate-200' : 'text-black'}`}>
+                      Limite automático de horas por dia para Combo de Serviço
+                    </label>
+                    <div className="flex items-center gap-2.5">
+                      <input
+                        type="number"
+                        min="1"
+                        max="24"
+                        value={limiteHorasComboDia}
+                        onChange={(e) => {
+                          setLimiteHorasComboDia(Math.max(1, Math.min(24, Math.round(Number(e.target.value) || 6))));
+                          marcarInteracaoFisica();
+                        }}
+                        className={`w-28 px-3.5 py-2 rounded-xl text-sm font-bold border outline-none focus:ring-2 focus:ring-emerald-500 text-center ${
+                          isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-black'
+                        }`}
+                      />
+                      <span className={`text-sm font-bold ${isDark ? 'text-slate-200' : 'text-black'}`}>
+                        horas por dia
+                      </span>
+                    </div>
+                    <p className={`text-sm leading-relaxed font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                      Usado como teto automático na pré-montagem de pacotes/combos (padrão 6h). Na edição manual da Agenda, a equipe autorizada pode ajustar ou ultrapassar com aviso informativo.
+                    </p>
+                  </div>
                 </div>
               )}
             </div>

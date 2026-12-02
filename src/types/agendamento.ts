@@ -36,6 +36,7 @@ export interface ServicoEtapaEquipe {
   nome_etapa: string;
   offset_minutos: number;
   duracao_minutos: number;
+  dias_antecedencia?: number;
   ativo: boolean;
   criado_em?: string;
   profissionais_ids: string[];
@@ -48,6 +49,7 @@ export interface ServicoEtapaEquipeInput {
   nome_etapa: string;
   offset_minutos: number;
   duracao_minutos: number;
+  dias_antecedencia?: number;
   profissionais_ids: string[];
 }
 
@@ -57,6 +59,8 @@ export interface AgendamentoAlocacaoEquipe {
   agendamento_id: string;
   etapa_id: string;
   profissional_id: string | null;
+  data_execucao?: string | null;
+  dias_antecedencia?: number;
   data_hora_inicio: string;
   data_hora_fim: string;
   status_alocacao: StatusAlocacaoEquipe;
@@ -71,6 +75,8 @@ export interface AlocacaoEtapaSugerida {
   ordem: number;
   offset_minutos: number;
   duracao_minutos: number;
+  data_execucao?: string; // 'YYYY-MM-DD'
+  dias_antecedencia?: number;
   hora_inicio: string; // 'HH:MM'
   hora_fim: string; // 'HH:MM'
   profissional_id: string | null;
@@ -83,6 +89,10 @@ export interface SlotDisponibilidadeEquipe {
   hora_fim: string; // 'HH:MM'
   disponivelCompleto: boolean;
   dentroExpediente: boolean;
+  comboMultiDias?: boolean;
+  excedeLimiteHorasDia?: boolean;
+  duracaoMaximaDiaMinutos?: number;
+  motivosEscalonamento?: string[];
   alocacoesSugeridas: AlocacaoEtapaSugerida[];
   etapasDescobertas: string[];
 }
@@ -159,6 +169,7 @@ export interface AgendamentoServico {
   profissional_id: string | null;
   modo_atendimento?: ModoAtendimentoServico;
   requer_acao_gerencia?: boolean;
+  combo_multi_dias?: boolean;
   motivo_escalonamento?: string | null;
   resolvido_por_usuario_id?: string | null;
   resolvido_em?: string | null;
@@ -227,6 +238,22 @@ export interface SlotHorarioDisponivel {
 /**
  * Payload completo retornado pela RPC pública obter_agendamento_por_token_publico
  */
+export interface AlocacaoPublicaEtapa {
+  alocacao_id: string;
+  agendamento_id: string;
+  etapa_id: string;
+  ordem: number;
+  nome_etapa: string;
+  data_execucao: string;
+  dias_antecedencia: number;
+  data_hora_inicio: string;
+  data_hora_fim: string;
+  profissional_id?: string | null;
+  profissional_nome: string;
+  especialidade_cargo?: string | null;
+  status_alocacao: StatusAlocacaoEquipe;
+}
+
 export interface AgendamentoPublicoDetalhes {
   id: string;
   loja_id: string;
@@ -252,6 +279,11 @@ export interface AgendamentoPublicoDetalhes {
   modalidade_local: ModalidadeLocalPrestacao;
   endereco_prestacao_snapshot?: string | null;
   status_agendamento: StatusAgendamento;
+  modo_atendimento?: ModoAtendimentoServico;
+  requer_acao_gerencia?: boolean;
+  combo_multi_dias?: boolean;
+  eh_combo?: boolean;
+  alocacoes_equipe?: AlocacaoPublicaEtapa[];
   token_confirmacao: string;
   lembrete_enviado: boolean;
   confirmado_pelo_cliente_em?: string | null;
@@ -304,9 +336,11 @@ export interface ConfiguracaoAgendaLoja {
   wpp_auto_agendamento_criado: boolean;
   wpp_auto_lembrete_agendamento: boolean;
   wpp_auto_remanejamento_agenda?: boolean;
+  wpp_auto_agenda_combo_confirmada?: boolean;
   antecedencia_lembrete_horas: number;
   limite_remarcacoes_cliente: number;
   antecedencia_minima_remarcacao_horas: number;
+  limite_horas_combo_dia?: number;
 }
 
 /**
@@ -389,6 +423,7 @@ export interface ItemAgendamentoInfo {
   profissional_nome: string;
   modo_atendimento?: ModoAtendimentoServico;
   requer_acao_gerencia?: boolean;
+  combo_multi_dias?: boolean;
   motivo_escalonamento?: string | null;
   alocacoes_equipe?: AlocacaoEtapaSugerida[];
   data_agendamento: string; // 'YYYY-MM-DD'

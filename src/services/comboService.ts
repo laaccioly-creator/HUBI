@@ -24,7 +24,7 @@ import type {
 import type { ServicoEtapaEquipeInput } from '../types/agendamento';
 
 const SELECT_PRODUTO_INTERNO_COMBO =
-  'id, loja_id, nome, categoria_id, subcategoria_id, sub_subcategoria_id, tipo_item, eh_combo, exclusivo_combo, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, estoque_minimo_alerta, tem_variacoes, rotulo_variacao_1, rotulo_variacao_2, duracao_estimada_minutos, requer_agendamento, fotos_urls, ativo';
+  'id, loja_id, nome, categoria_id, subcategoria_id, sub_subcategoria_id, tipo_item, eh_combo, exclusivo_combo, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, estoque_minimo_alerta, tem_variacoes, rotulo_variacao_1, rotulo_variacao_2, duracao_estimada_minutos, dias_antecedencia_padrao, requer_agendamento, fotos_urls, ativo';
 
 // =============================================================================
 // FUNÇÕES PURAS DE CÁLCULO (TESTÁVEIS SEM SUPABASE)
@@ -103,16 +103,23 @@ export function montarEtapasEquipeDeComboServicos(
     nome_servico: string;
     offset_minutos: number;
     duracao_efetiva_minutos: number;
+    dias_antecedencia?: number;
     profissionais_ids: string[];
   }>
 ): ServicoEtapaEquipeInput[] {
   return [...itens]
-    .sort((a, b) => a.ordem - b.ordem || a.offset_minutos - b.offset_minutos)
+    .sort(
+      (a, b) =>
+        (Number(b.dias_antecedencia || 0) - Number(a.dias_antecedencia || 0)) ||
+        a.ordem - b.ordem ||
+        a.offset_minutos - b.offset_minutos
+    )
     .map((item, idx) => ({
       ordem: idx + 1,
       nome_etapa: (item.nome_servico || '').trim() || `Etapa ${idx + 1}`,
       offset_minutos: Math.max(0, Math.round(Number(item.offset_minutos) || 0)),
       duracao_minutos: Math.max(5, Math.round(Number(item.duracao_efetiva_minutos) || 30)),
+      dias_antecedencia: Math.max(0, Math.round(Number(item.dias_antecedencia) || 0)),
       profissionais_ids: Array.from(new Set(item.profissionais_ids.filter(Boolean)))
     }));
 }
@@ -467,7 +474,12 @@ export const comboService = {
     }
 
     const ordenados = [...itens]
-      .sort((a, b) => a.ordem - b.ordem || a.offset_minutos - b.offset_minutos)
+      .sort(
+        (a, b) =>
+          (Number(b.dias_antecedencia || 0) - Number(a.dias_antecedencia || 0)) ||
+          a.ordem - b.ordem ||
+          a.offset_minutos - b.offset_minutos
+      )
       .map((item, idx) => ({
         loja_id: lojaId,
         produto_combo_id: produtoComboId,
@@ -479,14 +491,21 @@ export const comboService = {
         duracao_override_minutos:
           tipoItem === 'servico' && item.duracao_override_minutos && Number(item.duracao_override_minutos) > 0
             ? Math.round(Number(item.duracao_override_minutos))
-            : null
+            : null,
+        dias_antecedencia:
+          tipoItem === 'servico' ? Math.max(0, Math.round(Number(item.dias_antecedencia) || 0)) : 0
       }));
 
     const inserirItensCombo = async () => {
       const { error: errIns } = await supabase.from('itens_combo').insert(ordenados);
       if (errIns) {
         const msg = (errIns.message || '').toLowerCase();
-        if (msg.includes('ordem') || msg.includes('offset_minutos') || msg.includes('duracao_override_minutos')) {
+        if (msg.includes('dias_antecedencia')) {
+          const semDias = ordenados.map(({ dias_antecedencia: _d, ...rest }) => rest);
+          const { error: errSemDias } = await supabase.from('itens_combo').insert(semDias);
+          if (!errSemDias) return;
+        }
+        if (msg.includes('ordem') || msg.includes('offset_minutos') || msg.includes('duracao_override_minutos') || msg.includes('dias_antecedencia')) {
           const baseRows = ordenados.map((r) => ({
             loja_id: r.loja_id,
             produto_combo_id: r.produto_combo_id,
@@ -545,6 +564,7 @@ export const comboService = {
             nome_servico: infoFilho?.nome || 'Serviço do Combo',
             offset_minutos: row.offset_minutos,
             duracao_efetiva_minutos: duracaoEfetiva,
+            dias_antecedencia: row.dias_antecedencia,
             profissionais_ids: mapaProfsIds.get(row.produto_filho_id) || []
           };
         })

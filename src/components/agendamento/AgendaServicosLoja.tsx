@@ -47,7 +47,12 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useFeedbackModal } from '../../contexts/FeedbackContext';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
-import { agendamentoService, formatarDataPtBr, timeStringToMinutes } from '../../services/agendamentoService';
+import {
+  agendamentoService,
+  extrairDataExecucaoDeAlocacao,
+  formatarDataPtBr,
+  timeStringToMinutes
+} from '../../services/agendamentoService';
 import { SELECT_PROFISSIONAL_PUBLICO } from '../../lib/publicSelects';
 import { whatsappWalletService } from '../../services/whatsappWalletService';
 import { supabase } from '../../lib/supabase';
@@ -55,6 +60,7 @@ import { ModalLembretesPendentesAgenda } from './ModalLembretesPendentesAgenda';
 import { ModalMiniCurriculoProfissional } from './ModalMiniCurriculoProfissional';
 import { ModalBloqueioERemanejamentoAgenda } from './ModalBloqueioERemanejamentoAgenda';
 import { ModalResolverEquipeGerencia } from './ModalResolverEquipeGerencia';
+import { ModalGerenciarAgendaCombo } from './ModalGerenciarAgendaCombo';
 import { ReciboPedidoModal } from '../pedidos/ReciboPedidoModal';
 import { obterDataLocalYYYYMMDD } from '../../utils/dateTime';
 import type {
@@ -68,8 +74,9 @@ import type { Produto, UsuarioLoja, Cliente, Pedido } from '../../types';
 export const AgendaServicosLoja: React.FC = () => {
   const { loja, usuario } = useAuth();
   const { isDark } = useTheme();
-  const { ehAdmin, ehGerente, podeGerenciarAgendaEquipe } = usePermissions();
-  const podeResolverEquipeGerencia = ehAdmin || ehGerente || podeGerenciarAgendaEquipe;
+  const { ehAdmin, ehGerente, podeGerenciarAgenda, podeGerenciarAgendaEquipe } = usePermissions();
+  const podeResolverEquipeGerencia =
+    ehAdmin || ehGerente || podeGerenciarAgenda || podeGerenciarAgendaEquipe;
   const { mostrarSucesso, mostrarAviso, mostrarErro, mostrarToast } = useFeedbackModal();
   const navigate = useNavigate();
 
@@ -96,6 +103,8 @@ export const AgendaServicosLoja: React.FC = () => {
   const [totalLembretesPendentes, setTotalLembretesPendentes] = useState<number>(0);
   const [agendamentoParaRemarcar, setAgendamentoParaRemarcar] = useState<AgendamentoServico | null>(null);
   const [agendamentoParaResolverEquipe, setAgendamentoParaResolverEquipe] = useState<AgendamentoServico | null>(null);
+  const [agendamentoParaGerenciarCombo, setAgendamentoParaGerenciarCombo] = useState<AgendamentoServico | null>(null);
+  const [confirmandoPreAgendaId, setConfirmandoPreAgendaId] = useState<string | null>(null);
   const [agendamentoParaCancelar, setAgendamentoParaCancelar] = useState<AgendamentoServico | null>(null);
   const [agendamentoEnderecoModal, setAgendamentoEnderecoModal] = useState<AgendamentoServico | null>(null);
   const [pedidoParaRecibo, setPedidoParaRecibo] = useState<Pedido | null>(null);
@@ -425,6 +434,60 @@ export const AgendaServicosLoja: React.FC = () => {
 
   const precisaAcaoGerencia = (item: AgendamentoServico): boolean =>
     Boolean(item.requer_acao_gerencia || item.status_agendamento === 'aguardando_alocacao_gerencia');
+
+  const handleConfirmarPreAgendaCombo = useCallback(
+    async (item: AgendamentoServico) => {
+      if (!loja?.id || !item.alocacoes_equipe || item.alocacoes_equipe.length === 0) return;
+      setConfirmandoPreAgendaId(item.id);
+      try {
+        const formatHora = (iso?: string | null, fallback?: string): string => {
+          if (iso) {
+            const dt = new Date(iso);
+            if (!Number.isNaN(dt.getTime())) {
+              return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
+            }
+          }
+          return (fallback || '09:00').slice(0, 5);
+        };
+
+        const res = await agendamentoService.confirmarESalvarAgendaCombo({
+          lojaId: String(loja.id),
+          loja,
+          agendamento: item,
+          usuarioResponsavelId: usuario?.id || null,
+          enviarWhatsapp: true,
+          etapasEditadas: item.alocacoes_equipe.map((al) => ({
+            alocacaoId: al.id,
+            etapaId: al.etapa_id,
+            profissionalId: al.profissional_id || '',
+            dataExecucao:
+              al.data_execucao ||
+              extrairDataExecucaoDeAlocacao(al.data_hora_inicio, item.data_agendamento) ||
+              item.data_agendamento,
+            horaInicio: formatHora(al.data_hora_inicio, item.hora_inicio),
+            horaFim: formatHora(al.data_hora_fim, item.hora_fim),
+            diasAntecedencia: Number(al.dias_antecedencia || 0)
+          }))
+        });
+
+        await Promise.all([carregarAgendamentos(), carregarEscalonamentosPendentes()]);
+
+        if (res.envioAutomatico) {
+          mostrarSucesso('Pré-agenda confirmada e cronograma enviado automaticamente via WhatsApp!');
+        } else {
+          mostrarSucesso('Pré-agenda confirmada com sucesso!');
+          if (res.manualUrl) {
+            window.open(res.manualUrl, '_blank', 'noopener,noreferrer');
+          }
+        }
+      } catch (err: any) {
+        mostrarErro(err?.message || 'Não foi possível confirmar a pré-agenda do combo.');
+      } finally {
+        setConfirmandoPreAgendaId(null);
+      }
+    },
+    [loja, usuario?.id, carregarAgendamentos, carregarEscalonamentosPendentes, mostrarSucesso, mostrarErro]
+  );
 
   // Badge de Status
   const renderBadgeStatus = (status: StatusAgendamento, requerAcaoGerencia?: boolean) => {
@@ -1020,6 +1083,12 @@ export const AgendaServicosLoja: React.FC = () => {
                             Equipe ({item.alocacoes_equipe?.length || 0} etapas)
                           </span>
                         )}
+                        {item.combo_multi_dias && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-black border border-amber-300">
+                            <CalendarIcon className="w-3 h-3 text-amber-800" />
+                            Multi-Dias
+                          </span>
+                        )}
                       </div>
 
                       <div className={`flex items-center gap-3 text-xs flex-wrap ${
@@ -1037,6 +1106,9 @@ export const AgendaServicosLoja: React.FC = () => {
                               const horaFimFmt = Number.isNaN(dtFim.getTime())
                                 ? '--:--'
                                 : `${String(dtFim.getHours()).padStart(2, '0')}:${String(dtFim.getMinutes()).padStart(2, '0')}`;
+                              const dtExec =
+                                aloc.data_execucao ||
+                                extrairDataExecucaoDeAlocacao(aloc.data_hora_inicio, item.data_agendamento);
                               const nomeEtapa = aloc.etapa?.nome_etapa || 'Etapa';
                               return (
                                 <span
@@ -1050,8 +1122,13 @@ export const AgendaServicosLoja: React.FC = () => {
                                       ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
                                       : 'bg-emerald-50 text-black border-emerald-200'
                                   }`}
-                                  title={`${nomeEtapa}: ${horaIniFmt}–${horaFimFmt}`}
+                                  title={`${formatarDataPtBr(dtExec)} • ${nomeEtapa}: ${horaIniFmt}–${horaFimFmt}`}
                                 >
+                                  {item.combo_multi_dias && dtExec && (
+                                    <span className="font-mono text-[10px] opacity-80">
+                                      {formatarDataPtBr(dtExec).slice(0, 5)} ·
+                                    </span>
+                                  )}
                                   <span>{nomeEtapa}:</span>
                                   <span className="font-bold">
                                     {aloc.profissional?.nome_completo || 'Pendente'}
@@ -1175,40 +1252,90 @@ export const AgendaServicosLoja: React.FC = () => {
                     {/* 6. AÇÕES */}
                     <div className="flex items-center justify-start md:justify-end gap-1.5 flex-wrap">
                       {/* 1 Ação Principal Contextual */}
-                      {precisaAcaoGerencia(item) && (
-                        podeResolverEquipeGerencia ? (
-                          <button
-                            type="button"
-                            onClick={() => setAgendamentoParaResolverEquipe(item)}
-                            className="bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold rounded-xl px-3.5 py-1.5 text-xs shadow-xs transition-colors cursor-pointer inline-flex items-center gap-1.5"
-                            title="Definir equipe completa e confirmar agendamento"
-                          >
-                            <Users className="w-3.5 h-3.5" />
-                            <span>Montar / Resolver Equipe</span>
-                          </button>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-amber-100 text-black border border-amber-300">
-                            <AlertTriangle className="w-3 h-3" />
-                            Restrito à Gerência
-                          </span>
-                        )
-                      )}
+                      {(() => {
+                        const ehEquipeCombo =
+                          item.modo_atendimento === 'equipe' && (item.alocacoes_equipe?.length || 0) > 0;
+                        const todasAlocsComProfissional =
+                          ehEquipeCombo &&
+                          (item.alocacoes_equipe || []).every((al) => Boolean(al.profissional_id));
+                        const finalizadoOuCancelado =
+                          item.status_agendamento === 'cancelado' || item.status_agendamento === 'concluido';
 
-                      {item.modo_atendimento === 'equipe' &&
-                        !precisaAcaoGerencia(item) &&
-                        item.status_agendamento !== 'cancelado' &&
-                        item.status_agendamento !== 'concluido' &&
-                        podeResolverEquipeGerencia && (
-                          <button
-                            type="button"
-                            onClick={() => setAgendamentoParaResolverEquipe(item)}
-                            className="bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-semibold rounded-xl px-2.5 py-1.5 text-xs transition-colors cursor-pointer inline-flex items-center gap-1"
-                            title="Revisar ou trocar profissionais da equipe"
-                          >
-                            <Users className="w-3.5 h-3.5" />
-                            <span>Equipe</span>
-                          </button>
-                        )}
+                        return (
+                          <>
+                            {precisaAcaoGerencia(item) && (
+                              podeResolverEquipeGerencia ? (
+                                <>
+                                  {todasAlocsComProfissional && (
+                                    <button
+                                      type="button"
+                                      disabled={confirmandoPreAgendaId === item.id}
+                                      onClick={() => handleConfirmarPreAgendaCombo(item)}
+                                      className="bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold rounded-xl px-3.5 py-1.5 text-xs shadow-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                                      title="Aprovar e confirmar cronograma pré-montado enviando WhatsApp ao cliente"
+                                    >
+                                      {confirmandoPreAgendaId === item.id ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      ) : (
+                                        <CheckCircle2 className="w-3.5 h-3.5" />
+                                      )}
+                                      <span>Confirmar Pré-Agenda</span>
+                                    </button>
+                                  )}
+
+                                  {ehEquipeCombo && item.combo_multi_dias ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => setAgendamentoParaGerenciarCombo(item)}
+                                      className="bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-bold rounded-xl px-3 py-1.5 text-xs transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                                      title="Editar datas, horários e profissionais do combo"
+                                    >
+                                      <CalendarIcon className="w-3.5 h-3.5" />
+                                      <span>Editar / Reorganizar Agenda do Combo</span>
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      onClick={() => setAgendamentoParaResolverEquipe(item)}
+                                      className={`${
+                                        todasAlocsComProfissional
+                                          ? 'bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-semibold'
+                                          : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold shadow-xs'
+                                      } rounded-xl px-3.5 py-1.5 text-xs transition-colors cursor-pointer inline-flex items-center gap-1.5`}
+                                      title="Definir equipe completa e confirmar agendamento"
+                                    >
+                                      <Users className="w-3.5 h-3.5" />
+                                      <span>
+                                        {todasAlocsComProfissional ? 'Editar Equipe' : 'Montar / Resolver Equipe'}
+                                      </span>
+                                    </button>
+                                  )}
+                                </>
+                              ) : (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-amber-100 text-black border border-amber-300">
+                                  <AlertTriangle className="w-3 h-3" />
+                                  Restrito à Gerência
+                                </span>
+                              )
+                            )}
+
+                            {ehEquipeCombo &&
+                              !precisaAcaoGerencia(item) &&
+                              !finalizadoOuCancelado &&
+                              podeResolverEquipeGerencia && (
+                                <button
+                                  type="button"
+                                  onClick={() => setAgendamentoParaGerenciarCombo(item)}
+                                  className="bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-semibold rounded-xl px-2.5 py-1.5 text-xs transition-colors cursor-pointer inline-flex items-center gap-1"
+                                  title="Editar / Reorganizar datas, horários e profissionais do combo"
+                                >
+                                  <CalendarIcon className="w-3.5 h-3.5" />
+                                  <span>Editar / Reorganizar Agenda do Combo</span>
+                                </button>
+                              )}
+                          </>
+                        );
+                      })()}
 
                       {item.status_agendamento === 'agendado' && (
                         <button
@@ -1514,6 +1641,22 @@ export const AgendaServicosLoja: React.FC = () => {
           gerenteUsuarioId={usuario?.id}
           colaboradoresPrestadores={profissionais}
           onEquipeResolvida={() => {
+            carregarAgendamentos();
+            carregarEscalonamentosPendentes();
+          }}
+        />
+      )}
+
+      {/* 13. MODAL EDITOR COMPLETO DE AGENDA DO COMBO (MULTI-DIAS / HORÁRIOS / EQUIPE) */}
+      {agendamentoParaGerenciarCombo && loja && (
+        <ModalGerenciarAgendaCombo
+          isOpen={Boolean(agendamentoParaGerenciarCombo)}
+          onClose={() => setAgendamentoParaGerenciarCombo(null)}
+          agendamento={agendamentoParaGerenciarCombo}
+          loja={loja}
+          usuarioResponsavelId={usuario?.id}
+          colaboradoresPrestadores={profissionais}
+          onAgendaConfirmada={() => {
             carregarAgendamentos();
             carregarEscalonamentosPendentes();
           }}
