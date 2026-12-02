@@ -18,7 +18,8 @@ import {
   RefreshCw,
   ExternalLink,
   CheckCircle2,
-  Calendar
+  Calendar,
+  Pencil
 } from 'lucide-react';
 import {
   calcularDuracaoTotalComboServicos,
@@ -43,6 +44,8 @@ interface ConstrutorKitComboProps {
   permiteEscalonamentoGerencia?: boolean;
   onChangePermiteEscalonamentoGerencia?: (valor: boolean) => void;
   limiteHorasComboDia?: number;
+  onEditarItemFilho?: (produtoFilhoId: string) => void;
+  recarregarChave?: number;
   onAplicarCustoCalculado?: (custo: number) => void;
   onAplicarPrecoSugerido?: (precoAvulso: number) => void;
   onDuracaoTotalCalculada?: (duracaoMin: number) => void;
@@ -68,6 +71,8 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
   permiteEscalonamentoGerencia = true,
   onChangePermiteEscalonamentoGerencia,
   limiteHorasComboDia = 6,
+  onEditarItemFilho,
+  recarregarChave = 0,
   onAplicarCustoCalculado,
   onAplicarPrecoSugerido,
   onDuracaoTotalCalculada,
@@ -110,7 +115,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
       setVariacaoSelecionadaId('');
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [lojaId, tipoItem, ehCombo, produtoAtualId]);
+  }, [lojaId, tipoItem, ehCombo, produtoAtualId, recarregarChave]);
 
   const mapaProdutosFilho = useMemo(() => {
     const mapa = new Map<string, Produto>();
@@ -727,14 +732,26 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                             />
                           </td>
                           <td className="py-2 px-2 text-center">
-                            <button
-                              type="button"
-                              onClick={() => handleRemoverItem(idx)}
-                              className="p-1.5 rounded-lg bg-slate-100 hover:bg-rose-100 text-black border border-slate-300 cursor-pointer"
-                              title="Remover componente"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
+                            <div className="inline-flex items-center gap-1">
+                              {onEditarItemFilho && (
+                                <button
+                                  type="button"
+                                  onClick={() => onEditarItemFilho(item.produto_filho_id)}
+                                  className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 cursor-pointer"
+                                  title="Editar este serviço/produto"
+                                >
+                                  <Pencil className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => handleRemoverItem(idx)}
+                                className="p-1.5 rounded-lg bg-slate-100 hover:bg-rose-100 text-black border border-slate-300 cursor-pointer"
+                                title="Remover componente"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
                           </td>
                         </tr>
                       );
@@ -890,6 +907,16 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                           >
                             <ArrowDown className="w-3.5 h-3.5" />
                           </button>
+                          {onEditarItemFilho && (
+                            <button
+                              type="button"
+                              onClick={() => onEditarItemFilho(item.produto_filho_id)}
+                              className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 cursor-pointer"
+                              title="Editar este serviço/produto"
+                            >
+                              <Pencil className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           <button
                             type="button"
                             onClick={() => handleRemoverItem(idx)}
@@ -901,11 +928,11 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                         </div>
                       </div>
 
-                      {/* Profissionais Herdados Automaticamente */}
+                      {/* Profissionais Habilitados Automaticamente */}
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700">
                           <Users className="w-3.5 h-3.5 text-emerald-700" />
-                          Profissionais herdados ({profsHerdados.length}):
+                          Profissionais habilitados ({profsHerdados.length}):
                         </span>
                         {profsHerdados.length > 0 ? (
                           profsHerdados.map((p) => (
@@ -918,7 +945,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                           ))
                         ) : (
                           <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-black border border-amber-300">
-                            Nenhum vinculado neste serviço
+                            Nenhum profissional habilitado
                           </span>
                         )}
                       </div>

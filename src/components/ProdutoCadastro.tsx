@@ -43,13 +43,15 @@ import {
   UserCheck,
   Home,
   ExternalLink,
-  Copy
+  Copy,
+  Pencil
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { usePermissions } from '../hooks/usePermissions';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { ProdutoService } from '../services/produtoService';
+import { overlayStackService } from '../services/overlayStackService';
 import {
   ehUrlExternaParaEspelhar,
   ehUrlStorageProjeto,
@@ -585,6 +587,12 @@ export const ProdutoCadastro: React.FC = () => {
   const { id } = useParams<{ id?: string }>();
   const ehEdicao = Boolean(id);
   const clonarId = !ehEdicao ? searchParams.get('clonar') : null;
+  const retornoComboRaw = searchParams.get('retorno_combo');
+  const retornoCombo =
+    retornoComboRaw && retornoComboRaw.startsWith('/') && !retornoComboRaw.startsWith('//')
+      ? retornoComboRaw
+      : null;
+  const [recarregarComboChave, setRecarregarComboChave] = useState<number>(0);
   const nomeInputRef = useRef<HTMLInputElement | null>(null);
   const [nomeOrigemClone, setNomeOrigemClone] = useState<string | null>(null);
   const { loja, setLoja } = useAuth();
@@ -1187,30 +1195,248 @@ export const ProdutoCadastro: React.FC = () => {
     };
   }, [limparFormularioCompleto]);
 
-  // Saída confirmada para a listagem de produtos
+  const CHAVE_RASCUNHO_COMBO = loja?.id ? `hubi_combo_edit_draft_${loja.id}` : '';
+
+  const voltarParaOrigem = useCallback(() => {
+    navigate(retornoCombo || '/products');
+  }, [navigate, retornoCombo]);
+
+  // Saída confirmada para a origem (Combo pai se em edição rápida, ou listagem de produtos)
   const handleVoltarParaProdutos = useCallback(() => {
     verificarSaidaComConfirmacao(() => {
       revogarPreviewUrls();
       setTemAlteracoesNaoSalvas(false);
       setSnapshotInicial('');
       try {
-        sessionStorage.removeItem(CHAVE_RASCUNHO);
-        sessionStorage.removeItem('hubi_origem_cadastro_produto');
+        if (!retornoCombo) {
+          sessionStorage.removeItem(CHAVE_RASCUNHO);
+          sessionStorage.removeItem('hubi_origem_cadastro_produto');
+          if (CHAVE_RASCUNHO_COMBO) {
+            sessionStorage.removeItem(CHAVE_RASCUNHO_COMBO);
+          }
+        }
       } catch {}
-      navigate('/products');
+      voltarParaOrigem();
     });
-  }, [verificarSaidaComConfirmacao, revogarPreviewUrls, setTemAlteracoesNaoSalvas, CHAVE_RASCUNHO, navigate]);
+  }, [
+    verificarSaidaComConfirmacao,
+    revogarPreviewUrls,
+    setTemAlteracoesNaoSalvas,
+    CHAVE_RASCUNHO,
+    CHAVE_RASCUNHO_COMBO,
+    retornoCombo,
+    voltarParaOrigem
+  ]);
 
-  // Interceptação de ESC para sair do formulário com confirmação de alterações pendentes
+  const restaurarRascunhoComboSeExistir = useCallback((): boolean => {
+    if (retornoCombo || !CHAVE_RASCUNHO_COMBO) return false;
+    try {
+      const raw = sessionStorage.getItem(CHAVE_RASCUNHO_COMBO);
+      if (!raw) return false;
+      const parsed = JSON.parse(raw);
+      const rotaAtual = `${location.pathname}${location.search}`;
+      if (!parsed || parsed.rotaOrigem !== rotaAtual) return false;
+      if (parsed.timestamp && Date.now() - Number(parsed.timestamp) > 2 * 60 * 60 * 1000) {
+        sessionStorage.removeItem(CHAVE_RASCUNHO_COMBO);
+        return false;
+      }
+
+      sessionStorage.removeItem(CHAVE_RASCUNHO_COMBO);
+      if (parsed.ativo !== undefined) setAtivo(Boolean(parsed.ativo));
+      if (parsed.nome !== undefined) setNome(String(parsed.nome));
+      if (parsed.codigoInterno !== undefined) setCodigoInterno(String(parsed.codigoInterno));
+      if (parsed.codigoBarras !== undefined) setCodigoBarras(String(parsed.codigoBarras));
+      if (parsed.categoriaId !== undefined) setCategoriaId(String(parsed.categoriaId));
+      if (parsed.subcategoriaId !== undefined) setSubcategoriaId(String(parsed.subcategoriaId));
+      if (parsed.subSubcategoriaId !== undefined) setSubSubcategoriaId(String(parsed.subSubcategoriaId));
+      if (parsed.fornecedorId !== undefined) setFornecedorId(String(parsed.fornecedorId));
+      if (parsed.descricao !== undefined) setDescricao(String(parsed.descricao));
+      if (parsed.tipoUnidade !== undefined) setTipoUnidade(String(parsed.tipoUnidade));
+      if (parsed.tipoItem === 'produto' || parsed.tipoItem === 'servico') setTipoItem(parsed.tipoItem);
+      if (parsed.precoCusto !== undefined) setPrecoCusto(String(parsed.precoCusto));
+      if (parsed.precoVendaVarejo !== undefined) setPrecoVendaVarejo(String(parsed.precoVendaVarejo));
+      if (parsed.precoVendaAtacado !== undefined) setPrecoVendaAtacado(String(parsed.precoVendaAtacado));
+      if (parsed.tipoMinimoAtacado !== undefined) setTipoMinimoAtacado(parsed.tipoMinimoAtacado);
+      if (parsed.qtdMinimaAtacado !== undefined) setQtdMinimaAtacado(String(parsed.qtdMinimaAtacado));
+      if (parsed.valorMinimoAtacado !== undefined) setValorMinimoAtacado(String(parsed.valorMinimoAtacado));
+      if (parsed.precoVendaAutoatacado !== undefined) setPrecoVendaAutoatacado(String(parsed.precoVendaAutoatacado));
+      if (parsed.tipoMinimoAutoatacado !== undefined) setTipoMinimoAutoatacado(parsed.tipoMinimoAutoatacado);
+      if (parsed.qtdMinimaAutoatacado !== undefined) setQtdMinimaAutoatacado(String(parsed.qtdMinimaAutoatacado));
+      if (parsed.valorMinimoAutoatacado !== undefined) setValorMinimoAutoatacado(String(parsed.valorMinimoAutoatacado));
+      if (parsed.precoPromocional !== undefined) setPrecoPromocional(String(parsed.precoPromocional));
+      if (parsed.promocaoAtiva !== undefined) setPromocaoAtiva(Boolean(parsed.promocaoAtiva));
+      if (parsed.quantidadeEstoque !== undefined) setQuantidadeEstoque(String(parsed.quantidadeEstoque));
+      if (parsed.estoqueMinimoAlerta !== undefined) setEstoqueMinimoAlerta(String(parsed.estoqueMinimoAlerta));
+      if (parsed.dataValidade !== undefined) setDataValidade(String(parsed.dataValidade));
+      if (parsed.exibirCatalogo !== undefined) setExibirCatalogo(Boolean(parsed.exibirCatalogo));
+      if (parsed.exclusivoCombo !== undefined) setExclusivoCombo(Boolean(parsed.exclusivoCombo));
+      if (parsed.ehCombo !== undefined) setEhCombo(Boolean(parsed.ehCombo));
+      if (parsed.destaque !== undefined) setDestaque(Boolean(parsed.destaque));
+      if (parsed.requerAgendamento !== undefined) setRequerAgendamento(Boolean(parsed.requerAgendamento));
+      if (parsed.duracaoEstimadaMinutos !== undefined) {
+        setDuracaoEstimadaMinutos(Number(parsed.duracaoEstimadaMinutos) || 30);
+      }
+      if (parsed.diasAntecedenciaPadrao !== undefined) {
+        setDiasAntecedenciaPadrao(Math.max(0, Number(parsed.diasAntecedenciaPadrao) || 0));
+      }
+      if (parsed.localPrestacaoServico !== undefined) setLocalPrestacaoServico(parsed.localPrestacaoServico);
+      if (parsed.modoTaxaDomicilio !== undefined) setModoTaxaDomicilio(parsed.modoTaxaDomicilio);
+      if (parsed.taxaDeslocamentoEspecifica !== undefined) {
+        setTaxaDeslocamentoEspecifica(parsed.taxaDeslocamentoEspecifica);
+      }
+      if (parsed.abaterTaxaDomicilioAoFecharServico !== undefined) {
+        setAbaterTaxaDomicilioAoFecharServico(Boolean(parsed.abaterTaxaDomicilioAoFecharServico));
+      }
+      if (parsed.permiteEscalonamentoGerencia !== undefined) {
+        setPermiteEscalonamentoGerencia(Boolean(parsed.permiteEscalonamentoGerencia));
+      }
+      if (Array.isArray(parsed.itensCombo)) {
+        setItensCombo(parsed.itensCombo);
+      }
+      if (Array.isArray(parsed.fotosUrls)) {
+        const cap = parsed.fotoPrincipal || parsed.fotosUrls[0] || '';
+        setFotosUrls(promoverFotoParaCapa(parsed.fotosUrls, cap));
+        setFotoPrincipal(cap);
+      }
+      setRecarregarComboChave((v) => v + 1);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [CHAVE_RASCUNHO_COMBO, location.pathname, location.search, retornoCombo]);
+
+  // Restaura rascunho de combo ao retornar no modo criação (/products/create ou /products/new)
+  useEffect(() => {
+    if (ehEdicao || clonarId || retornoCombo || !loja?.id) return;
+    restaurarRascunhoComboSeExistir();
+  }, [ehEdicao, clonarId, retornoCombo, loja?.id, restaurarRascunhoComboSeExistir]);
+
+  const handleEditarItemFilhoCombo = useCallback(
+    (produtoFilhoId: string) => {
+      if (!produtoFilhoId || !loja?.id) return;
+      const rotaAtual = `${location.pathname}${location.search}`;
+      try {
+        const payload = {
+          rotaOrigem: rotaAtual,
+          ativo,
+          nome,
+          codigoInterno,
+          codigoBarras,
+          categoriaId,
+          subcategoriaId,
+          subSubcategoriaId,
+          fornecedorId,
+          descricao,
+          tipoUnidade,
+          tipoItem,
+          precoCusto,
+          precoVendaVarejo,
+          precoVendaAtacado,
+          tipoMinimoAtacado,
+          qtdMinimaAtacado,
+          valorMinimoAtacado,
+          precoVendaAutoatacado,
+          tipoMinimoAutoatacado,
+          qtdMinimaAutoatacado,
+          valorMinimoAutoatacado,
+          precoPromocional,
+          promocaoAtiva,
+          quantidadeEstoque,
+          estoqueMinimoAlerta,
+          dataValidade,
+          exibirCatalogo,
+          exclusivoCombo,
+          ehCombo,
+          destaque,
+          requerAgendamento,
+          duracaoEstimadaMinutos,
+          diasAntecedenciaPadrao,
+          localPrestacaoServico,
+          modoTaxaDomicilio,
+          taxaDeslocamentoEspecifica,
+          abaterTaxaDomicilioAoFecharServico,
+          permiteEscalonamentoGerencia,
+          itensCombo,
+          fotosUrls,
+          fotoPrincipal,
+          timestamp: Date.now()
+        };
+        if (CHAVE_RASCUNHO_COMBO) {
+          sessionStorage.setItem(CHAVE_RASCUNHO_COMBO, JSON.stringify(payload));
+        }
+      } catch (e) {
+        console.warn('Erro ao salvar rascunho do combo:', e);
+      }
+
+      setTemAlteracoesNaoSalvas(false);
+      navigate(`/products/edit/${produtoFilhoId}?retorno_combo=${encodeURIComponent(rotaAtual)}`);
+    },
+    [
+      loja?.id,
+      location.pathname,
+      location.search,
+      CHAVE_RASCUNHO_COMBO,
+      ativo,
+      nome,
+      codigoInterno,
+      codigoBarras,
+      categoriaId,
+      subcategoriaId,
+      subSubcategoriaId,
+      fornecedorId,
+      descricao,
+      tipoUnidade,
+      tipoItem,
+      precoCusto,
+      precoVendaVarejo,
+      precoVendaAtacado,
+      tipoMinimoAtacado,
+      qtdMinimaAtacado,
+      valorMinimoAtacado,
+      precoVendaAutoatacado,
+      tipoMinimoAutoatacado,
+      qtdMinimaAutoatacado,
+      valorMinimoAutoatacado,
+      precoPromocional,
+      promocaoAtiva,
+      quantidadeEstoque,
+      estoqueMinimoAlerta,
+      dataValidade,
+      exibirCatalogo,
+      exclusivoCombo,
+      ehCombo,
+      destaque,
+      requerAgendamento,
+      duracaoEstimadaMinutos,
+      diasAntecedenciaPadrao,
+      localPrestacaoServico,
+      modoTaxaDomicilio,
+      taxaDeslocamentoEspecifica,
+      abaterTaxaDomicilioAoFecharServico,
+      permiteEscalonamentoGerencia,
+      itensCombo,
+      fotosUrls,
+      fotoPrincipal,
+      setTemAlteracoesNaoSalvas,
+      navigate
+    ]
+  );
+
+  // Interceptação de ESC para sair do formulário retornando à origem sem fechar sobre modais filhos
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         if (
+          overlayStackService.getCount() > 0 ||
           modalCategorias ||
           modalFotosInternetAberto ||
           modalOnboardingSerpApiAberto ||
           modalCameraAoVivoAberto ||
-          modalDuvidaAberto
+          modalDuvidaAberto ||
+          modalRadarAberto ||
+          Boolean(duplicadoModal) ||
+          modalDivergenciaPrecoComboAberto ||
+          acaoPendenteConfirmacaoTipo !== null
         ) {
           return;
         }
@@ -1229,7 +1455,11 @@ export const ProdutoCadastro: React.FC = () => {
     modalFotosInternetAberto,
     modalOnboardingSerpApiAberto,
     modalCameraAoVivoAberto,
-    modalDuvidaAberto
+    modalDuvidaAberto,
+    modalRadarAberto,
+    duplicadoModal,
+    modalDivergenciaPrecoComboAberto,
+    acaoPendenteConfirmacaoTipo
   ]);
 
   // Salva o rascunho em sessionStorage para que, se o usuário for para Cadastros & Tabelas, volte com tudo preenchido
@@ -1726,6 +1956,7 @@ export const ProdutoCadastro: React.FC = () => {
           });
           setSnapshotInicial(snapStr);
           setTemAlteracoesNaoSalvas(false);
+          restaurarRascunhoComboSeExistir();
         }
       } catch (err) {
         console.error('Erro ao carregar produto para alteração:', err);
@@ -3072,15 +3303,19 @@ export const ProdutoCadastro: React.FC = () => {
 
       setSalvando(false);
       revogarPreviewUrls();
-      sessionStorage.removeItem(CHAVE_RASCUNHO);
-      sessionStorage.removeItem('hubi_origem_cadastro_produto');
+      if (!retornoCombo) {
+        sessionStorage.removeItem(CHAVE_RASCUNHO);
+        sessionStorage.removeItem('hubi_origem_cadastro_produto');
+      } else if (CHAVE_RASCUNHO_COMBO) {
+        // Mantém rascunho do combo pai intacto até ser restaurado ao voltar
+      }
       setTemAlteracoesNaoSalvas(false);
       mostrarSucesso(
         tipoItem === 'servico'
           ? (ehEdicao ? 'Serviço atualizado com sucesso!' : 'Serviço cadastrado com sucesso!')
           : (ehEdicao ? 'Produto atualizado com sucesso!' : 'Produto cadastrado com sucesso!')
       );
-      navigate('/products');
+      voltarParaOrigem();
     } catch (err: unknown) {
       const mensagemErro = err instanceof Error ? err.message : 'Tente novamente.';
       logger.error('ProdutoCadastro', 'salvarProduto', err, {
@@ -3113,7 +3348,7 @@ export const ProdutoCadastro: React.FC = () => {
         <MobileHeader
           titulo={ehEdicao ? 'Editar Produto / Serviço' : 'Cadastrar Produto / Serviço'}
           subtitulo="Preencha as informações abaixo ou tire uma foto para preenchimento automático por IA"
-          fallbackVoltar="/products"
+          fallbackVoltar={retornoCombo || '/products'}
           onVoltar={handleVoltarParaProdutos}
         />
       </div>
@@ -3126,6 +3361,7 @@ export const ProdutoCadastro: React.FC = () => {
               type="button"
               onClick={handleVoltarParaProdutos}
               className="p-2 rounded-xl bg-white dark:bg-[#000000] border border-slate-200 dark:border-[#1E293B] text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white transition cursor-pointer"
+              title={retornoCombo ? 'Voltar para o Kit / Combo' : 'Voltar para Produtos'}
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
@@ -3139,6 +3375,25 @@ export const ProdutoCadastro: React.FC = () => {
             </div>
           </div>
         </div>
+
+        {/* Banner Informativo de Edição Rápida de Item de Kit / Combo */}
+        {retornoCombo && (
+          <div className="p-3.5 rounded-2xl border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/30 text-black dark:text-emerald-100 flex items-center justify-between gap-3 text-sm shadow-2xs animate-in fade-in flex-wrap">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Pencil className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+              <span>
+                Editando item de um Kit / Combo. Ao salvar, voltar ou pressionar <strong>ESC</strong>, você retornará automaticamente para o combo.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={handleVoltarParaProdutos}
+              className="px-3 py-1 rounded-xl bg-white hover:bg-slate-100 text-black border border-slate-300 text-xs font-bold cursor-pointer shrink-0 transition"
+            >
+              Voltar ao Combo
+            </button>
+          </div>
+        )}
 
         {/* Banner Informativo de Clonagem Rápida */}
         {!ehEdicao && nomeOrigemClone && (
@@ -4121,6 +4376,8 @@ export const ProdutoCadastro: React.FC = () => {
                     permiteEscalonamentoGerencia={permiteEscalonamentoGerencia}
                     onChangePermiteEscalonamentoGerencia={setPermiteEscalonamentoGerencia}
                     limiteHorasComboDia={Number(loja?.limite_horas_combo_dia || 6)}
+                    onEditarItemFilho={handleEditarItemFilhoCombo}
+                    recarregarChave={recarregarComboChave}
                     onAplicarCustoCalculado={(custo) => setPrecoCusto(custo.toFixed(2))}
                     onAplicarPrecoSugerido={(precoAvulso) => setPrecoVendaVarejo(precoAvulso.toFixed(2))}
                     onDuracaoTotalCalculada={(totalMin) => setDuracaoEstimadaMinutos(totalMin)}
@@ -4532,6 +4789,8 @@ export const ProdutoCadastro: React.FC = () => {
                   }}
                   itens={itensCombo}
                   onChangeItens={setItensCombo}
+                  onEditarItemFilho={handleEditarItemFilhoCombo}
+                  recarregarChave={recarregarComboChave}
                   onAplicarCustoCalculado={(custo) => setPrecoCusto(custo.toFixed(2))}
                   onAplicarPrecoSugerido={(precoAvulso) => setPrecoVendaVarejo(precoAvulso.toFixed(2))}
                   onEstoqueVirtualCalculado={(est) => setQuantidadeEstoque(String(est))}
@@ -4983,24 +5242,35 @@ export const ProdutoCadastro: React.FC = () => {
             </label>
           </div>
 
-          {/* Botão Principal de Submissão ("Salvar Alterações") */}
-          <button
-            type="submit"
-            disabled={salvando}
-            className="w-full py-3.5 bg-emerald-300 hover:bg-emerald-400 active:bg-emerald-500 text-black border border-emerald-400 font-bold rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2 text-sm disabled:opacity-50 cursor-pointer"
-          >
-            {salvando ? (
-              <>
-                <Loader2 className="w-5 h-5 animate-spin" />
-                <span>{ehEdicao ? 'Salvando Alterações na Rubi...' : (tipoItem === 'servico' ? 'Cadastrando Serviço na Rubi...' : 'Cadastrando Produto na Rubi...')}</span>
-              </>
-            ) : (
-              <>
-                <CheckCircle2 className="w-5 h-5" />
-                <span>{tipoItem === 'servico' ? 'Salvar Serviço' : 'Salvar Produto'}</span>
-              </>
-            )}
-          </button>
+          {/* Botões de Ação do Formulário (Cancelar + Salvar Alterações) */}
+          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+            <button
+              type="button"
+              disabled={salvando}
+              onClick={handleVoltarParaProdutos}
+              className="sm:w-44 py-3.5 bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-bold rounded-xl shadow-xs transition-colors flex items-center justify-center gap-2 text-sm disabled:opacity-50 cursor-pointer"
+            >
+              <span>Cancelar</span>
+            </button>
+
+            <button
+              type="submit"
+              disabled={salvando}
+              className="flex-1 py-3.5 bg-emerald-300 hover:bg-emerald-400 active:bg-emerald-500 text-black border border-emerald-400 font-bold rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2 text-sm disabled:opacity-50 cursor-pointer"
+            >
+              {salvando ? (
+                <>
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                  <span>{ehEdicao ? 'Salvando Alterações na Rubi...' : (tipoItem === 'servico' ? 'Cadastrando Serviço na Rubi...' : 'Cadastrando Produto na Rubi...')}</span>
+                </>
+              ) : (
+                <>
+                  <CheckCircle2 className="w-5 h-5" />
+                  <span>{tipoItem === 'servico' ? 'Salvar Serviço' : 'Salvar Produto'}</span>
+                </>
+              )}
+            </button>
+          </div>
         </form>
       </div>
 

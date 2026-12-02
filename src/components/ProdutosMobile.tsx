@@ -536,6 +536,13 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   // ESTADO DO PRODUTO EM EDIÇÃO / CADASTRO
   // =========================================================================
   const [produtoEditando, setProdutoEditando] = useState<Produto | null>(null);
+const [comboRetornoMobile, setComboRetornoMobile] = useState<{
+  produtoEditando: Produto | null;
+  formData: any;
+  telaAnterior: 'novo' | 'detalhes';
+  snapshotInicial: string;
+} | null>(null);
+const [recarregarComboChaveMobile, setRecarregarComboChaveMobile] = useState<number>(0);
 
   // Regras de Precificação ativas da Loja (sincronização Atacado & Distribuidor)
   const regrasPrecificacaoLoja = useMemo(() => {
@@ -844,25 +851,63 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     };
   }, []);
 
+  const restaurarComboRetornoMobile = (): boolean => {
+    if (!comboRetornoMobile) return false;
+    const salvo = comboRetornoMobile;
+    setComboRetornoMobile(null);
+    setProdutoEditando(salvo.produtoEditando);
+    setFormData(salvo.formData);
+    setSnapshotInicialForm(salvo.snapshotInicial);
+    setTelaAtiva(salvo.telaAnterior);
+    setRecarregarComboChaveMobile((v) => v + 1);
+    return true;
+  };
+
+  const handleEditarItemFilhoMobile = async (produtoFilhoId: string) => {
+    if (!produtoFilhoId || !loja?.id) return;
+    let alvo = produtos.find((p) => p.id === produtoFilhoId) || null;
+    if (!alvo) {
+      const { data } = await supabase
+        .from('produtos')
+        .select('*')
+        .eq('loja_id', loja.id)
+        .eq('id', produtoFilhoId)
+        .maybeSingle();
+      if (data) alvo = data as Produto;
+    }
+    if (!alvo) {
+      setMensagemFeedback({ texto: 'Não foi possível localizar o item para edição rápida.', tipo: 'erro' });
+      return;
+    }
+    setComboRetornoMobile({
+      produtoEditando,
+      formData,
+      telaAnterior: telaAtiva === 'novo' ? 'novo' : 'detalhes',
+      snapshotInicial: snapshotInicialForm
+    });
+    abrirEditarProduto(alvo, 'cadastro');
+  };
+
   const fecharFormularioComConfirmacao = () => {
+    const finalizarSaida = () => {
+      revogarPreviewUrls();
+      limparCacheVisaoIA();
+      if (!restaurarComboRetornoMobile()) {
+        setSnapshotInicialForm('');
+        setTelaAtiva('lista');
+      }
+    };
+
     if (temAlteracoesFormulario) {
       confirmar({
         titulo: 'Descartar Alterações?',
         mensagem: 'Você tem dados alterados no produto que não foram salvos. Deseja sair e descartar as alterações?',
         textoConfirmar: 'Descartar e Sair',
         textoCancelar: 'Continuar Editando',
-        onConfirmar: () => {
-          revogarPreviewUrls();
-          limparCacheVisaoIA();
-          setSnapshotInicialForm('');
-          setTelaAtiva('lista');
-        }
+        onConfirmar: finalizarSaida
       });
     } else {
-      revogarPreviewUrls();
-      limparCacheVisaoIA();
-      setSnapshotInicialForm('');
-      setTelaAtiva('lista');
+      finalizarSaida();
     }
   };
 
@@ -2146,10 +2191,12 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       }
 
       revogarPreviewUrls();
-      setSnapshotInicialForm('');
       setSalvandoProduto(false);
-      setTelaAtiva('lista');
       void onRecarregar();
+      if (!restaurarComboRetornoMobile()) {
+        setSnapshotInicialForm('');
+        setTelaAtiva('lista');
+      }
     } catch (err: any) {
       console.error('Erro ao salvar produto:', err);
       setMensagemFeedback({ texto: 'Não foi possível salvar o produto. Verifique os campos e tente novamente.', tipo: 'erro' });
@@ -4617,6 +4664,21 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           }
         />
 
+        {comboRetornoMobile && (
+          <div className="px-4 py-2.5 bg-emerald-50 border-b border-emerald-300 text-black text-xs flex items-center justify-between gap-2 shrink-0">
+            <span className="leading-snug">
+              Editando item de um Kit / Combo. Ao salvar, voltar ou pressionar <strong>ESC</strong>, você retornará automaticamente para o combo.
+            </span>
+            <button
+              type="button"
+              onClick={fecharFormularioComConfirmacao}
+              className="px-2.5 py-1 rounded-lg bg-white hover:bg-slate-100 text-black border border-slate-300 text-[11px] font-bold shrink-0 cursor-pointer"
+            >
+              Voltar
+            </button>
+          </div>
+        )}
+
         {/* Abas: CADASTRO | ESTOQUE (TELA007 / TELA008) */}
         <div
           className="flex shrink-0 border-b"
@@ -5501,6 +5563,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                               setFormData(prev => ({ ...prev, permiteEscalonamentoGerencia: val }))
                             }
                             limiteHorasComboDia={Number(loja?.limite_horas_combo_dia || 6)}
+                            onEditarItemFilho={handleEditarItemFilhoMobile}
+                            recarregarChave={recarregarComboChaveMobile}
                             onAplicarCustoCalculado={(custo) =>
                               setFormData(prev => ({ ...prev, precoCusto: custo.toFixed(2).replace('.', ',') }))
                             }
@@ -5829,6 +5893,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                           }
                           itens={formData.itensCombo || []}
                           onChangeItens={(novosItens) => setFormData(prev => ({ ...prev, itensCombo: novosItens }))}
+                          onEditarItemFilho={handleEditarItemFilhoMobile}
+                          recarregarChave={recarregarComboChaveMobile}
                           onAplicarCustoCalculado={(custo) =>
                             setFormData(prev => ({ ...prev, precoCusto: custo.toFixed(2).replace('.', ',') }))
                           }
@@ -6545,19 +6611,27 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           </div>
         )}
 
-        {/* Botão Inferior Salvar / Adicionar */}
+        {/* Botão Inferior Cancelar + Salvar / Adicionar */}
         {permissions.podeCadastrarAlterarProdutos && (
           <div
-            className="p-4 border-t shrink-0"
+            className="p-4 border-t shrink-0 flex items-center gap-2.5"
             style={{ backgroundColor: temaCores.bgRodape, borderColor: temaCores.bordaRodape }}
           >
+            <button
+              type="button"
+              disabled={salvandoProduto}
+              onClick={fecharFormularioComConfirmacao}
+              className="px-4 py-3.5 bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-bold rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50 text-sm shrink-0"
+            >
+              Cancelar
+            </button>
             <button
               type="button"
               disabled={salvandoProduto}
               onClick={() => {
                 void salvarProduto(false);
               }}
-              className="hubi-btn-cta w-full py-3.5 bg-emerald-600 hover:bg-emerald-700 text-white font-bold rounded-xl shadow-md transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 text-sm sm:text-base"
+              className="flex-1 py-3.5 bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 text-sm sm:text-base"
             >
               {salvandoProduto ? (
                 <Loader2 className="w-5 h-5 animate-spin" />
