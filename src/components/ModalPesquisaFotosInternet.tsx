@@ -11,9 +11,9 @@ import {
 } from '../services/geminiService';
 import {
   extrairRamoCurtoLoja,
-  montarQueryEnriquecidaComRamo,
-  montarQueryFotoServico,
-  ranquearEFiltrarFotosParaServico
+  montarQueryHierarquicaFotos,
+  ranquearEFiltrarFotosParaServico,
+  type ContextoHierarquicoBuscaFotos
 } from '../services/serpApiService';
 import { obterTermoEspecificoTaxonomia } from '../utils/categoriasHierarquia';
 import { SpinnerPesquisandoIA } from './SpinnerPesquisandoIA';
@@ -46,15 +46,6 @@ function ehFotoDominioBloqueado(foto: FotoResultadoInternet): boolean {
 
 function ehTermoBuscaGenerico(termo: string): boolean {
   return NOMES_TERMO_GENERICO.has(termo.trim().toLowerCase());
-}
-
-function simplificarTermoFallback(termo: string): string {
-  const palavras = termo
-    .trim()
-    .split(/\s+/)
-    .filter((p) => p.length > 1 && !/^(de|da|do|das|dos|para|com|em|e|ou)$/i.test(p));
-  if (palavras.length <= 2) return termo.trim();
-  return `${palavras[0]} ${palavras[1]}`.trim();
 }
 
 interface ModalPesquisaFotosInternetProps {
@@ -136,19 +127,17 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
     grupoNome,
     trilhaCategoria
   });
+  const contextoHierarquico: ContextoHierarquicoBuscaFotos = {
+    grupoNome: grupoNome?.trim() || undefined,
+    subcategoriaNome: subcategoriaNome?.trim() || undefined,
+    categoriaNome: categoriaNome?.trim() || undefined,
+    segmentoLoja: segmentoEfetivo || undefined,
+    especialidadeLoja: especialidadeEfetiva || undefined,
+    contextoCategoria: contextoCategoriaBusca || undefined
+  };
   const consultaEnriquecidaPreview =
-    (ehServico
-      ? montarQueryFotoServico(
-          termoBusca,
-          segmentoEfetivo,
-          especialidadeEfetiva,
-          contextoCategoriaBusca || undefined
-        )
-      : montarQueryEnriquecidaComRamo(
-          termoBusca,
-          segmentoEfetivo,
-          contextoCategoriaBusca || undefined
-        )) || termoBusca;
+    montarQueryHierarquicaFotos(termoBusca, contextoHierarquico, { ancorarEntreAspas: true }) ||
+    termoBusca;
 
   // Captura direta via Ctrl+V (Colar Imagem da área de transferência)
   useEffect(() => {
@@ -204,8 +193,12 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   }, [isOpen]);
 
   const realizarBusca = useCallback(
-    async (termo: string, termoSimplificadoOpcional?: string): Promise<number> => {
+    async (
+      termo: string,
+      opcoesBusca?: { termoSimplificadoOpcional?: string; ignorarCache?: boolean } | string
+    ): Promise<number> => {
       const termoTratado = termo.trim();
+      const ignorarCache = typeof opcoesBusca === 'object' ? Boolean(opcoesBusca?.ignorarCache) : false;
 
       if (!termoTratado && !fotoReferencia) {
         setErro('Digite o nome do produto ou selecione uma foto para pesquisar.');
@@ -229,33 +222,16 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
             segmentoEfetivo,
             loja,
             tipoItem,
-            contextoCategoriaBusca || undefined
+            contextoCategoriaBusca || undefined,
+            {
+              grupoNome: grupoNome?.trim() || undefined,
+              subcategoriaNome: subcategoriaNome?.trim() || undefined,
+              categoriaNome: categoriaNome?.trim() || undefined,
+              especialidadeLoja: especialidadeEfetiva || undefined,
+              ignorarCache
+            }
           )
         ).filter((f) => !ehFotoDominioBloqueado(f));
-
-        // Segunda tentativa automática com termo simplificado (Marca + Produto Principal)
-        if (resultados.length === 0 && termoTratado) {
-          const termoFallback = (
-            termoSimplificadoOpcional ||
-            termoSimplificadoIARef.current ||
-            simplificarTermoFallback(termoTratado)
-          ).trim();
-
-          if (termoFallback && termoFallback.toLowerCase() !== termoTratado.toLowerCase()) {
-            setTermoBusca(termoFallback);
-            resultados = (
-              await pesquisarFotosProdutoNaInternet(
-                termoFallback,
-                codigoBarrasValido,
-                fotoReferencia,
-                segmentoEfetivo,
-                loja,
-                tipoItem,
-                contextoCategoriaBusca || undefined
-              )
-            ).filter((f) => !ehFotoDominioBloqueado(f));
-          }
-        }
 
         if (tipoItem === 'servico') {
           resultados = ranquearEFiltrarFotosParaServico(resultados);
@@ -264,7 +240,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
         setFotosEncontradas(resultados);
         if (resultados.length === 0) {
           setErro(
-            'Nenhuma foto encontrada para este produto na web. Você também pode colar fotos copiadas da internet usando Ctrl+V ou colar o link abaixo.'
+            'Nenhuma foto encontrada para este item na web. Você também pode colar fotos copiadas da internet usando Ctrl+V ou colar o link abaixo.'
           );
         }
         return resultados.length;
@@ -295,7 +271,18 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
         setCarregando(false);
       }
     },
-    [codigoBarrasValido, contextoCategoriaBusca, fotoReferencia, loja, segmentoEfetivo, tipoItem]
+    [
+      categoriaNome,
+      codigoBarrasValido,
+      contextoCategoriaBusca,
+      especialidadeEfetiva,
+      fotoReferencia,
+      grupoNome,
+      loja,
+      segmentoEfetivo,
+      subcategoriaNome,
+      tipoItem
+    ]
   );
 
   useEffect(() => {
@@ -312,7 +299,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
       nomeLimpo && !ehTermoBuscaGenerico(nomeLimpo)
         ? nomeLimpo
         : codigoBarrasValido || nomeLimpo;
-    const chaveAnalise = `${fotoReferencia || ''}::${tipoItem}::${contextoCategoriaBusca}::${termoInicial}`;
+    const chaveAnalise = `${fotoReferencia || ''}::${tipoItem}::${grupoNome || ''}::${subcategoriaNome || ''}::${categoriaNome || ''}::${especialidadeEfetiva || ''}::${contextoCategoriaBusca}::${termoInicial}`;
 
     if (analiseIniciadaRef.current === chaveAnalise) {
       return;
@@ -434,7 +421,21 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
     } else {
       setFotosEncontradas([]);
     }
-  }, [isOpen, nomeInicial, codigoBarrasValido, contextoCategoriaBusca, fotoReferencia, segmentoEfetivo, loja, tipoItem, realizarBusca]);
+  }, [
+    isOpen,
+    nomeInicial,
+    codigoBarrasValido,
+    grupoNome,
+    subcategoriaNome,
+    categoriaNome,
+    especialidadeEfetiva,
+    contextoCategoriaBusca,
+    fotoReferencia,
+    segmentoEfetivo,
+    loja,
+    tipoItem,
+    realizarBusca
+  ]);
 
   const toggleSelecao = (foto: FotoResultadoInternet) => {
     if (salvandoGaleria) return;
@@ -630,7 +631,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
           <form
             onSubmit={(e) => {
               e.preventDefault();
-              realizarBusca(termoBusca);
+              void realizarBusca(termoBusca, { ignorarCache: true });
             }}
             className="flex gap-2"
           >

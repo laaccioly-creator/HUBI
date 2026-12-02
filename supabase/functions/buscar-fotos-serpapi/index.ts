@@ -16,6 +16,8 @@ const MAPA_SEGMENTOS_LOJA: Record<string, string> = {
   moda: "Moda",
   lingerie: "Lingerie",
   cosmeticos: "Cosméticos",
+  salao_beleza: "Salão de Beleza",
+  "salao de beleza": "Salão de Beleza",
   motepecas: "Motopeças",
   restaurante: "Restaurante",
   mercado: "Mercado",
@@ -27,6 +29,14 @@ const MAPA_SEGMENTOS_LOJA: Record<string, string> = {
   construcao: "Material de Construção",
   artesanato: "Artesanato",
 };
+
+const REGEX_CATEGORIA_GENERICA_BUSCA =
+  /^(geral|servi[cç]os?|produtos?|outros?|diversos?|sem\s+categoria|varejo(\s+comercial)?(\s+geral)?)$/i;
+
+const STOPWORDS_CONTEXTO_BUSCA = new Set([
+  "de", "da", "do", "das", "dos", "e", "ou", "em", "para", "com",
+  "no", "na", "nos", "nas", "a", "o", "os", "as", "por", "um", "uma",
+]);
 
 function normalizarSemAcentos(texto: string): string {
   return String(texto || "")
@@ -44,6 +54,84 @@ function extrairRamoCurto(ramoBruto: string): string {
     return "";
   }
   return MAPA_SEGMENTOS_LOJA[norm] || primeiro;
+}
+
+function montarQueryHierarquicaFotos(
+  termoPrincipal: string,
+  contexto: {
+    grupo?: string;
+    subcategoria?: string;
+    categoria?: string;
+    segmento?: string;
+    especialidade?: string;
+  },
+  ancorarEntreAspas = true
+): string {
+  const termoLimpo = String(termoPrincipal || "")
+    .replace(/^"+|"+$/g, "")
+    .replace(/["“”]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!termoLimpo) return "";
+
+  const principalNorm = normalizarSemAcentos(termoLimpo);
+  const palavrasUsadas = new Set<string>();
+  const registrar = (tokNorm: string) => {
+    if (!tokNorm) return;
+    palavrasUsadas.add(tokNorm);
+    if (tokNorm.length > 3 && tokNorm.endsWith("s")) {
+      palavrasUsadas.add(tokNorm.slice(0, -1));
+    }
+  };
+  const jaPresente = (tokNorm: string): boolean => {
+    if (!tokNorm) return true;
+    if (palavrasUsadas.has(tokNorm)) return true;
+    if (tokNorm.length > 3 && tokNorm.endsWith("s") && palavrasUsadas.has(tokNorm.slice(0, -1))) {
+      return true;
+    }
+    return false;
+  };
+
+  principalNorm
+    .replace(/[/\\>|,;()\-–—]+/g, " ")
+    .split(/\s+/)
+    .filter(Boolean)
+    .forEach(registrar);
+
+  const complemento: string[] = [];
+  const adicionar = (
+    texto: string | undefined,
+    opts?: { ignorarGenericas?: boolean; maxCampo?: number }
+  ) => {
+    const bruto = String(texto || "").trim();
+    if (!bruto) return;
+    const brutoNorm = normalizarSemAcentos(bruto);
+    if (!brutoNorm || brutoNorm === principalNorm) return;
+    if (opts?.ignorarGenericas && REGEX_CATEGORIA_GENERICA_BUSCA.test(brutoNorm)) return;
+
+    const tokens = bruto.replace(/[/\\>|,;()\-–—]+/g, " ").split(/\s+/).filter(Boolean);
+    let countCampo = 0;
+    const maxCampo = opts?.maxCampo ?? Infinity;
+    for (const tok of tokens) {
+      if (complemento.length >= 8 || countCampo >= maxCampo) break;
+      const norm = normalizarSemAcentos(tok);
+      if (!norm || STOPWORDS_CONTEXTO_BUSCA.has(norm)) continue;
+      if (opts?.ignorarGenericas && REGEX_CATEGORIA_GENERICA_BUSCA.test(norm)) continue;
+      if (jaPresente(norm)) continue;
+      registrar(norm);
+      complemento.push(tok);
+      countCampo += 1;
+    }
+  };
+
+  adicionar(contexto.grupo);
+  adicionar(contexto.subcategoria);
+  adicionar(contexto.categoria, { ignorarGenericas: true });
+  adicionar(extrairRamoCurto(contexto.segmento || ""), { ignorarGenericas: true });
+  adicionar(contexto.especialidade, { ignorarGenericas: true, maxCampo: 3 });
+
+  const base = ancorarEntreAspas ? `"${termoLimpo}"` : termoLimpo;
+  return complemento.length > 0 ? `${base} ${complemento.join(" ")}` : base;
 }
 
 function extrairChaveSerperDaLoja(
@@ -130,6 +218,12 @@ serve(async (req: Request) => {
 
   try {
     let q = "";
+    let termoPrincipal = "";
+    let grupoNome = "";
+    let subcategoriaNome = "";
+    let categoriaNome = "";
+    let especialidadeLoja = "";
+    let ancorarAspas = true;
     let apiKey = "";
     let lojaId = "";
     let num = 10;
@@ -141,6 +235,14 @@ serve(async (req: Request) => {
     if (req.method === "POST") {
       const body = await req.json().catch(() => ({}));
       q = body.q || body.termo || "";
+      termoPrincipal = String(body.termo_principal || body.termoPrincipal || "").trim();
+      grupoNome = String(body.grupo || body.grupoNome || "").trim();
+      subcategoriaNome = String(body.subcategoria || body.subcategoriaNome || "").trim();
+      categoriaNome = String(body.categoria || body.categoriaNome || "").trim();
+      especialidadeLoja = String(body.especialidade || body.especialidadeLoja || "").trim();
+      if (body.ancorar_aspas === false || body.ancorar_aspas === "false") {
+        ancorarAspas = false;
+      }
       apiKey = body.serpApiKey || body.api_key || body.apiKey || "";
       lojaId = body.loja_id || body.lojaId || "";
       num = Math.min(body.num || 10, 20);
@@ -151,6 +253,14 @@ serve(async (req: Request) => {
     } else {
       const url = new URL(req.url);
       q = url.searchParams.get("q") || url.searchParams.get("termo") || "";
+      termoPrincipal = String(url.searchParams.get("termo_principal") || url.searchParams.get("termoPrincipal") || "").trim();
+      grupoNome = String(url.searchParams.get("grupo") || url.searchParams.get("grupoNome") || "").trim();
+      subcategoriaNome = String(url.searchParams.get("subcategoria") || url.searchParams.get("subcategoriaNome") || "").trim();
+      categoriaNome = String(url.searchParams.get("categoria") || url.searchParams.get("categoriaNome") || "").trim();
+      especialidadeLoja = String(url.searchParams.get("especialidade") || url.searchParams.get("especialidadeLoja") || "").trim();
+      if (url.searchParams.get("ancorar_aspas") === "false") {
+        ancorarAspas = false;
+      }
       apiKey = url.searchParams.get("serpApiKey") || url.searchParams.get("api_key") || url.searchParams.get("apiKey") || "";
       lojaId = url.searchParams.get("loja_id") || url.searchParams.get("lojaId") || "";
       num = Math.min(parseInt(url.searchParams.get("num") || "10", 10), 20);
@@ -222,6 +332,10 @@ serve(async (req: Request) => {
       if (!ramoAtividade && segDb) {
         ramoAtividade = MAPA_SEGMENTOS_LOJA[normalizarSemAcentos(segDb)] || segDb;
       }
+      const espDb = String(extrasLoja?.perfil_negocio?.descricao_especialidade || "").trim();
+      if (!especialidadeLoja && espDb) {
+        especialidadeLoja = espDb;
+      }
     }
 
     // Fallback global opcional em configuracoes_plataforma e depois variável de ambiente SERPER_API_KEY
@@ -278,15 +392,33 @@ serve(async (req: Request) => {
 
     const ramoCurto = extrairRamoCurto(ramoAtividade);
     let queryFinal = q.trim();
-    const possuiOperadoresNegativos = /\s-[a-zà-ú]/i.test(queryFinal);
-    if (
-      engine === "google_images" &&
-      tipoItem !== "servico" &&
-      !possuiOperadoresNegativos &&
-      ramoCurto &&
-      !normalizarSemAcentos(queryFinal).includes(normalizarSemAcentos(ramoCurto))
-    ) {
-      queryFinal = `${queryFinal} ${ramoCurto}`.trim();
+    let querySemAspas = "";
+
+    if (engine === "google_images" && termoPrincipal) {
+      const ctxEdge = {
+        grupo: grupoNome,
+        subcategoria: subcategoriaNome,
+        categoria: categoriaNome,
+        segmento: ramoAtividade,
+        especialidade: especialidadeLoja,
+      };
+      querySemAspas = montarQueryHierarquicaFotos(termoPrincipal, ctxEdge, false);
+      queryFinal = ancorarAspas
+        ? montarQueryHierarquicaFotos(termoPrincipal, ctxEdge, true)
+        : querySemAspas;
+    } else if (engine === "google_images" && queryFinal.includes('"')) {
+      querySemAspas = queryFinal.replace(/"/g, "").replace(/\s+/g, " ").trim();
+    } else {
+      const possuiOperadoresNegativos = /\s-[a-zà-ú]/i.test(queryFinal);
+      if (
+        engine === "google_images" &&
+        tipoItem !== "servico" &&
+        !possuiOperadoresNegativos &&
+        ramoCurto &&
+        !normalizarSemAcentos(queryFinal).includes(normalizarSemAcentos(ramoCurto))
+      ) {
+        queryFinal = `${queryFinal} ${ramoCurto}`.trim();
+      }
     }
 
     const safeOff =
@@ -303,79 +435,92 @@ serve(async (req: Request) => {
         ? "https://google.serper.dev/search"
         : "https://google.serper.dev/images";
 
-    const serperPayload: Record<string, unknown> = {
-      q: queryFinal,
-      gl: "br",
-      hl: "pt-br",
-      num: engine === "google_images" ? 30 : num,
-      ...(safeOff ? { safe: "off" } : {}),
+    const consultarSerper = async (textoConsulta: string): Promise<{ erroResponse?: Response; serperData?: any }> => {
+      const serperPayload: Record<string, unknown> = {
+        q: textoConsulta,
+        gl: "br",
+        hl: "pt-br",
+        num: engine === "google_images" ? 30 : num,
+        ...(safeOff ? { safe: "off" } : {}),
+      };
+
+      const serperResponse = await fetch(serperEndpoint, {
+        method: "POST",
+        headers: {
+          "X-API-KEY": apiKey,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(serperPayload),
+      });
+
+      const serperData = await serperResponse.json().catch(() => ({}));
+
+      if (
+        serperResponse.status === 401 ||
+        serperResponse.status === 403 ||
+        serperData.message?.toLowerCase?.().includes("unauthorized") ||
+        serperData.message?.toLowerCase?.().includes("invalid api key") ||
+        serperData.message?.toLowerCase?.().includes("not registered")
+      ) {
+        return {
+          erroResponse: new Response(
+            JSON.stringify({
+              error: "Chave do Serper.dev inválida ou expirada.",
+              error_type: "auth",
+              details: serperData.message || null,
+            }),
+            {
+              status: 401,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            }
+          ),
+        };
+      }
+
+      if (
+        serperResponse.status === 429 ||
+        serperData.message?.toLowerCase?.().includes("credit") ||
+        serperData.message?.toLowerCase?.().includes("quota") ||
+        serperData.message?.toLowerCase?.().includes("rate limit")
+      ) {
+        return {
+          erroResponse: new Response(
+            JSON.stringify({
+              error: "Limite de cota de pesquisas gratuitas do Serper atingido.",
+              error_type: "quota",
+              details: serperData.message || null,
+            }),
+            {
+              status: 429,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            }
+          ),
+        };
+      }
+
+      if (!serperResponse.ok) {
+        return {
+          erroResponse: new Response(
+            JSON.stringify({
+              error: serperData.message || "Erro ao consultar a API do Serper.dev",
+              error_type: "general",
+            }),
+            {
+              status: serperResponse.status,
+              headers: { ...corsHeaders, "Content-Type": "application/json" },
+            }
+          ),
+        };
+      }
+
+      return { serperData };
     };
 
-    const serperResponse = await fetch(serperEndpoint, {
-      method: "POST",
-      headers: {
-        "X-API-KEY": apiKey,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(serperPayload),
-    });
-
-    const serperData = await serperResponse.json().catch(() => ({}));
-
-    // 4. Tratamento de Erros e Quota:
-    // Em caso de chave inválida ou erro 403/401 do Serper
-    if (
-      serperResponse.status === 401 ||
-      serperResponse.status === 403 ||
-      serperData.message?.toLowerCase?.().includes("unauthorized") ||
-      serperData.message?.toLowerCase?.().includes("invalid api key") ||
-      serperData.message?.toLowerCase?.().includes("not registered")
-    ) {
-      return new Response(
-        JSON.stringify({
-          error: "Chave do Serper.dev inválida ou expirada.",
-          error_type: "auth",
-          details: serperData.message || null,
-        }),
-        {
-          status: 401,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        }
-      );
+    const primeiraConsulta = await consultarSerper(queryFinal);
+    if (primeiraConsulta.erroResponse) {
+      return primeiraConsulta.erroResponse;
     }
-
-    // Em caso de quota esgotada (429 ou créditos esgotados)
-    if (
-      serperResponse.status === 429 ||
-      serperData.message?.toLowerCase?.().includes("credit") ||
-      serperData.message?.toLowerCase?.().includes("quota") ||
-      serperData.message?.toLowerCase?.().includes("rate limit")
-    ) {
-      return new Response(
-        JSON.stringify({
-          error: "Limite de cota de pesquisas gratuitas do Serper atingido.",
-          error_type: "quota",
-          details: serperData.message || null,
-        }),
-        {
-          status: 429,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        }
-      );
-    }
-
-    if (!serperResponse.ok) {
-      return new Response(
-        JSON.stringify({
-          error: serperData.message || "Erro ao consultar a API do Serper.dev",
-          error_type: "general",
-        }),
-        {
-          status: serperResponse.status,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        }
-      );
-    }
+    const serperData = primeiraConsulta.serperData;
 
     // 3. Mapeamento da Resposta:
     if (engine === "google_shopping" || engine === "shopping" || engine === "google" || engine === "search") {
@@ -404,100 +549,116 @@ serve(async (req: Request) => {
       );
     }
 
-    // A API do Serper devolve { images: [ { imageUrl, title, source, width, height }, ... ] }
-    const imagesList = Array.isArray(serperData.images)
-      ? serperData.images
-      : Array.isArray(serperData.images_results)
-      ? serperData.images_results
-      : [];
+    const filtrarERanquearImagens = (dadosSerper: any, tituloPadrao: string) => {
+      const imagesList = Array.isArray(dadosSerper?.images)
+        ? dadosSerper.images
+        : Array.isArray(dadosSerper?.images_results)
+        ? dadosSerper.images_results
+        : [];
 
-    const imagensValidas = imagesList
-      .map((item: any, index: number) => {
-        const imageUrl = item?.imageUrl || item?.original || item?.link || item?.thumbnail || "";
-        if (!imageUrl || typeof imageUrl !== "string" || !imageUrl.startsWith("http")) {
-          return null;
+      const imagensValidas = imagesList
+        .map((item: any, index: number) => {
+          const imageUrl = item?.imageUrl || item?.original || item?.link || item?.thumbnail || "";
+          if (!imageUrl || typeof imageUrl !== "string" || !imageUrl.startsWith("http")) {
+            return null;
+          }
+          const largura =
+            typeof item.width === "number"
+              ? item.width
+              : typeof item.imageWidth === "number"
+              ? item.imageWidth
+              : typeof item.original_width === "number"
+              ? item.original_width
+              : undefined;
+          const altura =
+            typeof item.height === "number"
+              ? item.height
+              : typeof item.imageHeight === "number"
+              ? item.imageHeight
+              : typeof item.original_height === "number"
+              ? item.original_height
+              : undefined;
+
+          if (largura && largura < 250 && altura && altura < 250) {
+            return null;
+          }
+
+          const titulo = String(item.title || tituloPadrao);
+          const fonte = String(item.source || item.domain || "Google Imagens");
+          if (ehResultadoIrrelevanteImagem(imageUrl, titulo, fonte)) {
+            return null;
+          }
+
+          let scoreQualidade = 0;
+          if (largura && altura) {
+            if (largura >= 500 && altura >= 500) scoreQualidade += 3;
+            else if (largura >= 350 && altura >= 350) scoreQualidade += 2;
+            const proporcao = Math.max(largura / Math.max(altura, 1), altura / Math.max(largura, 1));
+            if (proporcao <= 1.8) scoreQualidade += 2;
+            else if (proporcao > 2.8) scoreQualidade -= 2;
+          }
+          const tituloNorm = normalizarSemAcentos(titulo);
+          const urlNorm = imageUrl.toLowerCase();
+          if (
+            urlNorm.includes("fundo-branco") ||
+            urlNorm.includes("produto") ||
+            urlNorm.includes("catalog") ||
+            urlNorm.includes("loja") ||
+            tituloNorm.includes("comprar") ||
+            tituloNorm.includes("r$")
+          ) {
+            scoreQualidade += 1;
+          }
+
+          return {
+            scoreQualidade,
+            posicaoOriginal: item.position || index + 1,
+            dado: {
+              url: imageUrl,
+              titulo,
+              largura,
+              altura,
+              imageUrl,
+              thumbnailUrl: item.thumbnailUrl || item.thumbnail || imageUrl,
+              title: titulo,
+              link: item.link || undefined,
+              urlOriginal: imageUrl,
+              urlThumbnail: item.thumbnailUrl || item.thumbnail || imageUrl,
+              thumbnail: item.thumbnailUrl || item.thumbnail || imageUrl,
+              original: imageUrl,
+              fonte,
+              source: fonte,
+              posicao: item.position || index + 1,
+            },
+          };
+        })
+        .filter((entry: any): entry is NonNullable<typeof entry> => Boolean(entry));
+
+      imagensValidas.sort((a: any, b: any) => {
+        if (b.scoreQualidade !== a.scoreQualidade) {
+          return b.scoreQualidade - a.scoreQualidade;
         }
-        const largura =
-          typeof item.width === "number"
-            ? item.width
-            : typeof item.imageWidth === "number"
-            ? item.imageWidth
-            : typeof item.original_width === "number"
-            ? item.original_width
-            : undefined;
-        const altura =
-          typeof item.height === "number"
-            ? item.height
-            : typeof item.imageHeight === "number"
-            ? item.imageHeight
-            : typeof item.original_height === "number"
-            ? item.original_height
-            : undefined;
+        return a.posicaoOriginal - b.posicaoOriginal;
+      });
 
-        if (largura && largura < 250 && altura && altura < 250) {
-          return null;
-        }
+      return imagensValidas.slice(0, num).map((entry: any) => entry.dado);
+    };
 
-        const titulo = String(item.title || queryFinal);
-        const fonte = String(item.source || item.domain || "Google Imagens");
-        if (ehResultadoIrrelevanteImagem(imageUrl, titulo, fonte)) {
-          return null;
-        }
+    let results = filtrarERanquearImagens(serperData, queryFinal);
 
-        let scoreQualidade = 0;
-        if (largura && altura) {
-          if (largura >= 500 && altura >= 500) scoreQualidade += 3;
-          else if (largura >= 350 && altura >= 350) scoreQualidade += 2;
-          const proporcao = Math.max(largura / Math.max(altura, 1), altura / Math.max(largura, 1));
-          if (proporcao <= 1.8) scoreQualidade += 2;
-          else if (proporcao > 2.8) scoreQualidade -= 2;
-        }
-        const tituloNorm = normalizarSemAcentos(titulo);
-        const urlNorm = imageUrl.toLowerCase();
-        if (
-          urlNorm.includes("fundo-branco") ||
-          urlNorm.includes("produto") ||
-          urlNorm.includes("catalog") ||
-          urlNorm.includes("loja") ||
-          tituloNorm.includes("comprar") ||
-          tituloNorm.includes("r$")
-        ) {
-          scoreQualidade += 1;
-        }
-
-        return {
-          scoreQualidade,
-          posicaoOriginal: item.position || index + 1,
-          dado: {
-            url: imageUrl,
-            titulo,
-            largura,
-            altura,
-            // Compatibilidade completa com o contrato do frontend:
-            imageUrl,
-            thumbnailUrl: item.thumbnailUrl || item.thumbnail || imageUrl,
-            title: titulo,
-            link: item.link || undefined,
-            urlOriginal: imageUrl,
-            urlThumbnail: item.thumbnailUrl || item.thumbnail || imageUrl,
-            thumbnail: item.thumbnailUrl || item.thumbnail || imageUrl,
-            original: imageUrl,
-            fonte,
-            source: fonte,
-            posicao: item.position || index + 1,
-          },
-        };
-      })
-      .filter((entry: any): entry is NonNullable<typeof entry> => Boolean(entry));
-
-    imagensValidas.sort((a: any, b: any) => {
-      if (b.scoreQualidade !== a.scoreQualidade) {
-        return b.scoreQualidade - a.scoreQualidade;
+    // Fallback inteligente no servidor: se a consulta ancorada entre aspas retornou 0 imagens,
+    // repete automaticamente mantendo a mesma ordem hierárquica sem aspas.
+    if (
+      results.length === 0 &&
+      queryFinal.includes('"') &&
+      querySemAspas &&
+      querySemAspas.toLowerCase() !== queryFinal.toLowerCase()
+    ) {
+      const consultaFallback = await consultarSerper(querySemAspas);
+      if (!consultaFallback.erroResponse && consultaFallback.serperData) {
+        results = filtrarERanquearImagens(consultaFallback.serperData, querySemAspas);
       }
-      return a.posicaoOriginal - b.posicaoOriginal;
-    });
-
-    const results = imagensValidas.slice(0, num).map((entry: any) => entry.dado);
+    }
 
     return new Response(
       JSON.stringify({

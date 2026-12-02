@@ -95,12 +95,171 @@ export const extrairRamoCurtoLoja = (ramoAtividade?: string): string => {
 
   const mapaIds: Record<string, string> = {
     sexshop: 'Sex Shop',
+    salao_beleza: 'Salão de Beleza',
+    'salao de beleza': 'Salão de Beleza',
     motepecas: 'Motopeças',
     petshop: 'Pet Shop',
     construcao: 'Material de Construção',
   };
 
   return mapaIds[norm] || primeiro;
+};
+
+export interface ContextoHierarquicoBuscaFotos {
+  grupoNome?: string;          // 2º: sub_subcategoria
+  subcategoriaNome?: string;   // 3º: subcategoria
+  categoriaNome?: string;      // 4º: categoria
+  segmentoLoja?: string;       // 5º: segmento da loja
+  especialidadeLoja?: string;  // 5º: especialidade da loja
+  contextoCategoria?: string;  // fallback legado
+}
+
+const REGEX_CATEGORIA_GENERICA_BUSCA =
+  /^(geral|servi[cç]os?|produtos?|outros?|diversos?|sem\s+categoria|varejo(\s+comercial)?(\s+geral)?)$/i;
+
+const STOPWORDS_CONTEXTO_BUSCA = new Set([
+  'de', 'da', 'do', 'das', 'dos', 'e', 'ou', 'em', 'para', 'com',
+  'no', 'na', 'nos', 'nas', 'a', 'o', 'os', 'as', 'por', 'um', 'uma'
+]);
+
+const limparTermoPrincipalSemAspas = (termo: string): string =>
+  String(termo || '')
+    .replace(/^"+|"+$/g, '')
+    .replace(/["“”]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const registrarTokenComSingular = (set: Set<string>, tokenNorm: string) => {
+  if (!tokenNorm) return;
+  set.add(tokenNorm);
+  if (tokenNorm.length > 3 && tokenNorm.endsWith('s')) {
+    set.add(tokenNorm.slice(0, -1));
+  }
+};
+
+const tokenJaPresente = (set: Set<string>, tokenNorm: string): boolean => {
+  if (!tokenNorm) return true;
+  if (set.has(tokenNorm)) return true;
+  if (tokenNorm.length > 3 && tokenNorm.endsWith('s') && set.has(tokenNorm.slice(0, -1))) {
+    return true;
+  }
+  return false;
+};
+
+/**
+ * Monta apenas a porção complementar hierárquica da busca de fotos:
+ * 2º Grupo -> 3º Subcategoria -> 4º Categoria (não genérica) -> 5º Segmento / Especialidade da Loja.
+ */
+export const montarContextoHierarquicoBusca = (
+  termoPrincipal: string,
+  contexto?: ContextoHierarquicoBuscaFotos
+): string => {
+  if (!contexto) return '';
+  const principalLimpo = limparTermoPrincipalSemAspas(termoPrincipal);
+  const principalNorm = normalizarSemAcentos(principalLimpo);
+
+  const palavrasUsadas = new Set<string>();
+  principalNorm
+    .replace(/[/\\>|,;()\-–—]+/g, ' ')
+    .split(/\s+/)
+    .filter(Boolean)
+    .forEach((tok) => registrarTokenComSingular(palavrasUsadas, tok));
+
+  const adicionarCandidato = (
+    textoBruto: string | undefined,
+    destinoTokens: string[],
+    opcoes?: { ignorarGenericas?: boolean; maxTokensCampo?: number; maxTotalComplemento?: number }
+  ) => {
+    const bruto = String(textoBruto || '').trim();
+    if (!bruto) return;
+    const brutoNorm = normalizarSemAcentos(bruto);
+    if (!brutoNorm || brutoNorm === principalNorm) return;
+    if (opcoes?.ignorarGenericas && REGEX_CATEGORIA_GENERICA_BUSCA.test(brutoNorm)) {
+      return;
+    }
+
+    const tokens = bruto
+      .replace(/[/\\>|,;()\-–—]+/g, ' ')
+      .split(/\s+/)
+      .map((t) => t.trim())
+      .filter(Boolean);
+
+    let adicionadosNesteCampo = 0;
+    const maxCampo = opcoes?.maxTokensCampo ?? Infinity;
+    const maxTotal = opcoes?.maxTotalComplemento ?? 8;
+
+    for (const tok of tokens) {
+      if (destinoTokens.length >= maxTotal || adicionadosNesteCampo >= maxCampo) break;
+      const norm = normalizarSemAcentos(tok);
+      if (!norm || STOPWORDS_CONTEXTO_BUSCA.has(norm)) continue;
+      if (opcoes?.ignorarGenericas && REGEX_CATEGORIA_GENERICA_BUSCA.test(norm)) continue;
+      if (tokenJaPresente(palavrasUsadas, norm)) continue;
+
+      registrarTokenComSingular(palavrasUsadas, norm);
+      destinoTokens.push(tok);
+      adicionadosNesteCampo += 1;
+    }
+  };
+
+  const tokensComplementares: string[] = [];
+
+  // 2º: Grupo (sub_subcategoria)
+  adicionarCandidato(contexto.grupoNome, tokensComplementares, { maxTotalComplemento: 8 });
+
+  // 3º: Subcategoria
+  adicionarCandidato(contexto.subcategoriaNome, tokensComplementares, { maxTotalComplemento: 8 });
+
+  // 4º: Categoria (ignorando rótulos estruturais genéricos)
+  adicionarCandidato(contexto.categoriaNome, tokensComplementares, {
+    ignorarGenericas: true,
+    maxTotalComplemento: 8
+  });
+
+  // Fallback legado quando não há campos individuais mas veio trilha/contextoCategoria
+  if (
+    !String(contexto.grupoNome || '').trim() &&
+    !String(contexto.subcategoriaNome || '').trim() &&
+    !String(contexto.categoriaNome || '').trim() &&
+    contexto.contextoCategoria
+  ) {
+    adicionarCandidato(contexto.contextoCategoria, tokensComplementares, {
+      ignorarGenericas: true,
+      maxTotalComplemento: 8
+    });
+  }
+
+  // 5º: Segmento / Especialidade da Loja
+  const segmentoCurto = extrairRamoCurtoLoja(contexto.segmentoLoja);
+  adicionarCandidato(segmentoCurto, tokensComplementares, {
+    ignorarGenericas: true,
+    maxTotalComplemento: 8
+  });
+  adicionarCandidato(contexto.especialidadeLoja, tokensComplementares, {
+    ignorarGenericas: true,
+    maxTokensCampo: 3,
+    maxTotalComplemento: 8
+  });
+
+  return tokensComplementares.join(' ').trim();
+};
+
+/**
+ * Monta a query hierárquica completa mantendo o termo principal ancorado em 1º lugar:
+ * `"${termoPrincipal}" <grupo> <subcategoria> <categoria> <segmento/especialidade>`
+ */
+export const montarQueryHierarquicaFotos = (
+  termoPrincipal: string,
+  contexto?: ContextoHierarquicoBuscaFotos,
+  opcoes?: { ancorarEntreAspas?: boolean }
+): string => {
+  const termoLimpo = limparTermoPrincipalSemAspas(termoPrincipal);
+  if (!termoLimpo) return '';
+
+  const usarAspas = opcoes?.ancorarEntreAspas !== false;
+  const termoAncorado = usarAspas ? `"${termoLimpo}"` : termoLimpo;
+  const complemento = montarContextoHierarquicoBusca(termoLimpo, contexto);
+
+  return complemento ? `${termoAncorado} ${complemento}`.trim() : termoAncorado;
 };
 
 /**
@@ -115,39 +274,27 @@ export const ehRamoAtividadeAdulto = (ramoAtividade?: string, contextoExtra?: st
 };
 
 /**
- * Higieniza o termo do produto e concatena contexto taxonômico (subcategoria/grupo)
- * e o ramo de atividade curto da loja quando ainda não estiverem presentes.
+ * Higieniza o termo do produto e concatena contexto taxonômico (Grupo -> Subcategoria -> Categoria)
+ * e Segmento / Especialidade da Loja mantendo o termo principal ancorado em 1º lugar.
  */
 export const montarQueryEnriquecidaComRamo = (
   termo: string,
   ramoAtividade?: string,
-  contextoCategoria?: string
+  contextoOuCategoria?: string | ContextoHierarquicoBuscaFotos
 ): string => {
-  const termoLimpo = limparTermoParaBuscaGoogle(termo) || String(termo || '').trim();
-  if (!termoLimpo) return '';
+  const contexto: ContextoHierarquicoBuscaFotos =
+    typeof contextoOuCategoria === 'string' || contextoOuCategoria === undefined
+      ? {
+          segmentoLoja: ramoAtividade,
+          contextoCategoria: contextoOuCategoria
+        }
+      : {
+          ...contextoOuCategoria,
+          segmentoLoja: contextoOuCategoria.segmentoLoja ?? ramoAtividade
+        };
 
-  const categoriaLimpa = String(contextoCategoria || '').trim();
-  const termoNorm = normalizarSemAcentos(termoLimpo);
-  const categoriaNorm = normalizarSemAcentos(categoriaLimpa);
-  const baseComCategoria =
-    categoriaLimpa && categoriaNorm && !termoNorm.includes(categoriaNorm)
-      ? `${termoLimpo} ${categoriaLimpa}`.trim()
-      : termoLimpo;
-
-  const ramoCurto = extrairRamoCurtoLoja(ramoAtividade);
-  if (!ramoCurto) return baseComCategoria;
-
-  const baseNorm = normalizarSemAcentos(baseComCategoria);
-  const ramoNorm = normalizarSemAcentos(ramoCurto);
-  if (baseNorm.includes(ramoNorm)) {
-    return baseComCategoria;
-  }
-
-  return `${baseComCategoria} ${ramoCurto}`.trim();
+  return montarQueryHierarquicaFotos(termo, contexto, { ancorarEntreAspas: true });
 };
-
-const OPERADORES_NEGATIVOS_FOTO_SERVICO =
-  '-kit -pente -peças -comprar -loja -produto -frasco -embalagem -mercadolivre -shopee';
 
 const REGEX_UTENSILIO_OU_ECOMMERCE_SERVICO =
   /(?:\bkit\b|\bpe[cç]as\b|\bconjunto\s+pentes?\b|\bpentes?\b|\braquete\b|\bavon\b|\bfrasco\b|\bembalagem\b|\bcompre\b|\bcomprar\b|\b\d+\s*(?:ml|g|kg|un)\b|\bescova\s+(?:rotativa|secadora|alisadora|modeladora|el[eé]trica|t[eé]rmica)\b|mercadolivre|shopee|amazon|magalu|americanas|casasbahia|belezanaweb|epocacosmeticos|sephora|boticario|natura)/i;
@@ -193,82 +340,29 @@ export const ranquearEFiltrarFotosParaServico = <
 };
 
 /**
- * Monta query limpa e natural focada em procedimentos/atendimentos presenciais
- * quando `tipoItem === 'servico'`, incorporando subcategoria/grupo e operadores
- * negativos de exclusão de utensílios/e-commerce para evitar resultados de objetos físicos.
+ * Monta query hierárquica para serviços mantendo o nome do procedimento ancorado em 1º lugar,
+ * seguido de Grupo, Subcategoria, Categoria (não genérica) e Segmento/Especialidade da Loja.
  */
 export const montarQueryFotoServico = (
   termo: string,
   ramoAtividade?: string,
   especialidadeLoja?: string,
-  contextoCategoria?: string
+  contextoOuCategoria?: string | ContextoHierarquicoBuscaFotos
 ): string => {
-  const termoLimpo = limparTermoParaBuscaGoogle(termo) || String(termo || '').trim();
-  if (!termoLimpo) return '';
+  const contexto: ContextoHierarquicoBuscaFotos =
+    typeof contextoOuCategoria === 'string' || contextoOuCategoria === undefined
+      ? {
+          segmentoLoja: ramoAtividade,
+          especialidadeLoja,
+          contextoCategoria: contextoOuCategoria
+        }
+      : {
+          ...contextoOuCategoria,
+          segmentoLoja: contextoOuCategoria.segmentoLoja ?? ramoAtividade,
+          especialidadeLoja: contextoOuCategoria.especialidadeLoja ?? especialidadeLoja
+        };
 
-  const termoParaBusca = termoLimpo
-    .replace(/[()]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-  if (!termoParaBusca) return '';
-
-  const categoriaLimpa = String(contextoCategoria || '').trim();
-  const contextoCombinado = normalizarSemAcentos(
-    `${ramoAtividade || ''} ${especialidadeLoja || ''} ${categoriaLimpa} ${termoParaBusca}`
-  );
-  const ramoCurto = extrairRamoCurtoLoja(ramoAtividade);
-
-  let contextoServico = `${ramoCurto ? `${ramoCurto} ` : ''}procedimento atendimento`.trim();
-
-  if (
-    /\b(barbearia|barber|barba|bigode|corte masculino|degrade|navalhado|sobrancelha masculina)\b/.test(
-      contextoCombinado
-    )
-  ) {
-    contextoServico = 'barbearia atendimento procedimento';
-  } else if (
-    /\b(estetica|sobrancelha|cilios|manicure|pedicure|podologia|massagem|depilacao|maquiagem|limpeza de pele|unhas|unha|design de sobrancelha|spa)\b/.test(
-      contextoCombinado
-    )
-  ) {
-    contextoServico = 'estetica procedimento atendimento';
-  } else if (
-    /\b(cabelo|salao|cabeleireir|escova|penteado|hidratacao|progressiva|mechas|selagem|botox|luzes|coloracao|tintura|corte feminino|capilar|beleza)\b/.test(
-      contextoCombinado
-    )
-  ) {
-    contextoServico = 'cabelo salao de beleza';
-  } else if (
-    /\b(pet shop|petshop|banho e tosa|tosa|veterinari|pet)\b/.test(contextoCombinado)
-  ) {
-    contextoServico = 'pet shop atendimento procedimento';
-  } else if (
-    /\b(oficina|mecanica|assistencia tecnica|celular|informatica|refrigeracao|eletrica|conserto|manutencao|instalacao)\b/.test(
-      contextoCombinado
-    )
-  ) {
-    contextoServico = 'servico tecnico atendimento';
-  }
-
-  const palavrasTermoNorm = new Set(
-    normalizarSemAcentos(termoParaBusca)
-      .split(/\s+/)
-      .filter(Boolean)
-      .flatMap((p) => (p.length > 3 && p.endsWith('s') ? [p, p.slice(0, -1)] : [p]))
-  );
-  const palavrasCategoriaUnicas = categoriaLimpa
-    .split(/\s+/)
-    .filter((p) => {
-      const norm = normalizarSemAcentos(p);
-      if (!norm) return false;
-      const singular = norm.length > 3 && norm.endsWith('s') ? norm.slice(0, -1) : norm;
-      return !palavrasTermoNorm.has(norm) && !palavrasTermoNorm.has(singular);
-    });
-  const categoriaExtra = palavrasCategoriaUnicas.join(' ').trim();
-
-  return `${termoParaBusca} ${categoriaExtra} ${contextoServico} ${OPERADORES_NEGATIVOS_FOTO_SERVICO}`
-    .replace(/\s+/g, ' ')
-    .trim();
+  return montarQueryHierarquicaFotos(termo, contexto, { ancorarEntreAspas: true });
 };
 
 /**
@@ -738,7 +832,7 @@ export const testarConexaoSerpApi = async (
 const cacheSerpMemoria = new Map<string, { timestamp: number; fotos: FotoResultadoSerpApi[] }>();
 
 export const obterCacheSerp = (termo: string): FotoResultadoSerpApi[] | null => {
-  const chave = `hubi_serp_cache_v22_${termo.toLowerCase().trim()}`;
+  const chave = `hubi_serp_cache_v23_${termo.toLowerCase().trim()}`;
   const emMemoria = cacheSerpMemoria.get(chave);
   if (emMemoria && Date.now() - emMemoria.timestamp < 1000 * 60 * 60 * 6) {
     return emMemoria.fotos;
@@ -758,7 +852,7 @@ export const obterCacheSerp = (termo: string): FotoResultadoSerpApi[] | null => 
 
 export const salvarCacheSerp = (termo: string, fotos: FotoResultadoSerpApi[]) => {
   if (!fotos || fotos.length === 0) return;
-  const chave = `hubi_serp_cache_v22_${termo.toLowerCase().trim()}`;
+  const chave = `hubi_serp_cache_v23_${termo.toLowerCase().trim()}`;
   const item = { timestamp: Date.now(), fotos };
   cacheSerpMemoria.set(chave, item);
   try {
@@ -849,6 +943,11 @@ export const buscarFotosGoogleImagesSerpApi = async (
     tipoItem?: 'produto' | 'servico';
     especialidadeLoja?: string;
     contextoCategoria?: string;
+    grupoNome?: string;
+    subcategoriaNome?: string;
+    categoriaNome?: string;
+    ignorarCache?: boolean;
+    desativarAspas?: boolean;
   }
 ): Promise<FotoResultadoSerpApi[]> => {
   let chaveLimpa = (apiKey || '').trim();
@@ -865,10 +964,23 @@ export const buscarFotosGoogleImagesSerpApi = async (
     ? `${chaveLimpa.slice(0, 4)}...${chaveLimpa.slice(-4)}`
     : chaveLimpa ? '***' : '(ausente)';
 
-  const queryFinal =
-    tipoItem === 'servico'
-      ? montarQueryFotoServico(termo, ramoAtividade, opcoes?.especialidadeLoja, opcoes?.contextoCategoria)
-      : montarQueryEnriquecidaComRamo(termo, ramoAtividade, opcoes?.contextoCategoria);
+  const contextoHierarquico: ContextoHierarquicoBuscaFotos = {
+    grupoNome: opcoes?.grupoNome,
+    subcategoriaNome: opcoes?.subcategoriaNome,
+    categoriaNome: opcoes?.categoriaNome,
+    segmentoLoja: ramoAtividade,
+    especialidadeLoja: opcoes?.especialidadeLoja,
+    contextoCategoria: opcoes?.contextoCategoria
+  };
+
+  const queryAncorada = montarQueryHierarquicaFotos(termo, contextoHierarquico, {
+    ancorarEntreAspas: true
+  });
+  const querySemAspas = montarQueryHierarquicaFotos(termo, contextoHierarquico, {
+    ancorarEntreAspas: false
+  });
+  const queryFinal = opcoes?.desativarAspas ? querySemAspas : queryAncorada;
+
   const ramoCurto = extrairRamoCurtoLoja(ramoAtividade);
   const safeOff = ehRamoAtividadeAdulto(ramoAtividade, queryFinal);
   const prefixoTipoCache = tipoItem === 'servico' ? '|servico' : '';
@@ -883,10 +995,12 @@ export const buscarFotosGoogleImagesSerpApi = async (
   }
 
   // 1. Verificação instantânea no Cache Local (Memória + sessionStorage)
-  const fotosEmCache = obterCacheSerp(chaveCache);
-  if (fotosEmCache && fotosEmCache.length > 0) {
-    logSerpSucesso(`⚡ [CACHE INSTANTÂNEO] Recuperadas ${fotosEmCache.length} fotos em 0ms para "${queryFinal}"`);
-    return fotosEmCache;
+  if (!opcoes?.ignorarCache) {
+    const fotosEmCache = obterCacheSerp(chaveCache);
+    if (fotosEmCache && fotosEmCache.length > 0) {
+      logSerpSucesso(`⚡ [CACHE INSTANTÂNEO] Recuperadas ${fotosEmCache.length} fotos em 0ms para "${queryFinal}"`);
+      return fotosEmCache;
+    }
   }
 
   logSerp(`🔍 Iniciando busca de fotos Google Images no Serper.dev...`, {
@@ -904,14 +1018,21 @@ export const buscarFotosGoogleImagesSerpApi = async (
     return [];
   }
 
+  const termoLimpoParaEdge = limparTermoPrincipalSemAspas(termo);
   const params = new URLSearchParams({
     engine: 'google_images',
     q: queryFinal,
     hl: 'pt',
     gl: 'br',
     api_key: chaveLimpa,
-    num: String(num)
+    num: String(num),
+    ancorar_aspas: opcoes?.desativarAspas ? 'false' : 'true'
   });
+  if (termoLimpoParaEdge) params.set('termo_principal', termoLimpoParaEdge);
+  if (opcoes?.grupoNome) params.set('grupo', opcoes.grupoNome);
+  if (opcoes?.subcategoriaNome) params.set('subcategoria', opcoes.subcategoriaNome);
+  if (opcoes?.categoriaNome) params.set('categoria', opcoes.categoriaNome);
+  if (opcoes?.especialidadeLoja) params.set('especialidade', opcoes.especialidadeLoja);
   if (tipoItem === 'servico') {
     params.set('tipo_item', 'servico');
   } else if (ramoCurto) {
@@ -963,6 +1084,19 @@ export const buscarFotosGoogleImagesSerpApi = async (
             salvarCacheSerp(chaveCache, fotos);
             return fotos;
           }
+
+          // Fallback imediato sem aspas no proxy DEV antes de acionar Edge Function
+          if (!opcoes?.desativarAspas && querySemAspas && querySemAspas.toLowerCase() !== queryFinal.toLowerCase()) {
+            logSerpAviso(`[FALLBACK SEM ASPAS - DEV] "${queryFinal}" retornou 0 fotos. Tentando "${querySemAspas}"...`);
+            const fotosSemAspas = await buscarFotosGoogleImagesSerpApi(termo, chaveLimpa, {
+              ...opcoes,
+              desativarAspas: true
+            });
+            if (fotosSemAspas.length > 0) {
+              salvarCacheSerp(chaveCache, fotosSemAspas);
+              return fotosSemAspas;
+            }
+          }
         }
       }
     } catch (e: any) {
@@ -983,8 +1117,14 @@ export const buscarFotosGoogleImagesSerpApi = async (
       const { data: edgeData, error: edgeError } = await supabase.functions.invoke('buscar-fotos-serpapi', {
         body: {
           q: queryFinal,
+          termo_principal: termoLimpoParaEdge || undefined,
+          grupo: opcoes?.grupoNome || undefined,
+          subcategoria: opcoes?.subcategoriaNome || undefined,
+          categoria: opcoes?.categoriaNome || undefined,
+          especialidade: opcoes?.especialidadeLoja || undefined,
+          ancorar_aspas: !opcoes?.desativarAspas,
           tipo_item: tipoItem,
-          ramo_atividade: tipoItem === 'servico' ? undefined : (ramoCurto || undefined),
+          ramo_atividade: ramoCurto || ramoAtividade || undefined,
           safe: safeOff ? 'off' : undefined,
           serpApiKey: chaveLimpa,
           api_key: chaveLimpa,
@@ -1044,16 +1184,35 @@ export const buscarFotosGoogleImagesSerpApi = async (
       return fotos;
     }
 
-    // Fallback Automático: Se o termo completo não encontrou fotos e era extenso (> 4 palavras), tenta termo enxuto com ramo
-    const termoBaseLimpo = limparTermoParaBuscaGoogle(termo);
+    // Fallback Automático #1: Se a busca com "${termoPrincipal}" entre aspas retornou 0 fotos,
+    // dispara segunda consulta mantendo a mesma ordem hierárquica sem aspas.
+    if (!opcoes?.desativarAspas && querySemAspas && querySemAspas.toLowerCase() !== queryFinal.toLowerCase()) {
+      logSerpAviso(`[FALLBACK SEM ASPAS] "${queryFinal}" retornou 0 fotos. Tentando sem aspas: "${querySemAspas}"...`);
+      const fotosSemAspas = await buscarFotosGoogleImagesSerpApi(termo, chaveLimpa, {
+        ...opcoes,
+        desativarAspas: true
+      });
+      if (fotosSemAspas && fotosSemAspas.length > 0) {
+        salvarCacheSerp(chaveCache, fotosSemAspas);
+        return fotosSemAspas;
+      }
+    }
+
+    // Fallback Automático #2: Apenas se já tentou sem aspas e o termo era extenso (> 4 palavras), tenta termo enxuto
+    const termoBaseLimpo = limparTermoParaBuscaGoogle(termoLimpoParaEdge || termo);
+    const palavrasTermoBase = termoBaseLimpo.split(/\s+/).filter(Boolean);
     const termoEnxuto = extrairTermoEnxutoBusca(termoBaseLimpo, 4);
-    const queryEnxutaComRamo =
-      tipoItem === 'servico'
-        ? montarQueryFotoServico(termoEnxuto, ramoAtividade, opcoes?.especialidadeLoja, opcoes?.contextoCategoria)
-        : montarQueryEnriquecidaComRamo(termoEnxuto, ramoAtividade, opcoes?.contextoCategoria);
-    if (queryEnxutaComRamo && queryEnxutaComRamo.toLowerCase() !== queryFinal.toLowerCase()) {
-      logSerpAviso(`[FALLBACK AUTOMÁTICO] Query longa "${queryFinal}" sem fotos. Buscando termo enxuto: "${queryEnxutaComRamo}"...`);
-      const fotosEnxutas = await buscarFotosGoogleImagesSerpApi(termoEnxuto, chaveLimpa, opcoes);
+    if (
+      opcoes?.desativarAspas &&
+      palavrasTermoBase.length > 4 &&
+      termoEnxuto &&
+      termoEnxuto.toLowerCase() !== termoBaseLimpo.toLowerCase()
+    ) {
+      logSerpAviso(`[FALLBACK AUTOMÁTICO] Query longa "${queryFinal}" sem fotos. Buscando termo enxuto sem aspas: "${termoEnxuto}"...`);
+      const fotosEnxutas = await buscarFotosGoogleImagesSerpApi(termoEnxuto, chaveLimpa, {
+        ...opcoes,
+        desativarAspas: true
+      });
       if (fotosEnxutas && fotosEnxutas.length > 0) {
         salvarCacheSerp(chaveCache, fotosEnxutas);
         return fotosEnxutas;

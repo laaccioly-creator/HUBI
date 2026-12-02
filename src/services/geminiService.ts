@@ -9,10 +9,8 @@ import {
   buscarSnippetsRadarSerper,
   type SnippetRadarSerper,
   limparTermoParaBuscaGoogle,
-  extrairTermoEnxutoBusca,
   extrairRamoCurtoLoja,
-  montarQueryEnriquecidaComRamo,
-  montarQueryFotoServico,
+  montarQueryHierarquicaFotos,
   extrairPrecoNumericoBr,
   normalizarNomeLojaBr,
   desembrulharUrlGoogle,
@@ -1762,12 +1760,19 @@ export const pesquisarFotosProdutoNaInternet = async (
   segmentoLoja?: string,
   loja?: any,
   tipoItem: 'produto' | 'servico' = 'produto',
-  contextoCategoria?: string
+  contextoCategoria?: string,
+  opcoesExtras?: {
+    grupoNome?: string;
+    subcategoriaNome?: string;
+    categoriaNome?: string;
+    especialidadeLoja?: string;
+    ignorarCache?: boolean;
+  }
 ): Promise<FotoResultadoInternet[]> => {
   const fotos: FotoResultadoInternet[] = [];
   const urlsVistas = new Set<string>();
   const ehServico = tipoItem === 'servico';
-  const especialidadeLoja = obterEspecialidadeLoja(loja);
+  const especialidadeEfetiva = (opcoesExtras?.especialidadeLoja || obterEspecialidadeLoja(loja) || '').trim();
   const contextoCatLimpo = (contextoCategoria || '').trim();
 
   const registrarFoto = (
@@ -1799,63 +1804,24 @@ export const pesquisarFotosProdutoNaInternet = async (
     });
   };
 
-  // Limpa o termo removendo códigos de SKU, dimensões entre parênteses, variações de tamanho e hifens excludentes
   const ramoEfetivo = segmentoLoja || obterNomeSegmentoLoja(loja) || '';
   const ramoCurto = extrairRamoCurtoLoja(ramoEfetivo);
   const termoLimpo = limparTermoParaBuscaGoogle(termo) || termo.trim();
-  const palavrasTermo = termoLimpo ? termoLimpo.split(' ').filter(Boolean) : [];
+  let termoBaseBusca = termoLimpo;
 
-  // Quando o usuário informa o nome do produto, usamos o nome limpo enriquecido com o ramo da loja
-  // diretamente para a busca no Google Images, sem chamar IA de visão nem LLMs intermediários.
-  const termosParaPesquisar: string[] = [];
-
-  if (termoLimpo) {
-    const termoCanonicoJev = await catalogJevService.extrairTermoCanonicoBusca(
-      termoLimpo,
-      ramoEfetivo,
-      'FOTOS'
-    );
-    const termoEnxuto = extrairTermoEnxutoBusca(termoLimpo, 4);
-    const termoPrincipalEnriquecido = montarQueryEnriquecidaComRamo(
-      termoCanonicoJev || termoLimpo,
-      ramoEfetivo,
-      contextoCatLimpo || undefined
-    );
-
-    if (termoPrincipalEnriquecido) {
-      termosParaPesquisar.push(termoPrincipalEnriquecido);
-    }
-    if (palavrasTermo.length > 4 && termoEnxuto) {
-      const enxutoEnriquecido = montarQueryEnriquecidaComRamo(
-        termoEnxuto,
-        ramoEfetivo,
-        contextoCatLimpo || undefined
-      );
-      if (enxutoEnriquecido && !termosParaPesquisar.includes(enxutoEnriquecido)) {
-        termosParaPesquisar.push(enxutoEnriquecido);
-      }
-    }
-    const limpoEnriquecido = montarQueryEnriquecidaComRamo(
-      termoLimpo,
-      ramoEfetivo,
-      contextoCatLimpo || undefined
-    );
-    if (limpoEnriquecido && !termosParaPesquisar.includes(limpoEnriquecido)) {
-      termosParaPesquisar.push(limpoEnriquecido);
-    }
-  } else if (fotoReferencia) {
+  const termosVisuaisFallback: string[] = [];
+  if (!termoBaseBusca && fotoReferencia) {
     // Apenas se NÃO houver nome digitado e houver uma foto, aciona a IA Multimodal (Gemini Vision)
     try {
       const termosVisuais = await extrairTermosBuscaVisualPorFoto(fotoReferencia, '', ramoEfetivo, loja);
       for (const tv of termosVisuais) {
-        const tvEnriquecido = montarQueryEnriquecidaComRamo(
-          tv,
-          ramoEfetivo,
-          contextoCatLimpo || undefined
-        );
-        if (tvEnriquecido && !termosParaPesquisar.includes(tvEnriquecido)) {
-          termosParaPesquisar.push(tvEnriquecido);
+        const tvLimpo = limparTermoParaBuscaGoogle(tv);
+        if (tvLimpo && !termosVisuaisFallback.includes(tvLimpo)) {
+          termosVisuaisFallback.push(tvLimpo);
         }
+      }
+      if (termosVisuaisFallback.length > 0) {
+        termoBaseBusca = termosVisuaisFallback[0];
       }
     } catch (e) {
       console.warn('Não foi possível extrair termos visuais da foto:', e);
@@ -1874,12 +1840,18 @@ export const pesquisarFotosProdutoNaInternet = async (
     );
   }
 
-  // O termo prioritário para Serper.dev combina termo limpo + ramo de atividade da loja (ou query semântica de procedimento para serviços)
-  const termoPrincipal = ehServico
-    ? montarQueryFotoServico(termoLimpo, ramoEfetivo, especialidadeLoja, contextoCatLimpo || undefined)
-    : (termosParaPesquisar[0] ||
-        montarQueryEnriquecidaComRamo(termoLimpo, ramoEfetivo, contextoCatLimpo || undefined) ||
-        termoLimpo);
+  const queryHierarquicaPreview = montarQueryHierarquicaFotos(
+    termoBaseBusca,
+    {
+      grupoNome: opcoesExtras?.grupoNome,
+      subcategoriaNome: opcoesExtras?.subcategoriaNome,
+      categoriaNome: opcoesExtras?.categoriaNome,
+      segmentoLoja: ramoEfetivo,
+      especialidadeLoja: especialidadeEfetiva,
+      contextoCategoria: contextoCatLimpo || undefined
+    },
+    { ancorarEntreAspas: true }
+  );
 
   console.log(
     '%c[HUBI IMAGENS]%c Buscando fotos no Google Images via Serper.dev...',
@@ -1891,27 +1863,35 @@ export const pesquisarFotosProdutoNaInternet = async (
       lojaNome: loja?.nome_fantasia,
       tipoItem,
       ramoAtividade: ramoCurto || ramoEfetivo || 'N/A',
-      contextoCategoria: contextoCatLimpo || undefined,
-      termoPrincipal
+      grupoNome: opcoesExtras?.grupoNome || undefined,
+      subcategoriaNome: opcoesExtras?.subcategoriaNome || undefined,
+      categoriaNome: opcoesExtras?.categoriaNome || undefined,
+      especialidadeLoja: especialidadeEfetiva || undefined,
+      termoPrincipal: termoBaseBusca,
+      queryHierarquica: queryHierarquicaPreview
     }
   );
 
-  if (serpApiKey) {
+  if (serpApiKey && termoBaseBusca) {
     try {
       const resultadosSerpApi = await buscarFotosGoogleImagesSerpApi(
-        ehServico ? (termoLimpo || termo.trim()) : termoPrincipal,
+        termoBaseBusca,
         serpApiKey,
         {
           lojaId: loja?.id,
           numResultados: 30,
           ramoAtividade: ramoEfetivo,
           tipoItem,
-          especialidadeLoja,
-          contextoCategoria: contextoCatLimpo || undefined
+          especialidadeLoja: especialidadeEfetiva,
+          grupoNome: opcoesExtras?.grupoNome,
+          subcategoriaNome: opcoesExtras?.subcategoriaNome,
+          categoriaNome: opcoesExtras?.categoriaNome,
+          contextoCategoria: contextoCatLimpo || undefined,
+          ignorarCache: opcoesExtras?.ignorarCache
         }
       );
       console.log(
-        `%c[HUBI IMAGENS]%c SerpApi retornou ${resultadosSerpApi.length} fotos para "${termoPrincipal}"`,
+        `%c[HUBI IMAGENS]%c SerpApi retornou ${resultadosSerpApi.length} fotos para "${queryHierarquicaPreview || termoBaseBusca}"`,
         'background: #16a34a; color: #fff; font-weight: bold; padding: 2px 6px; border-radius: 4px;',
         'color: #16a34a; font-weight: bold;'
       );
@@ -1920,7 +1900,7 @@ export const pesquisarFotosProdutoNaInternet = async (
       let fotosParaRegistrar = resultadosSerpApi;
       try {
         fotosParaRegistrar = await catalogJevService.filtrarFotosCompativeisComJev(
-          termoLimpo || termo.trim(),
+          termoBaseBusca,
           ramoEfetivo,
           resultadosSerpApi,
           tipoItem
@@ -1941,31 +1921,30 @@ export const pesquisarFotosProdutoNaInternet = async (
         );
       }
 
-      // Se ainda restarem menos de 12 fotos válidas e houver um termo alternativo diferente, busca complemento adequado ao tipo do item
-      if (fotos.length < 12 && termoLimpo) {
-        const termoAlternativoBase = ehServico
-          ? `${termoLimpo} resultado atendimento`
-          : montarQueryEnriquecidaComRamo(
-              `${termoLimpo} produto fundo branco`,
-              ramoEfetivo,
-              contextoCatLimpo || undefined
-            );
+      // Complemento suave apenas quando a busca ancorada trouxe poucas fotos válidas (> 0 e < 6),
+      // mantendo exatamente o mesmo termo principal e hierarquia sem aspas.
+      if (fotos.length > 0 && fotos.length < 6 && termoBaseBusca) {
         const resultadosComplementares = await buscarFotosGoogleImagesSerpApi(
-          termoAlternativoBase,
+          termoBaseBusca,
           serpApiKey,
           {
             lojaId: loja?.id,
             numResultados: 20,
             ramoAtividade: ramoEfetivo,
             tipoItem,
-            especialidadeLoja,
-            contextoCategoria: contextoCatLimpo || undefined
+            especialidadeLoja: especialidadeEfetiva,
+            grupoNome: opcoesExtras?.grupoNome,
+            subcategoriaNome: opcoesExtras?.subcategoriaNome,
+            categoriaNome: opcoesExtras?.categoriaNome,
+            contextoCategoria: contextoCatLimpo || undefined,
+            ignorarCache: opcoesExtras?.ignorarCache,
+            desativarAspas: true
           }
         ).catch(() => []);
         if (resultadosComplementares.length > 0) {
           const filtradosComp = await catalogJevService
             .filtrarFotosCompativeisComJev(
-              termoLimpo || termo.trim(),
+              termoBaseBusca,
               ramoEfetivo,
               resultadosComplementares,
               tipoItem
@@ -2001,8 +1980,11 @@ export const pesquisarFotosProdutoNaInternet = async (
   }
 
   // PASSO 2 (B): Busca Web via Proxy Local (apenas em ambiente de desenvolvimento Vite)
+  const termosWebFallback = queryHierarquicaPreview
+    ? [queryHierarquicaPreview]
+    : termosVisuaisFallback.slice(0, 2);
   if (import.meta.env.DEV && fotos.length === 0) {
-    for (const qTermo of termosParaPesquisar.slice(0, 2)) {
+    for (const qTermo of termosWebFallback) {
       if (fotos.length >= 10) break;
       try {
         const ctrl = new AbortController();
