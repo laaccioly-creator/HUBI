@@ -85,29 +85,32 @@ export class ProdutoService {
 
     // Se o usuário desativou a grade do produto ou a lista está vazia
     if (!temVariacoes || variacoesNovas.length === 0) {
-      for (const varExistente of existentes) {
-        try {
-          const { error: erroDel } = await supabase
-            .from('variacoes_produto')
-            .delete()
-            .eq('id', varExistente.id)
-            .eq('loja_id', lojaId);
+      if (existentes.length === 0) return;
+      const idsParaRemover = existentes.map((v) => v.id);
+      const { error: erroDelLote } = await supabase
+        .from('variacoes_produto')
+        .delete()
+        .eq('loja_id', lojaId)
+        .in('id', idsParaRemover);
 
-          if (erroDel) {
-            // Fallback para soft-delete caso possua registros dependentes em itens_pedido
-            await supabase
+      if (erroDelLote) {
+        // Fallback paralelo para preservar registros com FK em vendas (soft-delete)
+        await Promise.all(
+          idsParaRemover.map(async (varId) => {
+            const { error: erroDel } = await supabase
               .from('variacoes_produto')
-              .update({ ativo: false })
-              .eq('id', varExistente.id)
+              .delete()
+              .eq('id', varId)
               .eq('loja_id', lojaId);
-          }
-        } catch {
-          await supabase
-            .from('variacoes_produto')
-            .update({ ativo: false })
-            .eq('id', varExistente.id)
-            .eq('loja_id', lojaId);
-        }
+            if (erroDel) {
+              await supabase
+                .from('variacoes_produto')
+                .update({ ativo: false })
+                .eq('id', varId)
+                .eq('loja_id', lojaId);
+            }
+          })
+        );
       }
       return;
     }
@@ -183,71 +186,92 @@ export class ProdutoService {
       }
     }
 
-    // 3. Executar UPDATES mantendo estritamente os IDs existentes
-    for (const vUp of paraAtualizar) {
-      if (!vUp.id) continue;
-      const { error: erroUpdate } = await supabase
-        .from('variacoes_produto')
-        .update({
-          valor_variacao_1: vUp.valor_variacao_1,
-          valor_variacao_2: vUp.valor_variacao_2,
-          combinacao_nome: vUp.combinacao_nome,
-          codigo_barras: vUp.codigo_barras,
-          sku: vUp.sku,
-          preco_custo: vUp.preco_custo,
-          preco_venda_varejo: vUp.preco_venda_varejo,
-          preco_venda_atacado: vUp.preco_venda_atacado,
-          preco_venda_autoatacado: vUp.preco_venda_autoatacado,
-          preco_promocional: vUp.preco_promocional,
-          quantidade_estoque: vUp.quantidade_estoque,
-          estoque_minimo_alerta: vUp.estoque_minimo_alerta,
-          ativo: vUp.ativo
-        })
-        .eq('id', vUp.id)
-        .eq('loja_id', lojaId);
-
-      if (erroUpdate) {
-        console.warn(`[ProdutoService] Aviso ao atualizar variação ${vUp.id}:`, erroUpdate);
-      }
-    }
-
-    // 4. Executar INSERTS para as novas variações adicionadas
-    if (paraInserir.length > 0) {
-      const { error: erroInsert } = await supabase
-        .from('variacoes_produto')
-        .insert(paraInserir);
-
-      if (erroInsert) {
-        console.error('[ProdutoService] Erro ao inserir novas variações:', erroInsert);
-        throw new Error(`Falha ao cadastrar novas variações: ${erroInsert.message}`);
-      }
-    }
-
-    // 5. Executar DELETES para variações que foram excluídas pelo operador
+    // 3, 4 e 5. Executar UPDATES, INSERTS e DELETES em paralelo
     const paraExcluir = existentes.filter(ex => !idsMantidos.has(ex.id));
-    for (const varExcluir of paraExcluir) {
-      try {
-        const { error: erroDel } = await supabase
-          .from('variacoes_produto')
-          .delete()
-          .eq('id', varExcluir.id)
-          .eq('loja_id', lojaId);
+    const tarefasVariacoes: Array<Promise<void>> = [];
 
-        if (erroDel) {
-          // Se houver vínculo relacional com vendas passadas, faz soft-delete seguro
-          await supabase
+    if (paraAtualizar.length > 0) {
+      tarefasVariacoes.push(
+        Promise.all(
+          paraAtualizar.map(async (vUp) => {
+            if (!vUp.id) return;
+            const { error: erroUpdate } = await supabase
+              .from('variacoes_produto')
+              .update({
+                valor_variacao_1: vUp.valor_variacao_1,
+                valor_variacao_2: vUp.valor_variacao_2,
+                combinacao_nome: vUp.combinacao_nome,
+                codigo_barras: vUp.codigo_barras,
+                sku: vUp.sku,
+                preco_custo: vUp.preco_custo,
+                preco_venda_varejo: vUp.preco_venda_varejo,
+                preco_venda_atacado: vUp.preco_venda_atacado,
+                preco_venda_autoatacado: vUp.preco_venda_autoatacado,
+                preco_promocional: vUp.preco_promocional,
+                quantidade_estoque: vUp.quantidade_estoque,
+                estoque_minimo_alerta: vUp.estoque_minimo_alerta,
+                ativo: vUp.ativo
+              })
+              .eq('id', vUp.id)
+              .eq('loja_id', lojaId);
+
+            if (erroUpdate) {
+              console.warn(`[ProdutoService] Aviso ao atualizar variação ${vUp.id}:`, erroUpdate);
+            }
+          })
+        ).then(() => undefined)
+      );
+    }
+
+    if (paraInserir.length > 0) {
+      tarefasVariacoes.push(
+        (async () => {
+          const { error: erroInsert } = await supabase
             .from('variacoes_produto')
-            .update({ ativo: false })
-            .eq('id', varExcluir.id)
-            .eq('loja_id', lojaId);
-        }
-      } catch {
-        await supabase
-          .from('variacoes_produto')
-          .update({ ativo: false })
-          .eq('id', varExcluir.id)
-          .eq('loja_id', lojaId);
-      }
+            .insert(paraInserir);
+
+          if (erroInsert) {
+            console.error('[ProdutoService] Erro ao inserir novas variações:', erroInsert);
+            throw new Error(`Falha ao cadastrar novas variações: ${erroInsert.message}`);
+          }
+        })()
+      );
+    }
+
+    if (paraExcluir.length > 0) {
+      tarefasVariacoes.push(
+        (async () => {
+          const idsEx = paraExcluir.map((v) => v.id);
+          const { error: erroDelLote } = await supabase
+            .from('variacoes_produto')
+            .delete()
+            .eq('loja_id', lojaId)
+            .in('id', idsEx);
+
+          if (erroDelLote) {
+            await Promise.all(
+              idsEx.map(async (varId) => {
+                const { error: erroDel } = await supabase
+                  .from('variacoes_produto')
+                  .delete()
+                  .eq('id', varId)
+                  .eq('loja_id', lojaId);
+                if (erroDel) {
+                  await supabase
+                    .from('variacoes_produto')
+                    .update({ ativo: false })
+                    .eq('id', varId)
+                    .eq('loja_id', lojaId);
+                }
+              })
+            );
+          }
+        })()
+      );
+    }
+
+    if (tarefasVariacoes.length > 0) {
+      await Promise.all(tarefasVariacoes);
     }
   }
 

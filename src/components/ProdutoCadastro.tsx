@@ -51,6 +51,7 @@ import { usePermissions } from '../hooks/usePermissions';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { ProdutoService } from '../services/produtoService';
 import {
+  ehUrlExternaParaEspelhar,
   ehUrlStorageProjeto,
   espelharImagemParaStorage,
   espelharListaImagensProduto,
@@ -2823,16 +2824,17 @@ export const ProdutoCadastro: React.FC = () => {
     try {
       setSalvando(true);
 
-      const todasFotos = promoverFotoParaCapa(fotosUrls, fotoPrincipal);
+      const todasFotos = promoverFotoParaCapa(fotosUrls, fotoPrincipal).slice(0, 7);
+      const precisaEspelhar = todasFotos.some((u) => ehUrlExternaParaEspelhar(u));
 
-      // Garante que fotos vindas da internet/IA/URL externa fiquem hospedadas no Supabase Storage próprio
-      const fotosEspelhadas = await espelharListaImagensProduto(
-        todasFotos.slice(0, 7),
-        loja.id,
-        id
-      );
-      setFotosUrls(fotosEspelhadas);
-      setFotoPrincipal(fotosEspelhadas[0] || '');
+      // Garante que apenas URLs externas novas sejam espelhadas, com timeout curto (3s)
+      const fotosEspelhadas = precisaEspelhar
+        ? await espelharListaImagensProduto(todasFotos, loja.id, id, 3000)
+        : todasFotos;
+      if (precisaEspelhar) {
+        setFotosUrls(fotosEspelhadas);
+        setFotoPrincipal(fotosEspelhadas[0] || '');
+      }
 
       const estoqueFinal = temVariacoes && opcoesVariacao.length > 0
         ? opcoesVariacao.reduce((acc, v) => acc + (Number(v.estoque) || 0), 0)
@@ -2938,19 +2940,6 @@ export const ProdutoCadastro: React.FC = () => {
           salvarVinculoSubcategoriaProdutoLocal(loja.id, id, subcategoriaId || null);
           salvarVinculoSubSubcategoriaProdutoLocal(loja.id, id, subSubcategoriaId || null);
         }
-
-        const variacoesDelta = opcoesVariacao.map(v => ({
-          id: v.id || null,
-          valor_variacao_1: v.nome,
-          valor_variacao_2: null,
-          codigo_barras: v.barcode || null,
-          preco_venda_varejo: Number(v.precoVarejo) || Number(precoVendaVarejo),
-          preco_venda_atacado: v.precoAtacado ? Number(v.precoAtacado) : null,
-          quantidade_estoque: Number(v.estoque) || 0,
-          estoque_minimo_alerta: Number(estoqueMinimoAlerta) || 0,
-          ativo: true
-        }));
-        await ProdutoService.sincronizarVariacoesDelta(loja.id, id, variacoesDelta, temVariacoes && opcoesVariacao.length > 0);
       } else {
         let { data: prodCriado, error: erroProd } = await supabase
           .from('produtos')
@@ -2982,72 +2971,93 @@ export const ProdutoCadastro: React.FC = () => {
           erroProd = retry.error;
         }
 
+        if (erroProd && !prodCriado) throw erroProd;
         if (erroProd || !prodCriado) throw erroProd;
         produtoIdSalvo = prodCriado.id;
         salvarVinculoSubcategoriaProdutoLocal(loja.id, prodCriado.id, subcategoriaId || null);
         salvarVinculoSubSubcategoriaProdutoLocal(loja.id, prodCriado.id, subSubcategoriaId || null);
+      }
 
-        if (temVariacoes && opcoesVariacao.length > 0) {
+      // Persistência relacional em paralelo (variações, composição de combo e profissionais)
+      if (produtoIdSalvo) {
+        const tarefasRelacionais: Array<Promise<{ erroTitulo?: string; erroMsg?: string }>> = [];
+
+        if (tipoItem !== 'servico' && (ehEdicao || (temVariacoes && opcoesVariacao.length > 0))) {
           const variacoesDelta = opcoesVariacao.map(v => ({
-            id: null,
+            id: v.id || null,
             valor_variacao_1: v.nome,
             valor_variacao_2: null,
             codigo_barras: v.barcode || null,
-            preco_venda_varejo: Number(v.precoVarejo) || Number(precoVendaVarejo),
+            preco_venda_varejo: Number(v.precoVarejo) || precoVendaEfetivo,
             preco_venda_atacado: v.precoAtacado ? Number(v.precoAtacado) : null,
             quantidade_estoque: Number(v.estoque) || 0,
             estoque_minimo_alerta: Number(estoqueMinimoAlerta) || 0,
             ativo: true
           }));
+          tarefasRelacionais.push(
+            ProdutoService.sincronizarVariacoesDelta(
+              loja.id,
+              produtoIdSalvo,
+              variacoesDelta,
+              Boolean(temVariacoes && opcoesVariacao.length > 0)
+            ).then(() => ({}))
+          );
+        }
 
-          await ProdutoService.sincronizarVariacoesDelta(loja.id, prodCriado.id, variacoesDelta, true);
+        if (ehEdicao || ehCombo) {
+          tarefasRelacionais.push(
+            comboService
+              .salvarComposicaoCombo({
+                lojaId: loja.id,
+                produtoComboId: produtoIdSalvo,
+                tipoItem,
+                itens: itensCombo,
+                ativoCombo: ehCombo,
+                ehNovoRegistro: !ehEdicao
+              })
+              .then(() => ({}))
+              .catch((errCombo: unknown) => {
+                const msgCombo = errCombo instanceof Error ? errCombo.message : 'Erro desconhecido ao salvar Kit/Combo.';
+                logger.error('ProdutoCadastro', 'salvarProduto:itens_combo', errCombo, {
+                  loja_id: loja.id
+                });
+                return {
+                  erroTitulo: 'Erro ao salvar composição',
+                  erroMsg: `O item foi salvo, mas ocorreu um erro ao gravar a composição do Kit/Combo: ${msgCombo}`
+                };
+              })
+          );
+        }
+
+        if (tipoItem === 'servico' && !ehCombo) {
+          tarefasRelacionais.push(
+            agendamentoService
+              .salvarProfissionaisDoServico(loja.id, produtoIdSalvo, profissionaisHabilitadosIds)
+              .then(() => ({}))
+              .catch((errProf: unknown) => {
+                const msgProf = errProf instanceof Error ? errProf.message : 'Erro desconhecido ao vincular profissionais.';
+                logger.error('ProdutoCadastro', 'salvarProduto:servico_profissionais', errProf, {
+                  loja_id: loja.id
+                });
+                return {
+                  erroTitulo: 'Erro ao vincular profissionais',
+                  erroMsg: `O serviço foi salvo, mas ocorreu um erro ao gravar os profissionais habilitados: ${msgProf}`
+                };
+              })
+          );
+        }
+
+        if (tarefasRelacionais.length > 0) {
+          const resultadosRelacionais = await Promise.all(tarefasRelacionais);
+          const falhaRelacional = resultadosRelacionais.find((r) => r.erroMsg);
+          if (falhaRelacional?.erroMsg) {
+            mostrarErro(falhaRelacional.erroMsg, falhaRelacional.erroTitulo || 'Erro ao salvar vínculos');
+            return;
+          }
         }
       }
 
-      // Sincronização unificada da composição de Kit/Combo (produtos ou serviços com herança automática de equipe)
-      if (produtoIdSalvo) {
-        try {
-          await comboService.salvarComposicaoCombo({
-            lojaId: loja.id,
-            produtoComboId: produtoIdSalvo,
-            tipoItem,
-            itens: itensCombo,
-            ativoCombo: ehCombo
-          });
-        } catch (errCombo: unknown) {
-          const msgCombo = errCombo instanceof Error ? errCombo.message : 'Erro desconhecido ao salvar Kit/Combo.';
-          logger.error('ProdutoCadastro', 'salvarProduto:itens_combo', errCombo, {
-            loja_id: loja.id
-          });
-          mostrarErro(
-            `O item foi salvo, mas ocorreu um erro ao gravar a composição do Kit/Combo: ${msgCombo}`,
-            'Erro ao salvar composição'
-          );
-          return;
-        }
-      }
-
-      // Sincronização completa dos profissionais habilitados (quando NÃO for Combo de Serviços)
-      if (produtoIdSalvo && tipoItem === 'servico' && !ehCombo) {
-        try {
-          await agendamentoService.salvarProfissionaisDoServico(
-            loja.id,
-            produtoIdSalvo,
-            profissionaisHabilitadosIds
-          );
-        } catch (errProf: unknown) {
-          const msgProf = errProf instanceof Error ? errProf.message : 'Erro desconhecido ao vincular profissionais.';
-          logger.error('ProdutoCadastro', 'salvarProduto:servico_profissionais', errProf, {
-            loja_id: loja.id
-          });
-          mostrarErro(
-            `O serviço foi salvo, mas ocorreu um erro ao gravar os profissionais habilitados: ${msgProf}`,
-            'Erro ao vincular profissionais'
-          );
-          return;
-        }
-      }
-
+      setSalvando(false);
       revogarPreviewUrls();
       sessionStorage.removeItem(CHAVE_RASCUNHO);
       sessionStorage.removeItem('hubi_origem_cadastro_produto');
@@ -4097,6 +4107,7 @@ export const ProdutoCadastro: React.FC = () => {
                     onChangeItens={setItensCombo}
                     permiteEscalonamentoGerencia={permiteEscalonamentoGerencia}
                     onChangePermiteEscalonamentoGerencia={setPermiteEscalonamentoGerencia}
+                    onAplicarCustoCalculado={(custo) => setPrecoCusto(custo.toFixed(2))}
                     onAplicarPrecoSugerido={(precoAvulso) => setPrecoVendaVarejo(precoAvulso.toFixed(2))}
                     onDuracaoTotalCalculada={(totalMin) => setDuracaoEstimadaMinutos(totalMin)}
                     onTotaisReferenciaCalculados={setTotaisReferenciaCombo}

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { formatarMoeda, parseMoedaBanco } from '../../utils/formatters';
 
 export interface MoneyInputProps extends Omit<React.InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange'> {
@@ -42,19 +42,27 @@ export const MoneyInput: React.FC<MoneyInputProps> = ({
   });
 
   const [emFoco, setEmFoco] = useState<boolean>(false);
+  const ultimoValorDigitadoRef = useRef<number | null>(null);
 
-  // Sincroniza estado de exibição se o valor externo mudar enquanto o input não estiver focado
+  // Sincroniza estado de exibição quando valor externo mudar (fora de foco ou atualização programática)
   useEffect(() => {
-    if (!emFoco) {
-      if (value === null || value === undefined || value === '') {
+    const num =
+      value === null || value === undefined || value === ''
+        ? null
+        : typeof value === 'number'
+          ? value
+          : parseMoedaBanco(value);
+
+    const mudouProgramaticamente = num !== null && ultimoValorDigitadoRef.current !== num;
+
+    if (!emFoco || mudouProgramaticamente) {
+      ultimoValorDigitadoRef.current = num;
+      if (num === null) {
         setTextoExibicao(permitirVazio ? '' : '0,00');
+      } else if (permitirVazio && num === 0) {
+        setTextoExibicao('');
       } else {
-        const num = typeof value === 'number' ? value : parseMoedaBanco(value);
-        if (permitirVazio && num === 0) {
-          setTextoExibicao('');
-        } else {
-          setTextoExibicao(formatarMoeda(num, { semSimbolo: true }));
-        }
+        setTextoExibicao(formatarMoeda(num, { semSimbolo: true }));
       }
     }
   }, [value, emFoco, permitirVazio]);
@@ -66,6 +74,7 @@ export const MoneyInput: React.FC<MoneyInputProps> = ({
     setTextoExibicao(limpo);
 
     const valorFloat = parseMoedaBanco(limpo);
+    ultimoValorDigitadoRef.current = valorFloat;
     onChange(valorFloat);
   };
 

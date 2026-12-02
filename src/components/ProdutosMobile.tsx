@@ -125,6 +125,7 @@ import {
 import { ModalPesquisaFotosInternet } from './ModalPesquisaFotosInternet';
 import { ModalConfirmarTipoItemIA } from './ModalConfirmarTipoItemIA';
 import {
+  ehUrlExternaParaEspelhar,
   ehUrlStorageProjeto,
   espelharImagemParaStorage,
   espelharListaImagensProduto,
@@ -1865,11 +1866,9 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       const fotosComDataUrlEnviado = await Promise.all(
         fotosOrdenadas.map((foto) => ProdutoService.uploadFotoDataUrl(foto, loja.id))
       );
-      const fotosFinalUrls = await espelharListaImagensProduto(
-        fotosComDataUrlEnviado,
-        loja.id,
-        produtoEditando?.id
-      );
+      const fotosFinalUrls = fotosComDataUrlEnviado.some((u) => ehUrlExternaParaEspelhar(u))
+        ? await espelharListaImagensProduto(fotosComDataUrlEnviado, loja.id, produtoEditando?.id, 3000)
+        : fotosComDataUrlEnviado;
 
       const isServico = formData.tipoItem === 'servico';
       const precoVendaNum = precoVendaEfetivo;
@@ -2002,7 +2001,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         if (error) throw error;
         salvarVinculoSubcategoriaProdutoLocal(loja.id, produtoEditando.id, formData.subcategoriaId || null);
         salvarVinculoSubSubcategoriaProdutoLocal(loja.id, produtoEditando.id, formData.subSubcategoriaId || null);
-        await persistirCorProdutoSupabase(produtoEditando.id, formData.corEtiqueta);
+        void persistirCorProdutoSupabase(produtoEditando.id, formData.corEtiqueta);
         setMensagemFeedback({ texto: 'Produto atualizado com sucesso!', tipo: 'sucesso' });
       } else {
         // Criar novo produto
@@ -2065,62 +2064,81 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           produtoSalvoId = prodCriado.id;
           salvarVinculoSubcategoriaProdutoLocal(loja.id, prodCriado.id, formData.subcategoriaId || null);
           salvarVinculoSubSubcategoriaProdutoLocal(loja.id, prodCriado.id, formData.subSubcategoriaId || null);
-          await persistirCorProdutoSupabase(prodCriado.id, formData.corEtiqueta);
+          void persistirCorProdutoSupabase(prodCriado.id, formData.corEtiqueta);
         }
         setMensagemFeedback({ texto: 'Produto cadastrado com sucesso!', tipo: 'sucesso' });
       }
 
-      // Persistência relacional em variacoes_produto e itens_combo
+      // Persistência relacional paralela em variacoes_produto, itens_combo e servico_profissionais
       if (produtoSalvoId) {
-        await comboService.salvarComposicaoCombo({
-          lojaId: loja.id,
-          produtoComboId: produtoSalvoId,
-          tipoItem: formData.tipoItem === 'servico' ? 'servico' : 'produto',
-          itens: formData.itensCombo || [],
-          ativoCombo: Boolean(formData.ehCombo)
-        });
+        const ehEdicaoMobile = Boolean(produtoEditando?.id);
+        const tarefasRelacionais: Array<Promise<void>> = [];
 
-        if (formData.tipoItem === 'servico' && !formData.ehCombo) {
-          await agendamentoService.salvarProfissionaisDoServico(
-            loja.id,
-            produtoSalvoId,
-            formData.profissionaisHabilitadosIds || []
+        if (ehEdicaoMobile || Boolean(formData.ehCombo)) {
+          tarefasRelacionais.push(
+            comboService.salvarComposicaoCombo({
+              lojaId: loja.id,
+              produtoComboId: produtoSalvoId,
+              tipoItem: formData.tipoItem === 'servico' ? 'servico' : 'produto',
+              itens: formData.itensCombo || [],
+              ativoCombo: Boolean(formData.ehCombo),
+              ehNovoRegistro: !ehEdicaoMobile
+            })
           );
         }
 
-        const variacoesDelta = (formData.variacoes || []).map(v => {
-          const rot1 = (v.valor_variacao_1 || '').trim();
-          const rot2 = (v.valor_variacao_2 || '').trim();
-          const combNome = rot2 ? `${rot1} / ${rot2}` : rot1;
-          return {
-            id: v.id || null,
-            valor_variacao_1: rot1 || 'Padrão',
-            valor_variacao_2: rot2 || null,
-            combinacao_nome: combNome || null,
-            codigo_barras: v.codigo_barras || null,
-            sku: v.sku || null,
-            preco_custo: v.preco_custo != null && Number(v.preco_custo) > 0 ? Number(v.preco_custo) : null,
-            preco_venda_varejo: Number(v.preco_venda_varejo) || precoVendaNum,
-            preco_venda_atacado: v.preco_venda_atacado != null && Number(v.preco_venda_atacado) > 0 ? Number(v.preco_venda_atacado) : null,
-            preco_venda_autoatacado: v.preco_venda_autoatacado != null && Number(v.preco_venda_autoatacado) > 0 ? Number(v.preco_venda_autoatacado) : null,
-            preco_promocional: v.preco_promocional != null && Number(v.preco_promocional) > 0 ? Number(v.preco_promocional) : null,
-            quantidade_estoque: Number(v.quantidade_estoque) || 0,
-            estoque_minimo_alerta: Number(v.estoque_minimo_alerta || formData.estoqueMinimo) || 0,
-            ativo: v.ativo !== false
-          };
-        });
-        await ProdutoService.sincronizarVariacoesDelta(
-          loja.id,
-          produtoSalvoId,
-          variacoesDelta,
-          Boolean(!isServico && formData.temVariacoes && formData.variacoes.length > 0)
-        );
+        if (formData.tipoItem === 'servico' && !formData.ehCombo) {
+          tarefasRelacionais.push(
+            agendamentoService.salvarProfissionaisDoServico(
+              loja.id,
+              produtoSalvoId,
+              formData.profissionaisHabilitadosIds || []
+            )
+          );
+        }
+
+        if (!isServico && (ehEdicaoMobile || (formData.temVariacoes && formData.variacoes.length > 0))) {
+          const variacoesDelta = (formData.variacoes || []).map(v => {
+            const rot1 = (v.valor_variacao_1 || '').trim();
+            const rot2 = (v.valor_variacao_2 || '').trim();
+            const combNome = rot2 ? `${rot1} / ${rot2}` : rot1;
+            return {
+              id: v.id || null,
+              valor_variacao_1: rot1 || 'Padrão',
+              valor_variacao_2: rot2 || null,
+              combinacao_nome: combNome || null,
+              codigo_barras: v.codigo_barras || null,
+              sku: v.sku || null,
+              preco_custo: v.preco_custo != null && Number(v.preco_custo) > 0 ? Number(v.preco_custo) : null,
+              preco_venda_varejo: Number(v.preco_venda_varejo) || precoVendaNum,
+              preco_venda_atacado: v.preco_venda_atacado != null && Number(v.preco_venda_atacado) > 0 ? Number(v.preco_venda_atacado) : null,
+              preco_venda_autoatacado: v.preco_venda_autoatacado != null && Number(v.preco_venda_autoatacado) > 0 ? Number(v.preco_venda_autoatacado) : null,
+              preco_promocional: v.preco_promocional != null && Number(v.preco_promocional) > 0 ? Number(v.preco_promocional) : null,
+              quantidade_estoque: Number(v.quantidade_estoque) || 0,
+              estoque_minimo_alerta: Number(v.estoque_minimo_alerta || formData.estoqueMinimo) || 0,
+              ativo: v.ativo !== false
+            };
+          });
+          tarefasRelacionais.push(
+            ProdutoService.sincronizarVariacoesDelta(
+              loja.id,
+              produtoSalvoId,
+              variacoesDelta,
+              Boolean(formData.temVariacoes && formData.variacoes.length > 0)
+            )
+          );
+        }
+
+        if (tarefasRelacionais.length > 0) {
+          await Promise.all(tarefasRelacionais);
+        }
       }
 
-      await onRecarregar();
       revogarPreviewUrls();
       setSnapshotInicialForm('');
+      setSalvandoProduto(false);
       setTelaAtiva('lista');
+      void onRecarregar();
     } catch (err: any) {
       console.error('Erro ao salvar produto:', err);
       setMensagemFeedback({ texto: 'Não foi possível salvar o produto. Verifique os campos e tente novamente.', tipo: 'erro' });
@@ -5471,8 +5489,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                             onChangePermiteEscalonamentoGerencia={(val) =>
                               setFormData(prev => ({ ...prev, permiteEscalonamentoGerencia: val }))
                             }
+                            onAplicarCustoCalculado={(custo) =>
+                              setFormData(prev => ({ ...prev, precoCusto: custo.toFixed(2).replace('.', ',') }))
+                            }
                             onAplicarPrecoSugerido={(precoAvulso) =>
-                              setFormData(prev => ({ ...prev, precoVenda: precoAvulso.toFixed(2) }))
+                              setFormData(prev => ({ ...prev, precoVenda: precoAvulso.toFixed(2).replace('.', ',') }))
                             }
                             onDuracaoTotalCalculada={(totalMin) =>
                               setFormData(prev => ({ ...prev, duracaoEstimadaMinutos: totalMin }))
@@ -5749,10 +5770,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                           itens={formData.itensCombo || []}
                           onChangeItens={(novosItens) => setFormData(prev => ({ ...prev, itensCombo: novosItens }))}
                           onAplicarCustoCalculado={(custo) =>
-                            setFormData(prev => ({ ...prev, precoCusto: custo.toFixed(2) }))
+                            setFormData(prev => ({ ...prev, precoCusto: custo.toFixed(2).replace('.', ',') }))
                           }
                           onAplicarPrecoSugerido={(precoAvulso) =>
-                            setFormData(prev => ({ ...prev, precoVenda: precoAvulso.toFixed(2) }))
+                            setFormData(prev => ({ ...prev, precoVenda: precoAvulso.toFixed(2).replace('.', ',') }))
                           }
                           onEstoqueVirtualCalculado={(est) =>
                             setFormData(prev => ({ ...prev, quantidadeEstoque: est }))
@@ -7438,8 +7459,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
             const custoCalc = totaisReferenciaCombo.custoTotal;
             setFormData((prev) => ({
               ...prev,
-              precoVenda: precoCalc.toFixed(2),
-              ...(custoCalc > 0 ? { precoCusto: custoCalc.toFixed(2) } : {})
+              precoVenda: precoCalc.toFixed(2).replace('.', ','),
+              ...(custoCalc > 0 ? { precoCusto: custoCalc.toFixed(2).replace('.', ',') } : {})
             }));
             setModalDivergenciaPrecoComboAberto(false);
             void salvarProduto(false, {

@@ -8,7 +8,7 @@ export const PREFIXO_STORAGE_PROJETO =
  */
 export function ehUrlStorageProjeto(url: string): boolean {
   const limpa = String(url || '').trim();
-  return Boolean(limpa) && limpa.startsWith(PREFIXO_STORAGE_PROJETO);
+  return Boolean(limpa) && (limpa.startsWith(PREFIXO_STORAGE_PROJETO) || /\.supabase\.co\/storage\//i.test(limpa));
 }
 
 /**
@@ -55,12 +55,15 @@ async function obterTokenSessaoValido(): Promise<string | null> {
  * Invoca a Edge Function `espelhar-imagem-storage` enviando explicitamente a `apikey` pública
  * e incluindo `Authorization` somente quando houver token de sessão válido.
  */
-async function invocarEdgeEspelharImagem(payload: {
-  url: string;
-  thumbnail_url?: string;
-  loja_id: string;
-  produto_id?: string;
-}): Promise<{ ok: boolean; status: number; data: any }> {
+async function invocarEdgeEspelharImagem(
+  payload: {
+    url: string;
+    thumbnail_url?: string;
+    loja_id: string;
+    produto_id?: string;
+  },
+  timeoutMs = 16000
+): Promise<{ ok: boolean; status: number; data: any }> {
   const token = await obterTokenSessaoValido();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
@@ -69,7 +72,7 @@ async function invocarEdgeEspelharImagem(payload: {
   };
 
   const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), 16000);
+  const timer = window.setTimeout(() => ctrl.abort(), Math.max(500, timeoutMs));
   try {
     const res = await fetch(`${supabaseFunctionsBaseUrl}/espelhar-imagem-storage`, {
       method: 'POST',
@@ -301,7 +304,8 @@ export async function espelharImagemParaStorage(
   url: string,
   lojaId: string,
   produtoId?: string,
-  thumbnailUrl?: string
+  thumbnailUrl?: string,
+  timeoutMs = 3000
 ): Promise<string> {
   const urlLimpa = String(url || '').trim();
   const thumbLimpa = String(thumbnailUrl || '').trim();
@@ -313,12 +317,15 @@ export async function espelharImagemParaStorage(
   }
 
   try {
-    const { ok, data } = await invocarEdgeEspelharImagem({
-      url: urlLimpa,
-      ...(thumbLimpa && thumbLimpa !== urlLimpa ? { thumbnail_url: thumbLimpa } : {}),
-      loja_id: lojaId,
-      ...(produtoId ? { produto_id: produtoId } : {}),
-    });
+    const { ok, data } = await invocarEdgeEspelharImagem(
+      {
+        url: urlLimpa,
+        ...(thumbLimpa && thumbLimpa !== urlLimpa ? { thumbnail_url: thumbLimpa } : {}),
+        loja_id: lojaId,
+        ...(produtoId ? { produto_id: produtoId } : {}),
+      },
+      timeoutMs
+    );
 
     if (
       ok &&
@@ -351,10 +358,16 @@ export async function espelharImagemParaStorage(
 export async function espelharListaImagensProduto(
   urls: string[],
   lojaId: string,
-  produtoId?: string
+  produtoId?: string,
+  timeoutMs = 3000
 ): Promise<string[]> {
   if (!Array.isArray(urls) || urls.length === 0 || !lojaId) {
     return Array.isArray(urls) ? urls : [];
+  }
+
+  const limpas = urls.map((u) => String(u || '').trim()).filter(Boolean);
+  if (!limpas.some((u) => ehUrlExternaParaEspelhar(u))) {
+    return limpas;
   }
 
   // Deduplica URLs externas idênticas dentro da mesma chamada para evitar uploads repetidos
@@ -369,11 +382,11 @@ export async function espelharListaImagensProduto(
     const existente = promessasPorUrl.get(limpa);
     if (existente) return existente;
 
-    const novaPromessa = espelharImagemParaStorage(limpa, lojaId, produtoId);
+    const novaPromessa = espelharImagemParaStorage(limpa, lojaId, produtoId, undefined, timeoutMs);
     promessasPorUrl.set(limpa, novaPromessa);
     return novaPromessa;
   };
 
-  const resolvidas = await Promise.all(urls.map((u) => obterPromessa(u)));
+  const resolvidas = await Promise.all(limpas.map((u) => obterPromessa(u)));
   return resolvidas.filter((u) => Boolean(u && u.trim()));
 }

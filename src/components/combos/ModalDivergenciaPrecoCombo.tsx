@@ -1,5 +1,5 @@
 import React from 'react';
-import { AlertTriangle, CheckCircle2, X } from 'lucide-react';
+import { AlertTriangle, X } from 'lucide-react';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { formatarMoeda } from '../../utils/formatters';
 
@@ -44,35 +44,33 @@ export const ModalDivergenciaPrecoCombo: React.FC<ModalDivergenciaPrecoComboProp
 
   return (
     <div
-      className="fixed inset-0 z-[75] bg-black/75 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in"
+      className="fixed inset-0 z-[75] bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in"
       onClick={() => {
         if (!salvando) onCancelar();
       }}
     >
       <div
-        className="w-full max-w-xl rounded-2xl bg-white dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 shadow-2xl overflow-hidden text-black dark:text-white animate-in zoom-in-95 duration-150"
+        className="w-full max-w-xl rounded-2xl bg-white dark:bg-[#0B0F17] border border-slate-200 dark:border-slate-700 shadow-2xl overflow-hidden text-black dark:text-white animate-in zoom-in-95 duration-150"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Cabeçalho */}
-        <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 bg-amber-50 dark:bg-amber-950/30 flex items-start justify-between gap-3">
-          <div className="flex items-start gap-3">
-            <div className="w-10 h-10 rounded-xl bg-amber-200 text-black border border-amber-400 flex items-center justify-center shrink-0">
-              <AlertTriangle className="w-5 h-5 text-amber-800" />
-            </div>
-            <div>
-              <h3 className="text-base sm:text-lg font-black text-black dark:text-white">
+        {/* Cabeçalho limpo padrão Rubi */}
+        <div className="p-5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B0F17] flex items-start justify-between gap-3">
+          <div className="flex items-start gap-2.5 min-w-0">
+            <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+            <div className="min-w-0">
+              <h3 className="text-lg font-bold text-black dark:text-white leading-snug">
                 Atenção ao Preço do Kit / Combo
               </h3>
-              <p className="text-xs sm:text-sm text-black dark:text-slate-300 mt-0.5 leading-relaxed">
+              <p className="text-sm text-slate-800 dark:text-slate-300 mt-1 leading-relaxed">
                 {precoInfSeguro <= 0 ? (
                   <>
                     O preço de venda informado na tela está zerado ou vazio, enquanto a soma dos itens deste pacote é{' '}
-                    <strong>{formatarMoeda(precoCalcSeguro)}</strong>.
+                    <strong className="text-black dark:text-white">{formatarMoeda(precoCalcSeguro)}</strong>.
                   </>
                 ) : (
                   <>
                     O preço informado na tela está{' '}
-                    <strong>
+                    <strong className="text-black dark:text-white">
                       {percentualDiferenca}% {estaAbaixo ? 'abaixo' : 'acima'}
                     </strong>{' '}
                     da soma individual dos itens que compõem este pacote.
@@ -86,7 +84,7 @@ export const ModalDivergenciaPrecoCombo: React.FC<ModalDivergenciaPrecoComboProp
             type="button"
             disabled={salvando}
             onClick={onCancelar}
-            className="p-2 rounded-xl bg-white hover:bg-slate-100 text-black border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-white dark:border-slate-700 transition cursor-pointer shrink-0 disabled:opacity-50"
+            className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-black border border-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-white dark:border-slate-700 transition cursor-pointer shrink-0 disabled:opacity-50"
             title="Fechar"
           >
             <X className="w-4 h-4" />
@@ -94,55 +92,49 @@ export const ModalDivergenciaPrecoCombo: React.FC<ModalDivergenciaPrecoComboProp
         </div>
 
         {/* Cards Comparativos */}
-        <div className="p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <div
-            className={`p-4 rounded-xl border space-y-1.5 ${
-              precoInfSeguro <= 0
-                ? 'bg-rose-50 border-rose-300 dark:bg-rose-950/30 dark:border-rose-500/40'
-                : 'bg-amber-50/80 border-amber-300 dark:bg-amber-950/20 dark:border-amber-500/40'
-            }`}
-          >
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-slate-800 dark:text-slate-300 block">
+        <div className="p-5 grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-900 border border-slate-200 dark:border-slate-800 space-y-2">
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
               Preço Informado na Tela
             </span>
-            <p className="text-xl font-black font-mono text-black dark:text-white">
+            <p className="text-xl font-bold font-mono text-black dark:text-white">
               {formatarMoeda(precoInfSeguro)}
             </p>
-            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[11px] font-bold bg-amber-200 text-black border border-amber-400">
+            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-medium bg-slate-200/80 dark:bg-slate-800 text-slate-800 dark:text-slate-200">
               {precoInfSeguro <= 0
                 ? 'Não informado'
-                : `${percentualDiferenca}% ${estaAbaixo ? 'abaixo' : 'acima'} da soma`}
+                : `${percentualDiferenca}% ${estaAbaixo ? 'abaixo' : 'acima'}`}
             </span>
           </div>
 
-          <div className="p-4 rounded-xl border border-emerald-300 bg-emerald-50 dark:bg-emerald-950/25 dark:border-emerald-500/40 space-y-1.5">
-            <span className="text-[11px] font-extrabold uppercase tracking-wider text-emerald-900 dark:text-emerald-300 block">
+          <div className="p-4 rounded-xl bg-emerald-50/40 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/60 space-y-2">
+            <span className="text-xs font-semibold text-slate-700 dark:text-slate-300 block">
               Soma Calculada dos Itens
             </span>
-            <p className="text-xl font-black font-mono text-black dark:text-white">
+            <p className="text-xl font-bold font-mono text-black dark:text-white">
               {formatarMoeda(precoCalcSeguro)}
             </p>
             {custoReferencia > 0 ? (
-              <span className="text-xs font-semibold text-black dark:text-slate-300 block">
-                Custo total de referência: <strong>{formatarMoeda(custoReferencia)}</strong>
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300 block">
+                Custo total de referência: <strong className="text-black dark:text-white">{formatarMoeda(custoReferencia)}</strong>
               </span>
             ) : (
-              <span className="text-xs font-semibold text-emerald-900 dark:text-emerald-300 block">
-                Soma dos preços de varejo dos componentes
+              <span className="text-xs font-medium text-slate-700 dark:text-slate-300 block">
+                Soma dos preços de varejo dos itens
               </span>
             )}
           </div>
         </div>
 
-        {/* Rodapé com as 3 ações */}
-        <div className="p-4 sm:p-5 border-t border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-900/60 flex flex-col sm:flex-row sm:items-center justify-end gap-2">
+        {/* Rodapé com as 3 ações alinhadas */}
+        <div className="px-5 py-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0B0F17] flex flex-wrap sm:flex-nowrap items-center justify-end gap-2.5">
           <button
             type="button"
             disabled={salvando}
             onClick={onCancelar}
-            className="px-4 py-2.5 rounded-xl bg-slate-200 hover:bg-slate-300 text-black border border-slate-300 text-xs font-semibold transition cursor-pointer disabled:opacity-50"
+            className="px-4 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 text-sm font-medium whitespace-nowrap transition cursor-pointer disabled:opacity-50"
           >
-            Cancelar / Voltar
+            Voltar
           </button>
 
           {precoInfSeguro > 0 && (
@@ -150,9 +142,9 @@ export const ModalDivergenciaPrecoCombo: React.FC<ModalDivergenciaPrecoComboProp
               type="button"
               disabled={salvando}
               onClick={onManterPreco}
-              className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-black border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-white dark:border-slate-600 text-xs font-bold transition cursor-pointer disabled:opacity-50"
+              className="px-4 py-2.5 rounded-xl bg-white hover:bg-slate-100 text-black border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-white dark:border-slate-600 text-sm font-medium whitespace-nowrap transition cursor-pointer disabled:opacity-50"
             >
-              Manter Preço Informado ({formatarMoeda(precoInfSeguro)})
+              Manter {formatarMoeda(precoInfSeguro)}
             </button>
           )}
 
@@ -160,10 +152,9 @@ export const ModalDivergenciaPrecoCombo: React.FC<ModalDivergenciaPrecoComboProp
             type="button"
             disabled={salvando || precoCalcSeguro <= 0}
             onClick={onUsarPrecoCalculado}
-            className="px-4 py-2.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-black inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 shadow-xs"
+            className="px-4 py-2.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black font-semibold border border-emerald-400 text-sm whitespace-nowrap transition cursor-pointer disabled:opacity-50"
           >
-            <CheckCircle2 className="w-4 h-4" />
-            <span>Usar Preço Calculado ({formatarMoeda(precoCalcSeguro)})</span>
+            Usar {formatarMoeda(precoCalcSeguro)}
           </button>
         </div>
       </div>

@@ -2950,7 +2950,8 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
   async salvarEtapasEquipeServico(
     lojaId: string,
     produtoId: string,
-    etapas: ServicoEtapaEquipeInput[]
+    etapas: ServicoEtapaEquipeInput[],
+    opcoes?: { retornarListaCompleta?: boolean }
   ): Promise<ServicoEtapaEquipe[]> {
     if (!lojaId || !produtoId) {
       throw new Error('Identificação da loja ou do serviço ausente para salvar o roteiro de equipe.');
@@ -2969,7 +2970,25 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
 
     const idsExistentes = new Set((existentesRaw || []).map((r: any) => String(r.id)));
     const idsMantidos = new Set<string>();
-    const etapasSalvasIds: Array<{ etapaId: string; profissionaisIds: string[] }> = [];
+    const idsAtualizados: string[] = [];
+    const paraAtualizar: Array<{
+      id: string;
+      ordem: number;
+      nome_etapa: string;
+      offset_minutos: number;
+      duracao_minutos: number;
+      profsIds: string[];
+    }> = [];
+    const paraInserir: Array<{
+      loja_id: string;
+      produto_id: string;
+      ordem: number;
+      nome_etapa: string;
+      offset_minutos: number;
+      duracao_minutos: number;
+      ativo: boolean;
+    }> = [];
+    const profsPorOrdemInserida = new Map<number, string[]>();
 
     for (let idx = 0; idx < etapas.length; idx++) {
       const item = etapas[idx];
@@ -2981,69 +3000,116 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
         new Set((item.profissionais_ids || []).filter((uid): uid is string => typeof uid === 'string' && uid.trim().length > 0))
       );
 
-      let etapaIdFinal = item.id && idsExistentes.has(item.id) ? item.id : null;
-
-      if (etapaIdFinal) {
-        const { error: updErr } = await supabase
-          .from('servico_etapas_equipe')
-          .update({
-            ordem,
-            nome_etapa: nomeLimpo,
-            offset_minutos: offsetMin,
-            duracao_minutos: duracaoMin,
-            ativo: true
-          })
-          .eq('id', etapaIdFinal)
-          .eq('loja_id', lojaId);
-
-        if (updErr) {
-          throw new Error(`Falha ao atualizar etapa "${nomeLimpo}": ${updErr.message}`);
-        }
-        idsMantidos.add(etapaIdFinal);
+      const etapaIdExistente = item.id && idsExistentes.has(item.id) ? item.id : null;
+      if (etapaIdExistente) {
+        idsMantidos.add(etapaIdExistente);
+        idsAtualizados.push(etapaIdExistente);
+        paraAtualizar.push({
+          id: etapaIdExistente,
+          ordem,
+          nome_etapa: nomeLimpo,
+          offset_minutos: offsetMin,
+          duracao_minutos: duracaoMin,
+          profsIds
+        });
       } else {
-        const { data: insData, error: insErr } = await supabase
-          .from('servico_etapas_equipe')
-          .insert({
-            loja_id: lojaId,
-            produto_id: produtoId,
-            ordem,
-            nome_etapa: nomeLimpo,
-            offset_minutos: offsetMin,
-            duracao_minutos: duracaoMin,
-            ativo: true
-          })
-          .select('id')
-          .single();
-
-        if (insErr || !insData?.id) {
-          throw new Error(`Falha ao inserir etapa "${nomeLimpo}": ${insErr?.message || 'sem retorno'}`);
-        }
-        etapaIdFinal = String(insData.id);
-        idsMantidos.add(etapaIdFinal);
+        profsPorOrdemInserida.set(ordem, profsIds);
+        paraInserir.push({
+          loja_id: lojaId,
+          produto_id: produtoId,
+          ordem,
+          nome_etapa: nomeLimpo,
+          offset_minutos: offsetMin,
+          duracao_minutos: duracaoMin,
+          ativo: true
+        });
       }
-
-      etapasSalvasIds.push({ etapaId: etapaIdFinal, profissionaisIds: profsIds });
     }
 
-    // Desativa etapas removidas preservando integridade referencial de alocações antigas
+    const etapasSalvasIds: Array<{ etapaId: string; profissionaisIds: string[] }> = [];
+
+    const tarefasEtapas: Array<Promise<void>> = [];
+
+    if (paraAtualizar.length > 0) {
+      tarefasEtapas.push(
+        Promise.all(
+          paraAtualizar.map(async (upd) => {
+            const { error: updErr } = await supabase
+              .from('servico_etapas_equipe')
+              .update({
+                ordem: upd.ordem,
+                nome_etapa: upd.nome_etapa,
+                offset_minutos: upd.offset_minutos,
+                duracao_minutos: upd.duracao_minutos,
+                ativo: true
+              })
+              .eq('id', upd.id)
+              .eq('loja_id', lojaId);
+            if (updErr) {
+              throw new Error(`Falha ao atualizar etapa "${upd.nome_etapa}": ${updErr.message}`);
+            }
+            etapasSalvasIds.push({ etapaId: upd.id, profissionaisIds: upd.profsIds });
+          })
+        ).then(() => undefined)
+      );
+    }
+
+    if (paraInserir.length > 0) {
+      tarefasEtapas.push(
+        (async () => {
+          const { data: insData, error: insErr } = await supabase
+            .from('servico_etapas_equipe')
+            .insert(paraInserir)
+            .select('id, ordem');
+          if (insErr || !Array.isArray(insData) || insData.length === 0) {
+            throw new Error(`Falha ao inserir etapas da equipe: ${insErr?.message || 'sem retorno'}`);
+          }
+          for (const row of insData as Array<{ id: string; ordem: number }>) {
+            const eid = String(row.id);
+            idsMantidos.add(eid);
+            etapasSalvasIds.push({
+              etapaId: eid,
+              profissionaisIds: profsPorOrdemInserida.get(Number(row.ordem)) || []
+            });
+          }
+        })()
+      );
+    }
+
+    if (tarefasEtapas.length > 0) {
+      await Promise.all(tarefasEtapas);
+    }
+
+    // Desativa etapas removidas e limpa vínculos antigos das etapas atualizadas em paralelo
     const idsParaInativar = Array.from(idsExistentes).filter((eid) => !idsMantidos.has(eid));
+    const tarefasLimpeza: Array<PromiseLike<any>> = [];
+
     if (idsParaInativar.length > 0) {
-      await supabase
-        .from('servico_etapas_equipe')
-        .update({ ativo: false })
-        .eq('loja_id', lojaId)
-        .in('id', idsParaInativar);
+      tarefasLimpeza.push(
+        supabase
+          .from('servico_etapas_equipe')
+          .update({ ativo: false })
+          .eq('loja_id', lojaId)
+          .in('id', idsParaInativar)
+      );
     }
 
-    // Sincroniza profissionais por etapa
-    if (etapasSalvasIds.length > 0) {
-      const activeIds = etapasSalvasIds.map((e) => e.etapaId);
-      await supabase
-        .from('servico_etapa_profissionais')
-        .delete()
-        .eq('loja_id', lojaId)
-        .in('etapa_id', activeIds);
+    if (idsAtualizados.length > 0) {
+      tarefasLimpeza.push(
+        supabase
+          .from('servico_etapa_profissionais')
+          .delete()
+          .eq('loja_id', lojaId)
+          .in('etapa_id', idsAtualizados)
+      );
+    }
 
+    if (tarefasLimpeza.length > 0) {
+      await Promise.all(tarefasLimpeza);
+    }
+
+    // Insere profissionais por etapa em lote único
+    if (etapasSalvasIds.length > 0) {
       const registrosProfs: Array<{ loja_id: string; etapa_id: string; usuario_id: string; ativo: boolean }> = [];
       for (const et of etapasSalvasIds) {
         for (const uid of et.profissionaisIds) {
@@ -3066,6 +3132,9 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
       }
     }
 
+    if (opcoes?.retornarListaCompleta === false) {
+      return [];
+    }
     return await this.listarEtapasEquipeServico(lojaId, produtoId);
   },
 

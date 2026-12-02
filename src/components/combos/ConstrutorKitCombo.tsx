@@ -233,12 +233,20 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
     const duracaoTotal = calcularDuracaoTotalComboServicos(baseDuracao);
     const precoAvulsoTotal = Number(
       ordenados
-        .reduce((acc, item) => acc + Number(mapaProdutosFilho.get(item.produto_filho_id)?.preco_venda_varejo || 0), 0)
+        .reduce((acc, item) => {
+          const prod = mapaProdutosFilho.get(item.produto_filho_id);
+          const qtd = Math.max(1, Number(item.quantidade || 1));
+          return acc + Number(prod?.preco_venda_varejo || 0) * qtd;
+        }, 0)
         .toFixed(2)
     );
     const custoTotal = Number(
       ordenados
-        .reduce((acc, item) => acc + Number(mapaProdutosFilho.get(item.produto_filho_id)?.preco_custo || 0), 0)
+        .reduce((acc, item) => {
+          const prod = mapaProdutosFilho.get(item.produto_filho_id);
+          const qtd = Math.max(1, Number(item.quantidade || 1));
+          return acc + Number(prod?.preco_custo || 0) * qtd;
+        }, 0)
         .toFixed(2)
     );
 
@@ -684,11 +692,14 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                     <span className="text-[11px] font-semibold text-slate-600 block">Soma Preço Avulso</span>
                     <span className="text-sm font-black text-black">R$ {resumoProdutos.precoAvulsoTotal.toFixed(2)}</span>
                   </div>
-                  {onAplicarPrecoSugerido && (
+                  {(onAplicarPrecoSugerido || onAplicarCustoCalculado) && (
                     <button
                       type="button"
-                      onClick={() => onAplicarPrecoSugerido(resumoProdutos.precoAvulsoTotal)}
-                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 cursor-pointer"
+                      onClick={() => {
+                        onAplicarPrecoSugerido?.(resumoProdutos.precoAvulsoTotal);
+                        onAplicarCustoCalculado?.(resumoProdutos.custoTotal);
+                      }}
+                      className="px-2.5 py-1.5 rounded-lg text-[11px] font-bold bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 cursor-pointer whitespace-nowrap"
                     >
                       Usar Ref.
                     </button>
@@ -904,15 +915,26 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                     <Clock className="w-4 h-4 text-emerald-700" />
                     <span>Duração Total do Combo: {resumoServicos.duracaoTotal} min</span>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="text-xs font-bold text-black">
                       Soma dos serviços avulsos: R$ {resumoServicos.precoAvulsoTotal.toFixed(2)}
+                      {resumoServicos.custoTotal > 0 && (
+                        <span className="ml-2 font-medium text-slate-700">
+                          • Custo ref.: R$ {resumoServicos.custoTotal.toFixed(2)}
+                        </span>
+                      )}
                     </span>
-                    {onAplicarPrecoSugerido && (
+                    {(onAplicarPrecoSugerido || onAplicarCustoCalculado) && (
                       <button
                         type="button"
-                        onClick={() => onAplicarPrecoSugerido(resumoServicos.precoAvulsoTotal)}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 cursor-pointer"
+                        onClick={() => {
+                          onAplicarPrecoSugerido?.(resumoServicos.precoAvulsoTotal);
+                          onAplicarCustoCalculado?.(resumoServicos.custoTotal);
+                          if (resumoServicos.duracaoTotal > 0) {
+                            onDuracaoTotalCalculada?.(resumoServicos.duracaoTotal);
+                          }
+                        }}
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 cursor-pointer whitespace-nowrap"
                       >
                         Usar Referência
                       </button>

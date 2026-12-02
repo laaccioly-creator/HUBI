@@ -441,18 +441,25 @@ export const comboService = {
     tipoItem: 'produto' | 'servico';
     itens: ItemComboInput[];
     ativoCombo?: boolean;
+    ehNovoRegistro?: boolean;
   }): Promise<void> {
-    const { lojaId, produtoComboId, tipoItem, itens, ativoCombo = true } = params;
+    const { lojaId, produtoComboId, tipoItem, itens, ativoCombo = true, ehNovoRegistro = false } = params;
     if (!lojaId || !produtoComboId) return;
 
-    const { error: errDel } = await supabase
-      .from('itens_combo')
-      .delete()
-      .eq('loja_id', lojaId)
-      .eq('produto_combo_id', produtoComboId);
+    if (ehNovoRegistro && (!ativoCombo || itens.length === 0)) {
+      return;
+    }
 
-    if (errDel) {
-      throw new Error(`Falha ao limpar composição anterior do Kit/Combo: ${errDel.message}`);
+    if (!ehNovoRegistro) {
+      const { error: errDel } = await supabase
+        .from('itens_combo')
+        .delete()
+        .eq('loja_id', lojaId)
+        .eq('produto_combo_id', produtoComboId);
+
+      if (errDel) {
+        throw new Error(`Falha ao limpar composição anterior do Kit/Combo: ${errDel.message}`);
+      }
     }
 
     if (!ativoCombo || itens.length === 0) {
@@ -475,30 +482,33 @@ export const comboService = {
             : null
       }));
 
-    const { error: errIns } = await supabase.from('itens_combo').insert(ordenados);
-    if (errIns) {
-      const msg = (errIns.message || '').toLowerCase();
-      if (msg.includes('ordem') || msg.includes('offset_minutos') || msg.includes('duracao_override_minutos')) {
-        const baseRows = ordenados.map((r) => ({
-          loja_id: r.loja_id,
-          produto_combo_id: r.produto_combo_id,
-          produto_filho_id: r.produto_filho_id,
-          variacao_filho_id: r.variacao_filho_id,
-          quantidade: r.quantidade
-        }));
-        const { error: errFallback } = await supabase.from('itens_combo').insert(baseRows);
-        if (errFallback) {
-          throw new Error(`Falha ao salvar composição do Kit/Combo: ${errFallback.message}`);
+    const inserirItensCombo = async () => {
+      const { error: errIns } = await supabase.from('itens_combo').insert(ordenados);
+      if (errIns) {
+        const msg = (errIns.message || '').toLowerCase();
+        if (msg.includes('ordem') || msg.includes('offset_minutos') || msg.includes('duracao_override_minutos')) {
+          const baseRows = ordenados.map((r) => ({
+            loja_id: r.loja_id,
+            produto_combo_id: r.produto_combo_id,
+            produto_filho_id: r.produto_filho_id,
+            variacao_filho_id: r.variacao_filho_id,
+            quantidade: r.quantidade
+          }));
+          const { error: errFallback } = await supabase.from('itens_combo').insert(baseRows);
+          if (errFallback) {
+            throw new Error(`Falha ao salvar composição do Kit/Combo: ${errFallback.message}`);
+          }
+        } else {
+          throw new Error(`Falha ao salvar composição do Kit/Combo: ${errIns.message}`);
         }
-      } else {
-        throw new Error(`Falha ao salvar composição do Kit/Combo: ${errIns.message}`);
       }
-    }
+    };
 
     // Sincronização automática com o motor de etapas de equipe quando for Combo de Serviços
     if (tipoItem === 'servico') {
       const filhosIds = Array.from(new Set(ordenados.map((o) => o.produto_filho_id)));
-      const [{ data: servicosData }, { data: vinculosData }] = await Promise.all([
+      const [, { data: servicosData }, { data: vinculosData }] = await Promise.all([
+        inserirItensCombo(),
         supabase
           .from('produtos')
           .select('id, nome, duracao_estimada_minutos')
@@ -540,7 +550,11 @@ export const comboService = {
         })
       );
 
-      await agendamentoService.salvarEtapasEquipeServico(lojaId, produtoComboId, etapasParaMotor);
+      await agendamentoService.salvarEtapasEquipeServico(lojaId, produtoComboId, etapasParaMotor, {
+        retornarListaCompleta: false
+      });
+    } else {
+      await inserirItensCombo();
     }
   }
 };
