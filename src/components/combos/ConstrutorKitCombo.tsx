@@ -4,7 +4,7 @@
 // com herança automática de duração e profissionais habilitados dos filhos.
 // =============================================================================
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   PackageCheck,
   Layers,
@@ -18,8 +18,8 @@ import {
   RefreshCw,
   ExternalLink,
   CheckCircle2,
-  Calendar,
-  Pencil
+  Pencil,
+  ChevronDown
 } from 'lucide-react';
 import {
   calcularDuracaoTotalComboServicos,
@@ -46,6 +46,8 @@ interface ConstrutorKitComboProps {
   limiteHorasComboDia?: number;
   onEditarItemFilho?: (produtoFilhoId: string) => void;
   recarregarChave?: number;
+  focarItemId?: string | null;
+  onFocarItemConcluido?: () => void;
   onAplicarCustoCalculado?: (custo: number) => void;
   onAplicarPrecoSugerido?: (precoAvulso: number) => void;
   onDuracaoTotalCalculada?: (duracaoMin: number) => void;
@@ -73,6 +75,8 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
   limiteHorasComboDia = 6,
   onEditarItemFilho,
   recarregarChave = 0,
+  focarItemId = null,
+  onFocarItemConcluido,
   onAplicarCustoCalculado,
   onAplicarPrecoSugerido,
   onDuracaoTotalCalculada,
@@ -88,6 +92,66 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
   const [filhoSelecionadoId, setFilhoSelecionadoId] = useState<string>('');
   const [variacaoSelecionadaId, setVariacaoSelecionadaId] = useState<string>('');
   const [quantidadeAdicao, setQuantidadeAdicao] = useState<string>('1');
+  const [itemDestacadoId, setItemDestacadoId] = useState<string | null>(null);
+  const [dropdownDiaAbertoIdx, setDropdownDiaAbertoIdx] = useState<number | null>(null);
+  const [diasCustomInput, setDiasCustomInput] = useState<string>('0');
+  const dropdownDiaRef = useRef<HTMLDivElement | null>(null);
+
+  // Scroll automático e destaque temporário ao retornar da edição rápida de item filho
+  useEffect(() => {
+    if (!focarItemId || carregandoCatalogo || !ehCombo) return;
+    const existeNoCombo = itens.some((it) => it.produto_filho_id === focarItemId);
+    if (!existeNoCombo) return;
+
+    const timerScroll = window.setTimeout(() => {
+      const el = document.getElementById(`combo-item-card-${focarItemId}`);
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      }
+      setItemDestacadoId(focarItemId);
+      onFocarItemConcluido?.();
+    }, 80);
+
+    return () => {
+      window.clearTimeout(timerScroll);
+    };
+  }, [focarItemId, carregandoCatalogo, ehCombo, itens, onFocarItemConcluido]);
+
+  useEffect(() => {
+    if (!itemDestacadoId) return;
+    const timerClear = window.setTimeout(() => {
+      setItemDestacadoId(null);
+    }, 2000);
+    return () => {
+      window.clearTimeout(timerClear);
+    };
+  }, [itemDestacadoId]);
+
+  // Fechar dropdown de dia de execução ao clicar fora ou pressionar ESC
+  useEffect(() => {
+    if (dropdownDiaAbertoIdx === null) return;
+
+    const handleMouseDown = (e: MouseEvent) => {
+      if (dropdownDiaRef.current && !dropdownDiaRef.current.contains(e.target as Node)) {
+        setDropdownDiaAbertoIdx(null);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setDropdownDiaAbertoIdx(null);
+      }
+    };
+
+    document.addEventListener('mousedown', handleMouseDown, true);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown, true);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [dropdownDiaAbertoIdx]);
 
   const carregarCatalogo = async () => {
     if (!lojaId || !ehCombo) return;
@@ -705,7 +769,15 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                         : Number(prod?.preco_venda_varejo || 0);
 
                       return (
-                        <tr key={`${item.produto_filho_id}_${item.variacao_filho_id || 'padrao'}_${idx}`}>
+                        <tr
+                          key={`${item.produto_filho_id}_${item.variacao_filho_id || 'padrao'}_${idx}`}
+                          id={`combo-item-card-${item.produto_filho_id}`}
+                          className={
+                            itemDestacadoId === item.produto_filho_id
+                              ? 'bg-emerald-50 ring-2 ring-inset ring-emerald-400 transition-all'
+                              : 'transition-all'
+                          }
+                        >
                           <td className="py-2 px-3">
                             <span className="font-bold text-black block">{prod?.nome || 'Produto removido'}</span>
                             {varLabel && (
@@ -860,7 +932,12 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                   return (
                     <div
                       key={`${item.produto_filho_id}_${idx}`}
-                      className="p-3 rounded-xl border border-slate-300 bg-slate-50/70 space-y-2.5"
+                      id={`combo-item-card-${item.produto_filho_id}`}
+                      className={`p-3 rounded-xl border bg-slate-50/70 space-y-2.5 transition-all ${
+                        itemDestacadoId === item.produto_filho_id
+                          ? 'ring-2 ring-emerald-400 border-emerald-400'
+                          : 'border-slate-300'
+                      }`}
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
@@ -872,13 +949,97 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                               <span className="font-bold text-sm text-black truncate">
                                 {prod?.nome || 'Serviço'}
                               </span>
-                              <span className="px-1.5 py-0.5 rounded-md text-[10px] font-bold bg-white border border-slate-300 text-black">
-                                {diasAntEtapa === 0
-                                  ? 'Dia do Evento (0d)'
-                                  : diasAntEtapa === 1
-                                    ? '1 dia antes (-1d)'
-                                    : `${diasAntEtapa} dias antes (-${diasAntEtapa}d)`}
-                              </span>
+                              <div
+                                className="relative"
+                                ref={dropdownDiaAbertoIdx === idx ? dropdownDiaRef : null}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    if (dropdownDiaAbertoIdx === idx) {
+                                      setDropdownDiaAbertoIdx(null);
+                                    } else {
+                                      setDiasCustomInput(String(diasAntEtapa));
+                                      setDropdownDiaAbertoIdx(idx);
+                                    }
+                                  }}
+                                  className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white hover:bg-slate-100 border border-slate-300 text-black inline-flex items-center gap-1 cursor-pointer transition"
+                                  title="Alterar dia de execução / antecedência desta etapa"
+                                >
+                                  <span>
+                                    {diasAntEtapa === 0
+                                      ? 'Dia do evento (0d)'
+                                      : diasAntEtapa === 1
+                                        ? '1 dia antes (-1d)'
+                                        : `${diasAntEtapa} dias antes (-${diasAntEtapa}d)`}
+                                  </span>
+                                  <ChevronDown className="w-3 h-3 text-slate-700 shrink-0" />
+                                </button>
+
+                                {dropdownDiaAbertoIdx === idx && (
+                                  <div className="absolute left-0 top-full mt-1.5 w-64 bg-white border border-slate-200 shadow-lg rounded-xl z-30 p-2 space-y-1.5 text-black">
+                                    <div className="space-y-1">
+                                      {[
+                                        { dias: 0, label: 'Dia do evento (0d)' },
+                                        { dias: 1, label: '1 dia antes (-1d)' },
+                                        { dias: 7, label: '7 dias antes (-7d)' }
+                                      ].map((op) => (
+                                        <button
+                                          key={op.dias}
+                                          type="button"
+                                          onClick={() => {
+                                            handleAtualizarItem(idx, { dias_antecedencia: op.dias });
+                                            setDropdownDiaAbertoIdx(null);
+                                          }}
+                                          className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center justify-between cursor-pointer transition ${
+                                            diasAntEtapa === op.dias
+                                              ? 'bg-emerald-300 text-black border border-emerald-400'
+                                              : 'hover:bg-slate-100 text-black'
+                                          }`}
+                                        >
+                                          <span>{op.label}</span>
+                                          {diasAntEtapa === op.dias && <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />}
+                                        </button>
+                                      ))}
+                                    </div>
+
+                                    <div className="pt-1.5 border-t border-slate-200 space-y-1.5">
+                                      <label className="block text-[11px] font-bold text-slate-700">
+                                        Outra antecedência (dias antes)
+                                      </label>
+                                      <div className="flex items-center gap-1.5">
+                                        <input
+                                          type="number"
+                                          min="0"
+                                          max="365"
+                                          value={diasCustomInput}
+                                          onChange={(e) => setDiasCustomInput(e.target.value)}
+                                          onKeyDown={(e) => {
+                                            if (e.key === 'Enter') {
+                                              e.preventDefault();
+                                              const val = Math.max(0, Math.min(365, Math.round(Number(diasCustomInput) || 0)));
+                                              handleAtualizarItem(idx, { dias_antecedencia: val });
+                                              setDropdownDiaAbertoIdx(null);
+                                            }
+                                          }}
+                                          className="flex-1 h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-black"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => {
+                                            const val = Math.max(0, Math.min(365, Math.round(Number(diasCustomInput) || 0)));
+                                            handleAtualizarItem(idx, { dias_antecedencia: val });
+                                            setDropdownDiaAbertoIdx(null);
+                                          }}
+                                          className="h-8 px-3 rounded-lg bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-bold cursor-pointer shrink-0 transition"
+                                        >
+                                          Aplicar
+                                        </button>
+                                      </div>
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
                             </div>
                             <span className="text-[11px] text-slate-600">
                               Janela relativa: {formatarRelogioOffset(item.offset_minutos)} –{' '}
@@ -950,54 +1111,8 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                         )}
                       </div>
 
-                      {/* Controles de Dia de Antecedência, Início (Offset) e Duração */}
+                      {/* Controles de Início (Offset) e Duração */}
                       <div className="space-y-2 pt-1">
-                        <div className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-white border border-slate-200">
-                          <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-black">
-                            <Calendar className="w-3.5 h-3.5 text-emerald-700" />
-                            Dia de execução:
-                          </span>
-                          <div className="flex flex-wrap items-center gap-1.5">
-                            {[
-                              { dias: 0, label: 'No dia do evento (0d)' },
-                              { dias: 1, label: '1 dia antes (-1d)' },
-                              { dias: 7, label: '7 dias antes (-7d)' }
-                            ].map((op) => {
-                              const atualDias = Math.max(0, Math.round(Number(item.dias_antecedencia) || 0));
-                              return (
-                                <button
-                                  key={op.dias}
-                                  type="button"
-                                  onClick={() => handleAtualizarItem(idx, { dias_antecedencia: op.dias })}
-                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
-                                    atualDias === op.dias
-                                      ? 'bg-emerald-300 border-emerald-400 text-black'
-                                      : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-black'
-                                  }`}
-                                >
-                                  {op.label}
-                                </button>
-                              );
-                            })}
-                            <div className="inline-flex items-center gap-1">
-                              <input
-                                type="number"
-                                min="0"
-                                max="365"
-                                value={Math.max(0, Math.round(Number(item.dias_antecedencia) || 0))}
-                                onChange={(e) =>
-                                  handleAtualizarItem(idx, {
-                                    dias_antecedencia: Math.max(0, Math.round(Number(e.target.value) || 0))
-                                  })
-                                }
-                                className="w-16 h-7 px-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-black text-center"
-                                title="Dias antes do evento (0 = no dia)"
-                              />
-                              <span className="text-[10px] font-semibold text-slate-600">dias antes</span>
-                            </div>
-                          </div>
-                        </div>
-
                         <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
                           <div className="sm:col-span-5">
                             <label className="block text-[11px] font-bold text-slate-700 mb-1">

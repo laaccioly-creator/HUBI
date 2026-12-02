@@ -272,6 +272,7 @@ async function hidratarMapaCombos(
       offset_minutos: Number(linha.offset_minutos || 0),
       duracao_override_minutos:
         linha.duracao_override_minutos != null ? Number(linha.duracao_override_minutos) : null,
+      dias_antecedencia: Math.max(0, Math.round(Number(linha.dias_antecedencia || 0))),
       produto_filho: prodFilho,
       variacao_filho: varFilho,
       profissionais_herdados: prodFilho?.tipo_item === 'servico'
@@ -575,6 +576,30 @@ export const comboService = {
       });
     } else {
       await inserirItensCombo();
+    }
+  },
+
+  /**
+   * Atualiza diretamente `itens_combo.dias_antecedencia` quando o serviço filho de um combo salvo
+   * é editado via atalho rápido (`retorno_combo`), garantindo persistência imediata mesmo após F5.
+   */
+  async atualizarDiasAntecedenciaItemCombo(
+    lojaId: string,
+    produtoComboId: string,
+    produtoFilhoId: string,
+    diasAntecedencia: number
+  ): Promise<void> {
+    if (!lojaId || !produtoComboId || !produtoFilhoId) return;
+    const valor = Math.max(0, Math.round(Number(diasAntecedencia) || 0));
+    const { error } = await supabase
+      .from('itens_combo')
+      .update({ dias_antecedencia: valor })
+      .eq('loja_id', lojaId)
+      .eq('produto_combo_id', produtoComboId)
+      .eq('produto_filho_id', produtoFilhoId);
+
+    if (error && !(error.message || '').toLowerCase().includes('dias_antecedencia')) {
+      console.warn('[comboService] Aviso ao sincronizar dias_antecedencia do item no combo:', error.message);
     }
   }
 };

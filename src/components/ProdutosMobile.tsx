@@ -541,8 +541,10 @@ const [comboRetornoMobile, setComboRetornoMobile] = useState<{
   formData: any;
   telaAnterior: 'novo' | 'detalhes';
   snapshotInicial: string;
+  itemEditadoId: string;
 } | null>(null);
 const [recarregarComboChaveMobile, setRecarregarComboChaveMobile] = useState<number>(0);
+const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | null>(null);
 
   // Regras de Precificação ativas da Loja (sincronização Atacado & Distribuidor)
   const regrasPrecificacaoLoja = useMemo(() => {
@@ -851,14 +853,31 @@ const [recarregarComboChaveMobile, setRecarregarComboChaveMobile] = useState<num
     };
   }, []);
 
-  const restaurarComboRetornoMobile = (): boolean => {
+  const restaurarComboRetornoMobile = (atualizacaoFilho?: {
+    produtoFilhoId: string;
+    diasAntecedencia?: number;
+  }): boolean => {
     if (!comboRetornoMobile) return false;
     const salvo = comboRetornoMobile;
     setComboRetornoMobile(null);
     setProdutoEditando(salvo.produtoEditando);
-    setFormData(salvo.formData);
+    const itensAtualizados =
+      atualizacaoFilho &&
+      atualizacaoFilho.diasAntecedencia !== undefined &&
+      Array.isArray(salvo.formData?.itensCombo)
+        ? salvo.formData.itensCombo.map((ic: any) =>
+            ic.produto_filho_id === atualizacaoFilho.produtoFilhoId
+              ? { ...ic, dias_antecedencia: atualizacaoFilho.diasAntecedencia }
+              : ic
+          )
+        : salvo.formData?.itensCombo;
+    setFormData({
+      ...salvo.formData,
+      ...(Array.isArray(itensAtualizados) ? { itensCombo: itensAtualizados } : {})
+    });
     setSnapshotInicialForm(salvo.snapshotInicial);
     setTelaAtiva(salvo.telaAnterior);
+    setFocarItemComboMobileId(atualizacaoFilho?.produtoFilhoId || salvo.itemEditadoId || null);
     setRecarregarComboChaveMobile((v) => v + 1);
     return true;
   };
@@ -883,7 +902,8 @@ const [recarregarComboChaveMobile, setRecarregarComboChaveMobile] = useState<num
       produtoEditando,
       formData,
       telaAnterior: telaAtiva === 'novo' ? 'novo' : 'detalhes',
-      snapshotInicial: snapshotInicialForm
+      snapshotInicial: snapshotInicialForm,
+      itemEditadoId: produtoFilhoId
     });
     abrirEditarProduto(alvo, 'cadastro');
   };
@@ -2193,7 +2213,26 @@ const [recarregarComboChaveMobile, setRecarregarComboChaveMobile] = useState<num
       revogarPreviewUrls();
       setSalvandoProduto(false);
       void onRecarregar();
-      if (!restaurarComboRetornoMobile()) {
+      if (comboRetornoMobile && produtoSalvoId) {
+        const novosDiasAnt =
+          formData.tipoItem === 'servico'
+            ? Math.max(0, Math.round(Number(formData.diasAntecedenciaPadrao) || 0))
+            : 0;
+        if (comboRetornoMobile.produtoEditando?.id && formData.tipoItem === 'servico') {
+          try {
+            await comboService.atualizarDiasAntecedenciaItemCombo(
+              loja.id,
+              comboRetornoMobile.produtoEditando.id,
+              produtoSalvoId,
+              novosDiasAnt
+            );
+          } catch {}
+        }
+        restaurarComboRetornoMobile({
+          produtoFilhoId: produtoSalvoId,
+          diasAntecedencia: formData.tipoItem === 'servico' ? novosDiasAnt : undefined
+        });
+      } else {
         setSnapshotInicialForm('');
         setTelaAtiva('lista');
       }
@@ -5565,6 +5604,8 @@ const [recarregarComboChaveMobile, setRecarregarComboChaveMobile] = useState<num
                             limiteHorasComboDia={Number(loja?.limite_horas_combo_dia || 6)}
                             onEditarItemFilho={handleEditarItemFilhoMobile}
                             recarregarChave={recarregarComboChaveMobile}
+                            focarItemId={focarItemComboMobileId}
+                            onFocarItemConcluido={() => setFocarItemComboMobileId(null)}
                             onAplicarCustoCalculado={(custo) =>
                               setFormData(prev => ({ ...prev, precoCusto: custo.toFixed(2).replace('.', ',') }))
                             }
@@ -5895,6 +5936,8 @@ const [recarregarComboChaveMobile, setRecarregarComboChaveMobile] = useState<num
                           onChangeItens={(novosItens) => setFormData(prev => ({ ...prev, itensCombo: novosItens }))}
                           onEditarItemFilho={handleEditarItemFilhoMobile}
                           recarregarChave={recarregarComboChaveMobile}
+                          focarItemId={focarItemComboMobileId}
+                          onFocarItemConcluido={() => setFocarItemComboMobileId(null)}
                           onAplicarCustoCalculado={(custo) =>
                             setFormData(prev => ({ ...prev, precoCusto: custo.toFixed(2).replace('.', ',') }))
                           }

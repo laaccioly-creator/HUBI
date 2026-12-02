@@ -593,6 +593,7 @@ export const ProdutoCadastro: React.FC = () => {
       ? retornoComboRaw
       : null;
   const [recarregarComboChave, setRecarregarComboChave] = useState<number>(0);
+  const [focarItemComboId, setFocarItemComboId] = useState<string | null>(null);
   const nomeInputRef = useRef<HTMLInputElement | null>(null);
   const [nomeOrigemClone, setNomeOrigemClone] = useState<string | null>(null);
   const { loja, setLoja } = useAuth();
@@ -1298,6 +1299,9 @@ export const ProdutoCadastro: React.FC = () => {
         setFotosUrls(promoverFotoParaCapa(parsed.fotosUrls, cap));
         setFotoPrincipal(cap);
       }
+      if (parsed.itemEditadoId) {
+        setFocarItemComboId(String(parsed.itemEditadoId));
+      }
       setRecarregarComboChave((v) => v + 1);
       return true;
     } catch {
@@ -1318,6 +1322,7 @@ export const ProdutoCadastro: React.FC = () => {
       try {
         const payload = {
           rotaOrigem: rotaAtual,
+          itemEditadoId: produtoFilhoId,
           ativo,
           nome,
           codigoInterno,
@@ -3306,8 +3311,38 @@ export const ProdutoCadastro: React.FC = () => {
       if (!retornoCombo) {
         sessionStorage.removeItem(CHAVE_RASCUNHO);
         sessionStorage.removeItem('hubi_origem_cadastro_produto');
-      } else if (CHAVE_RASCUNHO_COMBO) {
-        // Mantém rascunho do combo pai intacto até ser restaurado ao voltar
+      } else if (produtoIdSalvo) {
+        const novosDiasAnt =
+          tipoItem === 'servico' ? Math.max(0, Math.round(Number(diasAntecedenciaPadrao) || 0)) : 0;
+        if (CHAVE_RASCUNHO_COMBO) {
+          try {
+            const rawDraft = sessionStorage.getItem(CHAVE_RASCUNHO_COMBO);
+            if (rawDraft) {
+              const parsedDraft = JSON.parse(rawDraft);
+              parsedDraft.itemEditadoId = produtoIdSalvo;
+              if (tipoItem === 'servico' && Array.isArray(parsedDraft.itensCombo)) {
+                parsedDraft.itensCombo = parsedDraft.itensCombo.map((ic: ItemComboInput) =>
+                  ic.produto_filho_id === produtoIdSalvo
+                    ? { ...ic, dias_antecedencia: novosDiasAnt }
+                    : ic
+                );
+              }
+              sessionStorage.setItem(CHAVE_RASCUNHO_COMBO, JSON.stringify(parsedDraft));
+            }
+          } catch {}
+        }
+
+        const matchComboEdit = retornoCombo.match(/^\/products\/edit\/([^/?#]+)/);
+        if (matchComboEdit?.[1] && tipoItem === 'servico') {
+          try {
+            await comboService.atualizarDiasAntecedenciaItemCombo(
+              loja.id,
+              matchComboEdit[1],
+              produtoIdSalvo,
+              novosDiasAnt
+            );
+          } catch {}
+        }
       }
       setTemAlteracoesNaoSalvas(false);
       mostrarSucesso(
@@ -4378,6 +4413,8 @@ export const ProdutoCadastro: React.FC = () => {
                     limiteHorasComboDia={Number(loja?.limite_horas_combo_dia || 6)}
                     onEditarItemFilho={handleEditarItemFilhoCombo}
                     recarregarChave={recarregarComboChave}
+                    focarItemId={focarItemComboId}
+                    onFocarItemConcluido={() => setFocarItemComboId(null)}
                     onAplicarCustoCalculado={(custo) => setPrecoCusto(custo.toFixed(2))}
                     onAplicarPrecoSugerido={(precoAvulso) => setPrecoVendaVarejo(precoAvulso.toFixed(2))}
                     onDuracaoTotalCalculada={(totalMin) => setDuracaoEstimadaMinutos(totalMin)}
@@ -4791,6 +4828,8 @@ export const ProdutoCadastro: React.FC = () => {
                   onChangeItens={setItensCombo}
                   onEditarItemFilho={handleEditarItemFilhoCombo}
                   recarregarChave={recarregarComboChave}
+                  focarItemId={focarItemComboId}
+                  onFocarItemConcluido={() => setFocarItemComboId(null)}
                   onAplicarCustoCalculado={(custo) => setPrecoCusto(custo.toFixed(2))}
                   onAplicarPrecoSugerido={(precoAvulso) => setPrecoVendaVarejo(precoAvulso.toFixed(2))}
                   onEstoqueVirtualCalculado={(est) => setQuantidadeEstoque(String(est))}
