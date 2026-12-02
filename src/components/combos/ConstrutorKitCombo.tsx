@@ -13,7 +13,6 @@ import {
   Clock,
   Users,
   AlertTriangle,
-  Search,
   ArrowUp,
   ArrowDown,
   RefreshCw,
@@ -26,7 +25,11 @@ import {
   calcularTotaisComboProduto,
   comboService
 } from '../../services/comboService';
-import type { ItemComboInput, Produto, UsuarioLoja, VariacaoProduto } from '../../types';
+import {
+  obterArvoreCategorias,
+  produtoPertenceAoFiltroCategoria
+} from '../../utils/categoriasHierarquia';
+import type { Categoria, ItemComboInput, Produto, UsuarioLoja, VariacaoProduto } from '../../types';
 
 interface ConstrutorKitComboProps {
   lojaId: string;
@@ -67,10 +70,11 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
   onEstoqueVirtualCalculado
 }) => {
   const [catalogoFilhos, setCatalogoFilhos] = useState<Produto[]>([]);
+  const [categoriasLoja, setCategoriasLoja] = useState<Categoria[]>([]);
   const [profissionaisPorServicoId, setProfissionaisPorServicoId] = useState<Record<string, UsuarioLoja[]>>({});
   const [carregandoCatalogo, setCarregandoCatalogo] = useState<boolean>(false);
 
-  const [buscaFilho, setBuscaFilho] = useState<string>('');
+  const [categoriaFiltroId, setCategoriaFiltroId] = useState<string>('');
   const [filhoSelecionadoId, setFilhoSelecionadoId] = useState<string>('');
   const [variacaoSelecionadaId, setVariacaoSelecionadaId] = useState<string>('');
   const [quantidadeAdicao, setQuantidadeAdicao] = useState<string>('1');
@@ -85,6 +89,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
         produtoAtualId || undefined
       );
       setCatalogoFilhos(res.produtos);
+      setCategoriasLoja(res.categorias);
       setProfissionaisPorServicoId(res.profissionaisPorServicoId);
     } finally {
       setCarregandoCatalogo(false);
@@ -95,7 +100,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
     if (ehCombo && lojaId) {
       void carregarCatalogo();
     } else {
-      setBuscaFilho('');
+      setCategoriaFiltroId('');
       setFilhoSelecionadoId('');
       setVariacaoSelecionadaId('');
     }
@@ -116,11 +121,46 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
     return mapa;
   }, [catalogoFilhos]);
 
+  const opcoesCategoriaFiltro = useMemo(() => {
+    if (catalogoFilhos.length === 0 || categoriasLoja.length === 0) return [];
+    const arvore = obterArvoreCategorias(categoriasLoja, lojaId);
+    const opcoes: Array<{ id: string; label: string; qtd: number }> = [];
+    const idsIncluidos = new Set<string>();
+
+    const adicionarNo = (id: string, nome: string, prefixo = '') => {
+      if (idsIncluidos.has(id)) return;
+      const qtd = catalogoFilhos.filter((p) =>
+        produtoPertenceAoFiltroCategoria(p, id, categoriasLoja, lojaId)
+      ).length;
+      if (qtd > 0) {
+        idsIncluidos.add(id);
+        opcoes.push({ id, label: `${prefixo}${nome} (${qtd})`, qtd });
+      }
+    };
+
+    arvore.forEach((raiz) => {
+      adicionarNo(raiz.id, raiz.nome);
+      raiz.subcategorias.forEach((sub) => {
+        adicionarNo(sub.id, sub.nome, '↳ ');
+        sub.subcategorias.forEach((grp) => {
+          adicionarNo(grp.id, grp.nome, '   • ');
+        });
+      });
+    });
+
+    categoriasLoja.forEach((cat) => {
+      adicionarNo(cat.id, cat.nome);
+    });
+
+    return opcoes;
+  }, [catalogoFilhos, categoriasLoja, lojaId]);
+
   const catalogoFiltrado = useMemo(() => {
-    const termo = buscaFilho.trim().toLowerCase();
-    if (!termo) return catalogoFilhos;
-    return catalogoFilhos.filter((p) => p.nome.toLowerCase().includes(termo));
-  }, [catalogoFilhos, buscaFilho]);
+    if (!categoriaFiltroId) return catalogoFilhos;
+    return catalogoFilhos.filter((p) =>
+      produtoPertenceAoFiltroCategoria(p, categoriaFiltroId, categoriasLoja, lojaId)
+    );
+  }, [catalogoFilhos, categoriaFiltroId, categoriasLoja, lojaId]);
 
   const produtoSelecionado = useMemo(
     () => (filhoSelecionadoId ? mapaProdutosFilho.get(filhoSelecionadoId) || null : null),
@@ -396,17 +436,25 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
 
             <div className="grid grid-cols-1 md:grid-cols-12 gap-2 items-end">
               <div className="md:col-span-4">
-                <label className="block text-[11px] font-bold text-slate-700 mb-1">Filtrar catálogo</label>
-                <div className="relative">
-                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="text"
-                    value={buscaFilho}
-                    onChange={(e) => setBuscaFilho(e.target.value)}
-                    placeholder={tipoItem === 'servico' ? 'Buscar serviço...' : 'Buscar produto...'}
-                    className="w-full h-9 pl-8 pr-2.5 rounded-xl border border-slate-300 bg-white text-xs font-medium text-black focus:outline-none focus:ring-2 focus:ring-emerald-400"
-                  />
-                </div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">Categoria</label>
+                <select
+                  value={categoriaFiltroId}
+                  onChange={(e) => {
+                    setCategoriaFiltroId(e.target.value);
+                    setFilhoSelecionadoId('');
+                    setVariacaoSelecionadaId('');
+                  }}
+                  className="w-full h-9 px-2.5 rounded-xl border border-slate-300 bg-white text-xs font-semibold text-black focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                >
+                  <option value="">
+                    Todas as categorias ({catalogoFilhos.length})
+                  </option>
+                  {opcoesCategoriaFiltro.map((op) => (
+                    <option key={op.id} value={op.id}>
+                      {op.label}
+                    </option>
+                  ))}
+                </select>
               </div>
 
               <div className={tipoItem === 'produto' ? 'md:col-span-4' : 'md:col-span-6'}>
@@ -434,10 +482,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                   </option>
                   {catalogoFiltrado.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.nome} — R$ {Number(p.preco_venda_varejo || 0).toFixed(2)}
-                      {tipoItem === 'servico'
-                        ? ` (${p.duracao_estimada_minutos || 30} min)`
-                        : ` (Est: ${Number(p.quantidade_estoque || 0)})`}
+                      {p.nome}
                     </option>
                   ))}
                 </select>

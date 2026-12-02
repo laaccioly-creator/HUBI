@@ -109,6 +109,32 @@ export const ProdutosEstoque: React.FC = () => {
       return [];
     }
   });
+  const [subcategoriaFiltro, setSubcategoriaFiltro] = useState<string | null>(() => {
+    try {
+      if (!usuario?.id) return null;
+      const salvo = sessionStorage.getItem(`hubi_filtro_produtos_sessao_${usuario.id}`);
+      if (salvo) {
+        const dados = JSON.parse(salvo);
+        return typeof dados.subcategoria === 'string' ? dados.subcategoria : null;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
+  const [grupoFiltro, setGrupoFiltro] = useState<string | null>(() => {
+    try {
+      if (!usuario?.id) return null;
+      const salvo = sessionStorage.getItem(`hubi_filtro_produtos_sessao_${usuario.id}`);
+      if (salvo) {
+        const dados = JSON.parse(salvo);
+        return typeof dados.grupo === 'string' ? dados.grupo : null;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
   const [filtroEstoque, setFiltroEstoque] = useState<string>(() => {
     try {
       if (!usuario?.id) return 'todos';
@@ -653,6 +679,8 @@ export const ProdutosEstoque: React.FC = () => {
   useEffect(() => {
     if (!usuario?.id) {
       setCategoriasFiltro([]);
+      setSubcategoriaFiltro(null);
+      setGrupoFiltro(null);
       setFiltroEstoque('todos');
       setFiltroAtivo('todos');
       setFiltroMl('todos');
@@ -663,17 +691,23 @@ export const ProdutosEstoque: React.FC = () => {
       if (salvo) {
         const dados = JSON.parse(salvo);
         setCategoriasFiltro(Array.isArray(dados.categorias) ? dados.categorias : []);
+        setSubcategoriaFiltro(typeof dados.subcategoria === 'string' ? dados.subcategoria : null);
+        setGrupoFiltro(typeof dados.grupo === 'string' ? dados.grupo : null);
         setFiltroEstoque(typeof dados.estoque === 'string' ? dados.estoque : 'todos');
         setFiltroAtivo(dados.ativo === 'ativos' || dados.ativo === 'inativos' ? dados.ativo : 'todos');
         setFiltroMl(dados.ml === 'publicados' || dados.ml === 'nao_publicados' ? dados.ml : 'todos');
       } else {
         setCategoriasFiltro([]);
+        setSubcategoriaFiltro(null);
+        setGrupoFiltro(null);
         setFiltroEstoque('todos');
         setFiltroAtivo('todos');
         setFiltroMl('todos');
       }
     } catch {
       setCategoriasFiltro([]);
+      setSubcategoriaFiltro(null);
+      setGrupoFiltro(null);
       setFiltroEstoque('todos');
       setFiltroAtivo('todos');
       setFiltroMl('todos');
@@ -686,6 +720,8 @@ export const ProdutosEstoque: React.FC = () => {
     try {
       const dados = {
         categorias: categoriasFiltro,
+        subcategoria: subcategoriaFiltro,
+        grupo: grupoFiltro,
         estoque: filtroEstoque,
         ativo: filtroAtivo,
         ml: filtroMl
@@ -694,7 +730,7 @@ export const ProdutosEstoque: React.FC = () => {
     } catch (e) {
       console.error('Erro ao persistir filtros de sessão:', e);
     }
-  }, [categoriasFiltro, filtroEstoque, filtroAtivo, filtroMl, usuario?.id]);
+  }, [categoriasFiltro, subcategoriaFiltro, grupoFiltro, filtroEstoque, filtroAtivo, filtroMl, usuario?.id]);
 
   // Tecla ESC para fechar modal de filtro
   useEffect(() => {
@@ -873,6 +909,14 @@ export const ProdutosEstoque: React.FC = () => {
       ) ||
       categoriasFiltro.some(catId => produtoPertenceAoFiltroCategoria(p, catId, categorias, loja?.id));
 
+    const matchSubcategoria =
+      !subcategoriaFiltro ||
+      produtoPertenceAoFiltroCategoria(p, subcategoriaFiltro, categorias, loja?.id);
+
+    const matchGrupo =
+      !grupoFiltro ||
+      produtoPertenceAoFiltroCategoria(p, grupoFiltro, categorias, loja?.id);
+
     const estoqueProduto = getEstoqueReal(p);
     const matchEstoque =
       filtroEstoque === 'todos' ||
@@ -890,12 +934,12 @@ export const ProdutosEstoque: React.FC = () => {
       (filtroMl === 'publicados' && possuiVinculoMl) ||
       (filtroMl === 'nao_publicados' && !possuiVinculoMl);
 
-    return matchBusca && matchCategoria && matchEstoque && matchAtivo && matchMl;
+    return matchBusca && matchCategoria && matchSubcategoria && matchGrupo && matchEstoque && matchAtivo && matchMl;
   });
 
-  const qtdSubcategoriasFiltroAtivas = categoriasFiltro.filter(
-    id => !categoriasPrincipaisFiltro.some(c => c.todosIds.includes(id))
-  ).length;
+  const qtdSubcategoriasFiltroAtivas =
+    (subcategoriaFiltro ? 1 : 0) +
+    (grupoFiltro ? 1 : 0);
   const qtdCategoriasFiltroAtivas =
     categoriasPrincipaisFiltro.filter(c =>
       c.todosIds.some(id => categoriasFiltro.includes(id))
@@ -1153,7 +1197,11 @@ export const ProdutosEstoque: React.FC = () => {
                   <span>{catPrincipal.icone ? `${catPrincipal.icone} ` : ''}{catPrincipal.nome}</span>
                   <button
                     type="button"
-                    onClick={() => setCategoriasFiltro(prev => prev.filter(id => !catPrincipal.todosIds.includes(id)))}
+                    onClick={() => {
+                      setCategoriasFiltro(prev => prev.filter(id => !catPrincipal.todosIds.includes(id)));
+                      setSubcategoriaFiltro(null);
+                      setGrupoFiltro(null);
+                    }}
                     className="p-0.5 rounded-md hover:opacity-80 transition cursor-pointer"
                     title={`Remover filtro ${catPrincipal.nome}`}
                   >
@@ -1162,34 +1210,58 @@ export const ProdutosEstoque: React.FC = () => {
                 </div>
               ))}
 
-            {categoriasFiltro
-              .filter(id => !categoriasPrincipaisFiltro.some(cp => cp.todosIds.includes(id)))
-              .map((subIdFiltro) => {
-                const labelCaminho =
-                  obterCaminhoCompletoCategoria(categorias, undefined, undefined, subIdFiltro, loja?.id) ||
-                  categorias.find(c => c.id === subIdFiltro)?.nome;
-                if (!labelCaminho) return null;
-                return (
-                  <div
-                    key={`chip-sub-${subIdFiltro}`}
-                    className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold shadow-xs shrink-0 animate-in fade-in ${
-                      isDark
-                        ? 'bg-[#000000] text-emerald-400 border border-emerald-500/50'
-                        : 'bg-white text-emerald-800 border-2 border-emerald-300'
-                    }`}
+            {subcategoriaFiltro && (() => {
+              const subNome = categorias.find(c => c.id === subcategoriaFiltro)?.nome;
+              if (!subNome) return null;
+              return (
+                <div
+                  key={`chip-sub-${subcategoriaFiltro}`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold shadow-xs shrink-0 animate-in fade-in ${
+                    isDark
+                      ? 'bg-[#000000] text-emerald-400 border border-emerald-500/50'
+                      : 'bg-white text-emerald-800 border-2 border-emerald-300'
+                  }`}
+                >
+                  <span>{subNome}</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSubcategoriaFiltro(null);
+                      setGrupoFiltro(null);
+                    }}
+                    className="p-0.5 rounded-md hover:opacity-80 transition cursor-pointer"
+                    title={`Remover filtro ${subNome}`}
                   >
-                    <span>{labelCaminho}</span>
-                    <button
-                      type="button"
-                      onClick={() => setCategoriasFiltro(prev => prev.filter(id => id !== subIdFiltro))}
-                      className="p-0.5 rounded-md hover:opacity-80 transition cursor-pointer"
-                      title={`Remover filtro ${labelCaminho}`}
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                );
-              })}
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })()}
+
+            {grupoFiltro && (() => {
+              const grpNome = categorias.find(c => c.id === grupoFiltro)?.nome;
+              if (!grpNome) return null;
+              return (
+                <div
+                  key={`chip-grp-${grupoFiltro}`}
+                  className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold shadow-xs shrink-0 animate-in fade-in ${
+                    isDark
+                      ? 'bg-[#000000] text-emerald-400 border border-emerald-500/50'
+                      : 'bg-white text-emerald-800 border-2 border-emerald-300'
+                  }`}
+                >
+                  <span>{grpNome}</span>
+                  <button
+                    type="button"
+                    onClick={() => setGrupoFiltro(null)}
+                    className="p-0.5 rounded-md hover:opacity-80 transition cursor-pointer"
+                    title={`Remover filtro ${grpNome}`}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })()}
 
             {filtroEstoque !== 'todos' && (
               <div className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-bold shadow-xs shrink-0 animate-in fade-in ${
@@ -1838,10 +1910,14 @@ export const ProdutosEstoque: React.FC = () => {
                   <label className={`text-xs font-black uppercase tracking-wider ${isDark ? 'text-white' : 'text-black'}`}>
                     Categoria
                   </label>
-                  {categoriasFiltro.length > 0 && (
+                  {(categoriasFiltro.length > 0 || subcategoriaFiltro || grupoFiltro) && (
                     <button
                       type="button"
-                      onClick={() => setCategoriasFiltro([])}
+                      onClick={() => {
+                        setCategoriasFiltro([]);
+                        setSubcategoriaFiltro(null);
+                        setGrupoFiltro(null);
+                      }}
                       className={`text-[11px] hover:underline cursor-pointer font-black ${
                         isDark ? 'text-emerald-400 hover:text-emerald-300' : 'text-emerald-700 hover:text-emerald-800'
                       }`}
@@ -1854,17 +1930,21 @@ export const ProdutosEstoque: React.FC = () => {
                 <div className="grid grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
                   <button
                     type="button"
-                    onClick={() => setCategoriasFiltro([])}
+                    onClick={() => {
+                      setCategoriasFiltro([]);
+                      setSubcategoriaFiltro(null);
+                      setGrupoFiltro(null);
+                    }}
                     className={`p-2.5 rounded-xl text-xs font-black text-left transition cursor-pointer flex items-center justify-between shadow-xs ${
                       categoriasFiltro.length === 0
-                        ? 'bg-emerald-600 border border-emerald-500 text-white'
+                        ? 'bg-emerald-300 border border-emerald-400 text-black'
                         : isDark
                         ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-white'
-                        : 'bg-white hover:bg-slate-50 border-2 border-slate-300 text-black'
+                        : 'bg-white hover:bg-slate-50 border border-slate-200 text-black'
                     }`}
                   >
                     <span>Todas as Categorias</span>
-                    {categoriasFiltro.length === 0 && <Check className="w-4 h-4 text-white shrink-0 ml-1" />}
+                    {categoriasFiltro.length === 0 && <Check className="w-4 h-4 text-black shrink-0 ml-1" />}
                   </button>
 
                   {categoriasPrincipaisFiltro.map((c) => {
@@ -1874,6 +1954,8 @@ export const ProdutosEstoque: React.FC = () => {
                         key={c.id}
                         type="button"
                         onClick={() => {
+                          setSubcategoriaFiltro(null);
+                          setGrupoFiltro(null);
                           setCategoriasFiltro(prev => {
                             if (isSelected) {
                               return prev.filter(id => !c.todosIds.includes(id));
@@ -1884,87 +1966,152 @@ export const ProdutosEstoque: React.FC = () => {
                         }}
                         className={`p-2.5 rounded-xl text-xs font-black text-left transition cursor-pointer flex items-center justify-between truncate shadow-xs ${
                           isSelected
-                            ? 'bg-emerald-600 border border-emerald-500 text-white'
+                            ? 'bg-emerald-300 border border-emerald-400 text-black'
                             : isDark
                             ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-white'
-                            : 'bg-white hover:bg-slate-50 border-2 border-slate-300 text-black'
+                            : 'bg-white hover:bg-slate-50 border border-slate-200 text-black'
                         }`}
                       >
                         <span className="truncate">{c.icone ? `${c.icone} ` : ''}{c.nome} ({c.qtdProdutos})</span>
-                        {isSelected && <Check className="w-4 h-4 text-white shrink-0 ml-1" />}
+                        {isSelected && <Check className="w-4 h-4 text-black shrink-0 ml-1" />}
                       </button>
                     );
                   })}
                 </div>
 
-                {/* Refinamento opcional por Subcategoria (Nível 2) e Grupo (Nível 3) */}
+                {/* Refinamento por Subcategoria e Grupo (Cascata Limpa em Grade de Cards) */}
                 {(() => {
                   const arvore = obterArvoreCategorias(categorias, loja?.id);
-                  const nosComFilhos = arvore.filter((c) => c.subcategorias.length > 0);
-                  if (nosComFilhos.length === 0) return null;
+                  const nosRaizElegiveis =
+                    categoriasFiltro.length > 0
+                      ? arvore.filter((catPai) =>
+                          categoriasPrincipaisFiltro.some(
+                            (cp) =>
+                              cp.todosIds.includes(catPai.id) &&
+                              cp.todosIds.some((id) => categoriasFiltro.includes(id))
+                          )
+                        )
+                      : arvore;
+
+                  const subcategoriasDisponiveis = nosRaizElegiveis.flatMap((n) => n.subcategorias);
+                  if (subcategoriasDisponiveis.length === 0) return null;
+
+                  const subSelecionada = subcategoriaFiltro
+                    ? subcategoriasDisponiveis.find((s) => s.id === subcategoriaFiltro) || null
+                    : null;
+                  const gruposDisponiveis = subSelecionada?.subcategorias || [];
+
                   return (
-                    <div className="pt-2 space-y-1.5">
-                      <span className={`text-[11px] font-bold uppercase tracking-wider block ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                        Refinar por Subcategoria / Grupo
-                      </span>
-                      <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
-                        {nosComFilhos.map((catPai) =>
-                          catPai.subcategorias.map((sub) => {
-                            const subSel = categoriasFiltro.includes(sub.id);
+                    <div className="pt-3 space-y-4">
+                      {/* REFINAR POR SUBCATEGORIA */}
+                      <div className="space-y-2">
+                        <label className={`text-xs font-black uppercase tracking-wider block ${isDark ? 'text-white' : 'text-black'}`}>
+                          Refinar por Subcategoria
+                        </label>
+                        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSubcategoriaFiltro(null);
+                              setGrupoFiltro(null);
+                            }}
+                            className={`p-3 rounded-xl text-xs text-center transition cursor-pointer flex flex-col items-center justify-center gap-1 shadow-xs ${
+                              subcategoriaFiltro === null
+                                ? 'bg-emerald-300 border border-emerald-400 text-black font-semibold'
+                                : isDark
+                                ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-white font-semibold'
+                                : 'bg-white hover:bg-slate-50 border border-slate-200 text-black font-semibold'
+                            }`}
+                          >
+                            <span className="leading-tight">Todas</span>
+                            <span className={`text-[10px] ${subcategoriaFiltro === null ? 'text-black font-medium' : isDark ? 'text-slate-400 font-medium' : 'text-slate-600 font-medium'}`}>
+                              Sem filtro
+                            </span>
+                          </button>
+
+                          {subcategoriasDisponiveis.map((sub) => {
+                            const subSel = subcategoriaFiltro === sub.id;
+                            const qtdSub = produtos.filter((p) =>
+                              produtoPertenceAoFiltroCategoria(p, sub.id, categorias, loja?.id)
+                            ).length;
                             return (
-                              <div key={`est-sub-${sub.id}`} className="space-y-1">
+                              <button
+                                key={`est-sub-${sub.id}`}
+                                type="button"
+                                onClick={() => {
+                                  setSubcategoriaFiltro(sub.id);
+                                  setGrupoFiltro(null);
+                                }}
+                                className={`p-3 rounded-xl text-xs text-center transition cursor-pointer flex flex-col items-center justify-center gap-1 shadow-xs ${
+                                  subSel
+                                    ? 'bg-emerald-300 border border-emerald-400 text-black font-semibold'
+                                    : isDark
+                                    ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-white font-semibold'
+                                    : 'bg-white hover:bg-slate-50 border border-slate-200 text-black font-semibold'
+                                }`}
+                              >
+                                <span className="leading-tight line-clamp-2">{sub.nome}</span>
+                                <span className={`text-[10px] ${subSel ? 'text-black font-medium' : isDark ? 'text-slate-400 font-medium' : 'text-slate-600 font-medium'}`}>
+                                  {qtdSub === 1 ? '1 item' : `${qtdSub} itens`}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* REFINAR POR GRUPO (Condicional à Subcategoria com Grupos) */}
+                      {subSelecionada && gruposDisponiveis.length > 0 && (
+                        <div className="space-y-2 pt-1 animate-in fade-in duration-150">
+                          <label className={`text-xs font-black uppercase tracking-wider block ${isDark ? 'text-white' : 'text-black'}`}>
+                            Refinar por Grupo
+                          </label>
+                          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                            <button
+                              type="button"
+                              onClick={() => setGrupoFiltro(null)}
+                              className={`p-3 rounded-xl text-xs text-center transition cursor-pointer flex flex-col items-center justify-center gap-1 shadow-xs ${
+                                grupoFiltro === null
+                                  ? 'bg-emerald-300 border border-emerald-400 text-black font-semibold'
+                                  : isDark
+                                  ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-white font-semibold'
+                                  : 'bg-white hover:bg-slate-50 border border-slate-200 text-black font-semibold'
+                              }`}
+                            >
+                              <span className="leading-tight">Todos os grupos</span>
+                              <span className={`text-[10px] ${grupoFiltro === null ? 'text-black font-medium' : isDark ? 'text-slate-400 font-medium' : 'text-slate-600 font-medium'}`}>
+                                Sem filtro
+                              </span>
+                            </button>
+
+                            {gruposDisponiveis.map((grupo) => {
+                              const gSel = grupoFiltro === grupo.id;
+                              const qtdGrp = produtos.filter((p) =>
+                                produtoPertenceAoFiltroCategoria(p, grupo.id, categorias, loja?.id)
+                              ).length;
+                              return (
                                 <button
+                                  key={`est-grp-${grupo.id}`}
                                   type="button"
-                                  onClick={() =>
-                                    setCategoriasFiltro((prev) =>
-                                      subSel ? prev.filter((id) => id !== sub.id) : [...prev, sub.id]
-                                    )
-                                  }
-                                  className={`w-full px-2.5 py-1.5 rounded-lg text-xs font-bold text-left border transition cursor-pointer flex items-center justify-between ${
-                                    subSel
-                                      ? 'bg-emerald-600 border-emerald-500 text-white'
+                                  onClick={() => setGrupoFiltro(grupo.id)}
+                                  className={`p-3 rounded-xl text-xs text-center transition cursor-pointer flex flex-col items-center justify-center gap-1 shadow-xs ${
+                                    gSel
+                                      ? 'bg-emerald-300 border border-emerald-400 text-black font-semibold'
                                       : isDark
-                                      ? 'bg-[#000000] border-slate-700 text-slate-200 hover:bg-slate-900'
-                                      : 'bg-white border-slate-300 text-black hover:bg-slate-50'
+                                      ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-white font-semibold'
+                                      : 'bg-white hover:bg-slate-50 border border-slate-200 text-black font-semibold'
                                   }`}
                                 >
-                                  <span className="truncate">{catPai.nome} &gt; {sub.nome}</span>
-                                  {subSel && <Check className="w-3.5 h-3.5 shrink-0" />}
+                                  <span className="leading-tight line-clamp-2">{grupo.nome}</span>
+                                  <span className={`text-[10px] ${gSel ? 'text-black font-medium' : isDark ? 'text-slate-400 font-medium' : 'text-slate-600 font-medium'}`}>
+                                    {qtdGrp === 1 ? '1 item' : `${qtdGrp} itens`}
+                                  </span>
                                 </button>
-                                {sub.subcategorias.length > 0 && (
-                                  <div className="pl-3 flex flex-wrap gap-1.5">
-                                    {sub.subcategorias.map((grupo) => {
-                                      const gSel = categoriasFiltro.includes(grupo.id);
-                                      return (
-                                        <button
-                                          key={`est-grp-${grupo.id}`}
-                                          type="button"
-                                          onClick={() =>
-                                            setCategoriasFiltro((prev) =>
-                                              gSel ? prev.filter((id) => id !== grupo.id) : [...prev, grupo.id]
-                                            )
-                                          }
-                                          className={`px-2 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                                            gSel
-                                              ? isDark
-                                                ? 'bg-emerald-600 border-emerald-500 text-white'
-                                                : 'bg-emerald-300 border-emerald-400 text-black'
-                                              : isDark
-                                              ? 'bg-slate-900 border-slate-700 text-slate-300 hover:bg-slate-800'
-                                              : 'bg-slate-100 border-slate-300 text-black hover:bg-slate-200'
-                                          }`}
-                                        >
-                                          {grupo.nome}
-                                        </button>
-                                      );
-                                    })}
-                                  </div>
-                                )}
-                              </div>
-                            );
-                          })
-                        )}
-                      </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
                     </div>
                   );
                 })()}
@@ -2156,6 +2303,8 @@ export const ProdutosEstoque: React.FC = () => {
                 type="button"
                 onClick={() => {
                   setCategoriasFiltro([]);
+                  setSubcategoriaFiltro(null);
+                  setGrupoFiltro(null);
                   setFiltroEstoque('todos');
                   setFiltroAtivo('todos');
                   setFiltroMl('todos');

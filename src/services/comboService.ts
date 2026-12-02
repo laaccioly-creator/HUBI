@@ -14,6 +14,7 @@ import {
 import { agendamentoService } from './agendamentoService';
 import { logger } from './loggerService';
 import type {
+  Categoria,
   ItemCombo,
   ItemComboInput,
   Produto,
@@ -23,7 +24,7 @@ import type {
 import type { ServicoEtapaEquipeInput } from '../types/agendamento';
 
 const SELECT_PRODUTO_INTERNO_COMBO =
-  'id, loja_id, nome, tipo_item, eh_combo, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, estoque_minimo_alerta, tem_variacoes, rotulo_variacao_1, rotulo_variacao_2, duracao_estimada_minutos, requer_agendamento, fotos_urls, ativo';
+  'id, loja_id, nome, categoria_id, subcategoria_id, sub_subcategoria_id, tipo_item, eh_combo, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, estoque_minimo_alerta, tem_variacoes, rotulo_variacao_1, rotulo_variacao_2, duracao_estimada_minutos, requer_agendamento, fotos_urls, ativo';
 
 // =============================================================================
 // FUNÇÕES PURAS DE CÁLCULO (TESTÁVEIS SEM SUPABASE)
@@ -348,8 +349,9 @@ export const comboService = {
   ): Promise<{
     produtos: Produto[];
     profissionaisPorServicoId: Record<string, UsuarioLoja[]>;
+    categorias: Categoria[];
   }> {
-    if (!lojaId) return { produtos: [], profissionaisPorServicoId: {} };
+    if (!lojaId) return { produtos: [], profissionaisPorServicoId: {}, categorias: [] };
 
     let query = supabase
       .from('produtos')
@@ -368,13 +370,22 @@ export const comboService = {
       query = query.neq('id', excluirProdutoId);
     }
 
-    const { data, error } = await query;
+    const [{ data, error }, { data: catsData }] = await Promise.all([
+      query,
+      supabase
+        .from('categorias')
+        .select('id, loja_id, nome, categoria_pai_id, ativo')
+        .eq('loja_id', lojaId)
+        .eq('ativo', true)
+        .order('nome', { ascending: true })
+    ]);
     if (error) {
       logger.error('ComboService', 'listarCatalogoComponentesLoja', error, { loja_id: lojaId });
-      return { produtos: [], profissionaisPorServicoId: {} };
+      return { produtos: [], profissionaisPorServicoId: {}, categorias: [] };
     }
 
     const lista = (data || []) as unknown as Produto[];
+    const categorias = (catsData || []) as unknown as Categoria[];
     const profissionaisPorServicoId: Record<string, UsuarioLoja[]> = {};
 
     if (tipoItem === 'servico' && lista.length > 0) {
@@ -416,7 +427,7 @@ export const comboService = {
       }
     }
 
-    return { produtos: lista, profissionaisPorServicoId };
+    return { produtos: lista, profissionaisPorServicoId, categorias };
   },
 
   /**

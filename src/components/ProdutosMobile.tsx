@@ -399,6 +399,26 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       return [];
     }
   });
+  const [subcategoriaFiltro, setSubcategoriaFiltro] = useState<string | null>(() => {
+    try {
+      if (!usuario?.id) return null;
+      const salvo = sessionStorage.getItem(`hubi_mob_filtro_sessao_${usuario.id}`);
+      const d = salvo ? JSON.parse(salvo) : null;
+      return d && typeof d.subcategoria === 'string' ? d.subcategoria : null;
+    } catch {
+      return null;
+    }
+  });
+  const [grupoFiltro, setGrupoFiltro] = useState<string | null>(() => {
+    try {
+      if (!usuario?.id) return null;
+      const salvo = sessionStorage.getItem(`hubi_mob_filtro_sessao_${usuario.id}`);
+      const d = salvo ? JSON.parse(salvo) : null;
+      return d && typeof d.grupo === 'string' ? d.grupo : null;
+    } catch {
+      return null;
+    }
+  });
   const [filtroAtivo, setFiltroAtivo] = useState<'todos' | 'ativos' | 'inativos'>(() => {
     try {
       if (!usuario?.id) return 'todos';
@@ -417,9 +437,12 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     return obterCategoriasPrincipaisFiltro(categorias, produtos, loja?.id);
   }, [categorias, produtos, loja?.id]);
 
-  const qtdCategoriasFiltroAtivas = categoriasPrincipaisFiltro.filter(c =>
-    c.todosIds.some(id => categoriasFiltro.includes(id))
-  ).length;
+  const qtdCategoriasFiltroAtivas =
+    categoriasPrincipaisFiltro.filter(c =>
+      c.todosIds.some(id => categoriasFiltro.includes(id))
+    ).length +
+    (subcategoriaFiltro ? 1 : 0) +
+    (grupoFiltro ? 1 : 0);
 
   const qtdFiltrosAtivos = (filtroSemEstoque ? 1 : 0) +
     (filtroMinimo ? 1 : 0) +
@@ -437,55 +460,65 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       setFiltroMinimo(false);
       setFiltroAcimaMinimo(false);
       setFiltroSemControle(false);
-      setCategoriasFiltro([]);
-      setFiltroAtivo('todos');
-      return;
-    }
-    try {
-      const salvo = sessionStorage.getItem(`hubi_mob_filtro_sessao_${usuario.id}`);
-      if (salvo) {
-        const d = JSON.parse(salvo);
-        setFiltroSemEstoque(Boolean(d.semEstoque));
-        setFiltroMinimo(Boolean(d.minimo));
-        setFiltroAcimaMinimo(Boolean(d.acimaMinimo));
-        setFiltroSemControle(Boolean(d.semControle));
-        setCategoriasFiltro(Array.isArray(d.categorias) ? d.categorias : []);
-        setFiltroAtivo(d.ativo === 'ativos' || d.ativo === 'inativos' ? d.ativo : 'todos');
-      } else {
+        setCategoriasFiltro([]);
+        setSubcategoriaFiltro(null);
+        setGrupoFiltro(null);
+        setFiltroAtivo('todos');
+        return;
+      }
+      try {
+        const salvo = sessionStorage.getItem(`hubi_mob_filtro_sessao_${usuario.id}`);
+        if (salvo) {
+          const d = JSON.parse(salvo);
+          setFiltroSemEstoque(Boolean(d.semEstoque));
+          setFiltroMinimo(Boolean(d.minimo));
+          setFiltroAcimaMinimo(Boolean(d.acimaMinimo));
+          setFiltroSemControle(Boolean(d.semControle));
+          setCategoriasFiltro(Array.isArray(d.categorias) ? d.categorias : []);
+          setSubcategoriaFiltro(typeof d.subcategoria === 'string' ? d.subcategoria : null);
+          setGrupoFiltro(typeof d.grupo === 'string' ? d.grupo : null);
+          setFiltroAtivo(d.ativo === 'ativos' || d.ativo === 'inativos' ? d.ativo : 'todos');
+        } else {
+          setFiltroSemEstoque(false);
+          setFiltroMinimo(false);
+          setFiltroAcimaMinimo(false);
+          setFiltroSemControle(false);
+          setCategoriasFiltro([]);
+          setSubcategoriaFiltro(null);
+          setGrupoFiltro(null);
+          setFiltroAtivo('todos');
+        }
+      } catch {
         setFiltroSemEstoque(false);
         setFiltroMinimo(false);
         setFiltroAcimaMinimo(false);
         setFiltroSemControle(false);
         setCategoriasFiltro([]);
+        setSubcategoriaFiltro(null);
+        setGrupoFiltro(null);
         setFiltroAtivo('todos');
       }
-    } catch {
-      setFiltroSemEstoque(false);
-      setFiltroMinimo(false);
-      setFiltroAcimaMinimo(false);
-      setFiltroSemControle(false);
-      setCategoriasFiltro([]);
-      setFiltroAtivo('todos');
-    }
-  }, [usuario?.id]);
+    }, [usuario?.id]);
 
-  // Persistir filtros apenas na sessão do usuário ativo
-  useEffect(() => {
-    if (!usuario?.id) return;
-    try {
-      const dados = {
-        semEstoque: filtroSemEstoque,
-        minimo: filtroMinimo,
-        acimaMinimo: filtroAcimaMinimo,
-        semControle: filtroSemControle,
-        categorias: categoriasFiltro,
-        ativo: filtroAtivo
-      };
-      sessionStorage.setItem(`hubi_mob_filtro_sessao_${usuario.id}`, JSON.stringify(dados));
-    } catch (e) {
-      console.error('Erro ao salvar filtros mobile na sessão:', e);
-    }
-  }, [filtroSemEstoque, filtroMinimo, filtroAcimaMinimo, filtroSemControle, categoriasFiltro, filtroAtivo, usuario?.id]);
+    // Persistir filtros apenas na sessão do usuário ativo
+    useEffect(() => {
+      if (!usuario?.id) return;
+      try {
+        const dados = {
+          semEstoque: filtroSemEstoque,
+          minimo: filtroMinimo,
+          acimaMinimo: filtroAcimaMinimo,
+          semControle: filtroSemControle,
+          categorias: categoriasFiltro,
+          subcategoria: subcategoriaFiltro,
+          grupo: grupoFiltro,
+          ativo: filtroAtivo
+        };
+        sessionStorage.setItem(`hubi_mob_filtro_sessao_${usuario.id}`, JSON.stringify(dados));
+      } catch (e) {
+        console.error('Erro ao salvar filtros mobile na sessão:', e);
+      }
+    }, [filtroSemEstoque, filtroMinimo, filtroAcimaMinimo, filtroSemControle, categoriasFiltro, subcategoriaFiltro, grupoFiltro, filtroAtivo, usuario?.id]);
 
   // =========================================================================
   // ESTADO DO PRODUTO EM EDIÇÃO / CADASTRO
@@ -1124,6 +1157,14 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         ) ||
         categoriasFiltro.some(catId => produtoPertenceAoFiltroCategoria(p, catId, categorias, loja?.id))
       );
+    }
+
+    if (subcategoriaFiltro) {
+      list = list.filter(p => produtoPertenceAoFiltroCategoria(p, subcategoriaFiltro, categorias, loja?.id));
+    }
+
+    if (grupoFiltro) {
+      list = list.filter(p => produtoPertenceAoFiltroCategoria(p, grupoFiltro, categorias, loja?.id));
     }
 
     // Filtro de Status Ativo / Inativo
@@ -2781,6 +2822,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
               setFiltroAcimaMinimo(false);
               setFiltroSemControle(false);
               setCategoriasFiltro([]);
+              setSubcategoriaFiltro(null);
+              setGrupoFiltro(null);
               setFiltroAtivo('todos');
               setFiltroMl('todos');
               setFiltroTipoItem('todos');
@@ -2925,6 +2968,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                   <div
                     key={cat.id}
                     onClick={() => {
+                      setSubcategoriaFiltro(null);
+                      setGrupoFiltro(null);
                       if (checked) {
                         setCategoriasFiltro(prev => prev.filter(id => !cat.todosIds.includes(id)));
                       } else {
@@ -2963,76 +3008,139 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
               })}
             </div>
 
-            {/* Sub-níveis (Nível 2 e Nível 3) para refinamento opcional */}
+            {/* Sub-níveis (Nível 2 e Nível 3) em Grade de Cards (Cascata Limpa) */}
             {(() => {
               const arvore = obterArvoreCategorias(categorias, loja?.id);
-              const nosComFilhos = arvore.filter((c) => c.subcategorias.length > 0);
-              if (nosComFilhos.length === 0) return null;
+              const nosRaizElegiveis =
+                categoriasFiltro.length > 0
+                  ? arvore.filter((catPai) =>
+                      categoriasPrincipaisFiltro.some(
+                        (cp) =>
+                          cp.todosIds.includes(catPai.id) &&
+                          cp.todosIds.some((id) => categoriasFiltro.includes(id))
+                      )
+                    )
+                  : arvore;
+
+              const subcategoriasDisponiveis = nosRaizElegiveis.flatMap((n) => n.subcategorias);
+              if (subcategoriasDisponiveis.length === 0) return null;
+
+              const subSelecionada = subcategoriaFiltro
+                ? subcategoriasDisponiveis.find((s) => s.id === subcategoriaFiltro) || null
+                : null;
+              const gruposDisponiveis = subSelecionada?.subcategorias || [];
+
               return (
-                <div className="space-y-2 pt-1">
-                  <span className="text-[11px] font-bold uppercase tracking-wider block" style={{ color: temaCores.textoSecundario }}>
-                    Refinar por Subcategoria / Grupo
-                  </span>
-                  <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
-                    {nosComFilhos.map((catPai) => (
-                      <div key={`ref-${catPai.id}`} className="space-y-1">
-                        {catPai.subcategorias.map((sub) => {
-                          const subChecked = categoriasFiltro.includes(sub.id);
+                <div className="space-y-4 pt-2">
+                  {/* REFINAR POR SUBCATEGORIA */}
+                  <div className="space-y-2">
+                    <span className="text-[11px] font-bold uppercase tracking-wider block" style={{ color: temaCores.textoSecundario }}>
+                      Refinar por Subcategoria
+                    </span>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSubcategoriaFiltro(null);
+                          setGrupoFiltro(null);
+                        }}
+                        className={`p-3 rounded-xl text-xs text-center transition cursor-pointer flex flex-col items-center justify-center gap-1 shadow-xs ${
+                          subcategoriaFiltro === null
+                            ? 'bg-emerald-300 border border-emerald-400 text-black font-semibold'
+                            : isDark
+                            ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-white font-semibold'
+                            : 'bg-white hover:bg-slate-50 border border-slate-200 text-black font-semibold'
+                        }`}
+                      >
+                        <span className="leading-tight">Todas</span>
+                        <span className={`text-[10px] ${subcategoriaFiltro === null ? 'text-black font-medium' : isDark ? 'text-slate-400 font-medium' : 'text-slate-600 font-medium'}`}>
+                          Sem filtro
+                        </span>
+                      </button>
+
+                      {subcategoriasDisponiveis.map((sub) => {
+                        const subChecked = subcategoriaFiltro === sub.id;
+                        const qtdSub = produtos.filter((p) =>
+                          produtoPertenceAoFiltroCategoria(p, sub.id, categorias, loja?.id)
+                        ).length;
+                        return (
+                          <button
+                            key={`ref-sub-${sub.id}`}
+                            type="button"
+                            onClick={() => {
+                              setSubcategoriaFiltro(sub.id);
+                              setGrupoFiltro(null);
+                            }}
+                            className={`p-3 rounded-xl text-xs text-center transition cursor-pointer flex flex-col items-center justify-center gap-1 shadow-xs ${
+                              subChecked
+                                ? 'bg-emerald-300 border border-emerald-400 text-black font-semibold'
+                                : isDark
+                                ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-white font-semibold'
+                                : 'bg-white hover:bg-slate-50 border border-slate-200 text-black font-semibold'
+                            }`}
+                          >
+                            <span className="leading-tight line-clamp-2">{sub.nome}</span>
+                            <span className={`text-[10px] ${subChecked ? 'text-black font-medium' : isDark ? 'text-slate-400 font-medium' : 'text-slate-600 font-medium'}`}>
+                              {qtdSub === 1 ? '1 item' : `${qtdSub} itens`}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* REFINAR POR GRUPO (Condicional à Subcategoria com Grupos) */}
+                  {subSelecionada && gruposDisponiveis.length > 0 && (
+                    <div className="space-y-2 pt-1 animate-in fade-in duration-150">
+                      <span className="text-[11px] font-bold uppercase tracking-wider block" style={{ color: temaCores.textoSecundario }}>
+                        Refinar por Grupo
+                      </span>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                        <button
+                          type="button"
+                          onClick={() => setGrupoFiltro(null)}
+                          className={`p-3 rounded-xl text-xs text-center transition cursor-pointer flex flex-col items-center justify-center gap-1 shadow-xs ${
+                            grupoFiltro === null
+                              ? 'bg-emerald-300 border border-emerald-400 text-black font-semibold'
+                              : isDark
+                              ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-white font-semibold'
+                              : 'bg-white hover:bg-slate-50 border border-slate-200 text-black font-semibold'
+                          }`}
+                        >
+                          <span className="leading-tight">Todos os grupos</span>
+                          <span className={`text-[10px] ${grupoFiltro === null ? 'text-black font-medium' : isDark ? 'text-slate-400 font-medium' : 'text-slate-600 font-medium'}`}>
+                            Sem filtro
+                          </span>
+                        </button>
+
+                        {gruposDisponiveis.map((grupo) => {
+                          const gChecked = grupoFiltro === grupo.id;
+                          const qtdGrp = produtos.filter((p) =>
+                            produtoPertenceAoFiltroCategoria(p, grupo.id, categorias, loja?.id)
+                          ).length;
                           return (
-                            <div key={`ref-sub-${sub.id}`} className="space-y-1">
-                              <button
-                                type="button"
-                                onClick={() => {
-                                  setCategoriasFiltro(prev =>
-                                    subChecked ? prev.filter(id => id !== sub.id) : [...prev, sub.id]
-                                  );
-                                }}
-                                className={`w-full text-left px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer flex items-center justify-between ${
-                                  subChecked
-                                    ? 'bg-emerald-600 border-emerald-500 text-white font-bold'
-                                    : isDark
-                                    ? 'bg-[#000000] border-slate-800 text-slate-200'
-                                    : 'bg-white border-slate-300 text-slate-800'
-                                }`}
-                              >
-                                <span className="truncate">{catPai.nome} &gt; {sub.nome}</span>
-                                {subChecked && <Check className="w-3.5 h-3.5 shrink-0" />}
-                              </button>
-                              {sub.subcategorias.length > 0 && (
-                                <div className="pl-3 flex flex-wrap gap-1.5">
-                                  {sub.subcategorias.map((grupo) => {
-                                    const gChecked = categoriasFiltro.includes(grupo.id);
-                                    return (
-                                      <button
-                                        key={`ref-grp-${grupo.id}`}
-                                        type="button"
-                                        onClick={() => {
-                                          setCategoriasFiltro(prev =>
-                                            gChecked ? prev.filter(id => id !== grupo.id) : [...prev, grupo.id]
-                                          );
-                                        }}
-                                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition cursor-pointer ${
-                                          gChecked
-                                            ? isDark
-                                              ? 'bg-emerald-600 border-emerald-500 text-white font-bold'
-                                              : 'bg-emerald-300 border-emerald-400 text-black font-bold'
-                                            : isDark
-                                            ? 'bg-slate-900 border-slate-700 text-slate-300'
-                                            : 'bg-slate-100 border-slate-300 text-slate-800'
-                                        }`}
-                                      >
-                                        {grupo.nome}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              )}
-                            </div>
+                            <button
+                              key={`ref-grp-${grupo.id}`}
+                              type="button"
+                              onClick={() => setGrupoFiltro(grupo.id)}
+                              className={`p-3 rounded-xl text-xs text-center transition cursor-pointer flex flex-col items-center justify-center gap-1 shadow-xs ${
+                                gChecked
+                                  ? 'bg-emerald-300 border border-emerald-400 text-black font-semibold'
+                                  : isDark
+                                  ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-white font-semibold'
+                                  : 'bg-white hover:bg-slate-50 border border-slate-200 text-black font-semibold'
+                              }`}
+                            >
+                              <span className="leading-tight line-clamp-2">{grupo.nome}</span>
+                              <span className={`text-[10px] ${gChecked ? 'text-black font-medium' : isDark ? 'text-slate-400 font-medium' : 'text-slate-600 font-medium'}`}>
+                                {qtdGrp === 1 ? '1 item' : `${qtdGrp} itens`}
+                              </span>
+                            </button>
                           );
                         })}
                       </div>
-                    ))}
-                  </div>
+                    </div>
+                  )}
                 </div>
               );
             })()}
@@ -7510,7 +7618,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                   </span>
                   <button
                     type="button"
-                    onClick={() => setCategoriasFiltro(prev => prev.filter(id => !catPrincipal.todosIds.includes(id)))}
+                    onClick={() => {
+                      setCategoriasFiltro(prev => prev.filter(id => !catPrincipal.todosIds.includes(id)));
+                      setSubcategoriaFiltro(null);
+                      setGrupoFiltro(null);
+                    }}
                     className="p-0.5 rounded-full hover:opacity-80 transition cursor-pointer"
                     title={`Remover filtro ${catPrincipal.nome}`}
                   >
@@ -7520,32 +7632,58 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
               );
             })}
 
-          {categoriasFiltro
-            .filter(id => !categoriasPrincipaisFiltro.some(cp => cp.todosIds.includes(id)))
-            .map((subIdFiltro) => {
-              const labelCaminho = obterCaminhoCompletoCategoria(categorias, undefined, undefined, subIdFiltro, loja?.id) || mapaCategorias.get(subIdFiltro);
-              if (!labelCaminho) return null;
-              return (
-                <div
-                  key={`chip-sub-${subIdFiltro}`}
-                  className={`text-xs px-2.5 py-1 rounded-xl flex items-center gap-1.5 shrink-0 font-bold ${
-                    isDark
-                      ? 'bg-[#000000] text-emerald-400 border border-emerald-500/50'
-                      : 'bg-white text-emerald-800 border-2 border-emerald-300'
-                  }`}
+          {subcategoriaFiltro && (() => {
+            const subNome = mapaCategorias.get(subcategoriaFiltro);
+            if (!subNome) return null;
+            return (
+              <div
+                key={`chip-sub-${subcategoriaFiltro}`}
+                className={`text-xs px-2.5 py-1 rounded-xl flex items-center gap-1.5 shrink-0 font-bold ${
+                  isDark
+                    ? 'bg-[#000000] text-emerald-400 border border-emerald-500/50'
+                    : 'bg-white text-emerald-800 border-2 border-emerald-300'
+                }`}
+              >
+                <span className="truncate max-w-[160px]">{subNome}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSubcategoriaFiltro(null);
+                    setGrupoFiltro(null);
+                  }}
+                  className="p-0.5 rounded-full hover:opacity-80 transition cursor-pointer"
+                  title={`Remover filtro ${subNome}`}
                 >
-                  <span className="truncate max-w-[180px]">{labelCaminho}</span>
-                  <button
-                    type="button"
-                    onClick={() => setCategoriasFiltro(prev => prev.filter(id => id !== subIdFiltro))}
-                    className="p-0.5 rounded-full hover:opacity-80 transition cursor-pointer"
-                    title={`Remover filtro ${labelCaminho}`}
-                  >
-                    <X className="w-3 h-3" />
-                  </button>
-                </div>
-              );
-            })}
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            );
+          })()}
+
+          {grupoFiltro && (() => {
+            const grpNome = mapaCategorias.get(grupoFiltro);
+            if (!grpNome) return null;
+            return (
+              <div
+                key={`chip-grp-${grupoFiltro}`}
+                className={`text-xs px-2.5 py-1 rounded-xl flex items-center gap-1.5 shrink-0 font-bold ${
+                  isDark
+                    ? 'bg-[#000000] text-emerald-400 border border-emerald-500/50'
+                    : 'bg-white text-emerald-800 border-2 border-emerald-300'
+                }`}
+              >
+                <span className="truncate max-w-[160px]">{grpNome}</span>
+                <button
+                  type="button"
+                  onClick={() => setGrupoFiltro(null)}
+                  className="p-0.5 rounded-full hover:opacity-80 transition cursor-pointer"
+                  title={`Remover filtro ${grpNome}`}
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              </div>
+            );
+          })()}
 
           {filtroSemEstoque && (
             <div className={`text-xs px-2.5 py-1 rounded-xl flex items-center gap-1.5 shrink-0 font-bold ${
@@ -7677,6 +7815,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
             type="button"
             onClick={() => {
               setCategoriasFiltro([]);
+              setSubcategoriaFiltro(null);
+              setGrupoFiltro(null);
               setFiltroSemEstoque(false);
               setFiltroMinimo(false);
               setFiltroAcimaMinimo(false);
