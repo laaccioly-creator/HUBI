@@ -24,7 +24,8 @@ import {
   Store,
   ExternalLink,
   RefreshCw,
-  Unlink
+  Unlink,
+  Copy
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -35,6 +36,8 @@ import { Produto, Categoria } from '../types';
 import { ModalGerenciarCategorias } from './ModalGerenciarCategorias';
 import { ModalEntradaEstoque } from './ModalEntradaEstoque';
 import { ModalDetalhesProduto } from './ModalDetalhesProduto';
+import { ModalConfirmacaoExclusao } from './ModalConfirmacaoExclusao';
+import { ProdutoService } from '../services/produtoService';
 import { ModalVincularAnuncioMl } from './mercadolivre/ModalVincularAnuncioMl';
 import { ModalConectarMercadoLivre } from './mercadolivre/ModalConectarMercadoLivre';
 import { ModalVincularAnuncioShopee } from './shopee/ModalVincularAnuncioShopee';
@@ -93,6 +96,9 @@ export const ProdutosEstoque: React.FC = () => {
   const { confirmar, mostrarErro, mostrarSucesso, mostrarAviso } = useFeedbackModal();
   const navigate = useNavigate();
   const [produtos, setProdutos] = useState<Produto[]>([]);
+  const [produtosComHistoricoIds, setProdutosComHistoricoIds] = useState<Set<string>>(new Set());
+  const [produtoParaExcluir, setProdutoParaExcluir] = useState<Produto | null>(null);
+  const [excluindoProduto, setExcluindoProduto] = useState<boolean>(false);
   const [categorias, setCategorias] = useState<Categoria[]>([]);
   const [carregando, setCarregando] = useState<boolean>(true);
   const [busca, setBusca] = useState<string>('');
@@ -487,6 +493,33 @@ export const ProdutosEstoque: React.FC = () => {
           };
         });
         setProdutos(produtosEnriquecidos as unknown as Produto[]);
+      }
+
+      // 2.1 Carregar vínculos históricos (vendas e agendamentos) em lote por loja_id (sem N+1)
+      try {
+        const [resItensVendidos, resAgendamentos] = await Promise.all([
+          supabase
+            .from('itens_pedido')
+            .select('produto_id')
+            .eq('loja_id', loja.id)
+            .not('produto_id', 'is', null),
+          supabase
+            .from('agendamentos_servicos')
+            .select('produto_id')
+            .eq('loja_id', loja.id)
+            .not('produto_id', 'is', null)
+        ]);
+
+        const idsHistorico = new Set<string>();
+        for (const row of (resItensVendidos.data || []) as Array<{ produto_id?: string | null }>) {
+          if (row.produto_id) idsHistorico.add(String(row.produto_id));
+        }
+        for (const row of (resAgendamentos.data || []) as Array<{ produto_id?: string | null }>) {
+          if (row.produto_id) idsHistorico.add(String(row.produto_id));
+        }
+        setProdutosComHistoricoIds(idsHistorico);
+      } catch (errHist) {
+        console.warn('[ProdutosEstoque] Falha ao mapear histórico de vendas/agendamentos:', errHist);
       }
 
       // 3. Carregar contas ativas (marketplace_contas) e vínculos de anúncios por produto
@@ -955,12 +988,37 @@ export const ProdutosEstoque: React.FC = () => {
     (filtroAtivo !== 'todos' ? 1 : 0) +
     (filtroMl !== 'todos' ? 1 : 0);
 
+  const handleConfirmarExclusaoProduto = async () => {
+    if (!produtoParaExcluir?.id || !loja?.id) return;
+    if (!permissions.podeCadastrarAlterarProdutos) {
+      mostrarErro('Você não tem permissão para excluir itens do catálogo.');
+      return;
+    }
+
+    try {
+      setExcluindoProduto(true);
+      await ProdutoService.excluirProdutoSemVendas(produtoParaExcluir.id, loja.id);
+      const idRemovido = produtoParaExcluir.id;
+      const nomeRemovido = produtoParaExcluir.nome;
+      setProdutos((prev) => prev.filter((p) => p.id !== idRemovido));
+      setProdutoParaExcluir(null);
+      mostrarSucesso(`"${nomeRemovido}" foi excluído permanentemente com sucesso.`, 'Item Excluído');
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Não foi possível excluir este item.';
+      mostrarErro(msg, 'Exclusão Bloqueada');
+    } finally {
+      setExcluindoProduto(false);
+    }
+  };
+
   return (
     <div className={`h-full w-full overflow-hidden select-none ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'}`}>
       {/* 1. VISUALIZAÇÃO MOBILE EXCLUSIVA (TELAS 001 A 020) */}
       <div className="block md:hidden h-full overflow-hidden">
         <ProdutosMobile
           produtos={produtos}
+          produtosComHistoricoIds={produtosComHistoricoIds}
+          onProdutoExcluido={(produtoId) => setProdutos((prev) => prev.filter((p) => p.id !== produtoId))}
           categorias={categorias}
           carregando={carregando}
           onRecarregar={carregarProdutos}
@@ -1737,6 +1795,20 @@ export const ProdutosEstoque: React.FC = () => {
                                   <Edit2 className="w-4 h-4" />
                                 </Link>
 
+                                {/* Botão Clonar Produto / Serviço */}
+                                <button
+                                  type="button"
+                                  onClick={() => navigate(`/products/new?clonar=${produto.id}`)}
+                                  className={`p-1.5 rounded-lg transition cursor-pointer ${
+                                    isDark
+                                      ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                                      : 'text-black hover:text-emerald-800 hover:bg-slate-200'
+                                  }`}
+                                  title="Clonar produto / serviço"
+                                >
+                                  <Copy className="w-4 h-4" />
+                                </button>
+
                                 {mlConectado && (
                                   <button
                                     type="button"
@@ -1798,6 +1870,17 @@ export const ProdutosEstoque: React.FC = () => {
                                 >
                                   <Star className="w-4 h-4 fill-current" />
                                 </button>
+
+                                {!produto.ativo && !produtosComHistoricoIds.has(produto.id) && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setProdutoParaExcluir(produto)}
+                                    className="p-1.5 rounded-lg transition cursor-pointer text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15"
+                                    title="Excluir permanentemente item inativo sem vendas ou agendamentos"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                )}
                               </>
                             )}
                           </div>
@@ -1843,6 +1926,22 @@ export const ProdutosEstoque: React.FC = () => {
         onClose={() => setProdutoGradeModal(null)}
         produto={produtoGradeModal}
         apenasGrade={true}
+      />
+
+      {/* Modal de Confirmação de Exclusão Segura (apenas itens inativos sem histórico) */}
+      <ModalConfirmacaoExclusao
+        isOpen={!!produtoParaExcluir}
+        onClose={() => {
+          if (!excluindoProduto) setProdutoParaExcluir(null);
+        }}
+        onConfirmar={handleConfirmarExclusaoProduto}
+        titulo="Excluir Item Permanentemente?"
+        itemNome={produtoParaExcluir?.nome}
+        mensagem={`Deseja excluir permanentemente "${produtoParaExcluir?.nome || ''}"?`}
+        descricao="Esta ação é irreversível e removerá o cadastro e suas dependências estruturais (como variações e vínculos de combo) do sistema."
+        textoConfirmar="Excluir Permanentemente"
+        textoCancelar="Cancelar"
+        carregando={excluindoProduto}
       />
 
       {/* Modal Integração Mercado Livre */}

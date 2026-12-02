@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
-import { useNavigate, useParams, useLocation } from 'react-router-dom';
+import { useNavigate, useParams, useLocation, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Sparkles,
@@ -42,7 +42,8 @@ import {
   MapPin,
   UserCheck,
   Home,
-  ExternalLink
+  ExternalLink,
+  Copy
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -578,8 +579,12 @@ export const pesquisarPrecosMercadoIA = async (
 export const ProdutoCadastro: React.FC = () => {
   const navigate = useNavigate();
   const location = useLocation();
+  const [searchParams] = useSearchParams();
   const { id } = useParams<{ id?: string }>();
   const ehEdicao = Boolean(id);
+  const clonarId = !ehEdicao ? searchParams.get('clonar') : null;
+  const nomeInputRef = useRef<HTMLInputElement | null>(null);
+  const [nomeOrigemClone, setNomeOrigemClone] = useState<string | null>(null);
   const { loja, setLoja } = useAuth();
   const permissions = usePermissions();
   const { mostrarSucesso, mostrarAviso, mostrarErro } = useFeedbackModal();
@@ -710,7 +715,7 @@ export const ProdutoCadastro: React.FC = () => {
 
   // Recupera rascunho salvo do formulário exclusivamente ao retornar de cadastros auxiliares (categorias/fornecedores/unidades)
   const rascunhoSalvo = useMemo(() => {
-    if (ehEdicao) return null;
+    if (ehEdicao || clonarId) return null;
     try {
       const vindoDeAuxiliares = sessionStorage.getItem('hubi_origem_cadastro_produto');
       if (vindoDeAuxiliares) {
@@ -723,7 +728,7 @@ export const ProdutoCadastro: React.FC = () => {
       }
     } catch {}
     return null;
-  }, [ehEdicao, loja?.id]);
+  }, [ehEdicao, clonarId, loja?.id]);
 
   // Estados do Produto (Fotos - até 7)
   const [fotosUrls, setFotosUrls] = useState<string[]>(() =>
@@ -1220,7 +1225,7 @@ export const ProdutoCadastro: React.FC = () => {
 
   // Salva o rascunho em sessionStorage para que, se o usuário for para Cadastros & Tabelas, volte com tudo preenchido
   const salvarRascunhoFormulario = () => {
-    if (ehEdicao) return;
+    if (ehEdicao || clonarId) return;
     try {
       const payload = {
         nome,
@@ -1282,7 +1287,7 @@ export const ProdutoCadastro: React.FC = () => {
 
   // Auto-salvar rascunho sempre que o usuário preenche qualquer dado
   useEffect(() => {
-    if (ehEdicao) return;
+    if (ehEdicao || clonarId) return;
     const temAlgumDado = Boolean(
       nome.trim() ||
       codigoInterno.trim() ||
@@ -1500,7 +1505,7 @@ export const ProdutoCadastro: React.FC = () => {
           setProdutosDaLoja(data as Produto[]);
         }
       });
-  }, [ehEdicao, loja?.id]);
+  }, [ehEdicao, clonarId, loja?.id]);
 
   // Carregar dados do produto para edição se houver ID na rota
   useEffect(() => {
@@ -1720,6 +1725,244 @@ export const ProdutoCadastro: React.FC = () => {
 
     carregarProdutoEdicao();
   }, [id, loja?.id]);
+
+  // Carregar dados de um produto/serviço existente para clonagem rápida (?clonar=<id>) em modo INSERT
+  useEffect(() => {
+    const carregarProdutoClonagem = async () => {
+      if (ehEdicao || !clonarId || !loja?.id) return;
+      try {
+        setCarregandoProduto(true);
+        const { data: prod, error } = await supabase
+          .from('produtos')
+          .select('*, variacoes:variacoes_produto(*)')
+          .eq('id', clonarId)
+          .eq('loja_id', loja.id)
+          .maybeSingle();
+
+        if (error) throw error;
+        if (!prod) {
+          mostrarAviso('O item de origem para clonagem não foi encontrado.', 'Clonagem');
+          return;
+        }
+
+        const nomeOriginal = (prod.nome || 'Item').trim();
+        const nomeClone = `${nomeOriginal} (Cópia)`;
+        const subLoaded = prod.subcategoria_id || obterSubcategoriaIdProduto(prod as any, loja.id) || '';
+        const subSubLoaded = (prod as any).sub_subcategoria_id || obterSubSubcategoriaIdProduto(prod as any, loja.id) || '';
+        const prodEhCombo = Boolean((prod as any).eh_combo);
+        const flagResetJaFeito = Boolean(localStorage.getItem(`hubi_reset_default_6_atacarejo_v1_${loja.id}`));
+
+        // Campos sanitizados para evitar conflito/duplicidade
+        setNome(nomeClone);
+        setCodigoInterno('');
+        setCodigoBarras('');
+        setCodigoBalanca('');
+        setQuantidadeEstoque('0');
+        setFotosUrls([]);
+        setFotoPrincipal('');
+        setAtivo(true);
+        setDestaque(false);
+
+        // Campos estruturais e comerciais clonados
+        setCategoriaId(prod.categoria_id || '');
+        setSubcategoriaId(subLoaded);
+        setSubSubcategoriaId(subSubLoaded);
+        setFornecedorId(prod.fornecedor_id || '');
+        setDescricao(prod.descricao || '');
+        setTipoUnidade(prod.tipo_unidade || 'un');
+        setVendaPorPeso(
+          Boolean(
+            prod.venda_por_peso ||
+              prod.permite_fracionado ||
+              ['kg', 'g', 'l', 'ml', 'm'].includes((prod.tipo_unidade || '').toLowerCase())
+          )
+        );
+        setTipoItem((prod.tipo_item as any) || 'produto');
+        setTipoItemDefinidoPeloUsuario(true);
+        setEhCombo(prodEhCombo);
+        setExclusivoCombo(Boolean((prod as any).exclusivo_combo));
+        setExibirCatalogo(Boolean(prod.exibir_catalogo));
+        setEstoqueMinimoAlerta(String(prod.estoque_minimo_alerta || 5));
+        setDataValidade('');
+
+        setPesoKg((prod as any).peso_kg != null ? String((prod as any).peso_kg) : '');
+        setAlturaCm((prod as any).altura_cm != null ? String((prod as any).altura_cm) : '');
+        setLarguraCm((prod as any).largura_cm != null ? String((prod as any).largura_cm) : '');
+        setComprimentoCm((prod as any).comprimento_cm != null ? String((prod as any).comprimento_cm) : '');
+
+        setPrecoCusto(prod.preco_custo ? Number(prod.preco_custo).toFixed(2) : '0.00');
+        setPrecoVendaVarejo(prod.preco_venda_varejo ? Number(prod.preco_venda_varejo).toFixed(2) : '');
+
+        setPrecoVendaAtacado(prod.preco_venda_atacado ? Number(prod.preco_venda_atacado).toFixed(2) : '');
+        setTipoMinimoAtacado(prod.tipo_minimo_atacado || 'quantidade');
+        const qtdAtacValida =
+          prod.tipo_minimo_atacado === 'minimo_sku' &&
+          Number(prod.qtd_minima_atacado) > 0 &&
+          (flagResetJaFeito || Number(prod.qtd_minima_atacado) !== 6)
+            ? String(prod.qtd_minima_atacado)
+            : '';
+        setQtdMinimaAtacado(qtdAtacValida);
+        setAtacadoMinimoAtivo(Boolean(qtdAtacValida));
+        setValorMinimoAtacado(prod.valor_minimo_atacado ? String(prod.valor_minimo_atacado) : '300.00');
+
+        setPrecoVendaAutoatacado(prod.preco_venda_autoatacado ? Number(prod.preco_venda_autoatacado).toFixed(2) : '');
+        setTipoMinimoAutoatacado(prod.tipo_minimo_autoatacado || 'quantidade');
+        const qtdAutoValida =
+          prod.tipo_minimo_autoatacado === 'minimo_sku' &&
+          Number(prod.qtd_minima_autoatacado) > 0 &&
+          (flagResetJaFeito || Number(prod.qtd_minima_autoatacado) !== 24)
+            ? String(prod.qtd_minima_autoatacado)
+            : '';
+        setQtdMinimaAutoatacado(qtdAutoValida);
+        setDistribuidorMinimoAtivo(Boolean(qtdAutoValida));
+        setValorMinimoAutoatacado(prod.valor_minimo_autoatacado ? String(prod.valor_minimo_autoatacado) : '1000.00');
+
+        setPrecoPromocional(prod.preco_promocional ? Number(prod.preco_promocional).toFixed(2) : '');
+        setPromocaoAtiva(Boolean(prod.promocao_ativa));
+
+        if (prodEhCombo) {
+          try {
+            const itensCarregados = await comboService.listarItensCombo(loja.id, prod.id);
+            setItensCombo(
+              itensCarregados.map((ic, idx) => ({
+                produto_filho_id: ic.produto_filho_id,
+                variacao_filho_id: ic.variacao_filho_id || null,
+                quantidade: Number(ic.quantidade || 1),
+                ordem: Number(ic.ordem || idx + 1),
+                offset_minutos: Number(ic.offset_minutos || 0),
+                duracao_override_minutos: ic.duracao_override_minutos ?? null
+              }))
+            );
+          } catch {
+            setItensCombo([]);
+          }
+        } else {
+          setItensCombo([]);
+        }
+
+        let profissionaisCarregadosIds: string[] = [];
+        if (prod.tipo_item === 'servico') {
+          setRequerAgendamento(Boolean((prod as any).requer_agendamento));
+          setPermiteEscalonamentoGerencia((prod as any).permite_escalonamento_gerencia !== false);
+          setDuracaoEstimadaMinutos(Number((prod as any).duracao_estimada_minutos) || 30);
+          setLocalPrestacaoServico(((prod as any).local_prestacao_servico as any) || 'loja');
+
+          const taxaServico = (prod as any).taxa_deslocamento_domicilio;
+          if (taxaServico === null || taxaServico === undefined) {
+            setModoTaxaDomicilio('padrao');
+            setTaxaDeslocamentoEspecifica(0);
+            setAbaterTaxaDomicilioAoFecharServico(false);
+          } else if (Number(taxaServico) === 0) {
+            setModoTaxaDomicilio('gratis');
+            setTaxaDeslocamentoEspecifica(0);
+            setAbaterTaxaDomicilioAoFecharServico(false);
+          } else {
+            setModoTaxaDomicilio('especifico');
+            setTaxaDeslocamentoEspecifica(Number(taxaServico));
+            setAbaterTaxaDomicilioAoFecharServico(Boolean((prod as any).abater_taxa_domicilio_ao_fechar));
+          }
+
+          if (!prodEhCombo) {
+            try {
+              profissionaisCarregadosIds = await agendamentoService.listarIdsProfissionaisDoServico(loja.id, prod.id);
+              setProfissionaisHabilitadosIds(profissionaisCarregadosIds);
+            } catch {
+              setProfissionaisHabilitadosIds([]);
+            }
+          } else {
+            setProfissionaisHabilitadosIds([]);
+          }
+        } else {
+          setPermiteEscalonamentoGerencia(true);
+          setProfissionaisHabilitadosIds([]);
+        }
+
+        const variacoesClonadas =
+          prod.tipo_item !== 'servico' &&
+          !prodEhCombo &&
+          prod.tem_variacoes &&
+          Array.isArray(prod.variacoes) &&
+          prod.variacoes.length > 0
+            ? (prod.variacoes as any[]).map((v) => ({
+                id: '',
+                nome: v.valor_variacao_1 || '',
+                estoque: '0',
+                precoVarejo: v.preco_venda_varejo ? Number(v.preco_venda_varejo).toFixed(2) : '',
+                precoAtacado: v.preco_venda_atacado ? Number(v.preco_venda_atacado).toFixed(2) : '',
+                barcode: ''
+              }))
+            : [];
+
+        if (variacoesClonadas.length > 0) {
+          setTemVariacoes(true);
+          setNomeTipoVariacao(prod.rotulo_variacao_1 || 'Opção');
+          setEtapaVariacao(2);
+          setOpcoesVariacao(variacoesClonadas);
+        } else {
+          setTemVariacoes(false);
+          setNomeTipoVariacao('');
+          setEtapaVariacao(1);
+          setOpcoesVariacao([]);
+        }
+
+        setNomeOrigemClone(nomeOriginal);
+
+        const snapStr = gerarSnapshotProduto({
+          nome: nomeClone,
+          codigoInterno: '',
+          codigoBarras: '',
+          categoriaId: prod.categoria_id || '',
+          subcategoriaId: subLoaded,
+          subSubcategoriaId: subSubLoaded,
+          fornecedorId: prod.fornecedor_id || '',
+          descricao: prod.descricao || '',
+          tipoUnidade: prod.tipo_unidade || 'un',
+          precoCusto: prod.preco_custo ? Number(prod.preco_custo).toFixed(2) : '0.00',
+          precoVendaVarejo: prod.preco_venda_varejo ? Number(prod.preco_venda_varejo).toFixed(2) : '',
+          precoVendaAtacado: prod.preco_venda_atacado ? Number(prod.preco_venda_atacado).toFixed(2) : '',
+          tipoMinimoAtacado: prod.tipo_minimo_atacado || 'quantidade',
+          qtdMinimaAtacado: qtdAtacValida,
+          valorMinimoAtacado: prod.valor_minimo_atacado ? String(prod.valor_minimo_atacado) : '300.00',
+          precoVendaAutoatacado: prod.preco_venda_autoatacado ? Number(prod.preco_venda_autoatacado).toFixed(2) : '',
+          tipoMinimoAutoatacado: prod.tipo_minimo_autoatacado || 'quantidade',
+          qtdMinimaAutoatacado: qtdAutoValida,
+          valorMinimoAutoatacado: prod.valor_minimo_autoatacado ? String(prod.valor_minimo_autoatacado) : '1000.00',
+          precoPromocional: prod.preco_promocional ? Number(prod.preco_promocional).toFixed(2) : '',
+          promocaoAtiva: Boolean(prod.promocao_ativa),
+          quantidadeEstoque: '0',
+          estoqueMinimoAlerta: String(prod.estoque_minimo_alerta || 5),
+          dataValidade: '',
+          exibirCatalogo: Boolean(prod.exibir_catalogo),
+          exclusivoCombo: Boolean((prod as any).exclusivo_combo),
+          ehCombo: prodEhCombo,
+          destaque: false,
+          ativo: true,
+          tipoItem: prod.tipo_item || 'produto',
+          requerAgendamento: Boolean((prod as { requer_agendamento?: boolean }).requer_agendamento),
+          profissionaisHabilitadosIds: profissionaisCarregadosIds,
+          fotosUrls: [],
+          fotoPrincipal: '',
+          temVariacoes: variacoesClonadas.length > 0,
+          nomeTipoVariacao: prod.rotulo_variacao_1 || 'Opção',
+          opcoesVariacao: variacoesClonadas
+        });
+        setSnapshotInicial(snapStr);
+        setTemAlteracoesNaoSalvas(false);
+
+        setTimeout(() => {
+          nomeInputRef.current?.focus();
+          nomeInputRef.current?.select();
+        }, 80);
+      } catch (err) {
+        console.error('Erro ao carregar item para clonagem:', err);
+        mostrarErro('Não foi possível carregar os dados do item selecionado para clonagem.');
+      } finally {
+        setCarregandoProduto(false);
+      }
+    };
+
+    carregarProdutoClonagem();
+  }, [ehEdicao, clonarId, loja?.id]);
 
   // Sugerir Código Interno baseado nas iniciais da Categoria (Ex: Brinquedo Erótico -> BE0001)
   const gerarCodigoInternoSugerido = async (catId: string, listaCategorias: Categoria[] = categorias) => {
@@ -2833,6 +3076,16 @@ export const ProdutoCadastro: React.FC = () => {
           </div>
         </div>
 
+        {/* Banner Informativo de Clonagem Rápida */}
+        {!ehEdicao && nomeOrigemClone && (
+          <div className="p-3.5 rounded-2xl border border-emerald-300 dark:border-emerald-500/40 bg-emerald-50 dark:bg-emerald-950/30 text-black dark:text-emerald-100 flex items-center gap-2.5 text-sm shadow-2xs animate-in fade-in">
+            <Copy className="w-4 h-4 text-emerald-700 dark:text-emerald-400 shrink-0" />
+            <span>
+              Clonando dados de: <strong>{nomeOrigemClone}</strong>. Ajuste o nome e salve para criar o novo item.
+            </span>
+          </div>
+        )}
+
         {/* ========================================================================= */}
         {/* SEÇÃO 1: FOTOS DO PRODUTO & AÇÕES INTELIGENTES                           */}
         {/* ========================================================================= */}
@@ -3210,6 +3463,7 @@ export const ProdutoCadastro: React.FC = () => {
                   {tipoItem === 'servico' ? 'Nome do Serviço *' : 'Nome do Produto *'}
                 </label>
                 <input
+                  ref={nomeInputRef}
                   type="text"
                   required
                   placeholder={
@@ -4609,7 +4863,7 @@ export const ProdutoCadastro: React.FC = () => {
           <button
             type="submit"
             disabled={salvando}
-            className="hubi-btn-cta w-full py-3.5 bg-emerald-600 hover:bg-emerald-500 active:bg-emerald-700 text-white font-semibold rounded-xl shadow-md transition-colors flex items-center justify-center gap-2 text-sm disabled:opacity-50 cursor-pointer"
+            className="w-full py-3.5 bg-emerald-300 hover:bg-emerald-400 active:bg-emerald-500 text-black border border-emerald-400 font-bold rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2 text-sm disabled:opacity-50 cursor-pointer"
           >
             {salvando ? (
               <>

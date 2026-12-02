@@ -144,6 +144,7 @@ import { formatarMoeda } from '../utils/formatters';
 import { ProdutoService } from '../services/produtoService';
 import { ModalCameraCapturaMobile } from './ui/ModalCameraCapturaMobile';
 import { ModalProdutoDuplicado } from './ModalProdutoDuplicado';
+import { ModalConfirmacaoExclusao } from './ModalConfirmacaoExclusao';
 import {
   buscarProdutoDuplicado,
   normalizarTextoProduto,
@@ -152,6 +153,8 @@ import {
 
 interface ProdutosMobileProps {
   produtos: Produto[];
+  produtosComHistoricoIds?: Set<string>;
+  onProdutoExcluido?: (produtoId: string) => void;
   categorias: Categoria[];
   carregando: boolean;
   onRecarregar: () => Promise<void>;
@@ -180,6 +183,8 @@ const CORES_ETIQUETA = [
 
 export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   produtos,
+  produtosComHistoricoIds = new Set<string>(),
+  onProdutoExcluido,
   categorias,
   carregando,
   onRecarregar,
@@ -238,6 +243,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const [produtoShopeeModal, setProdutoShopeeModal] = useState<Produto | null>(null);
   const [modalConectarShopeeAberto, setModalConectarShopeeAberto] = useState<boolean>(false);
   const [verificandoConexaoShopee, setVerificandoConexaoShopee] = useState<boolean>(false);
+  const [produtoParaExcluirModal, setProdutoParaExcluirModal] = useState<Produto | null>(null);
+  const [excluindoProdutoModal, setExcluindoProdutoModal] = useState<boolean>(false);
 
   const handleAbrirModalMercadoLivre = async (produtoAlvo: Produto) => {
     if (!loja?.id || verificandoConexaoMl) return;
@@ -2086,41 +2093,41 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     }
   };
 
-  // Excluir produto
+  // Excluir produto (condicional: apenas inativo sem vendas ou agendamentos)
   const handleExcluirProduto = () => {
     if (!produtoEditando?.id || !loja?.id) return;
     if (!permissions.podeCadastrarAlterarProdutos) {
       setMensagemFeedback({ texto: 'Você não tem permissão para excluir produtos.', tipo: 'erro' });
       return;
     }
+    setProdutoParaExcluirModal(produtoEditando);
+  };
 
-    confirmar({
-      titulo: 'Excluir Item?',
-      mensagem: `Deseja realmente excluir "${produtoEditando.nome}"? Esta ação não poderá ser desfeita.`,
-      textoConfirmar: 'Excluir',
-      textoCancelar: 'Cancelar',
-      onConfirmar: async () => {
-        try {
-          setSalvandoProduto(true);
-          const { error } = await supabase
-            .from('produtos')
-            .delete()
-            .eq('id', produtoEditando.id)
-            .eq('loja_id', loja.id);
-          if (error) throw error;
+  const handleConfirmarExclusaoMobile = async () => {
+    if (!produtoParaExcluirModal?.id || !loja?.id) return;
+    if (!permissions.podeCadastrarAlterarProdutos) {
+      setMensagemFeedback({ texto: 'Você não tem permissão para excluir produtos.', tipo: 'erro' });
+      return;
+    }
 
-          setMensagemFeedback({ texto: 'Produto excluído com sucesso!', tipo: 'sucesso' });
-          await onRecarregar();
-          setSnapshotInicialForm('');
-          setTelaAtiva('lista');
-        } catch (err: any) {
-          console.error('Erro ao excluir produto:', err);
-          setMensagemFeedback({ texto: 'Não foi possível excluir o produto. Verifique se há pedidos vinculados.', tipo: 'erro' });
-        } finally {
-          setSalvandoProduto(false);
-        }
+    try {
+      setExcluindoProdutoModal(true);
+      await ProdutoService.excluirProdutoSemVendas(produtoParaExcluirModal.id, loja.id);
+      const idRemovido = produtoParaExcluirModal.id;
+      const nomeRemovido = produtoParaExcluirModal.nome;
+      setProdutoParaExcluirModal(null);
+      onProdutoExcluido?.(idRemovido);
+      setMensagemFeedback({ texto: `"${nomeRemovido}" foi excluído permanentemente com sucesso!`, tipo: 'sucesso' });
+      if (produtoEditando?.id === idRemovido) {
+        setSnapshotInicialForm('');
+        setTelaAtiva('lista');
       }
-    });
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'Não foi possível excluir este item.';
+      setMensagemFeedback({ texto: msg, tipo: 'erro' });
+    } finally {
+      setExcluindoProdutoModal(false);
+    }
   };
 
   // Clonar produto (TELA010)
@@ -4529,12 +4536,12 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                       <Copy className="w-4 h-4" />
                     </button>
                   )}
-                  {permissions.podeCadastrarAlterarProdutos && (
+                  {permissions.podeCadastrarAlterarProdutos && produtoEditando && !produtoEditando.ativo && !produtosComHistoricoIds.has(produtoEditando.id) && (
                     <button
                       type="button"
                       onClick={handleExcluirProduto}
-                      className="p-1.5 text-slate-700 dark:text-slate-400 hover:text-red-600 dark:hover:text-rose-400 transition cursor-pointer"
-                      title="Excluir Produto"
+                      className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15 transition cursor-pointer"
+                      title="Excluir permanentemente item inativo sem vendas ou agendamentos"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -7365,6 +7372,21 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
             subtexto={mensagemStatusIA || 'Processando informações com Inteligência Artificial...'}
           />
         )}
+
+        <ModalConfirmacaoExclusao
+          isOpen={!!produtoParaExcluirModal}
+          onClose={() => {
+            if (!excluindoProdutoModal) setProdutoParaExcluirModal(null);
+          }}
+          onConfirmar={handleConfirmarExclusaoMobile}
+          titulo="Excluir Item Permanentemente?"
+          itemNome={produtoParaExcluirModal?.nome}
+          mensagem={`Deseja excluir permanentemente "${produtoParaExcluirModal?.nome || ''}"?`}
+          descricao="Esta ação é irreversível e removerá o cadastro e suas dependências estruturais (como variações e vínculos de combo) do sistema."
+          textoConfirmar="Excluir Permanentemente"
+          textoCancelar="Cancelar"
+          carregando={excluindoProdutoModal}
+        />
       </div>
     );
   }
@@ -7956,8 +7978,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                     </div>
                   </div>
 
-                  {/* Coluna de Preço Fixada à Direita */}
-                  <div className="flex-shrink-0 ml-3 text-right">
+                  {/* Coluna de Preço e Ação Condicional à Direita */}
+                  <div className="flex items-center gap-2 flex-shrink-0 ml-3 text-right">
                     {temPromocao ? (
                       <div className="flex flex-col items-end">
                         <span className="text-[10px] text-slate-500 line-through font-semibold mb-0.5">
@@ -7971,6 +7993,32 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                       <span className="inline-block px-2.5 py-1 rounded-xl bg-white dark:bg-[#000000] border-2 border-slate-300 dark:border-slate-700 text-black dark:text-white font-bold text-xs tracking-tight shadow-xs">
                         {formatarMoeda(precoExibicao)}
                       </span>
+                    )}
+                    {permissions.podeCadastrarAlterarProdutos && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          navigate(`/products/new?clonar=${p.id}`);
+                        }}
+                        className="p-2 rounded-xl text-black dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition cursor-pointer shrink-0"
+                        title="Clonar produto / serviço"
+                      >
+                        <Copy className="w-4 h-4" />
+                      </button>
+                    )}
+                    {permissions.podeCadastrarAlterarProdutos && !p.ativo && !produtosComHistoricoIds.has(p.id) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setProdutoParaExcluirModal(p);
+                        }}
+                        className="p-2 rounded-xl text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 transition cursor-pointer shrink-0"
+                        title="Excluir permanentemente item inativo sem vendas ou agendamentos"
+                      >
+                        <Trash2 className="w-4 h-4" />
+                      </button>
                     )}
                   </div>
                 </div>
@@ -8034,6 +8082,32 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                     >
                       <PackagePlus className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                       <span>Entrada</span>
+                    </button>
+                  )}
+                  {permissions.podeCadastrarAlterarProdutos && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigate(`/products/new?clonar=${p.id}`);
+                      }}
+                      className="p-2 rounded-xl text-black dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition cursor-pointer shrink-0"
+                      title="Clonar produto / serviço"
+                    >
+                      <Copy className="w-4 h-4" />
+                    </button>
+                  )}
+                  {permissions.podeCadastrarAlterarProdutos && !p.ativo && !produtosComHistoricoIds.has(p.id) && (
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setProdutoParaExcluirModal(p);
+                      }}
+                      className="p-2 rounded-xl text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 transition cursor-pointer shrink-0"
+                      title="Excluir permanentemente item inativo sem vendas ou agendamentos"
+                    >
+                      <Trash2 className="w-4 h-4" />
                     </button>
                   )}
                 </div>
@@ -8220,6 +8294,22 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         produto={produtoEntradaAlvo}
         produtos={produtos}
         onEstoqueAtualizado={onRecarregar}
+      />
+
+      {/* MODAL CONFIRMAÇÃO DE EXCLUSÃO CONDICIONAL */}
+      <ModalConfirmacaoExclusao
+        isOpen={!!produtoParaExcluirModal}
+        onClose={() => {
+          if (!excluindoProdutoModal) setProdutoParaExcluirModal(null);
+        }}
+        onConfirmar={handleConfirmarExclusaoMobile}
+        titulo="Excluir Item Permanentemente?"
+        itemNome={produtoParaExcluirModal?.nome}
+        mensagem={`Deseja excluir permanentemente "${produtoParaExcluirModal?.nome || ''}"?`}
+        descricao="Esta ação é irreversível e removerá o cadastro e suas dependências estruturais (como variações e vínculos de combo) do sistema."
+        textoConfirmar="Excluir Permanentemente"
+        textoCancelar="Cancelar"
+        carregando={excluindoProdutoModal}
       />
     </div>
   );

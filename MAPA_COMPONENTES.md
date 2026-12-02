@@ -280,7 +280,7 @@
 | **pricingEngine** | `src/services/pricingEngine.ts` | Aplicação automática de regras de Atacado (6+ un), Autoatacado (24+ un) e Promoções ativas. |
 | **estoquePedidoService**| `src/services/estoquePedidoService.ts`| Baixa e estorno estritamente idempotentes de estoque de pedidos com log em `movimentacoes_estoque`. |
 | **vendaService** | `src/services/vendaService.ts` | Transações de finalização de vendas do PDV e split de meios de pagamento. |
-| **produtoService** | `src/services/produtoService.ts` | Operações centralizadas de consulta, mutação e busca rápida de produtos e variações. |
+| **produtoService** | `src/services/produtoService.ts` | Operações centralizadas de consulta, mutação, delta de variações e exclusão condicional segura (`excluirProdutoSemVendas`) de produtos e serviços inativos sem histórico. |
 | **cadernetaService** | `src/services/cadernetaService.ts` | Gestão de ledger da Caderneta de Mercadinho, cálculo de ciclo mensal de acerto, compras e amortizações. |
 | **cupomService** | `src/services/cupomService.ts` | Validação de regras e aplicação de cupons de desconto no PDV e catálogo. |
 | **clienteCatalogoService**| `src/services/clienteCatalogoService.ts`| Autenticação com Web Crypto SHA-256, sincronização de carrinho, favoritos e notificações do cliente. |

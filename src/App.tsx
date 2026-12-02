@@ -165,6 +165,14 @@ const AppRotasInternas: React.FC = () => {
           }
         />
         <Route
+          path="products/new"
+          element={
+            <RotaProtegida permitido={permissions.podeCadastrarAlterarProdutos} redirecionarPara="/products">
+              <ProdutoCadastro />
+            </RotaProtegida>
+          }
+        />
+        <Route
           path="products/edit/:id"
           element={
             <RotaProtegida permitido={permissions.podeCadastrarAlterarProdutos} redirecionarPara="/products">

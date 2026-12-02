@@ -250,4 +250,112 @@ export class ProdutoService {
       }
     }
   }
+
+  /**
+   * Exclui permanentemente um produto ou serviço que esteja INATIVO e sem qualquer histórico
+   * de vendas (`itens_pedido`) ou agendamentos (`agendamentos_servicos`).
+   * Remove dependências estruturais sem histórico financeiro respeitando as FKs e isolamento por `loja_id`.
+   */
+  static async excluirProdutoSemVendas(produtoId: string, lojaId: string): Promise<void> {
+    if (!produtoId || !lojaId) {
+      throw new Error('Identificação do item ou da loja ausente para realizar a exclusão.');
+    }
+
+    // a) Revalidação obrigatória no banco
+    const { data: prodAtual, error: erroBusca } = await supabase
+      .from('produtos')
+      .select('id, nome, ativo')
+      .eq('id', produtoId)
+      .eq('loja_id', lojaId)
+      .maybeSingle();
+
+    if (erroBusca) {
+      throw new Error('Não foi possível validar o status atual do item antes da exclusão.');
+    }
+
+    if (!prodAtual) {
+      throw new Error('Este item não foi encontrado ou já foi removido.');
+    }
+
+    if (prodAtual.ativo !== false) {
+      throw new Error('Apenas produtos ou serviços inativos podem ser excluídos permanentemente. Desative o item primeiro.');
+    }
+
+    const [resVendas, resAgendamentos] = await Promise.all([
+      supabase
+        .from('itens_pedido')
+        .select('id', { count: 'exact', head: true })
+        .eq('loja_id', lojaId)
+        .eq('produto_id', produtoId),
+      supabase
+        .from('agendamentos_servicos')
+        .select('id', { count: 'exact', head: true })
+        .eq('loja_id', lojaId)
+        .eq('produto_id', produtoId)
+    ]);
+
+    if (resVendas.error) {
+      throw new Error('Não foi possível verificar o histórico de vendas deste item.');
+    }
+    if ((resVendas.count ?? 0) > 0) {
+      throw new Error('Este item possui vendas registradas e não pode ser excluído permanentemente.');
+    }
+
+    if (resAgendamentos.error) {
+      throw new Error('Não foi possível verificar o histórico de agendamentos deste item.');
+    }
+    if ((resAgendamentos.count ?? 0) > 0) {
+      throw new Error('Este item possui agendamentos vinculados e não pode ser excluído permanentemente.');
+    }
+
+    // b) Limpeza de dependências estruturais sem histórico financeiro
+    const limparDependencia = async (
+      tabela:
+        | 'itens_combo'
+        | 'servico_profissionais'
+        | 'servico_etapas_equipe'
+        | 'variacoes_produto'
+        | 'cliente_favoritos'
+        | 'cliente_carrinho_itens'
+        | 'movimentacoes_estoque',
+      coluna: 'produto_id' | 'produto_combo_id' | 'produto_filho_id'
+    ) => {
+      const { error } = await supabase
+        .from(tabela)
+        .delete()
+        .eq('loja_id', lojaId)
+        .eq(coluna, produtoId);
+
+      if (error) {
+        const msg = (error.message || '').toLowerCase();
+        // Ignora apenas se uma tabela opcional ainda não existir no ambiente remoto
+        if (msg.includes('does not exist') || msg.includes('schema cache')) {
+          return;
+        }
+        throw new Error('Não foi possível remover os vínculos estruturais deste item antes da exclusão.');
+      }
+    };
+
+    await limparDependencia('itens_combo', 'produto_combo_id');
+    await limparDependencia('itens_combo', 'produto_filho_id');
+    await limparDependencia('servico_profissionais', 'produto_id');
+    await limparDependencia('servico_etapas_equipe', 'produto_id');
+    await limparDependencia('variacoes_produto', 'produto_id');
+    await limparDependencia('cliente_favoritos', 'produto_id');
+    await limparDependencia('cliente_carrinho_itens', 'produto_id');
+    await limparDependencia('movimentacoes_estoque', 'produto_id');
+
+    // c) Exclusão definitiva do produto pai
+    const { error: erroExclusao } = await supabase
+      .from('produtos')
+      .delete()
+      .eq('id', produtoId)
+      .eq('loja_id', lojaId);
+
+    if (erroExclusao) {
+      throw new Error('Não foi possível excluir este item porque ainda existem registros vinculados a ele no sistema.');
+    }
+  }
 }
+
+export const excluirProdutoSemVendas = ProdutoService.excluirProdutoSemVendas;
