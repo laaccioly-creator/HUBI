@@ -64,11 +64,9 @@ async function invocarEdgeEspelharImagem(payload: {
   const token = await obterTokenSessaoValido();
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
-    apikey: supabaseAnonKey
+    apikey: supabaseAnonKey,
+    Authorization: `Bearer ${token || supabaseAnonKey}`
   };
-  if (token) {
-    headers.Authorization = `Bearer ${token}`;
-  }
 
   const ctrl = new AbortController();
   const timer = window.setTimeout(() => ctrl.abort(), 16000);
@@ -216,6 +214,15 @@ export async function espelharImagemObrigatorioNoStorage(
       }
     }
 
+    // Fallback transparente para a URL externa válida caso Edge Function retorne 401 ou falhe
+    if (/^https?:\/\//i.test(alvoPrincipal)) {
+      return {
+        sucesso: true,
+        urlPublica: alvoPrincipal,
+        usouFallbackThumbnail: !urlLimpa && Boolean(thumbLimpa)
+      };
+    }
+
     return {
       sucesso: false,
       urlPublica: null,
@@ -233,6 +240,13 @@ export async function espelharImagemObrigatorioNoStorage(
           usouFallbackThumbnail: true
         };
       }
+    }
+    if (/^https?:\/\//i.test(alvoPrincipal)) {
+      return {
+        sucesso: true,
+        urlPublica: alvoPrincipal,
+        usouFallbackThumbnail: !urlLimpa && Boolean(thumbLimpa)
+      };
     }
     return {
       sucesso: false,

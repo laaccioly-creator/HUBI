@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import {
   Users,
   User,
@@ -44,6 +44,19 @@ export const ConstrutorEtapasEquipeServico: React.FC<ConstrutorEtapasEquipeServi
   onDuracaoTotalCalculada,
   childrenIndividual
 }) => {
+  const etapaCardRefs = useRef<Array<HTMLDivElement | null>>([]);
+  const indiceNovaEtapaScrollRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    const indiceAlvo = indiceNovaEtapaScrollRef.current;
+    if (indiceAlvo === null) return;
+    const cardEl = etapaCardRefs.current[indiceAlvo];
+    if (cardEl) {
+      cardEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      indiceNovaEtapaScrollRef.current = null;
+    }
+  }, [etapas.length]);
+
   const duracaoTotalCalculada = useMemo(() => {
     if (modoAtendimento !== 'equipe' || etapas.length === 0) return 0;
     return etapas.reduce((max, et) => {
@@ -109,11 +122,13 @@ export const ConstrutorEtapasEquipeServico: React.FC<ConstrutorEtapasEquipeServi
       etapas.length > 0
         ? Math.max(...etapas.map((e) => (Number(e.offset_minutos) || 0) + (Number(e.duracao_minutos) || 30)))
         : 0;
+    const novoIndice = etapas.length;
+    indiceNovaEtapaScrollRef.current = novoIndice;
     onChangeEtapas([
       ...etapas,
       {
-        ordem: etapas.length + 1,
-        nome_etapa: `Etapa ${etapas.length + 1}`,
+        ordem: novoIndice + 1,
+        nome_etapa: `Etapa ${novoIndice + 1}`,
         offset_minutos: proximoOffset,
         duracao_minutos: 60,
         profissionais_ids: []
@@ -256,6 +271,9 @@ export const ConstrutorEtapasEquipeServico: React.FC<ConstrutorEtapasEquipeServi
               return (
                 <div
                   key={etapa.id || `etapa-idx-${index}`}
+                  ref={(el) => {
+                    etapaCardRefs.current[index] = el;
+                  }}
                   className="p-3.5 rounded-xl bg-white dark:bg-[#0B0F17] border border-slate-300 dark:border-slate-700 space-y-3 shadow-xs"
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
@@ -417,6 +435,18 @@ export const ConstrutorEtapasEquipeServico: React.FC<ConstrutorEtapasEquipeServi
                         })}
                       </div>
                     )}
+                  </div>
+
+                  {/* Rodapé do Card: botão rápido para adicionar próxima etapa */}
+                  <div className="pt-2.5 border-t border-slate-200 dark:border-slate-800 flex justify-end">
+                    <button
+                      type="button"
+                      onClick={adicionarEtapa}
+                      className="px-3 py-1.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-semibold text-xs inline-flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Adicionar Etapa</span>
+                    </button>
                   </div>
                 </div>
               );
