@@ -66,6 +66,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { usePermissions } from '../hooks/usePermissions';
 import { Produto, Categoria, VariacaoProduto, TipoUnidade, UsuarioLoja, LocalPrestacaoServico, Fornecedor, ItemComboInput } from '../types';
 import { ConstrutorKitCombo } from './combos/ConstrutorKitCombo';
+import { ModalDivergenciaPrecoCombo } from './combos/ModalDivergenciaPrecoCombo';
 import { agendamentoService } from '../services/agendamentoService';
 import { comboService } from '../services/comboService';
 import {
@@ -245,6 +246,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const [verificandoConexaoShopee, setVerificandoConexaoShopee] = useState<boolean>(false);
   const [produtoParaExcluirModal, setProdutoParaExcluirModal] = useState<Produto | null>(null);
   const [excluindoProdutoModal, setExcluindoProdutoModal] = useState<boolean>(false);
+  const [totaisReferenciaCombo, setTotaisReferenciaCombo] = useState<{ precoAvulsoTotal: number; custoTotal: number }>({
+    precoAvulsoTotal: 0,
+    custoTotal: 0
+  });
+  const [modalDivergenciaPrecoComboAberto, setModalDivergenciaPrecoComboAberto] = useState<boolean>(false);
 
   const handleAbrirModalMercadoLivre = async (produtoAlvo: Produto) => {
     if (!loja?.id || verificandoConexaoMl) return;
@@ -1782,7 +1788,14 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   // =========================================================================
   // SALVAMENTO / PERSISTÊNCIA NO SUPABASE
   // =========================================================================
-  const salvarProduto = async (ignorarDuplicidade = false) => {
+  const salvarProduto = async (
+    ignorarDuplicidade = false,
+    opcoes?: {
+      ignorarDivergenciaPrecoCombo?: boolean;
+      precoVendaOverride?: number;
+      precoCustoOverride?: number;
+    }
+  ) => {
     if (!loja?.id) return;
     if (!permissions.podeCadastrarAlterarProdutos) {
       setMensagemFeedback({ texto: 'Você não tem permissão para salvar alterações em produtos.', tipo: 'erro' });
@@ -1801,6 +1814,29 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         tipo: 'erro'
       });
       return;
+    }
+
+    const precoVendaEfetivo =
+      opcoes?.precoVendaOverride !== undefined
+        ? Number(opcoes.precoVendaOverride)
+        : parseFloat(String(formData.precoVenda || '0').replace(',', '.')) || 0;
+    const precoCustoEfetivo =
+      opcoes?.precoCustoOverride !== undefined
+        ? Number(opcoes.precoCustoOverride)
+        : parseFloat(String(formData.precoCusto || '0').replace(',', '.')) || 0;
+
+    if (
+      formData.ehCombo &&
+      (formData.itensCombo || []).length > 0 &&
+      totaisReferenciaCombo.precoAvulsoTotal > 0 &&
+      !opcoes?.ignorarDivergenciaPrecoCombo
+    ) {
+      const diferencaAbsoluta = Math.abs(precoVendaEfetivo - totaisReferenciaCombo.precoAvulsoTotal);
+      const percentualDiferenca = (diferencaAbsoluta / totaisReferenciaCombo.precoAvulsoTotal) * 100;
+      if (precoVendaEfetivo <= 0 || percentualDiferenca >= 20) {
+        setModalDivergenciaPrecoComboAberto(true);
+        return;
+      }
     }
 
     if (!produtoEditando?.id && !ignorarDuplicidade) {
@@ -1836,9 +1872,9 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       );
 
       const isServico = formData.tipoItem === 'servico';
-      const precoVendaNum = parseFloat(formData.precoVenda.replace(',', '.')) || 0;
+      const precoVendaNum = precoVendaEfetivo;
       const precoPromoNum = formData.precoPromocional ? parseFloat(formData.precoPromocional.replace(',', '.')) : null;
-      const precoCustoNum = formData.precoCusto ? parseFloat(formData.precoCusto.replace(',', '.')) : 0;
+      const precoCustoNum = precoCustoEfetivo;
       const precoAtacadoNum = (!isServico && formData.precoAtacado) ? parseFloat(formData.precoAtacado.replace(',', '.')) : null;
       const precoAutoatacadoNum = (!isServico && formData.precoAutoatacado) ? parseFloat(formData.precoAutoatacado.replace(',', '.')) : null;
       const qtdMinAtacadoNum = isServico ? 0 : (regrasPrecificacaoLoja.tipoMinAtacado === 'minimo_sku'
@@ -5441,6 +5477,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                             onDuracaoTotalCalculada={(totalMin) =>
                               setFormData(prev => ({ ...prev, duracaoEstimadaMinutos: totalMin }))
                             }
+                            onTotaisReferenciaCalculados={setTotaisReferenciaCombo}
                           />
                         )}
 
@@ -5720,6 +5757,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                           onEstoqueVirtualCalculado={(est) =>
                             setFormData(prev => ({ ...prev, quantidadeEstoque: est }))
                           }
+                          onTotaisReferenciaCalculados={setTotaisReferenciaCombo}
                         />
                       )}
                       <div>
@@ -7386,6 +7424,34 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           textoConfirmar="Excluir Permanentemente"
           textoCancelar="Cancelar"
           carregando={excluindoProdutoModal}
+        />
+
+        <ModalDivergenciaPrecoCombo
+          isOpen={modalDivergenciaPrecoComboAberto}
+          onCancelar={() => setModalDivergenciaPrecoComboAberto(false)}
+          onManterPreco={() => {
+            setModalDivergenciaPrecoComboAberto(false);
+            void salvarProduto(false, { ignorarDivergenciaPrecoCombo: true });
+          }}
+          onUsarPrecoCalculado={() => {
+            const precoCalc = totaisReferenciaCombo.precoAvulsoTotal;
+            const custoCalc = totaisReferenciaCombo.custoTotal;
+            setFormData((prev) => ({
+              ...prev,
+              precoVenda: precoCalc.toFixed(2),
+              ...(custoCalc > 0 ? { precoCusto: custoCalc.toFixed(2) } : {})
+            }));
+            setModalDivergenciaPrecoComboAberto(false);
+            void salvarProduto(false, {
+              ignorarDivergenciaPrecoCombo: true,
+              precoVendaOverride: precoCalc,
+              precoCustoOverride: custoCalc > 0 ? custoCalc : undefined
+            });
+          }}
+          precoInformado={parseFloat(String(formData.precoVenda || '0').replace(',', '.')) || 0}
+          precoCalculado={totaisReferenciaCombo.precoAvulsoTotal}
+          custoReferencia={totaisReferenciaCombo.custoTotal}
+          salvando={salvandoProduto}
         />
       </div>
     );

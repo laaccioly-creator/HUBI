@@ -131,6 +131,8 @@
 | **Gestão de Produtos Mobile** | `src/components/ProdutosMobile.tsx` | Gestão completa e fluida de produtos no celular com cards responsivos e edição rápida. |
 | **Cadastro e Edição de Produto** | `src/components/ProdutoCadastro.tsx` | Formulário completo com grade de até 2 eixos de variação, preços progressivos (Atacado/Autoatacado) e fotos. |
 | **Alerta de Produto Duplicado** | `src/components/ModalProdutoDuplicado.tsx` | Modal preventivo exibido ao detectar produto com mesmo EAN ou nome similar no cadastro, evitando duplicidade de catálogo. |
+| **Construtor Unificado de Kit / Combo** | `src/components/combos/ConstrutorKitCombo.tsx` | Montagem de kits de produtos e combos de serviços com cálculo automático de estoque virtual, custo, duração e soma de preços avulsos. |
+| **Alerta de Divergência de Preço do Combo** | `src/components/combos/ModalDivergenciaPrecoCombo.tsx` | Modal comparativo preventivo exibido ao salvar Kit/Combo com preço zerado ou divergência >= 20% frente à soma dos componentes. |
 | **Câmera In-App Mobile (Anti-OOM)** | `src/components/ui/ModalCameraCapturaMobile.tsx` | Modal leve de captura fotográfica via WebRTC (`getUserMedia`) com downsampling nativo, fallback sem `capture` e liberação imediata de memória para cadastro de produtos e análise IA. |
 | **Detalhes Rápidos do Produto** | `src/components/ModalDetalhesProduto.tsx` | Ficha técnica com estoque de cada variação, SKU e código de barras. |
 | **Entrada Rápida de Estoque** | `src/components/ModalEntradaEstoque.tsx` | Lançamento ágil de compras e ajustes com atualização do custo médio e auditoria de movimentação. |

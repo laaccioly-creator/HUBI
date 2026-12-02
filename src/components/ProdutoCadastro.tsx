@@ -71,6 +71,7 @@ import {
   Produto
 } from '../types';
 import { ConstrutorKitCombo } from './combos/ConstrutorKitCombo';
+import { ModalDivergenciaPrecoCombo } from './combos/ModalDivergenciaPrecoCombo';
 import {
   obterArvoreCategorias,
   obterSubcategoriasDe,
@@ -777,6 +778,11 @@ export const ProdutoCadastro: React.FC = () => {
 
   // Estados do Módulo de Agendamento de Serviços e Kits/Combos Unificados
   const [ehCombo, setEhCombo] = useState<boolean>(() => Boolean((rascunhoSalvo as any)?.ehCombo || false));
+  const [totaisReferenciaCombo, setTotaisReferenciaCombo] = useState<{ precoAvulsoTotal: number; custoTotal: number }>({
+    precoAvulsoTotal: 0,
+    custoTotal: 0
+  });
+  const [modalDivergenciaPrecoComboAberto, setModalDivergenciaPrecoComboAberto] = useState<boolean>(false);
   const [exclusivoCombo, setExclusivoCombo] = useState<boolean>(() => Boolean((rascunhoSalvo as any)?.exclusivoCombo || false));
   const [itensCombo, setItensCombo] = useState<ItemComboInput[]>(() =>
     Array.isArray((rascunhoSalvo as any)?.itensCombo) ? (rascunhoSalvo as any).itensCombo : []
@@ -2735,9 +2741,16 @@ export const ProdutoCadastro: React.FC = () => {
     setQuantidadeEstoque(somaTotal.toString());
   };
 
-  const executarSalvamentoProduto = async (ignorarDuplicidade = false) => {
-    if (!loja?.id || !nome.trim() || !precoVendaVarejo) {
-      mostrarAviso('Preencha o nome do produto e o preço de venda de varejo.');
+  const executarSalvamentoProduto = async (
+    ignorarDuplicidade = false,
+    opcoes?: {
+      ignorarDivergenciaPrecoCombo?: boolean;
+      precoVendaOverride?: number;
+      precoCustoOverride?: number;
+    }
+  ) => {
+    if (!loja?.id || !nome.trim()) {
+      mostrarAviso('Preencha o nome do produto.');
       return;
     }
 
@@ -2747,6 +2760,34 @@ export const ProdutoCadastro: React.FC = () => {
           ? 'Adicione pelo menos 1 serviço cadastrado para formar este Combo de Serviços.'
           : 'Adicione pelo menos 1 produto para formar este Kit / Combo.'
       );
+      return;
+    }
+
+    const precoVendaEfetivo =
+      opcoes?.precoVendaOverride !== undefined
+        ? Number(opcoes.precoVendaOverride)
+        : parseFloat(String(precoVendaVarejo || '0').replace(',', '.')) || 0;
+    const precoCustoEfetivo =
+      opcoes?.precoCustoOverride !== undefined
+        ? Number(opcoes.precoCustoOverride)
+        : parseFloat(String(precoCusto || '0').replace(',', '.')) || 0;
+
+    if (
+      ehCombo &&
+      itensCombo.length > 0 &&
+      totaisReferenciaCombo.precoAvulsoTotal > 0 &&
+      !opcoes?.ignorarDivergenciaPrecoCombo
+    ) {
+      const diferencaAbsoluta = Math.abs(precoVendaEfetivo - totaisReferenciaCombo.precoAvulsoTotal);
+      const percentualDiferenca = (diferencaAbsoluta / totaisReferenciaCombo.precoAvulsoTotal) * 100;
+      if (precoVendaEfetivo <= 0 || percentualDiferenca >= 20) {
+        setModalDivergenciaPrecoComboAberto(true);
+        return;
+      }
+    }
+
+    if (precoVendaEfetivo <= 0) {
+      mostrarAviso('Preencha o nome do produto e o preço de venda de varejo.');
       return;
     }
 
@@ -2814,8 +2855,8 @@ export const ProdutoCadastro: React.FC = () => {
         codigo_balanca: tipoItem === 'servico' ? null : (codigoBalanca ? parseInt(codigoBalanca, 10) : null),
         tipo_item: tipoItem,
         fotos_urls: fotosEspelhadas.slice(0, 7),
-        preco_custo: Number(precoCusto) || 0,
-        preco_venda_varejo: Number(precoVendaVarejo),
+        preco_custo: precoCustoEfetivo,
+        preco_venda_varejo: precoVendaEfetivo,
         preco_venda_atacado: tipoItem === 'servico' ? null : (precoVendaAtacado ? Number(precoVendaAtacado) : null),
         tipo_minimo_atacado: tipoItem === 'servico' ? null : ((regrasPrecificacao.tipoMinimoAtacado === 'minimo_sku' && atacadoMinimoAtivo && Number(qtdMinimaAtacado) > 0) ? 'minimo_sku' : tipoMinimoAtacado),
         qtd_minima_atacado: tipoItem === 'servico' ? 0 : ((regrasPrecificacao.tipoMinimoAtacado === 'minimo_sku' && atacadoMinimoAtivo && Number(qtdMinimaAtacado) > 0) ? Number(qtdMinimaAtacado) : 0),
@@ -4058,6 +4099,7 @@ export const ProdutoCadastro: React.FC = () => {
                     onChangePermiteEscalonamentoGerencia={setPermiteEscalonamentoGerencia}
                     onAplicarPrecoSugerido={(precoAvulso) => setPrecoVendaVarejo(precoAvulso.toFixed(2))}
                     onDuracaoTotalCalculada={(totalMin) => setDuracaoEstimadaMinutos(totalMin)}
+                    onTotaisReferenciaCalculados={setTotaisReferenciaCombo}
                   />
                 )}
 
@@ -4412,6 +4454,7 @@ export const ProdutoCadastro: React.FC = () => {
                   onAplicarCustoCalculado={(custo) => setPrecoCusto(custo.toFixed(2))}
                   onAplicarPrecoSugerido={(precoAvulso) => setPrecoVendaVarejo(precoAvulso.toFixed(2))}
                   onEstoqueVirtualCalculado={(est) => setQuantidadeEstoque(String(est))}
+                  onTotaisReferenciaCalculados={setTotaisReferenciaCombo}
                 />
               )}
               <div>
@@ -5371,6 +5414,34 @@ export const ProdutoCadastro: React.FC = () => {
         titulo="Câmera do Produto"
         subtitulo="Enquadre o produto na guia"
         overlayId="modal-camera-cadastro-produto"
+      />
+
+      {/* Modal de Divergência Preventiva de Preço de Kit / Combo */}
+      <ModalDivergenciaPrecoCombo
+        isOpen={modalDivergenciaPrecoComboAberto}
+        onCancelar={() => setModalDivergenciaPrecoComboAberto(false)}
+        onManterPreco={() => {
+          setModalDivergenciaPrecoComboAberto(false);
+          void executarSalvamentoProduto(false, { ignorarDivergenciaPrecoCombo: true });
+        }}
+        onUsarPrecoCalculado={() => {
+          const precoCalc = totaisReferenciaCombo.precoAvulsoTotal;
+          const custoCalc = totaisReferenciaCombo.custoTotal;
+          setPrecoVendaVarejo(precoCalc.toFixed(2));
+          if (custoCalc > 0) {
+            setPrecoCusto(custoCalc.toFixed(2));
+          }
+          setModalDivergenciaPrecoComboAberto(false);
+          void executarSalvamentoProduto(false, {
+            ignorarDivergenciaPrecoCombo: true,
+            precoVendaOverride: precoCalc,
+            precoCustoOverride: custoCalc > 0 ? custoCalc : undefined
+          });
+        }}
+        precoInformado={parseFloat(String(precoVendaVarejo || '0').replace(',', '.')) || 0}
+        precoCalculado={totaisReferenciaCombo.precoAvulsoTotal}
+        custoReferencia={totaisReferenciaCombo.custoTotal}
+        salvando={salvando}
       />
 
       {/* Overlay com Spinner circular e "Pesquisando" centralizado durante operações de IA */}

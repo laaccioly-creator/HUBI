@@ -45,6 +45,7 @@ interface ConstrutorKitComboProps {
   onAplicarPrecoSugerido?: (precoAvulso: number) => void;
   onDuracaoTotalCalculada?: (duracaoMin: number) => void;
   onEstoqueVirtualCalculado?: (estoqueVirtual: number) => void;
+  onTotaisReferenciaCalculados?: (totais: { precoAvulsoTotal: number; custoTotal: number }) => void;
 }
 
 function formatarRelogioOffset(minutos: number): string {
@@ -67,7 +68,8 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
   onAplicarCustoCalculado,
   onAplicarPrecoSugerido,
   onDuracaoTotalCalculada,
-  onEstoqueVirtualCalculado
+  onEstoqueVirtualCalculado,
+  onTotaisReferenciaCalculados
 }) => {
   const [catalogoFilhos, setCatalogoFilhos] = useState<Produto[]>([]);
   const [categoriasLoja, setCategoriasLoja] = useState<Categoria[]>([]);
@@ -210,6 +212,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
       return {
         duracaoTotal: 0,
         precoAvulsoTotal: 0,
+        custoTotal: 0,
         timelineTexto: '',
         servicosSemProfissional: [] as Produto[]
       };
@@ -231,6 +234,11 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
     const precoAvulsoTotal = Number(
       ordenados
         .reduce((acc, item) => acc + Number(mapaProdutosFilho.get(item.produto_filho_id)?.preco_venda_varejo || 0), 0)
+        .toFixed(2)
+    );
+    const custoTotal = Number(
+      ordenados
+        .reduce((acc, item) => acc + Number(mapaProdutosFilho.get(item.produto_filho_id)?.preco_custo || 0), 0)
         .toFixed(2)
     );
 
@@ -268,10 +276,39 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
     return {
       duracaoTotal,
       precoAvulsoTotal,
+      custoTotal,
       timelineTexto: blocosTimeline.join('  →  '),
       servicosSemProfissional: Array.from(semProfMap.values())
     };
   }, [tipoItem, ehCombo, itens, mapaProdutosFilho, profissionaisPorServicoId]);
+
+  useEffect(() => {
+    if (!onTotaisReferenciaCalculados) return;
+    if (!ehCombo || itens.length === 0) {
+      onTotaisReferenciaCalculados({ precoAvulsoTotal: 0, custoTotal: 0 });
+      return;
+    }
+    if (tipoItem === 'produto') {
+      onTotaisReferenciaCalculados({
+        precoAvulsoTotal: resumoProdutos.precoAvulsoTotal,
+        custoTotal: resumoProdutos.custoTotal
+      });
+    } else {
+      onTotaisReferenciaCalculados({
+        precoAvulsoTotal: resumoServicos.precoAvulsoTotal,
+        custoTotal: resumoServicos.custoTotal
+      });
+    }
+  }, [
+    ehCombo,
+    tipoItem,
+    itens.length,
+    resumoProdutos.precoAvulsoTotal,
+    resumoProdutos.custoTotal,
+    resumoServicos.precoAvulsoTotal,
+    resumoServicos.custoTotal,
+    onTotaisReferenciaCalculados
+  ]);
 
   useEffect(() => {
     if (ehCombo && tipoItem === 'produto' && onEstoqueVirtualCalculado && catalogoFilhos.length > 0) {
