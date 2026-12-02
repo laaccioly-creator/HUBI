@@ -626,6 +626,7 @@ export interface Produto {
   rotulo_variacao_1?: string | null;
   rotulo_variacao_2?: string | null;
   eh_combo: boolean;
+  exclusivo_combo?: boolean;
   data_validade?: string | null;
   exibir_catalogo: boolean;
   destaque: boolean;

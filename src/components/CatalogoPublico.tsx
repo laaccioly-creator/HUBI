@@ -79,7 +79,9 @@ import {
   SELECT_PEDIDO_ENTREGA_PUBLICO,
   SELECT_PEDIDO_PUBLICO,
   SELECT_PRODUTO_CATALOGO_COM_VARIACOES,
+  SELECT_PRODUTO_PUBLICO,
   SELECT_PROFISSIONAL_PUBLICO,
+  SELECT_VARIACAO_PUBLICA,
 } from '../lib/publicSelects';
 import { calcularTaxaVisitaPedido } from '../utils/taxaDomicilioUtils';
 import { ModalInputPesoFracionado } from './ui/ModalInputPesoFracionado';
@@ -111,6 +113,7 @@ interface PedidoConcluidoInfo {
   formaPagamentoEscolhida?: string;
   titulo?: string;
   mensagem?: string;
+  aguardandoConfirmacaoGerencia?: boolean;
 }
 
 export const CatalogoPublico: React.FC = () => {
@@ -1081,19 +1084,36 @@ export const CatalogoPublico: React.FC = () => {
             setModoExibicaoPublico(catConfig.modo_exibicao);
           }
 
-          const { data: prods } = await supabase
+          let prods: any[] | null = null;
+          const resProds = await supabase
             .from('produtos')
             .select(SELECT_PRODUTO_CATALOGO_COM_VARIACOES)
             .eq('loja_id', l.id)
             .eq('exibir_catalogo', true)
-            .eq('ativo', true);
+            .eq('ativo', true)
+            .or('exclusivo_combo.is.null,exclusivo_combo.eq.false');
+
+          if (resProds.error && resProds.error.message?.includes('exclusivo_combo')) {
+            const resFallback = await supabase
+              .from('produtos')
+              .select(
+                `${SELECT_PRODUTO_PUBLICO.replace(', exclusivo_combo', '')}, variacoes:variacoes_produto(${SELECT_VARIACAO_PUBLICA})`
+              )
+              .eq('loja_id', l.id)
+              .eq('exibir_catalogo', true)
+              .eq('ativo', true);
+            prods = resFallback.data;
+          } else {
+            prods = resProds.data;
+          }
+
           if (prods) {
             const shieldCfg = loadShieldConfig();
             const produtosSeguros = filterOutCanaryItems(
               prods as unknown as Produto[],
               l.id,
               shieldCfg.secretSeed
-            );
+            ).filter((p) => p.exclusivo_combo !== true);
             setProdutos(produtosSeguros);
 
             const comboIds = produtosSeguros.filter((p) => p.eh_combo).map((p) => p.id);
@@ -2061,9 +2081,11 @@ export const CatalogoPublico: React.FC = () => {
       for (const it of carrinho) {
         if (it.agendamento) {
           try {
-            const ehEquipeItem =
-              it.agendamento.modo_atendimento === 'equipe' ||
-              it.produto.modo_atendimento === 'equipe';
+            const ehEquipeItem = Boolean(
+              it.produto.eh_combo ||
+                it.agendamento.modo_atendimento === 'equipe' ||
+                it.produto.modo_atendimento === 'equipe'
+            );
 
             if (ehEquipeItem) {
               const slotsEquipeLivres = await agendamentoService.calcularDisponibilidadeEquipe(
@@ -2086,7 +2108,7 @@ export const CatalogoPublico: React.FC = () => {
                     : 'Equipe (Confirmação prioritária da gerência)',
                   requer_acao_gerencia: !slotEquipeAtual.disponivelCompleto,
                   motivo_escalonamento: !slotEquipeAtual.disponivelCompleto
-                    ? `Etapa(s) sem profissional livre no horário escolhido: ${slotEquipeAtual.etapasDescobertas.join(', ')}`
+                    ? `Sem profissional livre em ${formatarDataPtBr(it.agendamento.data_agendamento)} às ${slotEquipeAtual.hora_inicio} para: ${slotEquipeAtual.etapasDescobertas.join(', ')}`
                     : null,
                   alocacoes_equipe: slotEquipeAtual.alocacoesSugeridas
                 };
@@ -2431,6 +2453,8 @@ export const CatalogoPublico: React.FC = () => {
         await ShippingOrchestrator.salvarPedidoEntrega(pedidoCriado.id, entregaPayload);
       }
 
+      let possuiEscalonamentoGerencia = carrinho.some((c) => Boolean(c.agendamento?.requer_acao_gerencia));
+
       // Gravação dos agendamentos de serviços (Individual e Equipe + Alerta Gerencial / WhatsApp)
       try {
         const itensParaAgendar = carrinho
@@ -2453,7 +2477,7 @@ export const CatalogoPublico: React.FC = () => {
           );
 
         if (itensParaAgendar.length > 0) {
-          await agendamentoService.criarAgendamentosPedidoCatalogo({
+          const resAgendamentos = await agendamentoService.criarAgendamentosPedidoCatalogo({
             loja,
             pedidoId: pedidoCriado.id,
             clienteId: clienteFinalId && isUuidValido(clienteFinalId) ? clienteFinalId : null,
@@ -2462,6 +2486,9 @@ export const CatalogoPublico: React.FC = () => {
             enderecoEntregaSnapshot: enderecoEntrega || pedidoEntrega?.destino_logradouro || null,
             itens: itensParaAgendar
           });
+          if (resAgendamentos.escalonadosGerencia > 0) {
+            possuiEscalonamentoGerencia = true;
+          }
         }
       } catch (errAgendamentoDb) {
         console.error('Exceção ao persistir agendamentos do catálogo:', errAgendamentoDb);
@@ -2489,8 +2516,8 @@ export const CatalogoPublico: React.FC = () => {
         // Silencioso para não bloquear fluxo público do catálogo (RLS anon)
       }
 
-      // Se solicitado abrir o modal unificado de pagamento do catálogo:
-      if (abrirModalPagamento) {
+      // Se solicitado abrir o modal unificado de pagamento do catálogo (retém no Cenário B aguardando confirmação gerencial):
+      if (abrirModalPagamento && !possuiEscalonamentoGerencia) {
         setCarrinho([]);
         setDrawerCarrinhoAberto(false);
         setPixAprovadoEmTempoReal(false);
@@ -2515,8 +2542,8 @@ export const CatalogoPublico: React.FC = () => {
         return;
       }
 
-      // Tratamento Contábil para Meios a Prazo (Fiado e Caderneta)
-      if (ehFiado && clienteFinalId) {
+      // Tratamento Contábil para Meios a Prazo (Fiado e Caderneta) — retido quando há escalonamento gerencial
+      if (!possuiEscalonamentoGerencia && ehFiado && clienteFinalId) {
         try {
           const { data: cliAtual } = await supabase
             .from('clientes')
@@ -2544,7 +2571,7 @@ export const CatalogoPublico: React.FC = () => {
         } catch (errFiado) {
           console.warn('Aviso ao registrar pagamento fiado no catálogo:', errFiado);
         }
-      } else if (ehCaderneta && clienteFinalId) {
+      } else if (!possuiEscalonamentoGerencia && ehCaderneta && clienteFinalId) {
         try {
           await CadernetaService.registrarCompraCaderneta({
             lojaId: loja.id,
@@ -2607,7 +2634,7 @@ export const CatalogoPublico: React.FC = () => {
       let linkPagamentoUrl: string | null = null;
       let linkPreferenceId: string | null = null;
 
-      if (!ehFiado && !ehCaderneta && formaPagamentoEfetiva === 'mercado_pago' && loja.configuracoes_extras?.pagamentos_digitais?.mercado_pago?.ativo) {
+      if (!possuiEscalonamentoGerencia && !ehFiado && !ehCaderneta && formaPagamentoEfetiva === 'mercado_pago' && loja.configuracoes_extras?.pagamentos_digitais?.mercado_pago?.ativo) {
         const emailEfetivo = dadosContato.email?.trim() || clienteSelecionado?.email?.trim() || undefined;
 
         try {
@@ -2732,8 +2759,8 @@ Fico no aguardo da confirmação! ✨`;
         ClienteCatalogoService.limparCarrinho(loja.id, clienteSelecionado.id);
       }
 
-      // Item 1.1: Redirecionamento IMEDIATO para o Mercado Pago sem telas intermediárias
-      if (formaPagamentoEfetiva === 'mercado_pago' && linkPagamentoUrl) {
+      // Item 1.1: Redirecionamento IMEDIATO para o Mercado Pago sem telas intermediárias (apenas quando não houver retenção por escalonamento)
+      if (!possuiEscalonamentoGerencia && formaPagamentoEfetiva === 'mercado_pago' && linkPagamentoUrl) {
         window.location.href = linkPagamentoUrl;
         return;
       }
@@ -2742,9 +2769,17 @@ Fico no aguardo da confirmação! ✨`;
         numeroPedido: pedidoCriado.numero_pedido,
         whatsAppUrl: urlWhats,
         pixInfo: null,
-        linkPagamento: linkPagamentoUrl,
-        preferenceId: linkPreferenceId,
-        formaPagamentoEscolhida: formaPagamentoEfetiva
+        linkPagamento: possuiEscalonamentoGerencia ? null : linkPagamentoUrl,
+        preferenceId: possuiEscalonamentoGerencia ? null : linkPreferenceId,
+        formaPagamentoEscolhida: formaPagamentoEfetiva,
+        ...(possuiEscalonamentoGerencia
+          ? {
+              aguardandoConfirmacaoGerencia: true,
+              titulo: `Solicitação #${pedidoCriado.numero_pedido} Recebida!`,
+              mensagem:
+                'Recebemos sua solicitação para a data desejada! Nossa gerência já foi acionada para organizar a equipe e confirmar seu horário pelo WhatsApp. O pagamento ficará retido e só será liberado após a confirmação.'
+            }
+          : {})
       });
       setFormaPagamentoCatalogoEscolhida('');
     } catch (err: any) {
@@ -2867,6 +2902,7 @@ Fico no aguardo da confirmação! ✨`;
     const termo = busca.toLowerCase().trim();
 
     const filtrados = produtos.filter(p => {
+      if (p.exclusivo_combo === true) return false;
       const matchBusca = !termo || p.nome.toLowerCase().includes(termo) || (p.codigo_interno && p.codigo_interno.toLowerCase().includes(termo));
       const matchCat = produtoPertenceAoFiltroCategoria(p, categoriaSelecionada, categorias, loja?.id);
       if (!matchCat) return false;
@@ -4861,8 +4897,21 @@ Fico no aguardo da confirmação! ✨`;
               </div>
             )}
 
+            {/* AVISO DE RETENÇÃO DE PAGAMENTO NO CENÁRIO B (AGUARDANDO CONFIRMAÇÃO DA EQUIPE PELA GERÊNCIA) */}
+            {pedidoConcluidoModal.aguardandoConfirmacaoGerencia && (
+              <div className="p-4 rounded-2xl bg-amber-50 border border-amber-300 text-black text-left space-y-1.5 shadow-xs">
+                <span className="text-xs font-black uppercase tracking-wider flex items-center gap-1.5 text-amber-900">
+                  <Clock className="w-4 h-4 text-amber-700 shrink-0" />
+                  <span>Pagamento Retido até Confirmação</span>
+                </span>
+                <p className="text-xs leading-relaxed text-black">
+                  Nenhuma cobrança foi realizada agora. Assim que nossa gerência confirmar a escala dos profissionais para a data desejada, entraremos em contato pelo WhatsApp para confirmar seu atendimento e liberar o pagamento.
+                </p>
+              </div>
+            )}
+
             {/* STATUS DO MEIO A PRAZO */}
-            {(pedidoConcluidoModal.formaPagamentoEscolhida === 'fiado' || pedidoConcluidoModal.formaPagamentoEscolhida === 'caderneta') && (
+            {!pedidoConcluidoModal.aguardandoConfirmacaoGerencia && (pedidoConcluidoModal.formaPagamentoEscolhida === 'fiado' || pedidoConcluidoModal.formaPagamentoEscolhida === 'caderneta') && (
               <div className="p-4 rounded-2xl bg-slate-950 border border-emerald-500/30 text-center space-y-1.5 shadow-xs">
                 <span className="text-xs font-black text-emerald-400 flex items-center justify-center gap-1.5">
                   <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
@@ -4876,8 +4925,8 @@ Fico no aguardo da confirmação! ✨`;
               </div>
             )}
 
-            {/* BOTÃO PAGAR COM MERCADO PAGO (APENAS SE NÃO FOR FIADO/CADERNETA) */}
-            {!pixAprovadoEmTempoReal && pedidoConcluidoModal.formaPagamentoEscolhida !== 'fiado' && pedidoConcluidoModal.formaPagamentoEscolhida !== 'caderneta' && pedidoConcluidoModal.linkPagamento && (
+            {/* BOTÃO PAGAR COM MERCADO PAGO (APENAS SE NÃO FOR FIADO/CADERNETA NEM RETIDO POR ESCALONAMENTO) */}
+            {!pedidoConcluidoModal.aguardandoConfirmacaoGerencia && !pixAprovadoEmTempoReal && pedidoConcluidoModal.formaPagamentoEscolhida !== 'fiado' && pedidoConcluidoModal.formaPagamentoEscolhida !== 'caderneta' && pedidoConcluidoModal.linkPagamento && (
               <button
                 type="button"
                 onClick={handleAbrirCheckoutMP}

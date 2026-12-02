@@ -26,7 +26,6 @@ import {
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { useTheme } from '../../contexts/ThemeContext';
 import { supabase } from '../../lib/supabase';
-import { SELECT_PROFISSIONAL_PUBLICO } from '../../lib/publicSelects';
 import { agendamentoService, formatarDataPtBr } from '../../services/agendamentoService';
 import { ShippingOrchestrator } from '../../services/shippingOrchestrator';
 import { ModalNovoCliente } from '../ModalNovoCliente';
@@ -36,7 +35,6 @@ import type {
   SlotHorarioDisponivel,
   SlotDisponibilidadeEquipe,
   ServicoEtapaEquipe,
-  AlocacaoEtapaSugerida,
   ItemAgendamentoInfo,
   ModalidadeLocalPrestacao
 } from '../../types/agendamento';
@@ -114,8 +112,8 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
     'modal-escolher-endereco-agendamento-pdv'
   );
 
-  // 1. Determinação da modalidade de local e modo de atendimento
-  const ehModoEquipe = produto.modo_atendimento === 'equipe';
+  // 1. Determinação da modalidade de local e modo de atendimento (combos sempre em equipe automática)
+  const ehModoEquipe = Boolean(produto.eh_combo || produto.modo_atendimento === 'equipe');
   const modoFixo = produto.local_prestacao_servico === 'loja' || produto.local_prestacao_servico === 'externo'
     ? (produto.local_prestacao_servico as ModalidadeLocalPrestacao)
     : null;
@@ -134,7 +132,6 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
   );
   const [profissionalCurriculo, setProfissionalCurriculo] = useState<UsuarioLoja | null>(null);
   const [etapasEquipe, setEtapasEquipe] = useState<ServicoEtapaEquipe[]>([]);
-  const [todosPrestadoresLoja, setTodosPrestadoresLoja] = useState<UsuarioLoja[]>([]);
 
   // 3. Data do Serviço
   const hojeStr = () => {
@@ -152,9 +149,6 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
   const [carregandoSlots, setCarregandoSlots] = useState<boolean>(false);
   const [slotSelecionado, setSlotSelecionado] = useState<SlotHorarioDisponivel | null>(null);
   const [slotEquipeSelecionado, setSlotEquipeSelecionado] = useState<SlotDisponibilidadeEquipe | null>(null);
-  const [alocacoesEditadas, setAlocacoesEditadas] = useState<AlocacaoEtapaSugerida[]>(
-    agendamentoExistente?.alocacoes_equipe || []
-  );
   const [observacoes, setObservacoes] = useState<string>(agendamentoExistente?.observacoes || '');
   const [erro, setErro] = useState<string | null>(null);
 
@@ -256,20 +250,11 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
     setCarregandoProfissionais(true);
 
     if (ehModoEquipe) {
-      Promise.all([
-        agendamentoService.listarEtapasEquipeServico(lojaId, produto.id),
-        supabase
-          .from('usuarios_loja')
-          .select(SELECT_PROFISSIONAL_PUBLICO)
-          .eq('loja_id', lojaId)
-          .eq('ativo', true)
-          .eq('presta_servicos', true)
-          .order('nome_completo', { ascending: true })
-      ])
-        .then(([etapas, prestRes]) => {
+      agendamentoService
+        .listarEtapasEquipeServico(lojaId, produto.id)
+        .then((etapas) => {
           if (!montado) return;
           setEtapasEquipe(etapas);
-          setTodosPrestadoresLoja((prestRes.data as UsuarioLoja[]) || []);
         })
         .catch((err) => {
           console.error('Erro ao carregar etapas de equipe no PDV:', err);
@@ -332,16 +317,10 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
             const match = listaEquipe.find((s) => s.hora_inicio === horaAlvo);
             if (match) {
               setSlotEquipeSelecionado(match);
-              setAlocacoesEditadas(
-                agendamentoExistente.alocacoes_equipe && agendamentoExistente.alocacoes_equipe.length > 0
-                  ? agendamentoExistente.alocacoes_equipe
-                  : match.alocacoesSugeridas
-              );
               return;
             }
           }
           setSlotEquipeSelecionado(null);
-          setAlocacoesEditadas([]);
         })
         .catch((err) => {
           if (!montado) return;
@@ -446,9 +425,9 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         onSincronizarClienteCarrinho(clienteSelecionadoModal);
       }
 
-      const listaFinal = alocacoesEditadas.length > 0 ? alocacoesEditadas : slotEquipeSelecionado.alocacoesSugeridas;
+      const listaFinal = slotEquipeSelecionado.alocacoesSugeridas;
       const etapasPendentes = listaFinal.filter((a) => !a.profissional_id).map((a) => a.nome_etapa);
-      const requerGerencia = etapasPendentes.length > 0;
+      const requerGerencia = !slotEquipeSelecionado.disponivelCompleto || etapasPendentes.length > 0;
       const primeiraAlocada = listaFinal.find((a) => a.profissional_id);
 
       const dadosEquipe: ItemAgendamentoInfo = {
@@ -459,7 +438,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         modo_atendimento: 'equipe',
         requer_acao_gerencia: requerGerencia,
         motivo_escalonamento: requerGerencia
-          ? `Etapa(s) sem profissional alocado no PDV: ${etapasPendentes.join(', ')}`
+          ? `Sem profissional livre em ${formatarDataPtBr(dataSelecionada)} às ${slotEquipeSelecionado.hora_inicio} para: ${(slotEquipeSelecionado.etapasDescobertas.length > 0 ? slotEquipeSelecionado.etapasDescobertas : etapasPendentes).join(', ')}`
           : null,
         alocacoes_equipe: listaFinal,
         data_agendamento: dataSelecionada,
@@ -830,10 +809,10 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
               </div>
               <div className="space-y-0.5 text-xs text-black dark:text-slate-100">
                 <span className="font-black uppercase tracking-wider block">
-                  Serviço em Equipe ({etapasEquipe.length} etapas)
+                  Alocação Automática de Equipe ({etapasEquipe.length} etapas)
                 </span>
                 <p className="leading-relaxed">
-                  Ao selecionar o horário abaixo, o sistema escala automaticamente os profissionais por etapa. Você pode ajustar a equipe manualmente ou enviar etapas descobertas para a Gerência.
+                  Informe apenas a data e o horário desejado abaixo. O sistema escalará automaticamente um profissional habilitado e livre para cada serviço do combo, ou encaminhará à Gerência caso haja conflito de agenda.
                 </p>
               </div>
             </div>
@@ -1024,7 +1003,6 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                           type="button"
                           onClick={() => {
                             setSlotEquipeSelecionado(slot);
-                            setAlocacoesEditadas(slot.alocacoesSugeridas);
                           }}
                           className={`p-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center cursor-pointer ${
                             ehSel
@@ -1048,72 +1026,58 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                     })}
                   </div>
 
-                  {/* Prévia e Ajuste Manual da Equipe por Etapa */}
-                  {slotEquipeSelecionado && alocacoesEditadas.length > 0 && (
+                  {/* Resumo Somente Leitura da Alocação Automática por Etapa */}
+                  {slotEquipeSelecionado && slotEquipeSelecionado.alocacoesSugeridas.length > 0 && (
                     <div className="p-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center justify-between gap-2 flex-wrap">
                         <span className="text-xs font-black text-black dark:text-white">
-                          Escalação Automática por Etapa ({slotEquipeSelecionado.hora_inicio}–{slotEquipeSelecionado.hora_fim})
+                          Alocação Automática por Etapa ({slotEquipeSelecionado.hora_inicio}–{slotEquipeSelecionado.hora_fim})
                         </span>
-                        {alocacoesEditadas.some((a) => !a.profissional_id) && (
-                          <span className="px-2 py-0.5 rounded-lg bg-amber-200 text-black text-[10px] font-extrabold">
-                            Irá para Fila da Gerência
+                        {!slotEquipeSelecionado.disponivelCompleto ? (
+                          <span className="px-2 py-0.5 rounded-lg bg-amber-200 text-black border border-amber-400 text-[10px] font-extrabold">
+                            Escalonado para Gerência / Proprietário
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-extrabold">
+                            Equipe 100% Alocada
                           </span>
                         )}
                       </div>
 
-                      <div className="space-y-2">
-                        {alocacoesEditadas.map((aloc, idx) => {
-                          const etapaMeta = etapasEquipe.find((e) => e.id === aloc.etapa_id);
-                          const opcoes =
-                            etapaMeta?.profissionais && etapaMeta.profissionais.length > 0
-                              ? etapaMeta.profissionais
-                              : todosPrestadoresLoja;
+                      {!slotEquipeSelecionado.disponivelCompleto && (
+                        <div className="p-2.5 rounded-xl border border-amber-300 bg-amber-50 text-black text-xs flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                          <span>
+                            Há indisponibilidade automática nesta data/hora ({slotEquipeSelecionado.etapasDescobertas.join(', ')}). A solicitação será encaminhada para confirmação da <strong>Gerência/Proprietário</strong> e você poderá registrar o pedido como pendente de confirmação.
+                          </span>
+                        </div>
+                      )}
 
-                          return (
-                            <div
-                              key={aloc.etapa_id}
-                              className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
-                            >
-                              <div className="min-w-0">
-                                <span className="text-xs font-bold text-black dark:text-white block truncate">
-                                  {idx + 1}. {aloc.nome_etapa}
-                                </span>
-                                <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
-                                  {aloc.hora_inicio} – {aloc.hora_fim} ({aloc.duracao_minutos} min)
-                                </span>
-                              </div>
-                              <select
-                                value={aloc.profissional_id || ''}
-                                onChange={(e) => {
-                                  const novoId = e.target.value || null;
-                                  const profObj = opcoes.find((p) => p.id === novoId) || todosPrestadoresLoja.find((p) => p.id === novoId);
-                                  setAlocacoesEditadas((prev) =>
-                                    prev.map((item, iIdx) =>
-                                      iIdx === idx
-                                        ? {
-                                            ...item,
-                                            profissional_id: novoId,
-                                            profissional_nome: profObj ? (profObj.nome_completo || profObj.nome || 'Profissional') : null,
-                                            status_alocacao: novoId ? 'alocado' : 'pendente_gerencia'
-                                          }
-                                        : item
-                                    )
-                                  );
-                                }}
-                                className="px-2.5 py-1.5 rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-800 text-black dark:text-white text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-500"
-                              >
-                                <option value="">Pendente (Enviar para Gerência)</option>
-                                {opcoes.map((p) => (
-                                  <option key={p.id} value={p.id}>
-                                    {p.nome_completo || p.nome}
-                                    {p.especialidade_cargo ? ` (${p.especialidade_cargo})` : ''}
-                                  </option>
-                                ))}
-                              </select>
+                      <div className="space-y-1.5">
+                        {slotEquipeSelecionado.alocacoesSugeridas.map((aloc, idx) => (
+                          <div
+                            key={aloc.etapa_id}
+                            className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2"
+                          >
+                            <div className="min-w-0">
+                              <span className="text-xs font-bold text-black dark:text-white block truncate">
+                                {idx + 1}. {aloc.nome_etapa}
+                              </span>
+                              <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                                {aloc.hora_inicio} – {aloc.hora_fim} ({aloc.duracao_minutos} min)
+                              </span>
                             </div>
-                          );
-                        })}
+                            {aloc.profissional_id && aloc.profissional_nome ? (
+                              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-300 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30 text-[11px] font-bold shrink-0">
+                                {aloc.profissional_nome}
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-1 rounded-lg bg-amber-100 text-black border border-amber-300 text-[11px] font-bold shrink-0">
+                                Aguardando Gerência
+                              </span>
+                            )}
+                          </div>
+                        ))}
                       </div>
                     </div>
                   )}
@@ -1189,10 +1153,14 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
             type="button"
             onClick={handleConfirmar}
             disabled={!podeConfirmar}
-            className="hubi-btn-cta inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Check size={15} />
-            <span>Confirmar Horário do Serviço</span>
+            <span>
+              {ehModoEquipe && slotEquipeSelecionado && !slotEquipeSelecionado.disponivelCompleto
+                ? 'Encaminhar à Gerência / Registrar Pendente'
+                : 'Confirmar Horário do Serviço'}
+            </span>
           </button>
         </div>
       </div>

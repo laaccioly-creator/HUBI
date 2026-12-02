@@ -1084,9 +1084,10 @@ export const PosCheckout: React.FC = () => {
     if (decodificadoPre?.valido && decodificadoPre.codigoProduto) {
       const codSemZeros = decodificadoPre.codigoProduto.replace(/^0+/, '');
       const prodBalanca = produtos.find(p =>
-        (p.codigo_balanca !== null && p.codigo_balanca !== undefined && String(p.codigo_balanca).replace(/^0+/, '') === codSemZeros) ||
+        p.exclusivo_combo !== true &&
+        ((p.codigo_balanca !== null && p.codigo_balanca !== undefined && String(p.codigo_balanca).replace(/^0+/, '') === codSemZeros) ||
         (p.codigo_interno && p.codigo_interno.trim().replace(/^0+/, '') === codSemZeros) ||
-        (p.codigo_barras && p.codigo_barras.trim().replace(/^0+/, '') === codSemZeros)
+        (p.codigo_barras && p.codigo_barras.trim().replace(/^0+/, '') === codSemZeros))
       );
 
       if (prodBalanca) {
@@ -1107,6 +1108,7 @@ export const PosCheckout: React.FC = () => {
     const barcodeLower = barcode.toLowerCase();
 
     for (const p of produtos) {
+      if (p.exclusivo_combo === true) continue;
       if (
         (p.codigo_barras && p.codigo_barras.trim().toLowerCase() === barcodeLower) ||
         (p.codigo_interno && p.codigo_interno.trim().toLowerCase() === barcodeLower)
@@ -1369,6 +1371,7 @@ export const PosCheckout: React.FC = () => {
 
       let pedidoIdFinal = '';
       let erroAgendaMensagem: string | null = null;
+      let escalonadosGerenciaCount = 0;
 
       if (navigator.onLine) {
         let itensInseridosPendente: Array<{ id: string; produto_id: string }> = [];
@@ -1444,10 +1447,17 @@ export const PosCheckout: React.FC = () => {
               clienteNome: clienteSelecionado?.nome || pedidoEmEdicao?.cliente_nome_avulso || 'Cliente Balcão',
               clienteWhatsapp: clienteSelecionado?.whatsapp || clienteSelecionado?.telefone || pedidoEmEdicao?.cliente_telefone_avulso || '',
               criadoPorUsuarioId: usuario?.id || null,
-              itens: itensParaAgenda
+              loja,
+              itens: itensParaAgenda.map((item) => ({
+                ...item,
+                produtoNome: itens.find((c) => c.produto.id === item.produtoId)?.produto.nome || null
+              }))
             });
             if (resAgenda.erroMensagem) {
               erroAgendaMensagem = resAgenda.erroMensagem;
+            }
+            if (resAgenda.escalonadosGerencia > 0) {
+              escalonadosGerenciaCount += resAgenda.escalonadosGerencia;
             }
           }
         }
@@ -1510,6 +1520,12 @@ export const PosCheckout: React.FC = () => {
       if (erroAgendaMensagem) {
         aoConfirmarSucesso();
         mostrarErro(erroAgendaMensagem, 'Erro ao Gravar Agendamento');
+      } else if (escalonadosGerenciaCount > 0) {
+        mostrarSucesso(
+          'Pedido pendente registrado! A solicitação de combo com conflito de agenda foi encaminhada para confirmação da Gerência / Proprietário na Agenda de Serviços.',
+          'Encaminhado à Gerência',
+          aoConfirmarSucesso
+        );
       } else {
         mostrarSucesso('Pedido salvo com sucesso', 'Sucesso!', aoConfirmarSucesso);
       }
@@ -1728,6 +1744,7 @@ export const PosCheckout: React.FC = () => {
 
       let pedidoIdFinal = '';
       let erroAgendaMensagem: string | null = null;
+      let escalonadosGerenciaCount = 0;
       let itensInseridosPagamento: Array<{ id: string; produto_id: string }> = [];
 
       if (pedidoEmEdicao?.id) {
@@ -1799,10 +1816,17 @@ export const PosCheckout: React.FC = () => {
             clienteNome: clienteSelecionado?.nome || pedidoEmEdicao?.cliente_nome_avulso || 'Cliente Balcão',
             clienteWhatsapp: clienteSelecionado?.whatsapp || clienteSelecionado?.telefone || pedidoEmEdicao?.cliente_telefone_avulso || '',
             criadoPorUsuarioId: usuario?.id || null,
-            itens: itensParaAgenda
+            loja,
+            itens: itensParaAgenda.map((item) => ({
+              ...item,
+              produtoNome: itens.find((c) => c.produto.id === item.produtoId)?.produto.nome || null
+            }))
           });
           if (resAgenda.erroMensagem) {
             erroAgendaMensagem = resAgenda.erroMensagem;
+          }
+          if (resAgenda.escalonadosGerencia > 0) {
+            escalonadosGerenciaCount += resAgenda.escalonadosGerencia;
           }
         }
       }
@@ -1897,6 +1921,12 @@ export const PosCheckout: React.FC = () => {
       if (erroAgendaMensagem) {
         aoConfirmarSucesso();
         mostrarErro(erroAgendaMensagem, 'Erro ao Gravar Agendamento');
+      } else if (escalonadosGerenciaCount > 0) {
+        mostrarSucesso(
+          'Pedido pendente registrado! A solicitação de combo com conflito de agenda foi encaminhada para confirmação da Gerência / Proprietário na Agenda de Serviços.',
+          'Encaminhado à Gerência',
+          aoConfirmarSucesso
+        );
       } else {
         mostrarSucesso('Pedido salvo com sucesso', 'Sucesso!', aoConfirmarSucesso);
       }
@@ -2516,6 +2546,7 @@ export const PosCheckout: React.FC = () => {
     const termo = buscaProduto.toLowerCase().trim();
 
     const filtrados = produtos.filter(p => {
+      if (p.exclusivo_combo === true) return false;
       // Filtro de categoria ou subcategoria selecionada
       if (!produtoPertenceAoFiltroCategoria(p, categoriaSelecionada, categorias, loja?.id)) {
         return false;
@@ -4511,6 +4542,15 @@ export const PosCheckout: React.FC = () => {
                 ) : null}
               </div>
             </div>
+
+            {itens.some((it) => Boolean(it.agendamento?.requer_acao_gerencia)) && (
+              <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-black text-xs flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                <span>
+                  <strong>Solicitação escalonada para a Gerência/Proprietário:</strong> este pedido contém combo com conflito de agenda. Use <strong>Salvar</strong> para concluir o registro como pendente de confirmação até a gerência definir a equipe.
+                </span>
+              </div>
+            )}
 
             <div className="flex items-center gap-2 pt-1">
               <button

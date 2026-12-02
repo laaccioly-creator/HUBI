@@ -24,7 +24,7 @@ import type {
 import type { ServicoEtapaEquipeInput } from '../types/agendamento';
 
 const SELECT_PRODUTO_INTERNO_COMBO =
-  'id, loja_id, nome, categoria_id, subcategoria_id, sub_subcategoria_id, tipo_item, eh_combo, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, estoque_minimo_alerta, tem_variacoes, rotulo_variacao_1, rotulo_variacao_2, duracao_estimada_minutos, requer_agendamento, fotos_urls, ativo';
+  'id, loja_id, nome, categoria_id, subcategoria_id, sub_subcategoria_id, tipo_item, eh_combo, exclusivo_combo, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, estoque_minimo_alerta, tem_variacoes, rotulo_variacao_1, rotulo_variacao_2, duracao_estimada_minutos, requer_agendamento, fotos_urls, ativo';
 
 // =============================================================================
 // FUNÇÕES PURAS DE CÁLCULO (TESTÁVEIS SEM SUPABASE)

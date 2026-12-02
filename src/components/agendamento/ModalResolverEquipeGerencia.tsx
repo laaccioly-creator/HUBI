@@ -243,7 +243,7 @@ export const ModalResolverEquipeGerencia: React.FC<ModalResolverEquipeGerenciaPr
                 <h3 className="text-base font-black text-black dark:text-white">
                   Montar / Resolver Equipe do Atendimento
                 </h3>
-                {agendamento.status_agendamento === 'aguardando_alocacao_gerencia' && (
+                {(agendamento.requer_acao_gerencia || agendamento.status_agendamento === 'aguardando_alocacao_gerencia') && (
                   <span className="px-2 py-0.5 rounded-full text-[11px] font-extrabold bg-amber-200 text-black border border-amber-400">
                     Escalonado para Gerência
                   </span>

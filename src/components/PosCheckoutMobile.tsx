@@ -328,6 +328,7 @@ export const PosCheckoutMobile: React.FC<PosCheckoutMobileProps> = ({
   // Produtos filtrados por busca e categoria
   const produtosFiltrados = useMemo(() => {
     const filtrados = produtos.filter(p => {
+      if (p.exclusivo_combo === true) return false;
       // Filtro de busca
       if (termoBusca.trim()) {
         const t = termoBusca.toLowerCase().trim();
@@ -531,9 +532,10 @@ export const PosCheckoutMobile: React.FC<PosCheckoutMobileProps> = ({
     if (decodificadoPre?.valido && decodificadoPre.codigoProduto) {
       const codSemZeros = decodificadoPre.codigoProduto.replace(/^0+/, '');
       const prodBalanca = produtos.find(p =>
-        (p.codigo_balanca !== null && p.codigo_balanca !== undefined && String(p.codigo_balanca).replace(/^0+/, '') === codSemZeros) ||
+        p.exclusivo_combo !== true &&
+        ((p.codigo_balanca !== null && p.codigo_balanca !== undefined && String(p.codigo_balanca).replace(/^0+/, '') === codSemZeros) ||
         (p.codigo_interno && p.codigo_interno.trim().replace(/^0+/, '') === codSemZeros) ||
-        (p.codigo_barras && p.codigo_barras.trim().replace(/^0+/, '') === codSemZeros)
+        (p.codigo_barras && p.codigo_barras.trim().replace(/^0+/, '') === codSemZeros))
       );
 
       if (prodBalanca) {
@@ -553,12 +555,14 @@ export const PosCheckoutMobile: React.FC<PosCheckoutMobileProps> = ({
     let variacaoEncontrada: VariacaoProduto | null = null;
 
     prodEncontrado = produtos.find(p =>
-      (p.codigo_barras && p.codigo_barras.trim().toLowerCase() === codigoLower) ||
-      (p.codigo_interno && p.codigo_interno.trim().toLowerCase() === codigoLower)
+      p.exclusivo_combo !== true &&
+      ((p.codigo_barras && p.codigo_barras.trim().toLowerCase() === codigoLower) ||
+      (p.codigo_interno && p.codigo_interno.trim().toLowerCase() === codigoLower))
     );
 
     if (!prodEncontrado) {
       for (const p of produtos) {
+        if (p.exclusivo_combo === true) continue;
         if (p.tem_variacoes && p.variacoes?.length) {
           const vMatch = p.variacoes.find(v =>
             (v.codigo_barras && v.codigo_barras.trim().toLowerCase() === codigoLower) ||

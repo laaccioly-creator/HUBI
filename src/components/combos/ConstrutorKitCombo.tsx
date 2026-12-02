@@ -482,7 +482,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                   </option>
                   {catalogoFiltrado.map((p) => (
                     <option key={p.id} value={p.id}>
-                      {p.nome}
+                      {p.nome}{p.exclusivo_combo ? ' [Exclusivo Combo]' : ''}
                     </option>
                   ))}
                 </select>

@@ -403,7 +403,9 @@ erDiagram
 | `tem_variacoes` | BOOLEAN | DEFAULT FALSE | Indica se o produto possui grade de variações |
 | `rotulo_variacao_1` | VARCHAR(50) | NULL | Ex: 'Tamanho', 'Voltagem', 'Sabor' |
 | `rotulo_variacao_2` | VARCHAR(50) | NULL | Ex: 'Cor', 'Fragrância' |
-| `eh_combo` | BOOLEAN | DEFAULT FALSE | Indica se o item é composto por produtos filhos |
+| `eh_combo` | BOOLEAN | DEFAULT FALSE | Indica se o item é composto por produtos/serviços filhos |
+| `exclusivo_combo` | BOOLEAN | NOT NULL DEFAULT FALSE | Oculta o item para venda avulsa no Catálogo Online e no PDV, servindo apenas para compor Kits/Combos |
+| `modo_atendimento` | VARCHAR(20) | NOT NULL DEFAULT 'individual' | Definido automaticamente como `equipe` para combos de serviço e `individual` para serviços simples |
 | `exibir_catalogo` | BOOLEAN | DEFAULT TRUE | Visibilidade no catálogo virtual |
 | `destaque` | BOOLEAN | DEFAULT FALSE | Fixado no carrossel de destaques da vitrine |
 | `ativo` | BOOLEAN | DEFAULT TRUE | Status geral de ativação do produto |
@@ -1532,6 +1534,12 @@ Implementação de ponta a ponta para negócios com prestação de serviços (ba
 7. **Régua e Fila de Lembretes do Dia Anterior (`ModalLembretesPendentesAgenda.tsx`):**
    - Na retaguarda (`AgendaServicosLoja.tsx`), botão e alerta de topo indicam clientes com atendimento nas próximas horas que ainda não receberam lembrete.
    - Opção de disparo automático em 1 clique via WhatsApp Wallet ou envio manual gratuito um a um via WhatsApp Web (`wa.me`).
+8. **Fluxo Unificado de Kits / Combos (`eh_combo`), Itens Exclusivos (`exclusivo_combo`) e Alocação Automática com Escalonamento Gerencial:**
+   - **Cadastro Unificado (`ProdutoCadastro.tsx`, `ProdutosMobile.tsx`, `ConstrutorKitCombo.tsx`):** Pacotes de serviços e kits de produtos são criados exclusivamente ativando **Kit / Combo** (`eh_combo = true`), eliminando o seletor redundante de execução individual vs. equipe. Serviços simples (`eh_combo = false`) exibem diretamente a seleção de **Profissionais Habilitados** (`servico_profissionais`), enquanto combos herdam automaticamente profissionais e duração dos filhos (`itens_combo`), gravando `modo_atendimento = 'equipe'` automaticamente.
+   - **Flag Relacional `exclusivo_combo`:** Produtos ou serviços marcados como **Exclusivo para Kit / Combo** permanecem ocultos da vitrine pública (`CatalogoPublico.tsx` e `rpc_listar_catalogo_protegido`) e da venda avulsa do PDV (`PosCheckout.tsx`, `PosCheckoutMobile.tsx`), sendo listados apenas na Gestão de Produtos & Serviços (com badge *Exclusivo Combo*) e na montagem de combos.
+   - **Alocação Automática e Cenários A/B (`agendamentoService.ts`, `ModalAgendarServicoCatalogo.tsx`, `ModalSelecionarAgendamentoPdv.tsx`):** Ao agendar um combo, cliente e operador informam apenas data e horário (sem seleção manual de profissional).
+     - **Cenário A (100% Alocado):** Todos os serviços/etapas recebem profissionais habilitados e livres (`agendamento_alocacoes_equipe`), com `requer_acao_gerencia = false`, seguindo normalmente para pagamento imediato.
+     - **Cenário B (Conflito / Escalonamento Gerencial):** Não bloqueia a solicitação; grava `requer_acao_gerencia = true`, `status_agendamento = 'agendado'` e `motivo_escalonamento` detalhando a etapa descoberta. No Catálogo Online, retém o pagamento imediato exibindo mensagem acolhedora ao cliente; no PDV, alerta o operador para registro pendente de confirmação; e na Agenda (`AgendaServicosLoja.tsx` + `ModalResolverEquipeGerencia.tsx`), destaca a pendência para usuários `'gerente'`, `'admin'` ou `'owner'` definirem a equipe e concluírem o atendimento (`resolvido_por_usuario_id`, `resolvido_em`).
 
 ### 4.19 Integração Nativa com Shopee e Publicação em Massa Unificada (ML & Shopee)
 O HUBI expandiu sua arquitetura multi-marketplace (`20261126_shopee_marketplace_unificado.sql`) para unificar **Mercado Livre** e **Shopee** sob o mesmo modelo relacional de contas, anúncios, lotes de publicação e ingestão de pedidos:

@@ -55,9 +55,9 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
   useRegisterOverlay(isOpen, onClose, 'modal-agendar-servico-catalogo');
   const { isDark } = useTheme();
 
-  // 1. Determinação da modalidade inicial e modo de atendimento
-  const ehModoEquipe = produto.modo_atendimento === 'equipe';
-  const permiteEscalonamentoGerencia = produto.permite_escalonamento_gerencia !== false;
+  // 1. Determinação da modalidade inicial e modo de atendimento (combos sempre em equipe automática)
+  const ehModoEquipe = Boolean(produto.eh_combo || produto.modo_atendimento === 'equipe');
+  const permiteEscalonamentoGerencia = produto.eh_combo ? true : produto.permite_escalonamento_gerencia !== false;
   const localConfigurado = produto.local_prestacao_servico || 'loja';
   const ehLocalFixo = localConfigurado === 'loja' || localConfigurado === 'externo';
 
@@ -234,7 +234,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
         modo_atendimento: 'equipe',
         requer_acao_gerencia: requerGerencia,
         motivo_escalonamento: requerGerencia
-          ? `Etapa(s) sem profissional livre no horário escolhido: ${slotEquipeSelecionado.etapasDescobertas.join(', ')}`
+          ? `Sem profissional livre em ${formatarDataPtBr(dataSelecionada)} às ${slotEquipeSelecionado.hora_inicio} para: ${slotEquipeSelecionado.etapasDescobertas.join(', ')}`
           : null,
         alocacoes_equipe: slotEquipeSelecionado.alocacoesSugeridas,
         data_agendamento: dataSelecionada,
@@ -580,7 +580,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-52 overflow-y-auto p-1">
                     {slotsEquipe.map((slot) => {
                       const isSel = slotEquipeSelecionado?.hora_inicio === slot.hora_inicio;
-                      const bloqueado = !slot.disponivelCompleto && !permiteEscalonamentoGerencia;
+                      const bloqueado = !slot.disponivelCompleto && !permiteEscalonamentoGerencia && !produto.eh_combo;
                       return (
                         <button
                           key={slot.hora_inicio}

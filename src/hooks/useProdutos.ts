@@ -58,6 +58,7 @@ export const useProdutos = (lojaId?: string) => {
           const subSub = subSubId ? mapaCats.get(subSubId) : null;
           return {
             ...p,
+            exclusivo_combo: Boolean(p.exclusivo_combo),
             categoria: cat,
             categoria_nome: cat?.nome || p.categoria_nome || null,
             subcategoria: sub || null,

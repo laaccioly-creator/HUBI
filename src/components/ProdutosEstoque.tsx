@@ -1423,9 +1423,23 @@ export const ProdutosEstoque: React.FC = () => {
                               </div>
                             )}
                             <div className="min-w-0">
-                              <span className={`font-semibold block text-base leading-snug group-hover/prod:underline transition truncate ${isDark ? 'text-white group-hover/prod:text-emerald-400' : 'text-black group-hover/prod:text-emerald-700'}`}>
-                                {produto.nome}
-                              </span>
+                              <div className="flex items-center gap-1.5 flex-wrap">
+                                <span className={`font-semibold text-base leading-snug group-hover/prod:underline transition truncate ${isDark ? 'text-white group-hover/prod:text-emerald-400' : 'text-black group-hover/prod:text-emerald-700'}`}>
+                                  {produto.nome}
+                                </span>
+                                {produto.exclusivo_combo && (
+                                  <span
+                                    title="Item visível apenas para compor Kits / Combos"
+                                    className={`inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-bold shrink-0 ${
+                                      isDark
+                                        ? 'bg-slate-800 text-slate-200 border border-slate-700'
+                                        : 'bg-slate-100 text-black border border-slate-300'
+                                    }`}
+                                  >
+                                    Exclusivo Combo
+                                  </span>
+                                )}
+                              </div>
                               {possuiMarketplaceVinculado && (
                                 <div className="flex flex-wrap items-center gap-1.5 mt-1">
                                   {anuncioPrincipalMl && (

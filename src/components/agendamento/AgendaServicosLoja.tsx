@@ -423,8 +423,26 @@ export const AgendaServicosLoja: React.FC = () => {
     }
   }, [loja?.id, mostrarAviso, mostrarErro]);
 
+  const precisaAcaoGerencia = (item: AgendamentoServico): boolean =>
+    Boolean(item.requer_acao_gerencia || item.status_agendamento === 'aguardando_alocacao_gerencia');
+
   // Badge de Status
-  const renderBadgeStatus = (status: StatusAgendamento) => {
+  const renderBadgeStatus = (status: StatusAgendamento, requerAcaoGerencia?: boolean) => {
+    if (requerAcaoGerencia || status === 'aguardando_alocacao_gerencia') {
+      return (
+        <span
+          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border ${
+            isDark
+              ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+              : 'bg-amber-100 text-amber-900 border-amber-400'
+          }`}
+        >
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          Aguardando Equipe (Gerência)
+        </span>
+      );
+    }
+
     switch (status) {
       case 'confirmado':
         return (
@@ -437,19 +455,6 @@ export const AgendaServicosLoja: React.FC = () => {
           >
             <CheckCircle2 className="w-3.5 h-3.5" />
             Confirmado
-          </span>
-        );
-      case 'aguardando_alocacao_gerencia':
-        return (
-          <span
-            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border ${
-              isDark
-                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                : 'bg-amber-100 text-amber-900 border-amber-400'
-            }`}
-          >
-            <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-            Aguardando Equipe (Gerência)
           </span>
         );
       case 'agendado':
@@ -957,12 +962,19 @@ export const AgendaServicosLoja: React.FC = () => {
                 const modalidade = item.modalidade_local as string;
                 const isExterno = modalidade === 'externo' || modalidade === 'domicilio';
                 const duracaoMinutos = calcularDuracaoMinutos(item);
+                const escalonado = precisaAcaoGerencia(item);
 
                 return (
                   <div
                     key={item.id}
                     className={`grid grid-cols-1 md:grid-cols-[110px_minmax(220px,1.7fr)_minmax(150px,1.1fr)_minmax(130px,0.9fr)_minmax(160px,1fr)_minmax(185px,1.1fr)] gap-3 md:gap-4 items-start md:items-center px-5 py-4 transition-colors ${
-                      isDark ? 'hover:bg-slate-900/40' : 'hover:bg-slate-50/80'
+                      escalonado
+                        ? isDark
+                          ? 'bg-amber-500/10 hover:bg-amber-500/15 border-l-4 border-l-amber-400'
+                          : 'bg-amber-50/80 hover:bg-amber-100/70 border-l-4 border-l-amber-500'
+                        : isDark
+                        ? 'hover:bg-slate-900/40'
+                        : 'hover:bg-slate-50/80'
                     }`}
                   >
                     {/* 1. HORÁRIO */}
@@ -1076,7 +1088,7 @@ export const AgendaServicosLoja: React.FC = () => {
                         </span>
                       </div>
 
-                      {item.motivo_escalonamento && item.status_agendamento === 'aguardando_alocacao_gerencia' && (
+                      {item.motivo_escalonamento && precisaAcaoGerencia(item) && (
                         <p className={`text-[11px] font-medium ${isDark ? 'text-amber-300' : 'text-amber-900'}`}>
                           Motivo: {item.motivo_escalonamento}
                         </p>
@@ -1158,12 +1170,12 @@ export const AgendaServicosLoja: React.FC = () => {
                     </div>
 
                     {/* 5. STATUS */}
-                    <div>{renderBadgeStatus(item.status_agendamento)}</div>
+                    <div>{renderBadgeStatus(item.status_agendamento, item.requer_acao_gerencia)}</div>
 
                     {/* 6. AÇÕES */}
                     <div className="flex items-center justify-start md:justify-end gap-1.5 flex-wrap">
                       {/* 1 Ação Principal Contextual */}
-                      {item.status_agendamento === 'aguardando_alocacao_gerencia' && (
+                      {precisaAcaoGerencia(item) && (
                         podeResolverEquipeGerencia ? (
                           <button
                             type="button"
@@ -1183,7 +1195,7 @@ export const AgendaServicosLoja: React.FC = () => {
                       )}
 
                       {item.modo_atendimento === 'equipe' &&
-                        item.status_agendamento !== 'aguardando_alocacao_gerencia' &&
+                        !precisaAcaoGerencia(item) &&
                         item.status_agendamento !== 'cancelado' &&
                         item.status_agendamento !== 'concluido' &&
                         podeResolverEquipeGerencia && (

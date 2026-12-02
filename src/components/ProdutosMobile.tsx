@@ -64,9 +64,7 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { usePermissions } from '../hooks/usePermissions';
-import { Produto, Categoria, VariacaoProduto, TipoUnidade, UsuarioLoja, LocalPrestacaoServico, Fornecedor, ModoAtendimentoServico, ItemComboInput } from '../types';
-import type { ServicoEtapaEquipeInput } from '../types/agendamento';
-import { ConstrutorEtapasEquipeServico } from './agendamento/ConstrutorEtapasEquipeServico';
+import { Produto, Categoria, VariacaoProduto, TipoUnidade, UsuarioLoja, LocalPrestacaoServico, Fornecedor, ItemComboInput } from '../types';
 import { ConstrutorKitCombo } from './combos/ConstrutorKitCombo';
 import { agendamentoService } from '../services/agendamentoService';
 import { comboService } from '../services/comboService';
@@ -662,11 +660,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     larguraCm?: string;
     comprimentoCm?: string;
     ehCombo?: boolean;
+    exclusivoCombo?: boolean;
     itensCombo?: ItemComboInput[];
     requerAgendamento?: boolean;
-    modoAtendimento?: ModoAtendimentoServico;
     permiteEscalonamentoGerencia?: boolean;
-    etapasEquipe?: ServicoEtapaEquipeInput[];
     duracaoEstimadaMinutos?: number;
     localPrestacaoServico?: LocalPrestacaoServico;
     modoTaxaDomicilio: 'padrao' | 'especifico' | 'gratis';
@@ -710,11 +707,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     larguraCm: '',
     comprimentoCm: '',
     ehCombo: false,
+    exclusivoCombo: false,
     itensCombo: [],
     requerAgendamento: false,
-    modoAtendimento: 'individual',
     permiteEscalonamentoGerencia: true,
-    etapasEquipe: [],
     duracaoEstimadaMinutos: 30,
     localPrestacaoServico: 'loja',
     modoTaxaDomicilio: 'padrao',
@@ -1269,11 +1265,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       larguraCm: '',
       comprimentoCm: '',
       ehCombo: false,
+      exclusivoCombo: false,
       itensCombo: [] as ItemComboInput[],
       requerAgendamento: false,
-      modoAtendimento: 'individual' as ModoAtendimentoServico,
       permiteEscalonamentoGerencia: true,
-      etapasEquipe: [] as ServicoEtapaEquipeInput[],
       duracaoEstimadaMinutos: 30,
       localPrestacaoServico: 'loja' as LocalPrestacaoServico,
       modoTaxaDomicilio: 'padrao' as 'padrao' | 'especifico' | 'gratis',
@@ -1729,11 +1724,10 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       larguraCm: (p as any).largura_cm != null ? String((p as any).largura_cm) : '',
       comprimentoCm: (p as any).comprimento_cm != null ? String((p as any).comprimento_cm) : '',
       ehCombo: Boolean((p as any).eh_combo),
+      exclusivoCombo: Boolean((p as any).exclusivo_combo),
       itensCombo: [],
       requerAgendamento: Boolean(p.requer_agendamento),
-      modoAtendimento: ((p as any).modo_atendimento as ModoAtendimentoServico) || 'individual',
       permiteEscalonamentoGerencia: (p as any).permite_escalonamento_gerencia !== false,
-      etapasEquipe: [],
       duracaoEstimadaMinutos: p.duracao_estimada_minutos || 30,
       localPrestacaoServico: p.local_prestacao_servico || 'loja',
       modoTaxaDomicilio: modoTaxa,
@@ -1769,22 +1763,6 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         .then(({ data: vincs }) => {
           if (vincs) setFormData(prev => ({ ...prev, profissionaisHabilitadosIds: vincs.map(v => v.usuario_id) }));
         });
-      agendamentoService
-        .listarEtapasEquipeServico(loja.id, p.id)
-        .then((etapasCarregadas) => {
-          setFormData(prev => ({
-            ...prev,
-            etapasEquipe: etapasCarregadas.map((et) => ({
-              id: et.id,
-              ordem: et.ordem,
-              nome_etapa: et.nome_etapa,
-              offset_minutos: et.offset_minutos,
-              duracao_minutos: et.duracao_minutos,
-              profissionais_ids: et.profissionais_ids || []
-            }))
-          }));
-        })
-        .catch(() => {});
     }
     setRotuloVariacao1(p.rotulo_variacao_1 || 'Tamanho');
     setRotuloVariacao2(p.rotulo_variacao_2 || '');
@@ -1816,17 +1794,6 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         tipo: 'erro'
       });
       return;
-    }
-
-    if (formData.tipoItem === 'servico' && formData.requerAgendamento && formData.modoAtendimento === 'equipe' && !formData.ehCombo) {
-      const etapasValidas = (formData.etapasEquipe || []).filter((e) => (e.nome_etapa || '').trim().length > 0);
-      if (etapasValidas.length === 0) {
-        setMensagemFeedback({
-          texto: 'Adicione pelo menos 1 etapa com nome preenchido para o serviço em equipe.',
-          tipo: 'erro'
-        });
-        return;
-      }
     }
 
     if (!produtoEditando?.id && !ignorarDuplicidade) {
@@ -1933,6 +1900,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         rotulo_variacao_1: (!isServico && !formData.ehCombo && formData.temVariacoes) ? rotuloVariacao1 || 'Tamanho' : null,
         rotulo_variacao_2: (!isServico && !formData.ehCombo && formData.temVariacoes && rotuloVariacao2.trim()) ? rotuloVariacao2.trim() : null,
         eh_combo: Boolean(formData.ehCombo),
+        exclusivo_combo: Boolean(formData.exclusivoCombo),
         data_validade: isServico ? null : (formData.dataValidade || null),
         cor_etiqueta: formData.corEtiqueta,
         ativo: formData.ativo !== false,
@@ -1941,8 +1909,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         largura_cm: (!isServico && formData.larguraCm) ? Number(formData.larguraCm.replace(',', '.')) : null,
         comprimento_cm: (!isServico && formData.comprimentoCm) ? Number(formData.comprimentoCm.replace(',', '.')) : null,
         requer_agendamento: isServico ? (formData.ehCombo ? true : Boolean(formData.requerAgendamento)) : false,
-        modo_atendimento: isServico && (formData.ehCombo || formData.requerAgendamento) ? (formData.ehCombo ? 'equipe' : (formData.modoAtendimento || 'individual')) : 'individual',
-        permite_escalonamento_gerencia: isServico && (formData.ehCombo || formData.requerAgendamento) ? formData.permiteEscalonamentoGerencia !== false : true,
+        modo_atendimento: isServico && formData.ehCombo ? 'equipe' : 'individual',
+        permite_escalonamento_gerencia: isServico && formData.ehCombo ? formData.permiteEscalonamentoGerencia !== false : true,
         duracao_estimada_minutos: isServico ? (formData.duracaoEstimadaMinutos || 30) : 30,
         local_prestacao_servico: isServico ? (formData.localPrestacaoServico || 'loja') : 'loja',
         taxa_deslocamento_domicilio: taxaDomicilioFinal,
@@ -1972,10 +1940,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           error.message?.includes('taxa_deslocamento_domicilio') ||
           error.message?.includes('modo_atendimento') ||
           error.message?.includes('permite_escalonamento_gerencia') ||
+          error.message?.includes('exclusivo_combo') ||
           (error as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando atualizar sem elas...');
-          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, ...payloadBase } = payload;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, exclusivo_combo, ...payloadBase } = payload;
           const retry = await supabase
             .from('produtos')
             .update({
@@ -2014,10 +1983,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           error.message?.includes('taxa_deslocamento_domicilio') ||
           error.message?.includes('modo_atendimento') ||
           error.message?.includes('permite_escalonamento_gerencia') ||
+          error.message?.includes('exclusivo_combo') ||
           (error as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando cadastrar sem elas...');
-          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, ...payloadBase } = payload;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, exclusivo_combo, ...payloadBase } = payload;
           const retry = await supabase
             .from('produtos')
             .insert([{
@@ -2067,20 +2037,12 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
           ativoCombo: Boolean(formData.ehCombo)
         });
 
-        if (formData.tipoItem === 'servico' && formData.requerAgendamento && !formData.ehCombo) {
-          if (formData.modoAtendimento === 'equipe') {
-            await agendamentoService.salvarEtapasEquipeServico(
-              loja.id,
-              produtoSalvoId,
-              formData.etapasEquipe || []
-            );
-          } else {
-            await agendamentoService.salvarProfissionaisDoServico(
-              loja.id,
-              produtoSalvoId,
-              formData.profissionaisHabilitadosIds || []
-            );
-          }
+        if (formData.tipoItem === 'servico' && !formData.ehCombo) {
+          await agendamentoService.salvarProfissionaisDoServico(
+            loja.id,
+            produtoSalvoId,
+            formData.profissionaisHabilitadosIds || []
+          );
         }
 
         const variacoesDelta = (formData.variacoes || []).map(v => {
@@ -4835,7 +4797,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                         quantidadeEstoque: 0,
                         estoqueMinimo: 0,
                         itensCombo: [],
-                        ...(prev.ehCombo ? { requerAgendamento: true, modoAtendimento: 'equipe' as ModoAtendimentoServico } : {})
+                        ...(prev.ehCombo ? { requerAgendamento: true } : {})
                       }));
                     }}
                     className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
@@ -5457,7 +5419,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                               setFormData(prev => ({
                                 ...prev,
                                 ehCombo: val,
-                                ...(val ? { requerAgendamento: true, modoAtendimento: 'equipe' as ModoAtendimentoServico } : {})
+                                ...(val ? { requerAgendamento: true } : {})
                               }))
                             }
                             itens={formData.itensCombo || []}
@@ -5473,6 +5435,38 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                               setFormData(prev => ({ ...prev, duracaoEstimadaMinutos: totalMin }))
                             }
                           />
+                        )}
+
+                        {/* Duração Estimada (sempre editável para serviços individuais/componentes) */}
+                        {!formData.ehCombo && (
+                          <div className="space-y-2">
+                            <div className="flex items-center justify-between">
+                              <label className="text-[11px] font-bold flex items-center gap-1" style={{ color: temaCores.textoPrincipal }}>
+                                <Clock className="w-3.5 h-3.5 text-emerald-500" />
+                                <span>Duração Estimada:</span>
+                              </label>
+                              <span className="text-xs font-mono font-black text-emerald-600 dark:text-emerald-400">
+                                {formData.duracaoEstimadaMinutos || 30} min
+                              </span>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              {[15, 30, 45, 60, 90, 120].map((min) => (
+                                <button
+                                  key={min}
+                                  type="button"
+                                  onClick={() => setFormData(prev => ({ ...prev, duracaoEstimadaMinutos: min }))}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                                    formData.duracaoEstimadaMinutos === min
+                                      ? 'bg-emerald-300 text-black border-emerald-400 shadow-xs'
+                                      : 'bg-transparent border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
+                                  }`}
+                                >
+                                  {min}m
+                                </button>
+                              ))}
+                            </div>
+                          </div>
                         )}
 
                         {/* Switch Hora Marcada */}
@@ -5501,36 +5495,6 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
 
                         {formData.requerAgendamento && (
                           <div className="space-y-4 animate-in fade-in duration-200">
-                            {/* Duração Estimada */}
-                            <div className="space-y-2">
-                              <div className="flex items-center justify-between">
-                                <label className="text-[11px] font-bold flex items-center gap-1" style={{ color: temaCores.textoPrincipal }}>
-                                  <Clock className="w-3.5 h-3.5 text-emerald-500" />
-                                  <span>Duração Estimada:</span>
-                                </label>
-                                <span className="text-xs font-mono font-black text-emerald-600 dark:text-emerald-400">
-                                  {formData.duracaoEstimadaMinutos || 30} min
-                                </span>
-                              </div>
-
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                {[15, 30, 45, 60, 90, 120].map((min) => (
-                                  <button
-                                    key={min}
-                                    type="button"
-                                    onClick={() => setFormData(prev => ({ ...prev, duracaoEstimadaMinutos: min }))}
-                                    className={`px-2.5 py-1 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
-                                      formData.duracaoEstimadaMinutos === min
-                                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                                        : 'bg-transparent border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-300'
-                                    }`}
-                                  >
-                                    {min}m
-                                  </button>
-                                ))}
-                              </div>
-                            </div>
-
                             {/* Local de Prestação */}
                             <div className="space-y-1.5">
                               <label className="text-[11px] font-bold flex items-center gap-1" style={{ color: temaCores.textoPrincipal }}>
@@ -5655,85 +5619,66 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                               </div>
                             )}
 
-                            {/* Tipo de Execução (Individual vs Equipe) & Profissionais / Etapas (quando não for Combo) */}
-                            {!formData.ehCombo && (
-                            <ConstrutorEtapasEquipeServico
-                              modoAtendimento={formData.modoAtendimento || 'individual'}
-                              onChangeModoAtendimento={(modo) =>
-                                setFormData(prev => ({ ...prev, modoAtendimento: modo }))
-                              }
-                              permiteEscalonamentoGerencia={formData.permiteEscalonamentoGerencia !== false}
-                              onChangePermiteEscalonamentoGerencia={(val) =>
-                                setFormData(prev => ({ ...prev, permiteEscalonamentoGerencia: val }))
-                              }
-                              etapas={formData.etapasEquipe || []}
-                              onChangeEtapas={(novasEtapas) =>
-                                setFormData(prev => ({ ...prev, etapasEquipe: novasEtapas }))
-                              }
-                              colaboradoresPrestadores={colaboradoresPrestadoresLoja}
-                              onDuracaoTotalCalculada={(totalMin) =>
-                                setFormData(prev => ({ ...prev, duracaoEstimadaMinutos: totalMin }))
-                              }
-                              childrenIndividual={
-                                <div className="space-y-2 pt-1">
-                                  <label className="text-[11px] font-bold flex items-center gap-1" style={{ color: temaCores.textoPrincipal }}>
-                                    <UserCheck className="w-3.5 h-3.5 text-emerald-500" />
-                                    <span>Profissionais Habilitados:</span>
-                                  </label>
+                          </div>
+                        )}
 
-                                  {colaboradoresPrestadoresLoja.length === 0 ? (
-                                    <p className="text-[11px] text-amber-500 p-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10">
-                                      Nenhum colaborador com serviços agendáveis ativo na loja.
-                                    </p>
-                                  ) : (
-                                    <div className="space-y-1.5">
-                                      {colaboradoresPrestadoresLoja.map((colab) => {
-                                        const checked = (formData.profissionaisHabilitadosIds || []).includes(colab.id);
-                                        return (
-                                          <label
-                                            key={colab.id}
-                                            className={`flex items-center gap-2.5 p-2 rounded-xl border transition cursor-pointer select-none ${
-                                              checked
-                                                ? 'bg-emerald-500/10 border-emerald-500/50 text-slate-900 dark:text-white'
-                                                : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
-                                            }`}
-                                          >
-                                            <input
-                                              type="checkbox"
-                                              checked={checked}
-                                              onChange={(e) => {
-                                                if (e.target.checked) {
-                                                  setFormData(prev => ({
-                                                    ...prev,
-                                                    profissionaisHabilitadosIds: [...(prev.profissionaisHabilitadosIds || []), colab.id]
-                                                  }));
-                                                } else {
-                                                  setFormData(prev => ({
-                                                    ...prev,
-                                                    profissionaisHabilitadosIds: (prev.profissionaisHabilitadosIds || []).filter(id => id !== colab.id)
-                                                  }));
-                                                }
-                                              }}
-                                              className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
-                                            />
-                                            <div className="min-w-0">
-                                              <span className="text-sm font-bold block truncate">
-                                                {colab.nome_completo || colab.nome}
-                                              </span>
-                                              {colab.especialidade_cargo && (
-                                                <span className="text-sm leading-relaxed text-black dark:text-slate-300 block truncate">
-                                                  {colab.especialidade_cargo}
-                                                </span>
-                                              )}
-                                            </div>
-                                          </label>
-                                        );
-                                      })}
-                                    </div>
-                                  )}
-                                </div>
-                              }
-                            />
+                        {/* Profissionais Habilitados para este Serviço (exibido diretamente quando NÃO for Combo) */}
+                        {!formData.ehCombo && (
+                          <div className="space-y-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                            <label className="text-[11px] font-bold flex items-center gap-1" style={{ color: temaCores.textoPrincipal }}>
+                              <UserCheck className="w-3.5 h-3.5 text-emerald-500" />
+                              <span>Profissionais Habilitados para este Serviço:</span>
+                            </label>
+
+                            {colaboradoresPrestadoresLoja.length === 0 ? (
+                              <p className="text-[11px] text-amber-500 p-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10">
+                                Nenhum colaborador com serviços agendáveis ativo na loja.
+                              </p>
+                            ) : (
+                              <div className="space-y-1.5">
+                                {colaboradoresPrestadoresLoja.map((colab) => {
+                                  const checked = (formData.profissionaisHabilitadosIds || []).includes(colab.id);
+                                  return (
+                                    <label
+                                      key={colab.id}
+                                      className={`flex items-center gap-2.5 p-2 rounded-xl border transition cursor-pointer select-none ${
+                                        checked
+                                          ? 'bg-emerald-500/10 border-emerald-500/50 text-slate-900 dark:text-white'
+                                          : 'border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300'
+                                      }`}
+                                    >
+                                      <input
+                                        type="checkbox"
+                                        checked={checked}
+                                        onChange={(e) => {
+                                          if (e.target.checked) {
+                                            setFormData(prev => ({
+                                              ...prev,
+                                              profissionaisHabilitadosIds: [...(prev.profissionaisHabilitadosIds || []), colab.id]
+                                            }));
+                                          } else {
+                                            setFormData(prev => ({
+                                              ...prev,
+                                              profissionaisHabilitadosIds: (prev.profissionaisHabilitadosIds || []).filter(id => id !== colab.id)
+                                            }));
+                                          }
+                                        }}
+                                        className="rounded border-slate-300 dark:border-slate-700 text-emerald-600 focus:ring-emerald-500"
+                                      />
+                                      <div className="min-w-0">
+                                        <span className="text-sm font-bold block truncate">
+                                          {colab.nome_completo || colab.nome}
+                                        </span>
+                                        {colab.especialidade_cargo && (
+                                          <span className="text-sm leading-relaxed text-black dark:text-slate-300 block truncate">
+                                            {colab.especialidade_cargo}
+                                          </span>
+                                        )}
+                                      </div>
+                                    </label>
+                                  );
+                                })}
+                              </div>
                             )}
                           </div>
                         )}
@@ -5825,43 +5770,76 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                       </div>
                     </div>
                   )}
-
-                  {/* Destacar este produto */}
-                  <div className="flex items-center justify-between py-2 border-b border-slate-200 dark:border-[#1E293B]">
-                    <div className="flex items-center gap-1.5">
-                      <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300">Destacar este produto</span>
-                      <HelpCircle className="w-4 h-4 text-slate-400" />
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setFormData(prev => ({ ...prev, destaque: !prev.destaque }))}
-                      className={`w-12 h-6 flex items-center rounded-full p-1 transition duration-200 cursor-pointer ${
-                        formData.destaque ? 'bg-emerald-500 dark:bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
-                      }`}
-                    >
-                      <div className={`bg-white w-4 h-4 rounded-full shadow-md transform transition duration-200 ${
-                        formData.destaque ? 'translate-x-6' : 'translate-x-0'
-                      }`} />
-                    </button>
-                  </div>
-
-                  {/* Exibir produto no catálogo */}
-                  <div className="flex items-center justify-between py-2 border-b border-slate-200 dark:border-[#1E293B]">
-                    <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300">Exibir produto no catálogo</span>
-                    <button
-                      type="button"
-                      onClick={() => setFormData(prev => ({ ...prev, exibirCatalogo: !prev.exibirCatalogo }))}
-                      className={`w-12 h-6 flex items-center rounded-full p-1 transition duration-200 cursor-pointer ${
-                        formData.exibirCatalogo ? 'bg-emerald-500 dark:bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
-                      }`}
-                    >
-                      <div className={`bg-white w-4 h-4 rounded-full shadow-md transform transition duration-200 ${
-                        formData.exibirCatalogo ? 'translate-x-6' : 'translate-x-0'
-                      }`} />
-                    </button>
-                  </div>
                 </div>
               )}
+            </div>
+
+            {/* VISIBILIDADE NO CATÁLOGO & EXCLUSIVO PARA COMBO (PRODUTOS E SERVIÇOS) */}
+            <div
+              className="p-4 border rounded-2xl space-y-2 shadow-sm"
+              style={{ backgroundColor: temaCores.bgCard, borderColor: temaCores.bordaCard }}
+            >
+              {/* Destacar este item */}
+              <div className="flex items-center justify-between py-2 border-b border-slate-200 dark:border-[#1E293B]">
+                <div className="flex items-center gap-1.5">
+                  <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300">
+                    {formData.tipoItem === 'servico' ? 'Destacar este serviço' : 'Destacar este produto'}
+                  </span>
+                  <HelpCircle className="w-4 h-4 text-slate-400" />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFormData(prev => ({ ...prev, destaque: !prev.destaque }))}
+                  className={`w-12 h-6 flex items-center rounded-full p-1 transition duration-200 cursor-pointer ${
+                    formData.destaque ? 'bg-emerald-500 dark:bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <div className={`bg-white w-4 h-4 rounded-full shadow-md transform transition duration-200 ${
+                    formData.destaque ? 'translate-x-6' : 'translate-x-0'
+                  }`} />
+                </button>
+              </div>
+
+              {/* Exibir no catálogo */}
+              <div className="flex items-center justify-between py-2 border-b border-slate-200 dark:border-[#1E293B]">
+                <span className="text-xs sm:text-sm font-bold text-slate-700 dark:text-slate-300">
+                  {formData.tipoItem === 'servico' ? 'Exibir serviço no catálogo' : 'Exibir produto no catálogo'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setFormData(prev => ({ ...prev, exibirCatalogo: !prev.exibirCatalogo }))}
+                  className={`w-12 h-6 flex items-center rounded-full p-1 transition duration-200 cursor-pointer ${
+                    formData.exibirCatalogo ? 'bg-emerald-500 dark:bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <div className={`bg-white w-4 h-4 rounded-full shadow-md transform transition duration-200 ${
+                    formData.exibirCatalogo ? 'translate-x-6' : 'translate-x-0'
+                  }`} />
+                </button>
+              </div>
+
+              {/* Exclusivo para Kit / Combo */}
+              <div className="flex items-start justify-between gap-3 py-2">
+                <div>
+                  <span className="text-xs sm:text-sm font-bold text-black dark:text-slate-100 block">
+                    Exclusivo para Kit / Combo
+                  </span>
+                  <span className="text-xs leading-relaxed text-slate-700 dark:text-slate-300 block">
+                    Quando ativado, este item não aparece para venda avulsa no Catálogo Online nem no PDV, servindo apenas para compor combos.
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setFormData(prev => ({ ...prev, exclusivoCombo: !prev.exclusivoCombo }))}
+                  className={`w-12 h-6 flex items-center rounded-full p-1 transition duration-200 cursor-pointer shrink-0 mt-0.5 ${
+                    formData.exclusivoCombo ? 'bg-emerald-500 dark:bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
+                  }`}
+                >
+                  <div className={`bg-white w-4 h-4 rounded-full shadow-md transform transition duration-200 ${
+                    formData.exclusivoCombo ? 'translate-x-6' : 'translate-x-0'
+                  }`} />
+                </button>
+              </div>
             </div>
 
             {/* SEÇÃO 5: VARIAÇÕES DO PRODUTO (MULTINÍVEL RELACIONAL SEM JSONB) */}
@@ -7896,6 +7874,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
                         {p.tipo_item === 'servico' && (
                           <span className="px-1.5 py-0.5 rounded-md text-[9px] font-black uppercase bg-indigo-100 text-indigo-900 dark:bg-indigo-500/20 dark:text-indigo-300 border border-indigo-300 dark:border-indigo-500/40 shrink-0">
                             Serviço
+                          </span>
+                        )}
+                        {p.exclusivo_combo && (
+                          <span className="px-1.5 py-0.5 rounded-md text-[9px] font-bold bg-slate-100 text-black dark:bg-slate-800 dark:text-slate-200 border border-slate-300 dark:border-slate-700 shrink-0">
+                            Exclusivo Combo
                           </span>
                         )}
                         {Boolean(mapaAnunciosShopee[p.id] && mapaAnunciosShopee[p.id].length > 0) && (() => {

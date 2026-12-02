@@ -1388,7 +1388,7 @@ export const agendamentoService = {
         modalidade_local: ag.modalidade_local || 'loja',
         cliente_endereco_id: ag.cliente_endereco_id || null,
         endereco_prestacao_snapshot: ag.endereco_prestacao_snapshot || null,
-        status_agendamento: (requerGerencia ? 'aguardando_alocacao_gerencia' : 'confirmado') as StatusAgendamento,
+        status_agendamento: (requerGerencia ? 'agendado' : 'confirmado') as StatusAgendamento,
         observacoes: ag.observacoes || null,
         criado_por_usuario_id: params.criadoPorUsuarioId || null
       };
@@ -1546,7 +1546,13 @@ export const agendamentoService = {
         query = query.eq('profissional_id', params.profissionalId);
       }
     }
-    if (params.status) query = query.eq('status_agendamento', params.status);
+    if (params.status) {
+      if (params.status === 'aguardando_alocacao_gerencia') {
+        query = query.or('status_agendamento.eq.aguardando_alocacao_gerencia,requer_acao_gerencia.eq.true');
+      } else {
+        query = query.eq('status_agendamento', params.status);
+      }
+    }
     if (params.limite) query = query.limit(params.limite);
 
     const { data: rawData, error: rawError } = await query
@@ -2775,7 +2781,9 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
   // ===========================================================================
 
   /**
-   * Lista as etapas ativas do roteiro de equipe de um serviço e seus profissionais habilitados
+   * Lista as etapas ativas do roteiro de equipe de um serviço/combo e seus profissionais habilitados.
+   * Quando houver composição em `itens_combo`, sincroniza/enriquece de forma viva com `servico_profissionais`
+   * de cada serviço filho para garantir alocação automática atualizada.
    */
   async listarEtapasEquipeServico(
     lojaId: string,
@@ -2783,16 +2791,107 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
   ): Promise<ServicoEtapaEquipe[]> {
     if (!lojaId || !produtoId) return [];
 
-    const { data: etapasRaw, error: etapasErr } = await supabase
-      .from('servico_etapas_equipe')
-      .select('*')
-      .eq('loja_id', lojaId)
-      .eq('produto_id', produtoId)
-      .eq('ativo', true)
-      .order('ordem', { ascending: true })
-      .order('offset_minutos', { ascending: true });
+    const [etapasRes, comboRes] = await Promise.all([
+      supabase
+        .from('servico_etapas_equipe')
+        .select('*')
+        .eq('loja_id', lojaId)
+        .eq('produto_id', produtoId)
+        .eq('ativo', true)
+        .order('ordem', { ascending: true })
+        .order('offset_minutos', { ascending: true }),
+      supabase
+        .from('itens_combo')
+        .select('id, produto_filho_id, ordem, offset_minutos, duracao_override_minutos')
+        .eq('loja_id', lojaId)
+        .eq('produto_combo_id', produtoId)
+        .order('ordem', { ascending: true })
+        .order('offset_minutos', { ascending: true })
+    ]);
 
-    if (etapasErr || !etapasRaw || etapasRaw.length === 0) {
+    let etapasRaw = (!etapasRes.error && Array.isArray(etapasRes.data) ? etapasRes.data : []) as any[];
+    const comboItens = (!comboRes.error && Array.isArray(comboRes.data) ? comboRes.data : []) as Array<{
+      id: string;
+      produto_filho_id: string;
+      ordem?: number;
+      offset_minutos?: number;
+      duracao_override_minutos?: number | null;
+    }>;
+
+    // Resolver profissionais vivos a partir de `itens_combo` -> `servico_profissionais`
+    const profsVivosPorOrdem = new Map<number, string[]>();
+    if (comboItens.length > 0) {
+      const filhosIds = Array.from(new Set(comboItens.map((c) => c.produto_filho_id).filter(Boolean)));
+      const [filhosProdsRes, filhosVincsRes] = await Promise.all([
+        filhosIds.length > 0
+          ? supabase
+              .from('produtos')
+              .select('id, nome, tipo_item, duracao_estimada_minutos')
+              .eq('loja_id', lojaId)
+              .in('id', filhosIds)
+          : Promise.resolve({ data: [] }),
+        filhosIds.length > 0
+          ? supabase
+              .from('servico_profissionais')
+              .select('produto_id, usuario_id')
+              .eq('loja_id', lojaId)
+              .eq('ativo', true)
+              .in('produto_id', filhosIds)
+          : Promise.resolve({ data: [] })
+      ]);
+
+      const mapaFilhos = new Map<string, { nome: string; tipo_item?: string; duracao_estimada_minutos?: number | null }>();
+      for (const fp of (filhosProdsRes.data || []) as Array<{
+        id: string;
+        nome: string;
+        tipo_item?: string;
+        duracao_estimada_minutos?: number | null;
+      }>) {
+        mapaFilhos.set(fp.id, fp);
+      }
+
+      const mapaProfsPorFilho = new Map<string, string[]>();
+      for (const v of (filhosVincsRes.data || []) as Array<{ produto_id: string; usuario_id: string }>) {
+        const arr = mapaProfsPorFilho.get(v.produto_id) || [];
+        if (!arr.includes(v.usuario_id)) arr.push(v.usuario_id);
+        mapaProfsPorFilho.set(v.produto_id, arr);
+      }
+
+      const etapasMontadasDoCombo: ServicoEtapaEquipeInput[] = comboItens
+        .filter((c) => {
+          const fp = mapaFilhos.get(c.produto_filho_id);
+          return !fp?.tipo_item || fp.tipo_item === 'servico';
+        })
+        .map((c, idx) => {
+          const fp = mapaFilhos.get(c.produto_filho_id);
+          const ordemEtapa = Number(c.ordem || idx + 1);
+          const profsIds = mapaProfsPorFilho.get(c.produto_filho_id) || [];
+          profsVivosPorOrdem.set(idx + 1, profsIds);
+          profsVivosPorOrdem.set(ordemEtapa, profsIds);
+          const duracaoEfetiva =
+            c.duracao_override_minutos && Number(c.duracao_override_minutos) > 0
+              ? Math.round(Number(c.duracao_override_minutos))
+              : Math.max(5, Number(fp?.duracao_estimada_minutos || 30));
+          return {
+            ordem: idx + 1,
+            nome_etapa: (fp?.nome || '').trim() || `Etapa ${idx + 1}`,
+            offset_minutos: Math.max(0, Math.round(Number(c.offset_minutos) || 0)),
+            duracao_minutos: duracaoEfetiva,
+            profissionais_ids: profsIds
+          };
+        });
+
+      // Backfill automático caso seja um combo legado sem linhas em `servico_etapas_equipe`
+      if (etapasRaw.length === 0 && etapasMontadasDoCombo.length > 0) {
+        try {
+          return await this.salvarEtapasEquipeServico(lojaId, produtoId, etapasMontadasDoCombo);
+        } catch (errSync) {
+          console.warn('[agendamentoService] Falha secundária ao sincronizar etapas do combo:', errSync);
+        }
+      }
+    }
+
+    if (etapasRaw.length === 0) {
       return [];
     }
 
@@ -2804,8 +2903,21 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
       .in('etapa_id', etapaIds)
       .eq('ativo', true);
 
+    const vinculosPorEtapa = new Map<string, string[]>();
+    (vinculosRaw || []).forEach((v: any) => {
+      const eId = String(v.etapa_id || '');
+      const uId = String(v.usuario_id || '');
+      if (!eId || !uId) return;
+      const arr = vinculosPorEtapa.get(eId) || [];
+      if (!arr.includes(uId)) arr.push(uId);
+      vinculosPorEtapa.set(eId, arr);
+    });
+
     const profsIdsUnicos = Array.from(
-      new Set((vinculosRaw || []).map((v: any) => String(v.usuario_id || '')).filter(Boolean))
+      new Set([
+        ...Array.from(vinculosPorEtapa.values()).flat(),
+        ...Array.from(profsVivosPorOrdem.values()).flat()
+      ].filter(Boolean))
     );
 
     const profsMap = new Map<string, UsuarioLoja>();
@@ -2820,18 +2932,10 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
       ((profsData || []) as UsuarioLoja[]).forEach((p) => profsMap.set(p.id, p));
     }
 
-    const vinculosPorEtapa = new Map<string, string[]>();
-    (vinculosRaw || []).forEach((v: any) => {
-      const eId = String(v.etapa_id || '');
-      const uId = String(v.usuario_id || '');
-      if (!eId || !uId) return;
-      const arr = vinculosPorEtapa.get(eId) || [];
-      if (!arr.includes(uId)) arr.push(uId);
-      vinculosPorEtapa.set(eId, arr);
-    });
-
-    return etapasRaw.map((e: any) => {
-      const ids = vinculosPorEtapa.get(e.id) || [];
+    return etapasRaw.map((e: any, idx: number) => {
+      const idsVivos = profsVivosPorOrdem.get(Number(e.ordem || idx + 1));
+      const idsFallback = vinculosPorEtapa.get(e.id) || [];
+      const ids = idsVivos && idsVivos.length > 0 ? idsVivos : idsFallback;
       return {
         ...(e as ServicoEtapaEquipe),
         profissionais_ids: ids,
@@ -3142,8 +3246,9 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     });
 
     if (!Number.isFinite(minInicio) || maxFim <= minInicio) {
-      // Nenhum profissional da equipe trabalha neste dia da semana
-      return [];
+      // Nenhum profissional da equipe trabalha neste dia: gera janela padrão para permitir escalonamento gerencial (Cenário B)
+      minInicio = 8 * 60;
+      maxFim = 18 * 60;
     }
 
     const duracaoTotal = Math.max(
@@ -3244,7 +3349,7 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
           agendamento.modalidade_local === 'externo'
             ? (agendamento.endereco_prestacao_snapshot || enderecoEntregaSnapshot || null)
             : null,
-        status_agendamento: (requerGerencia ? 'aguardando_alocacao_gerencia' : 'agendado') as StatusAgendamento,
+        status_agendamento: 'agendado' as StatusAgendamento,
         observacoes: agendamento.observacoes || null,
         token_confirmacao: tokenUnico
       };
