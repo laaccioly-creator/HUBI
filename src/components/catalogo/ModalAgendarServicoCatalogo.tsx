@@ -57,6 +57,27 @@ const somarDiasYmdCatalogo = (ymd: string, deltaDias: number): string => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
 
+const timeStringToMinutesCatalogo = (hhmm: string): number => {
+  const [hStr, mStr] = String(hhmm || '00:00').slice(0, 5).split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return 0;
+  return h * 60 + m;
+};
+
+const minutesToTimeStringCatalogo = (totalMin: number): string => {
+  const clamped = Math.max(0, Math.round(totalMin));
+  const h = Math.floor(clamped / 60) % 24;
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+};
+
+const obterDiaSemanaCatalogo = (ymd: string): number => {
+  const p = String(ymd || '').split('-').map(Number);
+  if (p.length !== 3 || !p[0] || !p[1] || !p[2]) return 1;
+  return new Date(p[0], p[1] - 1, p[2]).getDay();
+};
+
 export interface ModalAgendarServicoCatalogoProps {
   isOpen: boolean;
   onClose: () => void;
@@ -108,10 +129,27 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
   const [slotsEquipe, setSlotsEquipe] = useState<SlotDisponibilidadeEquipe[]>([]);
   const [slotEquipeSelecionado, setSlotEquipeSelecionado] = useState<SlotDisponibilidadeEquipe | null>(null);
   const [etapasCombo, setEtapasCombo] = useState<ServicoEtapaEquipe[]>([]);
+  const [tetoExpedientePorDiaSemana, setTetoExpedientePorDiaSemana] = useState<Record<number, number>>({});
   const [carregandoSlots, setCarregandoSlots] = useState<boolean>(false);
   const [observacoesCliente, setObservacoesCliente] = useState<string>('');
 
   const carouselRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!isOpen || !lojaId) return;
+    let ativo = true;
+    agendamentoService
+      .obterTetoExpedienteSalaoPorDiaSemana(lojaId)
+      .then((mapa) => {
+        if (ativo) setTetoExpedientePorDiaSemana(mapa);
+      })
+      .catch(() => {
+        // Fallback padrão 18:00 tratado no cálculo de limite
+      });
+    return () => {
+      ativo = false;
+    };
+  }, [isOpen, lojaId]);
 
   // Carrega etapas do combo para identificar imediatamente cronograma multi-dias / duração por dia
   useEffect(() => {
@@ -351,6 +389,177 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
     return lista;
   }, []);
 
+  const duracaoMinutos = produto.duracao_estimada_minutos || 30;
+
+  type ErroBloqueioCatalogo = {
+    horaSelecionada: string;
+    duracaoFormatada: string;
+    horaFimPrevista: string;
+    motivoTeto: string;
+    ultimoInicioValidoMin: number;
+    ultimoInicioValidoFmt: string | null;
+  };
+
+  const { limitePrincipalCatalogo, validarSlotEquipeCatalogo } = useMemo(() => {
+    const fimExpPrincipal = tetoExpedientePorDiaSemana[obterDiaSemanaCatalogo(dataSelecionada)] ?? 18 * 60;
+    const horaEvMin = exigeDataEvento && horaEvento ? timeStringToMinutesCatalogo(horaEvento) : null;
+    const ehDiaEventoPrincipal = Boolean(
+      exigeDataEvento && dataEvento && dataSelecionada === dataEvento
+    );
+    const duracaoPrincipal = ehModoEquipe
+      ? resumoMultiDias.ehMultiDias && resumoMultiDias.dias.length > 0
+        ? resumoMultiDias.dias[0].duracaoMin
+        : resumoMultiDias.duracaoTotalReal || duracaoMinutos
+      : duracaoMinutos;
+
+    const tetoPrincipal =
+      ehDiaEventoPrincipal && horaEvMin !== null
+        ? Math.min(fimExpPrincipal, horaEvMin)
+        : fimExpPrincipal;
+    const limitadoPorEvPrincipal =
+      ehDiaEventoPrincipal && horaEvMin !== null && horaEvMin <= fimExpPrincipal;
+    const ultimoInicioPrincipal = tetoPrincipal - duracaoPrincipal;
+
+    const avaliarSlotEquipe = (slot: SlotDisponibilidadeEquipe): ErroBloqueioCatalogo | null => {
+      const iniMin = timeStringToMinutesCatalogo(slot.hora_inicio);
+      if (iniMin > ultimoInicioPrincipal) {
+        const fimPrev = iniMin + duracaoPrincipal;
+        return {
+          horaSelecionada: slot.hora_inicio,
+          duracaoFormatada: formatarHorasMin(duracaoPrincipal),
+          horaFimPrevista: minutesToTimeStringCatalogo(fimPrev),
+          motivoTeto: limitadoPorEvPrincipal
+            ? `o horário do evento (${minutesToTimeStringCatalogo(horaEvMin!)})`
+            : `o expediente do salão (${minutesToTimeStringCatalogo(fimExpPrincipal)})`,
+          ultimoInicioValidoMin: ultimoInicioPrincipal,
+          ultimoInicioValidoFmt:
+            ultimoInicioPrincipal >= 0
+              ? minutesToTimeStringCatalogo(ultimoInicioPrincipal)
+              : null
+        };
+      }
+
+      if (slot.alocacoesSugeridas && slot.alocacoesSugeridas.length > 0) {
+        const porData = new Map<string, typeof slot.alocacoesSugeridas>();
+        for (const al of slot.alocacoesSugeridas) {
+          const dt = al.data_execucao || dataSelecionada;
+          const arr = porData.get(dt) || [];
+          arr.push(al);
+          porData.set(dt, arr);
+        }
+
+        for (const [dt, alocsDia] of porData.entries()) {
+          const fimExpDia = tetoExpedientePorDiaSemana[obterDiaSemanaCatalogo(dt)] ?? 18 * 60;
+          const ehDiaEv = Boolean(exigeDataEvento && dataEvento && dt === dataEvento);
+          const tetoDia =
+            ehDiaEv && horaEvMin !== null ? Math.min(fimExpDia, horaEvMin) : fimExpDia;
+          const limEvDia = ehDiaEv && horaEvMin !== null && horaEvMin <= fimExpDia;
+          const minIniDia = Math.min(...alocsDia.map((a) => timeStringToMinutesCatalogo(a.hora_inicio)));
+          const maxFimDia = Math.max(...alocsDia.map((a) => timeStringToMinutesCatalogo(a.hora_fim)));
+          const durDia = Math.max(0, maxFimDia - minIniDia);
+          if (maxFimDia > tetoDia) {
+            const ultimoIniDia = tetoDia - durDia;
+            return {
+              horaSelecionada: minutesToTimeStringCatalogo(minIniDia),
+              duracaoFormatada: formatarHorasMin(durDia),
+              horaFimPrevista: minutesToTimeStringCatalogo(maxFimDia),
+              motivoTeto: limEvDia
+                ? `o horário do evento (${minutesToTimeStringCatalogo(horaEvMin!)})`
+                : `o expediente do salão (${minutesToTimeStringCatalogo(fimExpDia)})`,
+              ultimoInicioValidoMin: ultimoIniDia,
+              ultimoInicioValidoFmt:
+                ultimoIniDia >= 0 ? minutesToTimeStringCatalogo(ultimoIniDia) : null
+            };
+          }
+        }
+      }
+
+      return null;
+    };
+
+    return {
+      limitePrincipalCatalogo: {
+        fimExpPrincipal,
+        horaEvMin,
+        limitadoPorEvPrincipal,
+        duracaoPrincipal,
+        ultimoInicioPrincipal
+      },
+      validarSlotEquipeCatalogo: avaliarSlotEquipe
+    };
+  }, [
+    tetoExpedientePorDiaSemana,
+    dataSelecionada,
+    exigeDataEvento,
+    horaEvento,
+    dataEvento,
+    ehModoEquipe,
+    resumoMultiDias.ehMultiDias,
+    resumoMultiDias.dias,
+    resumoMultiDias.duracaoTotalReal,
+    duracaoMinutos
+  ]);
+
+  const erroBloqueanteCatalogo = useMemo((): ErroBloqueioCatalogo | null => {
+    if (ehModoEquipe) {
+      if (!slotEquipeSelecionado) return null;
+      return validarSlotEquipeCatalogo(slotEquipeSelecionado);
+    }
+    if (!slotSelecionado) return null;
+    const iniMin = timeStringToMinutesCatalogo(slotSelecionado.hora_inicio);
+    if (iniMin <= limitePrincipalCatalogo.ultimoInicioPrincipal) return null;
+    return {
+      horaSelecionada: slotSelecionado.hora_inicio,
+      duracaoFormatada: formatarHorasMin(limitePrincipalCatalogo.duracaoPrincipal),
+      horaFimPrevista: minutesToTimeStringCatalogo(iniMin + limitePrincipalCatalogo.duracaoPrincipal),
+      motivoTeto: limitePrincipalCatalogo.limitadoPorEvPrincipal
+        ? `o horário do evento (${minutesToTimeStringCatalogo(limitePrincipalCatalogo.horaEvMin!)})`
+        : `o expediente do salão (${minutesToTimeStringCatalogo(limitePrincipalCatalogo.fimExpPrincipal)})`,
+      ultimoInicioValidoMin: limitePrincipalCatalogo.ultimoInicioPrincipal,
+      ultimoInicioValidoFmt:
+        limitePrincipalCatalogo.ultimoInicioPrincipal >= 0
+          ? minutesToTimeStringCatalogo(limitePrincipalCatalogo.ultimoInicioPrincipal)
+          : null
+    };
+  }, [
+    ehModoEquipe,
+    slotEquipeSelecionado,
+    slotSelecionado,
+    validarSlotEquipeCatalogo,
+    limitePrincipalCatalogo
+  ]);
+
+  const primeiroSlotValidoCatalogo = useMemo(() => {
+    if (!erroBloqueanteCatalogo) return null;
+    if (ehModoEquipe) {
+      return (
+        slotsEquipe.find((s) => {
+          const ehSlotMulti = Boolean(s.comboMultiDias || resumoMultiDias.ehMultiDias);
+          const bloqueadoBase =
+            !ehSlotMulti && !s.disponivelCompleto && !permiteEscalonamentoGerencia && !produto.eh_combo;
+          return !bloqueadoBase && validarSlotEquipeCatalogo(s) === null;
+        }) || null
+      );
+    }
+    return (
+      slots.find(
+        (s) =>
+          s.disponivel &&
+          timeStringToMinutesCatalogo(s.hora_inicio) <= limitePrincipalCatalogo.ultimoInicioPrincipal
+      ) || null
+    );
+  }, [
+    erroBloqueanteCatalogo,
+    ehModoEquipe,
+    slotsEquipe,
+    slots,
+    resumoMultiDias.ehMultiDias,
+    permiteEscalonamentoGerencia,
+    produto.eh_combo,
+    validarSlotEquipeCatalogo,
+    limitePrincipalCatalogo.ultimoInicioPrincipal
+  ]);
+
   const handleConfirmar = () => {
     if (exigeDataEvento) {
       if (!dataEvento) {
@@ -365,6 +574,14 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
         alert('A data de início escolhida não pode ser posterior à data do evento.');
         return;
       }
+    }
+    if (erroBloqueanteCatalogo) {
+      alert(
+        erroBloqueanteCatalogo.ultimoInicioValidoFmt
+          ? `Não é possível atender iniciando às ${erroBloqueanteCatalogo.horaSelecionada}: este dia exige ${erroBloqueanteCatalogo.duracaoFormatada} e terminaria às ${erroBloqueanteCatalogo.horaFimPrevista}, ultrapassando ${erroBloqueanteCatalogo.motivoTeto}. Selecione um horário até ${erroBloqueanteCatalogo.ultimoInicioValidoFmt}.`
+          : `A duração (${erroBloqueanteCatalogo.duracaoFormatada}) ultrapassa ${erroBloqueanteCatalogo.motivoTeto}.`
+      );
+      return;
     }
     if (ehModoEquipe) {
       if (!slotEquipeSelecionado) {
@@ -438,8 +655,6 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
     });
     onClose();
   };
-
-  const duracaoMinutos = produto.duracao_estimada_minutos || 30;
 
   if (!isOpen) return null;
 
@@ -890,29 +1105,38 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                     {slotsEquipe.map((slot) => {
                       const isSel = slotEquipeSelecionado?.hora_inicio === slot.hora_inicio;
                       const ehSlotMultiDias = Boolean(slot.comboMultiDias || resumoMultiDias.ehMultiDias);
+                      const slotInviavel = validarSlotEquipeCatalogo(slot) !== null;
                       const bloqueado =
-                        !ehSlotMultiDias &&
-                        !slot.disponivelCompleto &&
-                        !permiteEscalonamentoGerencia &&
-                        !produto.eh_combo;
+                        slotInviavel ||
+                        (!ehSlotMultiDias &&
+                          !slot.disponivelCompleto &&
+                          !permiteEscalonamentoGerencia &&
+                          !produto.eh_combo);
                       return (
                         <button
                           key={slot.hora_inicio}
                           type="button"
                           disabled={bloqueado}
-                          onClick={() => setSlotEquipeSelecionado(slot)}
-                          className={`py-2.5 px-2.5 rounded-xl border text-xs font-bold transition flex flex-col items-center justify-center cursor-pointer ${
+                          title={
+                            slotInviavel
+                              ? 'Horário insuficiente para a duração deste dia'
+                              : undefined
+                          }
+                          onClick={() => {
+                            if (!bloqueado) setSlotEquipeSelecionado(slot);
+                          }}
+                          className={`py-2.5 px-2.5 rounded-xl border text-xs font-bold transition flex flex-col items-center justify-center ${
                             bloqueado
                               ? 'opacity-35 cursor-not-allowed bg-slate-100 dark:bg-slate-900/30 border-slate-300 dark:border-slate-800 text-slate-500 line-through'
                               : isSel
-                              ? 'bg-emerald-300 text-black border-emerald-400 shadow-sm ring-2 ring-emerald-400/50'
+                              ? 'bg-emerald-300 text-black border-emerald-400 shadow-sm ring-2 ring-emerald-400/50 cursor-pointer'
                               : slot.disponivelCompleto || ehSlotMultiDias
                               ? isDark
-                                ? 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-white'
-                                : 'bg-white hover:bg-emerald-50 border-slate-300 text-black'
+                                ? 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-white cursor-pointer'
+                                : 'bg-white hover:bg-emerald-50 border-slate-300 text-black cursor-pointer'
                               : isDark
-                              ? 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30 text-amber-300'
-                              : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-black'
+                              ? 'bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/30 text-amber-300 cursor-pointer'
+                              : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-black cursor-pointer'
                           }`}
                         >
                           <span className="text-xs font-black">{slot.hora_inicio}</span>
@@ -985,6 +1209,37 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                       </span>
                     </div>
                   )}
+
+                  {erroBloqueanteCatalogo && (
+                    <div className="p-3.5 rounded-xl border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-100 space-y-2">
+                      <div className="flex items-start gap-2 text-xs sm:text-sm font-semibold leading-relaxed">
+                        <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                        <span>
+                          {erroBloqueanteCatalogo.ultimoInicioValidoFmt ? (
+                            <>
+                              Não é possível atender iniciando às <strong>{erroBloqueanteCatalogo.horaSelecionada}</strong>: este dia exige{' '}
+                              <strong>{erroBloqueanteCatalogo.duracaoFormatada}</strong> e terminaria às{' '}
+                              <strong>{erroBloqueanteCatalogo.horaFimPrevista}</strong>, ultrapassando {erroBloqueanteCatalogo.motivoTeto}. Selecione um horário até{' '}
+                              <strong>{erroBloqueanteCatalogo.ultimoInicioValidoFmt}</strong>.
+                            </>
+                          ) : (
+                            <>
+                              A duração ({erroBloqueanteCatalogo.duracaoFormatada}) ultrapassa {erroBloqueanteCatalogo.motivoTeto}.
+                            </>
+                          )}
+                        </span>
+                      </div>
+                      {primeiroSlotValidoCatalogo && (
+                        <button
+                          type="button"
+                          onClick={() => setSlotEquipeSelecionado(primeiroSlotValidoCatalogo as SlotDisponibilidadeEquipe)}
+                          className="px-3 py-1.5 rounded-xl text-xs font-bold border border-rose-400 dark:border-rose-500/50 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 hover:bg-rose-100 dark:hover:bg-slate-700 transition cursor-pointer"
+                        >
+                          Selecionar {primeiroSlotValidoCatalogo.hora_inicio}
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               )
             ) : slots.length === 0 ? (
@@ -996,31 +1251,74 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                 Nenhum horário livre para este profissional em {formatarDataPtBr(dataSelecionada)}. Selecione outro dia acima.
               </div>
             ) : (
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto p-1">
-                {slots.map((slot) => {
-                  const isSel = slotSelecionado?.hora_inicio === slot.hora_inicio;
-                  return (
-                    <button
-                      key={slot.hora_inicio}
-                      type="button"
-                      disabled={!slot.disponivel}
-                      onClick={() => setSlotSelecionado(slot)}
-                      className={`py-2 px-2 rounded-xl border text-xs font-bold transition flex flex-col items-center justify-center cursor-pointer ${
-                        !slot.disponivel
-                          ? 'opacity-30 cursor-not-allowed bg-slate-900/30 border-slate-800 text-slate-500 line-through'
-                          : isSel
-                          ? 'bg-emerald-600 text-white border-emerald-500 shadow-md shadow-emerald-600/20'
-                          : isDark
-                          ? 'bg-slate-900 hover:bg-slate-850 border-slate-800 text-slate-200'
-                          : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800'
-                      }`}
-                      title={slot.motivo_indisponibilidade}
-                    >
-                      <span className="text-xs font-black">{slot.hora_inicio}</span>
-                      <span className="text-[9px] opacity-75">às {slot.hora_fim}</span>
-                    </button>
-                  );
-                })}
+              <div className="space-y-3">
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto p-1">
+                  {slots.map((slot) => {
+                    const isSel = slotSelecionado?.hora_inicio === slot.hora_inicio;
+                    const slotInviavel =
+                      timeStringToMinutesCatalogo(slot.hora_inicio) >
+                      limitePrincipalCatalogo.ultimoInicioPrincipal;
+                    const desabilitado = !slot.disponivel || slotInviavel;
+                    return (
+                      <button
+                        key={slot.hora_inicio}
+                        type="button"
+                        disabled={desabilitado}
+                        onClick={() => {
+                          if (!desabilitado) setSlotSelecionado(slot);
+                        }}
+                        className={`py-2 px-2 rounded-xl border text-xs font-bold transition flex flex-col items-center justify-center ${
+                          desabilitado
+                            ? 'opacity-30 cursor-not-allowed bg-slate-900/30 border-slate-800 text-slate-500 line-through'
+                            : isSel
+                            ? 'bg-emerald-600 text-white border-emerald-500 shadow-md shadow-emerald-600/20 cursor-pointer'
+                            : isDark
+                            ? 'bg-slate-900 hover:bg-slate-850 border-slate-800 text-slate-200 cursor-pointer'
+                            : 'bg-slate-50 hover:bg-slate-100 border-slate-200 text-slate-800 cursor-pointer'
+                        }`}
+                        title={
+                          slotInviavel
+                            ? 'Horário insuficiente para a duração deste dia'
+                            : slot.motivo_indisponibilidade
+                        }
+                      >
+                        <span className="text-xs font-black">{slot.hora_inicio}</span>
+                        <span className="text-[9px] opacity-75">às {slot.hora_fim}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {erroBloqueanteCatalogo && (
+                  <div className="p-3.5 rounded-xl border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-100 space-y-2">
+                    <div className="flex items-start gap-2 text-xs sm:text-sm font-semibold leading-relaxed">
+                      <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+                      <span>
+                        {erroBloqueanteCatalogo.ultimoInicioValidoFmt ? (
+                          <>
+                            Não é possível atender iniciando às <strong>{erroBloqueanteCatalogo.horaSelecionada}</strong>: este dia exige{' '}
+                            <strong>{erroBloqueanteCatalogo.duracaoFormatada}</strong> e terminaria às{' '}
+                            <strong>{erroBloqueanteCatalogo.horaFimPrevista}</strong>, ultrapassando {erroBloqueanteCatalogo.motivoTeto}. Selecione um horário até{' '}
+                            <strong>{erroBloqueanteCatalogo.ultimoInicioValidoFmt}</strong>.
+                          </>
+                        ) : (
+                          <>
+                            A duração ({erroBloqueanteCatalogo.duracaoFormatada}) ultrapassa {erroBloqueanteCatalogo.motivoTeto}.
+                          </>
+                        )}
+                      </span>
+                    </div>
+                    {primeiroSlotValidoCatalogo && (
+                      <button
+                        type="button"
+                        onClick={() => setSlotSelecionado(primeiroSlotValidoCatalogo as SlotHorarioDisponivel)}
+                        className="px-3 py-1.5 rounded-xl text-xs font-bold border border-rose-400 dark:border-rose-500/50 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 hover:bg-rose-100 dark:hover:bg-slate-700 transition cursor-pointer"
+                      >
+                        Selecionar {primeiroSlotValidoCatalogo.hora_inicio}
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -1070,15 +1368,17 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
           <button
             type="button"
             disabled={
+              Boolean(erroBloqueanteCatalogo) ||
               (exigeDataEvento && (!dataEvento || dataSelecionada > dataEvento)) ||
               (ehModoEquipe ? !slotEquipeSelecionado : (!slotSelecionado || !profissionalSelecionado))
             }
             onClick={handleConfirmar}
-            className={`w-full py-3.5 rounded-2xl font-black text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition cursor-pointer shadow-sm active:scale-98 ${
+            className={`w-full py-3.5 rounded-2xl font-black text-xs sm:text-sm uppercase tracking-wider flex items-center justify-center gap-2 transition shadow-sm active:scale-98 ${
+              Boolean(erroBloqueanteCatalogo) ||
               (exigeDataEvento && (!dataEvento || dataSelecionada > dataEvento)) ||
               (ehModoEquipe ? !slotEquipeSelecionado : (!slotSelecionado || !profissionalSelecionado))
-                ? 'bg-slate-200 text-slate-500 border border-slate-300 cursor-not-allowed opacity-60 dark:bg-slate-800 dark:border-slate-700'
-                : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
+                ? 'bg-slate-200 text-slate-500 border border-slate-300 cursor-not-allowed opacity-50 dark:bg-slate-800 dark:border-slate-700'
+                : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 cursor-pointer'
             }`}
           >
             <CheckCircle2 className="w-4 h-4" />

@@ -85,6 +85,8 @@ import { SeletorCategoriasHibrido } from './ui/SeletorCategoriasHibrido';
 import {
   produtoPertenceAoFiltroCategoria,
   agruparProdutosPorBlocosDeCategoria,
+  agruparItensPorCategoriaFolha,
+  deveAgruparPorSubcategoria,
   obterTextoBadgeCategoriaProduto
 } from '../utils/categoriasHierarquia';
 
@@ -2779,8 +2781,22 @@ export const PosCheckout: React.FC = () => {
             <div className="flex items-center justify-center h-full text-slate-500 text-sm">Nenhum produto encontrado.</div>
           ) : (
             <div className="space-y-5">
-              {blocosProdutosPDV.map((bloco) => (
-                <section key={bloco.categoriaId} className="space-y-2.5">
+              {blocosProdutosPDV.map((bloco) => {
+                const agruparPorSubcategoria = deveAgruparPorSubcategoria(
+                  categoriaSelecionada,
+                  categoriasOrdenadas,
+                  loja?.id
+                );
+                const subgruposFolha = agruparPorSubcategoria
+                  ? agruparItensPorCategoriaFolha(bloco.produtos, categoriasOrdenadas, loja?.id)
+                  : [{ categoriaId: bloco.categoriaId, categoriaNome: '', itens: bloco.produtos }];
+                const ocultarCabecalhoSubgrupoUnico =
+                  Boolean(bloco.categoriaNome) &&
+                  subgruposFolha.length === 1 &&
+                  subgruposFolha[0].categoriaId === bloco.categoriaId;
+
+                return (
+                <section key={bloco.categoriaId} className="space-y-3">
                   {categoriaSelecionada === 'todas' && bloco.categoriaNome && (
                     <div className={`flex items-center gap-2 pt-1 pb-1 border-b ${
                       isDark ? 'border-slate-800' : 'border-slate-300'
@@ -2801,130 +2817,160 @@ export const PosCheckout: React.FC = () => {
                     </div>
                   )}
 
-                  <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 gap-2">
-                    {bloco.produtos.map((produto) => {
-                      const fotoUrl = produto.fotos_urls?.[0];
-                      const ehServico = produto.tipo_item === 'servico';
-                      const estoqueQtd = produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0
-                        ? produto.variacoes.reduce((acc, v) => acc + Number(v.quantidade_estoque || 0), 0)
-                        : Number(produto.quantidade_estoque ?? 0);
-                      const isEsgotado = !ehServico && estoqueQtd <= 0;
-                      const temEstoqueBaixo = !ehServico && estoqueQtd > 0 && estoqueQtd <= Number(produto.estoque_minimo_alerta || 0);
+                  <div className="space-y-4">
+                    {subgruposFolha.map((subgrupo) => (
+                      <div key={subgrupo.categoriaId || 'sem-categoria'} className="space-y-2">
+                        {agruparPorSubcategoria &&
+                          subgrupo.categoriaNome &&
+                          !ocultarCabecalhoSubgrupoUnico && (
+                            <div className="flex items-center gap-2 pl-2.5 border-l-4 border-emerald-500 py-0.5">
+                              <h3
+                                className={`text-xs sm:text-sm font-bold tracking-tight ${
+                                  isDark ? 'text-slate-100' : 'text-slate-900'
+                                }`}
+                              >
+                                {subgrupo.categoriaNome}
+                              </h3>
+                              <span
+                                className={`text-[11px] font-bold px-2 py-0.5 rounded-full ${
+                                  isDark
+                                    ? 'bg-slate-800 text-slate-300'
+                                    : 'bg-slate-200 text-slate-800'
+                                }`}
+                              >
+                                {subgrupo.itens.length}
+                              </span>
+                            </div>
+                          )}
 
-                      let precoFinal = produto.preco_venda_varejo;
-                      if (tabelaPrecoCalculada === 'atacado' && produto.preco_venda_atacado) {
-                        precoFinal = produto.preco_venda_atacado;
-                      } else if (tabelaPrecoCalculada === 'autoatacado' && produto.preco_venda_autoatacado) {
-                        precoFinal = produto.preco_venda_autoatacado;
-                      } else if (produto.promocao_ativa && Number(produto.preco_promocional) > 0) {
-                        precoFinal = Number(produto.preco_promocional);
-                      }
-                      const precoOriginal = (produto.promocao_ativa && Number(produto.preco_promocional) > 0 && precoFinal !== produto.preco_venda_varejo)
-                        ? produto.preco_venda_varejo
-                        : null;
-                      const nomeSubOuCat = obterTextoBadgeCategoriaProduto(produto, categorias, loja?.id);
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-4 xl:grid-cols-5 gap-2">
+                          {subgrupo.itens.map((produto) => {
+                            const fotoUrl = produto.fotos_urls?.[0];
+                            const ehServico = produto.tipo_item === 'servico';
+                            const estoqueQtd = produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0
+                              ? produto.variacoes.reduce((acc, v) => acc + Number(v.quantidade_estoque || 0), 0)
+                              : Number(produto.quantidade_estoque ?? 0);
+                            const isEsgotado = !ehServico && estoqueQtd <= 0;
+                            const temEstoqueBaixo = !ehServico && estoqueQtd > 0 && estoqueQtd <= Number(produto.estoque_minimo_alerta || 0);
 
-                      return (
-                        <div
-                          key={produto.id}
-                          onClick={() => {
-                            if (isEdicaoTravada) {
-                              mostrarAviso('Alteração de itens bloqueada para pedidos com status diferente de pendente.');
-                              return;
+                            let precoFinal = produto.preco_venda_varejo;
+                            if (tabelaPrecoCalculada === 'atacado' && produto.preco_venda_atacado) {
+                              precoFinal = produto.preco_venda_atacado;
+                            } else if (tabelaPrecoCalculada === 'autoatacado' && produto.preco_venda_autoatacado) {
+                              precoFinal = produto.preco_venda_autoatacado;
+                            } else if (produto.promocao_ativa && Number(produto.preco_promocional) > 0) {
+                              precoFinal = Number(produto.preco_promocional);
                             }
-                            if (produto?.tem_variacoes && produto?.variacoes && (produto.variacoes?.length || 0) > 0) {
-                              setProdutoModalVariacao(produto);
-                            } else if (ehProdutoFracionado(produto)) {
-                              setItemPesagemModal({ produto, quantidadeAtual: 1 });
-                            } else if (produto.tipo_item === 'servico') {
-                              if (produto.requer_agendamento) {
-                                setAgendamentoModal({
-                                  aberto: true,
-                                  produto,
-                                  agendamentoExistente: null
-                                });
-                              } else {
-                                adicionarItem(produto);
-                              }
-                            } else {
-                              adicionarItem(produto);
-                            }
-                          }}
-                          className={`p-2 cursor-pointer transition-all duration-150 flex flex-col justify-between group shadow-sm active:scale-[0.98] rounded-xl ${
-                            isDark
-                              ? 'bg-[#000000] hover:bg-slate-950 border border-slate-700 hover:border-emerald-400'
-                              : 'bg-white hover:bg-slate-50 border-2 border-slate-300 hover:border-slate-400'
-                          }`}
-                        >
-                          <div>
-                            <div className={`relative aspect-square rounded-lg overflow-hidden ${isDark ? 'bg-slate-950' : 'bg-slate-100'} mb-1.5`}>
-                              {fotoUrl ? (
-                                <img src={fotoUrl} alt={produto.nome} className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
-                              ) : (
-                                <div className={`w-full h-full flex items-center justify-center p-1 border select-none ${
-                                  isDark ? 'bg-slate-800 border-slate-700 text-slate-500' : 'bg-slate-100 border-slate-200 text-slate-400'
-                                }`}>
-                                  <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
-                                </div>
-                              )}
-                              {produto.eh_combo && (
-                                <span className="absolute top-1 left-1 z-10 bg-emerald-300 text-black border border-emerald-400 font-bold text-[8px] px-1.5 py-0.5 rounded shadow uppercase tracking-wider">
-                                  Kit / Combo
-                                </span>
-                              )}
-                              {isEsgotado ? (
-                                <div className="absolute inset-0 bg-black/65 backdrop-blur-[1px] flex items-center justify-center p-1">
-                                  <span className="bg-rose-600 text-white font-black text-[9px] px-1.5 py-0.5 rounded shadow uppercase tracking-wider">
-                                    Esgotado
-                                  </span>
-                                </div>
-                              ) : (
-                                <>
-                                  {produto.promocao_ativa && Number(produto.preco_promocional) > 0 && (
-                                    <span className="absolute bottom-1 left-1 bg-rose-600 text-white font-black text-[8px] px-1.5 py-0.5 rounded shadow uppercase tracking-wider">
-                                      PROMO
+                            const precoOriginal = (produto.promocao_ativa && Number(produto.preco_promocional) > 0 && precoFinal !== produto.preco_venda_varejo)
+                              ? produto.preco_venda_varejo
+                              : null;
+                            const nomeSubOuCat = obterTextoBadgeCategoriaProduto(produto, categorias, loja?.id);
+
+                            return (
+                              <div
+                                key={produto.id}
+                                onClick={() => {
+                                  if (isEdicaoTravada) {
+                                    mostrarAviso('Alteração de itens bloqueada para pedidos com status diferente de pendente.');
+                                    return;
+                                  }
+                                  if (produto?.tem_variacoes && produto?.variacoes && (produto.variacoes?.length || 0) > 0) {
+                                    setProdutoModalVariacao(produto);
+                                  } else if (ehProdutoFracionado(produto)) {
+                                    setItemPesagemModal({ produto, quantidadeAtual: 1 });
+                                  } else if (produto.tipo_item === 'servico') {
+                                    if (produto.requer_agendamento) {
+                                      setAgendamentoModal({
+                                        aberto: true,
+                                        produto,
+                                        agendamentoExistente: null
+                                      });
+                                    } else {
+                                      adicionarItem(produto);
+                                    }
+                                  } else {
+                                    adicionarItem(produto);
+                                  }
+                                }}
+                                className={`p-2 cursor-pointer transition-all duration-150 flex flex-col justify-between group shadow-sm active:scale-[0.98] rounded-xl ${
+                                  isDark
+                                    ? 'bg-[#000000] hover:bg-slate-950 border border-slate-700 hover:border-emerald-400'
+                                    : 'bg-white hover:bg-slate-50 border-2 border-slate-300 hover:border-slate-400'
+                                }`}
+                              >
+                                <div>
+                                  <div className={`relative aspect-square rounded-lg overflow-hidden ${isDark ? 'bg-slate-950' : 'bg-slate-100'} mb-1.5`}>
+                                    {fotoUrl ? (
+                                      <img src={fotoUrl} alt={produto.nome} className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                                    ) : (
+                                      <div className={`w-full h-full flex items-center justify-center p-1 border select-none ${
+                                        isDark ? 'bg-slate-800 border-slate-700 text-slate-500' : 'bg-slate-100 border-slate-200 text-slate-400'
+                                      }`}>
+                                        <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
+                                      </div>
+                                    )}
+                                    {produto.eh_combo && (
+                                      <span className="absolute top-1 left-1 z-10 bg-emerald-300 text-black border border-emerald-400 font-bold text-[8px] px-1.5 py-0.5 rounded shadow uppercase tracking-wider">
+                                        Kit / Combo
+                                      </span>
+                                    )}
+                                    {isEsgotado ? (
+                                      <div className="absolute inset-0 bg-black/65 backdrop-blur-[1px] flex items-center justify-center p-1">
+                                        <span className="bg-rose-600 text-white font-black text-[9px] px-1.5 py-0.5 rounded shadow uppercase tracking-wider">
+                                          Esgotado
+                                        </span>
+                                      </div>
+                                    ) : (
+                                      <>
+                                        {produto.promocao_ativa && Number(produto.preco_promocional) > 0 && (
+                                          <span className="absolute bottom-1 left-1 bg-rose-600 text-white font-black text-[8px] px-1.5 py-0.5 rounded shadow uppercase tracking-wider">
+                                            PROMO
+                                          </span>
+                                        )}
+                                        {temEstoqueBaixo ? (
+                                          <span className="absolute top-1 right-1 z-10 bg-amber-500/90 text-slate-950 font-black text-[8px] px-1 py-0.2 rounded shadow">
+                                            Est: {estoqueQtd}
+                                          </span>
+                                        ) : null}
+                                      </>
+                                    )}
+                                  </div>
+
+                                  <h3 className={`font-bold text-[11px] sm:text-xs line-clamp-2 leading-tight ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
+                                    {produto.nome}
+                                  </h3>
+                                  {!agruparPorSubcategoria && nomeSubOuCat && (
+                                    <span className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate block mt-0.5">
+                                      {nomeSubOuCat}
                                     </span>
                                   )}
-                                  {temEstoqueBaixo ? (
-                                    <span className="absolute top-1 right-1 z-10 bg-amber-500/90 text-slate-950 font-black text-[8px] px-1 py-0.2 rounded shadow">
-                                      Est: {estoqueQtd}
+                                </div>
+
+                                <div className={`mt-1.5 pt-1.5 border-t flex items-center justify-between ${isDark ? 'border-slate-800/80' : 'border-slate-200'}`}>
+                                  <div className="flex items-baseline gap-1.5 overflow-hidden">
+                                    <span className={`font-black text-xs ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                                      R$ {Number(precoFinal).toFixed(2)}{ehProdutoFracionado(produto) ? `/${obterSiglaUnidade(produto)}` : ''}
                                     </span>
-                                  ) : null}
-                                </>
-                              )}
-                            </div>
-
-                            <h3 className={`font-bold text-[11px] sm:text-xs line-clamp-2 leading-tight ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
-                              {produto.nome}
-                            </h3>
-                            {nomeSubOuCat && (
-                              <span className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate block mt-0.5">
-                                {nomeSubOuCat}
-                              </span>
-                            )}
-                          </div>
-
-                          <div className={`mt-1.5 pt-1.5 border-t flex items-center justify-between ${isDark ? 'border-slate-800/80' : 'border-slate-200'}`}>
-                            <div className="flex items-baseline gap-1.5 overflow-hidden">
-                              <span className={`font-black text-xs ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
-                                R$ {Number(precoFinal).toFixed(2)}{ehProdutoFracionado(produto) ? `/${obterSiglaUnidade(produto)}` : ''}
-                              </span>
-                              {precoOriginal && (
-                                <span className="text-[10px] text-slate-400 line-through">
-                                  R$ {Number(precoOriginal).toFixed(2)}
-                                </span>
-                              )}
-                            </div>
-                            <span className={`w-5 h-5 rounded-md flex items-center justify-center transition shrink-0 ${isDark ? 'bg-emerald-500/10 text-emerald-400 group-hover:bg-emerald-500 group-hover:text-white' : 'bg-emerald-50 text-emerald-700 border border-emerald-300 group-hover:bg-emerald-600 group-hover:text-white'}`}>
-                              <Plus className="w-3 h-3" />
-                            </span>
-                          </div>
+                                    {precoOriginal && (
+                                      <span className="text-[10px] text-slate-400 line-through">
+                                        R$ {Number(precoOriginal).toFixed(2)}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <span className={`w-5 h-5 rounded-md flex items-center justify-center transition shrink-0 ${isDark ? 'bg-emerald-500/10 text-emerald-400 group-hover:bg-emerald-500 group-hover:text-white' : 'bg-emerald-50 text-emerald-700 border border-emerald-300 group-hover:bg-emerald-600 group-hover:text-white'}`}>
+                                    <Plus className="w-3 h-3" />
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
-                      );
-                    })}
+                      </div>
+                    ))}
                   </div>
                 </section>
-              ))}
+                );
+              })}
             </div>
           )}
         </div>

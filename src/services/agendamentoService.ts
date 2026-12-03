@@ -5169,5 +5169,70 @@ Qualquer dúvida, estamos à disposição!`.trim();
     if (errUpdateAloc) {
       console.warn('[agendamentoService] Aviso ao cancelar alocações do pedido:', errUpdateAloc);
     }
+  },
+
+  /**
+   * Obtém o teto de encerramento comercial do salão por dia da semana (0..6) em minutos
+   * com base na grade ativa de `profissional_horarios` (fallback 18:00 = 1080 min).
+   */
+  async obterTetoExpedienteSalaoPorDiaSemana(
+    lojaId: string,
+    profissionaisIds?: string[]
+  ): Promise<Record<number, number>> {
+    const padrao: Record<number, number> = {
+      0: 18 * 60,
+      1: 18 * 60,
+      2: 18 * 60,
+      3: 18 * 60,
+      4: 18 * 60,
+      5: 18 * 60,
+      6: 18 * 60
+    };
+    if (!lojaId) return padrao;
+
+    try {
+      const { data, error } = await supabase
+        .from('profissional_horarios')
+        .select('dia_semana, hora_fim, usuario_id')
+        .eq('loja_id', lojaId)
+        .eq('ativo', true);
+
+      if (error || !data || data.length === 0) {
+        return padrao;
+      }
+
+      const filtroSet =
+        profissionaisIds && profissionaisIds.length > 0 ? new Set(profissionaisIds) : null;
+      const maxPorDiaFiltrado: Record<number, number> = {};
+      const maxPorDiaGeral: Record<number, number> = {};
+
+      for (const row of data as Array<{
+        dia_semana?: number | null;
+        hora_fim?: string | null;
+        usuario_id?: string | null;
+      }>) {
+        const dia = Number(row.dia_semana);
+        if (!Number.isInteger(dia) || dia < 0 || dia > 6 || !row.hora_fim) continue;
+        const fimMin = timeStringToMinutes(String(row.hora_fim));
+        if (fimMin <= 0) continue;
+
+        maxPorDiaGeral[dia] = Math.max(maxPorDiaGeral[dia] ?? 0, fimMin);
+        if (filtroSet && row.usuario_id && filtroSet.has(String(row.usuario_id))) {
+          maxPorDiaFiltrado[dia] = Math.max(maxPorDiaFiltrado[dia] ?? 0, fimMin);
+        }
+      }
+
+      const resultado: Record<number, number> = { ...padrao };
+      for (let dia = 0; dia <= 6; dia++) {
+        if (maxPorDiaFiltrado[dia]) {
+          resultado[dia] = maxPorDiaFiltrado[dia];
+        } else if (maxPorDiaGeral[dia]) {
+          resultado[dia] = maxPorDiaGeral[dia];
+        }
+      }
+      return resultado;
+    } catch {
+      return padrao;
+    }
   }
 };

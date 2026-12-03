@@ -698,3 +698,111 @@ export function produtoCorrespondeAoFiltroCategorias(
 
   return false;
 }
+
+export interface GrupoItensCategoriaFolha<T> {
+  categoriaId: string | null;
+  categoriaNome: string;
+  itens: T[];
+}
+
+/**
+ * Define se a vitrine deve exibir cabeçalhos divisores por categoria folha/subcategoria:
+ * verdadeiro em "Todas as Categorias" ou quando a categoria selecionada possui filhas.
+ */
+export function deveAgruparPorSubcategoria(
+  categoriaSelecionadaId: string | null | undefined,
+  categorias: Categoria[],
+  lojaId?: string | null
+): boolean {
+  if (
+    !categoriaSelecionadaId ||
+    categoriaSelecionadaId === 'todas' ||
+    categoriaSelecionadaId === 'tudo'
+  ) {
+    return true;
+  }
+
+  const normalizadas = normalizarCategoriasComHierarquia(categorias, lojaId);
+  return normalizadas.some(
+    (c) => c.ativo !== false && c.categoria_pai_id === categoriaSelecionadaId
+  );
+}
+
+/**
+ * Agrupa uma lista de itens pela sua categoria folha mais específica
+ * (priorizando sub_subcategoria_id -> subcategoria_id -> categoria_id),
+ * ordenando os grupos por `ordem_exibicao` e nome, e os itens alfabeticamente por nome.
+ */
+export function agruparItensPorCategoriaFolha<
+  T extends Pick<
+    Produto,
+    'id' | 'nome' | 'categoria_id' | 'subcategoria_id' | 'sub_subcategoria_id' | 'loja_id'
+  >
+>(
+  itens: T[],
+  categorias: Categoria[],
+  lojaId?: string | null
+): GrupoItensCategoriaFolha<T>[] {
+  if (!itens || itens.length === 0) return [];
+
+  const lojaRef = lojaId || itens[0]?.loja_id || categorias[0]?.loja_id;
+  const normalizadas = normalizarCategoriasComHierarquia(categorias, lojaRef);
+  const mapaCat = new Map<string, Categoria>();
+  normalizadas.forEach((c) => mapaCat.set(c.id, c));
+
+  const mapaSubLocal = lerMapaSubcategoriaProdutoLocal(lojaRef);
+  const mapaSubSubLocal = lerMapaSubSubcategoriaProdutoLocal(lojaRef);
+
+  const gruposMap = new Map<string, T[]>();
+  const semCategoria: T[] = [];
+
+  for (const item of itens) {
+    const subSubId = item.sub_subcategoria_id || mapaSubSubLocal[item.id] || null;
+    const subId = item.subcategoria_id || mapaSubLocal[item.id] || null;
+    const catId = item.categoria_id || null;
+
+    const folhaId =
+      [subSubId, subId, catId].find((id): id is string => Boolean(id && mapaCat.has(id))) || null;
+
+    if (folhaId) {
+      const lista = gruposMap.get(folhaId) || [];
+      lista.push(item);
+      gruposMap.set(folhaId, lista);
+    } else {
+      semCategoria.push(item);
+    }
+  }
+
+  const ordenarPorNome = (a: T, b: T) =>
+    (a.nome || '').localeCompare(b.nome || '', 'pt-BR');
+
+  const gruposCategorizados = Array.from(gruposMap.entries())
+    .map(([catId, lista]) => {
+      const cat = mapaCat.get(catId)!;
+      return {
+        cat,
+        grupo: {
+          categoriaId: catId as string | null,
+          categoriaNome: cat.nome || 'Outros',
+          itens: [...lista].sort(ordenarPorNome)
+        }
+      };
+    })
+    .sort((a, b) => {
+      const ordA = Number(a.cat.ordem_exibicao || 0);
+      const ordB = Number(b.cat.ordem_exibicao || 0);
+      if (ordA !== ordB) return ordA - ordB;
+      return (a.cat.nome || '').localeCompare(b.cat.nome || '', 'pt-BR');
+    })
+    .map((entry) => entry.grupo);
+
+  if (semCategoria.length > 0) {
+    gruposCategorizados.push({
+      categoriaId: null,
+      categoriaNome: 'Outros',
+      itens: [...semCategoria].sort(ordenarPorNome)
+    });
+  }
+
+  return gruposCategorizados;
+}

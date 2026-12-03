@@ -75,6 +75,8 @@ import { SeletorCategoriasHibrido } from './ui/SeletorCategoriasHibrido';
 import {
   produtoPertenceAoFiltroCategoria,
   agruparProdutosPorBlocosDeCategoria,
+  agruparItensPorCategoriaFolha,
+  deveAgruparPorSubcategoria,
   obterTextoBadgeCategoriaProduto
 } from '../utils/categoriasHierarquia';
 import { InputQuantidadeCarrinho } from './ui/InputQuantidadeCarrinho';
@@ -2286,8 +2288,22 @@ export const PosCheckoutMobile: React.FC<PosCheckoutMobileProps> = ({
           </div>
         ) : (
           <div className="space-y-4">
-            {blocosProdutosMobile.map((bloco) => (
-              <section key={bloco.categoriaId} className="space-y-2">
+            {blocosProdutosMobile.map((bloco) => {
+              const agruparPorSubcategoria = deveAgruparPorSubcategoria(
+                categoriaAtiva,
+                categoriasOrdenadas,
+                loja?.id
+              );
+              const subgruposFolha = agruparPorSubcategoria
+                ? agruparItensPorCategoriaFolha(bloco.produtos, categoriasOrdenadas, loja?.id)
+                : [{ categoriaId: bloco.categoriaId, categoriaNome: '', itens: bloco.produtos }];
+              const ocultarCabecalhoSubgrupoUnico =
+                Boolean(bloco.categoriaNome) &&
+                subgruposFolha.length === 1 &&
+                subgruposFolha[0].categoriaId === bloco.categoriaId;
+
+              return (
+              <section key={bloco.categoriaId} className="space-y-2.5">
                 {categoriaAtiva === 'tudo' && bloco.categoriaNome && (
                   <div className={`flex items-center gap-2 pt-1 pb-1 border-b ${
                     isDark ? 'border-slate-800' : 'border-slate-300'
@@ -2308,243 +2324,273 @@ export const PosCheckoutMobile: React.FC<PosCheckoutMobileProps> = ({
                   </div>
                 )}
 
-                {modoVisualizacao === 'grade' ? (
-                  // MODO GRADE: 3 COLUNAS COMPACTAS (TELA 001)
-                  <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
-                    {bloco.produtos.map((produto) => {
-                      const qtdNoCarrinho = mapaQuantidadesCarrinho.get(produto.id) || 0;
-                      const qtdBadgeTexto = Number.isInteger(qtdNoCarrinho) ? String(qtdNoCarrinho) : qtdNoCarrinho.toFixed(2);
-                      const isFracionado = ehProdutoFracionado(produto);
-                      let precoFinal = produto.preco_venda_varejo;
-                      if (tabelaPrecoCalculada === 'atacado' && produto.preco_venda_atacado) {
-                        precoFinal = produto.preco_venda_atacado;
-                      } else if (tabelaPrecoCalculada === 'autoatacado' && produto.preco_venda_autoatacado) {
-                        precoFinal = produto.preco_venda_autoatacado;
-                      } else if (produto.promocao_ativa && produto.preco_promocional) {
-                        precoFinal = produto.preco_promocional;
-                      }
-                      const precoOriginal = (produto.promocao_ativa && produto.preco_promocional && precoFinal !== produto.preco_venda_varejo) ? produto.preco_venda_varejo : null;
-                      const ehServico = produto.tipo_item === 'servico';
-                      const estoqueQtd = ehServico
-                        ? 9999
-                        : produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0
-                        ? produto.variacoes.reduce((acc, v) => acc + Number(v.quantidade_estoque || 0), 0)
-                        : Number(produto.quantidade_estoque ?? 0);
-                      const isEsgotado = !ehServico && estoqueQtd <= 0;
-                      const temEstoqueBaixo = !ehServico && estoqueQtd > 0 && estoqueQtd <= Number(produto.estoque_minimo_alerta || 0);
-                      const badgeCatTexto = obterTextoBadgeCategoriaProduto(produto, categorias, loja?.id);
-
-                      return (
-                        <div
-                          key={produto.id}
-                          onClick={() => handleClicarProduto(produto)}
-                          className={`rounded-xl overflow-hidden shadow-xs active:scale-95 transition-all duration-100 flex flex-col h-full cursor-pointer group ${
-                            isDark
-                              ? 'bg-[#000000] border border-slate-700 hover:border-slate-600'
-                              : 'bg-white border border-slate-300 hover:border-slate-400'
-                          }`}
-                        >
-                          {/* Wrapper com proporção 1:1 rigorosamente travada */}
-                          <div className={`w-full aspect-square relative flex items-center justify-center overflow-hidden rounded-t-xl shrink-0 ${
-                            isDark ? 'bg-[#08131A]' : 'bg-white'
-                          }`}>
-                            {produto.fotos_urls && produto.fotos_urls[0] ? (
-                              <img
-                                src={produto.fotos_urls[0]}
-                                alt={produto.nome}
-                                className="w-full h-full object-cover pointer-events-none select-none"
-                                loading="lazy"
-                                decoding="async"
-                              />
-                            ) : (
-                              <div className={`w-full h-full flex items-center justify-center p-1 border select-none ${
-                                isDark ? 'bg-slate-800 border-slate-700 text-slate-500' : 'bg-slate-100 border-slate-200 text-slate-700'
-                              }`}>
-                                <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
-                              </div>
-                            )}
-
-                            {/* Badge PROMO */}
-                            {precoOriginal && (
-                              <span className="absolute top-1 left-1 z-10 bg-red-600 text-white font-black text-[8px] px-1.5 py-0.5 rounded shadow uppercase">
-                                PROMO
-                              </span>
-                            )}
-
-                            {/* Badge Kit / Combo */}
-                            {produto.eh_combo && (
-                              <span
-                                className={`absolute ${precoOriginal ? 'top-6' : 'top-1'} left-1 z-10 bg-emerald-300 text-black border border-emerald-400 font-bold text-[8px] px-1.5 py-0.5 rounded shadow uppercase tracking-wider`}
-                              >
-                                Kit / Combo
-                              </span>
-                            )}
-
-                            {/* Indicador de Esgotado ou Estoque Baixo */}
-                            {isEsgotado ? (
-                              <div className="absolute inset-0 bg-black/65 backdrop-blur-[1px] flex items-center justify-center p-1">
-                                <span className="bg-red-600 text-white font-black text-[9px] px-1.5 py-0.5 rounded shadow uppercase tracking-wider">
-                                  Esgotado
-                                </span>
-                              </div>
-                            ) : temEstoqueBaixo ? (
-                              <span className="absolute bottom-1 left-1 bg-amber-500/90 text-slate-950 font-black text-[8px] px-1 py-0.2 rounded shadow">
-                                Est: {estoqueQtd}
-                              </span>
-                            ) : null}
-
-                            {/* Badge Verde de Quantidade Acumulada */}
-                            {qtdNoCarrinho > 0 && (
-                              <span className="absolute top-1 right-1 z-10 bg-emerald-600 text-white font-black text-[10px] min-w-5 h-5 px-1 rounded-md flex items-center justify-center shadow-md animate-in zoom-in-75">
-                                {qtdBadgeTexto}
-                              </span>
-                            )}
-                          </div>
-
-                          {/* Informações do produto niveladas */}
-                          <div className={`p-2 flex flex-col flex-1 justify-between border-t ${
-                            isDark ? 'border-slate-800 bg-[#000000]' : 'border-slate-200 bg-white'
-                          }`}>
-                            <div className="flex items-start gap-1">
-                              {produto.destaque && (
-                                <span className="text-amber-500 text-[10px] shrink-0">★</span>
-                              )}
-                              <h3
-                                className={`text-[11px] font-bold line-clamp-2 h-[2.25rem] leading-[1.125rem] overflow-hidden select-none uppercase ${
-                                  isDark ? 'text-white' : 'text-black'
-                                }`}
-                                title={produto.nome}
-                              >
-                                {produto.nome}
-                              </h3>
-                            </div>
-                            {badgeCatTexto && (
-                              <span className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate block mt-0.5">
-                                {badgeCatTexto}
-                              </span>
-                            )}
-
-                            <div className="flex items-baseline justify-between pt-1 gap-1">
-                              <span className={`font-black text-xs truncate ${isDark ? 'text-emerald-400' : 'text-emerald-800'}`}>
-                                R$ {Number(precoFinal).toFixed(2)}{isFracionado ? `/${obterSiglaUnidade(produto)}` : ''}
-                              </span>
-                              {precoOriginal && (
-                                <span className={`text-[9px] line-through shrink-0 ${isDark ? 'text-slate-400' : 'text-slate-700'}`}>
-                                  R$ {Number(precoOriginal).toFixed(2)}
-                                </span>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      );
-                    })}
-                  </div>
-                ) : (
-                  // MODO LISTA: 1 LINHA POR PRODUTO (TELA 007)
-                  <div className={`rounded-2xl overflow-hidden ${
-                    isDark ? 'divide-y divide-slate-800 bg-[#000000] border border-slate-700' : 'divide-y divide-slate-200 bg-white border border-slate-300'
-                  }`}>
-                    {bloco.produtos.map((produto) => {
-                      const qtdNoCarrinho = mapaQuantidadesCarrinho.get(produto.id) || 0;
-                      const qtdBadgeTexto = Number.isInteger(qtdNoCarrinho) ? String(qtdNoCarrinho) : qtdNoCarrinho.toFixed(2);
-                      const isFracionado = ehProdutoFracionado(produto);
-                      let precoFinal = produto.preco_venda_varejo;
-                      if (tabelaPrecoCalculada === 'atacado' && produto.preco_venda_atacado) {
-                        precoFinal = produto.preco_venda_atacado;
-                      } else if (tabelaPrecoCalculada === 'autoatacado' && produto.preco_venda_autoatacado) {
-                        precoFinal = produto.preco_venda_autoatacado;
-                      } else if (produto.promocao_ativa && produto.preco_promocional) {
-                        precoFinal = produto.preco_promocional;
-                      }
-                      const precoOriginal = (produto.promocao_ativa && produto.preco_promocional && precoFinal !== produto.preco_venda_varejo) ? produto.preco_venda_varejo : null;
-                      const ehServico = produto.tipo_item === 'servico';
-                      const estoqueQtd = ehServico
-                        ? 9999
-                        : produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0
-                        ? produto.variacoes.reduce((acc, v) => acc + Number(v.quantidade_estoque || 0), 0)
-                        : Number(produto.quantidade_estoque ?? 0);
-                      const isEsgotado = !ehServico && estoqueQtd <= 0;
-                      const temEstoqueBaixo = !ehServico && estoqueQtd > 0 && estoqueQtd <= Number(produto.estoque_minimo_alerta || 0);
-                      const badgeCatTexto = obterTextoBadgeCategoriaProduto(produto, categorias, loja?.id);
-
-                      return (
-                        <div
-                          key={produto.id}
-                          onClick={() => handleClicarProduto(produto)}
-                          className={`p-3 flex items-center justify-between transition cursor-pointer ${
-                            isDark ? 'hover:bg-slate-900 active:bg-slate-800' : 'hover:bg-slate-50 active:bg-slate-100'
-                          }`}
-                        >
-                          <div className="flex items-center gap-3 min-w-0">
-                            <div className={`relative w-12 h-12 rounded-xl overflow-hidden shrink-0 border flex items-center justify-center ${
-                              isDark ? 'bg-[#08131A] border-slate-700' : 'bg-slate-100 border-slate-300'
-                            }`}>
-                              {produto.fotos_urls?.[0] ? (
-                                <img
-                                  src={produto.fotos_urls[0]}
-                                  alt={produto.nome}
-                                  className="w-full h-full object-cover"
-                                  loading="lazy"
-                                  decoding="async"
-                                />
-                              ) : (
-                                <div className={`w-full h-full flex items-center justify-center p-1 select-none ${
-                                  isDark ? 'bg-slate-800 text-slate-500' : 'bg-slate-100 text-slate-700'
-                                }`}>
-                                  <span className="text-[10px] font-medium text-center leading-tight select-none">Sem foto</span>
-                                </div>
-                              )}
-                              {isEsgotado ? (
-                                <span className="absolute inset-0 bg-black/65 backdrop-blur-[1px] flex items-center justify-center text-[7px] font-black text-red-200">
-                                  ESGOTADO
-                                </span>
-                              ) : temEstoqueBaixo ? (
-                                <span className="absolute top-0.5 left-0.5 bg-amber-500/90 text-slate-950 font-black text-[7px] px-0.5 rounded shadow leading-none">
-                                  {estoqueQtd}
-                                </span>
-                              ) : null}
-                              {qtdNoCarrinho > 0 && (
-                                <span className="absolute top-0.5 right-0.5 bg-emerald-600 text-white font-black text-[9px] min-w-4 h-4 px-0.5 rounded flex items-center justify-center">
-                                  {qtdBadgeTexto}
-                                </span>
-                              )}
-                            </div>
-
-                            <div className="space-y-0.5 max-w-[190px] min-w-0">
-                              <div className="flex items-center gap-1">
-                                {produto.destaque && <span className="text-amber-500 text-xs">★</span>}
-                                <h3 className={`font-bold text-xs uppercase truncate ${isDark ? 'text-white' : 'text-black'}`}>{produto.nome}</h3>
-                              </div>
-                              {badgeCatTexto && (
-                                <span className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate block">
-                                  {badgeCatTexto}
-                                </span>
-                              )}
-                              {precoOriginal && (
-                                <span className="inline-block bg-red-600 text-white font-black text-[8px] px-1 py-0.2 rounded uppercase">
-                                  PROMO
-                                </span>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="text-right shrink-0 ml-2">
-                            {precoOriginal && (
-                              <span className={`text-[10px] line-through block ${isDark ? 'text-slate-400' : 'text-slate-700'}`}>
-                                R$ {Number(precoOriginal).toFixed(2)}
-                              </span>
-                            )}
-                            <span className={`font-black text-xs ${isDark ? 'text-emerald-400' : 'text-emerald-800'}`}>
-                              R$ {Number(precoFinal).toFixed(2)}{isFracionado ? `/${obterSiglaUnidade(produto)}` : ''}
+                <div className="space-y-3">
+                  {subgruposFolha.map((subgrupo) => (
+                    <div key={subgrupo.categoriaId || 'sem-categoria'} className="space-y-2">
+                      {agruparPorSubcategoria &&
+                        subgrupo.categoriaNome &&
+                        !ocultarCabecalhoSubgrupoUnico && (
+                          <div className="flex items-center gap-2 pl-2 border-l-4 border-emerald-500 py-0.5">
+                            <h3
+                              className={`text-xs font-bold tracking-tight ${
+                                isDark ? 'text-slate-100' : 'text-slate-900'
+                              }`}
+                            >
+                              {subgrupo.categoriaNome}
+                            </h3>
+                            <span
+                              className={`text-[10px] font-bold px-1.5 py-0.2 rounded-full ${
+                                isDark
+                                  ? 'bg-slate-800 text-slate-300'
+                                  : 'bg-slate-200 text-slate-800'
+                              }`}
+                            >
+                              {subgrupo.itens.length}
                             </span>
                           </div>
+                        )}
+
+                      {modoVisualizacao === 'grade' ? (
+                        // MODO GRADE: 3 COLUNAS COMPACTAS (TELA 001)
+                        <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
+                          {subgrupo.itens.map((produto) => {
+                            const qtdNoCarrinho = mapaQuantidadesCarrinho.get(produto.id) || 0;
+                            const qtdBadgeTexto = Number.isInteger(qtdNoCarrinho) ? String(qtdNoCarrinho) : qtdNoCarrinho.toFixed(2);
+                            const isFracionado = ehProdutoFracionado(produto);
+                            let precoFinal = produto.preco_venda_varejo;
+                            if (tabelaPrecoCalculada === 'atacado' && produto.preco_venda_atacado) {
+                              precoFinal = produto.preco_venda_atacado;
+                            } else if (tabelaPrecoCalculada === 'autoatacado' && produto.preco_venda_autoatacado) {
+                              precoFinal = produto.preco_venda_autoatacado;
+                            } else if (produto.promocao_ativa && produto.preco_promocional) {
+                              precoFinal = produto.preco_promocional;
+                            }
+                            const precoOriginal = (produto.promocao_ativa && produto.preco_promocional && precoFinal !== produto.preco_venda_varejo) ? produto.preco_venda_varejo : null;
+                            const ehServico = produto.tipo_item === 'servico';
+                            const estoqueQtd = ehServico
+                              ? 9999
+                              : produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0
+                              ? produto.variacoes.reduce((acc, v) => acc + Number(v.quantidade_estoque || 0), 0)
+                              : Number(produto.quantidade_estoque ?? 0);
+                            const isEsgotado = !ehServico && estoqueQtd <= 0;
+                            const temEstoqueBaixo = !ehServico && estoqueQtd > 0 && estoqueQtd <= Number(produto.estoque_minimo_alerta || 0);
+                            const badgeCatTexto = obterTextoBadgeCategoriaProduto(produto, categorias, loja?.id);
+
+                            return (
+                              <div
+                                key={produto.id}
+                                onClick={() => handleClicarProduto(produto)}
+                                className={`rounded-xl overflow-hidden shadow-xs active:scale-95 transition-all duration-100 flex flex-col h-full cursor-pointer group ${
+                                  isDark
+                                    ? 'bg-[#000000] border border-slate-700 hover:border-slate-600'
+                                    : 'bg-white border border-slate-300 hover:border-slate-400'
+                                }`}
+                              >
+                                {/* Wrapper com proporção 1:1 rigorosamente travada */}
+                                <div className={`w-full aspect-square relative flex items-center justify-center overflow-hidden rounded-t-xl shrink-0 ${
+                                  isDark ? 'bg-[#08131A]' : 'bg-white'
+                                }`}>
+                                  {produto.fotos_urls && produto.fotos_urls[0] ? (
+                                    <img
+                                      src={produto.fotos_urls[0]}
+                                      alt={produto.nome}
+                                      className="w-full h-full object-cover pointer-events-none select-none"
+                                      loading="lazy"
+                                      decoding="async"
+                                    />
+                                  ) : (
+                                    <div className={`w-full h-full flex items-center justify-center p-1 border select-none ${
+                                      isDark ? 'bg-slate-800 border-slate-700 text-slate-500' : 'bg-slate-100 border-slate-200 text-slate-700'
+                                    }`}>
+                                      <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
+                                    </div>
+                                  )}
+
+                                  {/* Badge PROMO */}
+                                  {precoOriginal && (
+                                    <span className="absolute top-1 left-1 z-10 bg-red-600 text-white font-black text-[8px] px-1.5 py-0.5 rounded shadow uppercase">
+                                      PROMO
+                                    </span>
+                                  )}
+
+                                  {/* Badge Kit / Combo */}
+                                  {produto.eh_combo && (
+                                    <span
+                                      className={`absolute ${precoOriginal ? 'top-6' : 'top-1'} left-1 z-10 bg-emerald-300 text-black border border-emerald-400 font-bold text-[8px] px-1.5 py-0.5 rounded shadow uppercase tracking-wider`}
+                                    >
+                                      Kit / Combo
+                                    </span>
+                                  )}
+
+                                  {/* Indicador de Esgotado ou Estoque Baixo */}
+                                  {isEsgotado ? (
+                                    <div className="absolute inset-0 bg-black/65 backdrop-blur-[1px] flex items-center justify-center p-1">
+                                      <span className="bg-red-600 text-white font-black text-[9px] px-1.5 py-0.5 rounded shadow uppercase tracking-wider">
+                                        Esgotado
+                                      </span>
+                                    </div>
+                                  ) : temEstoqueBaixo ? (
+                                    <span className="absolute bottom-1 left-1 bg-amber-500/90 text-slate-950 font-black text-[8px] px-1 py-0.2 rounded shadow">
+                                      Est: {estoqueQtd}
+                                    </span>
+                                  ) : null}
+
+                                  {/* Badge Verde de Quantidade Acumulada */}
+                                  {qtdNoCarrinho > 0 && (
+                                    <span className="absolute top-1 right-1 z-10 bg-emerald-600 text-white font-black text-[10px] min-w-5 h-5 px-1 rounded-md flex items-center justify-center shadow-md animate-in zoom-in-75">
+                                      {qtdBadgeTexto}
+                                    </span>
+                                  )}
+                                </div>
+
+                                {/* Informações do produto niveladas */}
+                                <div className={`p-2 flex flex-col flex-1 justify-between border-t ${
+                                  isDark ? 'border-slate-800 bg-[#000000]' : 'border-slate-200 bg-white'
+                                }`}>
+                                  <div className="flex items-start gap-1">
+                                    {produto.destaque && (
+                                      <span className="text-amber-500 text-[10px] shrink-0">★</span>
+                                    )}
+                                    <h3
+                                      className={`text-[11px] font-bold line-clamp-2 h-[2.25rem] leading-[1.125rem] overflow-hidden select-none uppercase ${
+                                        isDark ? 'text-white' : 'text-black'
+                                      }`}
+                                      title={produto.nome}
+                                    >
+                                      {produto.nome}
+                                    </h3>
+                                  </div>
+                                  {!agruparPorSubcategoria && badgeCatTexto && (
+                                    <span className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate block mt-0.5">
+                                      {badgeCatTexto}
+                                    </span>
+                                  )}
+
+                                  <div className="flex items-baseline justify-between pt-1 gap-1">
+                                    <span className={`font-black text-xs truncate ${isDark ? 'text-emerald-400' : 'text-emerald-800'}`}>
+                                      R$ {Number(precoFinal).toFixed(2)}{isFracionado ? `/${obterSiglaUnidade(produto)}` : ''}
+                                    </span>
+                                    {precoOriginal && (
+                                      <span className={`text-[9px] line-through shrink-0 ${isDark ? 'text-slate-400' : 'text-slate-700'}`}>
+                                        R$ {Number(precoOriginal).toFixed(2)}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </div>
+                            );
+                          })}
                         </div>
-                      );
-                    })}
-                  </div>
-                )}
+                      ) : (
+                        // MODO LISTA: 1 LINHA POR PRODUTO (TELA 007)
+                        <div className={`rounded-2xl overflow-hidden ${
+                          isDark ? 'divide-y divide-slate-800 bg-[#000000] border border-slate-700' : 'divide-y divide-slate-200 bg-white border border-slate-300'
+                        }`}>
+                          {subgrupo.itens.map((produto) => {
+                            const qtdNoCarrinho = mapaQuantidadesCarrinho.get(produto.id) || 0;
+                            const qtdBadgeTexto = Number.isInteger(qtdNoCarrinho) ? String(qtdNoCarrinho) : qtdNoCarrinho.toFixed(2);
+                            const isFracionado = ehProdutoFracionado(produto);
+                            let precoFinal = produto.preco_venda_varejo;
+                            if (tabelaPrecoCalculada === 'atacado' && produto.preco_venda_atacado) {
+                              precoFinal = produto.preco_venda_atacado;
+                            } else if (tabelaPrecoCalculada === 'autoatacado' && produto.preco_venda_autoatacado) {
+                              precoFinal = produto.preco_venda_autoatacado;
+                            } else if (produto.promocao_ativa && produto.preco_promocional) {
+                              precoFinal = produto.preco_promocional;
+                            }
+                            const precoOriginal = (produto.promocao_ativa && produto.preco_promocional && precoFinal !== produto.preco_venda_varejo) ? produto.preco_venda_varejo : null;
+                            const ehServico = produto.tipo_item === 'servico';
+                            const estoqueQtd = ehServico
+                              ? 9999
+                              : produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0
+                              ? produto.variacoes.reduce((acc, v) => acc + Number(v.quantidade_estoque || 0), 0)
+                              : Number(produto.quantidade_estoque ?? 0);
+                            const isEsgotado = !ehServico && estoqueQtd <= 0;
+                            const temEstoqueBaixo = !ehServico && estoqueQtd > 0 && estoqueQtd <= Number(produto.estoque_minimo_alerta || 0);
+                            const badgeCatTexto = obterTextoBadgeCategoriaProduto(produto, categorias, loja?.id);
+
+                            return (
+                              <div
+                                key={produto.id}
+                                onClick={() => handleClicarProduto(produto)}
+                                className={`p-3 flex items-center justify-between transition cursor-pointer ${
+                                  isDark ? 'hover:bg-slate-900 active:bg-slate-800' : 'hover:bg-slate-50 active:bg-slate-100'
+                                }`}
+                              >
+                                <div className="flex items-center gap-3 min-w-0">
+                                  <div className={`relative w-12 h-12 rounded-xl overflow-hidden shrink-0 border flex items-center justify-center ${
+                                    isDark ? 'bg-[#08131A] border-slate-700' : 'bg-slate-100 border-slate-300'
+                                  }`}>
+                                    {produto.fotos_urls?.[0] ? (
+                                      <img
+                                        src={produto.fotos_urls[0]}
+                                        alt={produto.nome}
+                                        className="w-full h-full object-cover"
+                                        loading="lazy"
+                                        decoding="async"
+                                      />
+                                    ) : (
+                                      <div className={`w-full h-full flex items-center justify-center p-1 select-none ${
+                                        isDark ? 'bg-slate-800 text-slate-500' : 'bg-slate-100 text-slate-700'
+                                      }`}>
+                                        <span className="text-[10px] font-medium text-center leading-tight select-none">Sem foto</span>
+                                      </div>
+                                    )}
+                                    {isEsgotado ? (
+                                      <span className="absolute inset-0 bg-black/65 backdrop-blur-[1px] flex items-center justify-center text-[7px] font-black text-red-200">
+                                        ESGOTADO
+                                      </span>
+                                    ) : temEstoqueBaixo ? (
+                                      <span className="absolute top-0.5 left-0.5 bg-amber-500/90 text-slate-950 font-black text-[7px] px-0.5 rounded shadow leading-none">
+                                        {estoqueQtd}
+                                      </span>
+                                    ) : null}
+                                    {qtdNoCarrinho > 0 && (
+                                      <span className="absolute top-0.5 right-0.5 bg-emerald-600 text-white font-black text-[9px] min-w-4 h-4 px-0.5 rounded flex items-center justify-center">
+                                        {qtdBadgeTexto}
+                                      </span>
+                                    )}
+                                  </div>
+
+                                  <div className="space-y-0.5 max-w-[190px] min-w-0">
+                                    <div className="flex items-center gap-1">
+                                      {produto.destaque && <span className="text-amber-500 text-xs">★</span>}
+                                      <h3 className={`font-bold text-xs uppercase truncate ${isDark ? 'text-white' : 'text-black'}`}>{produto.nome}</h3>
+                                    </div>
+                                    {!agruparPorSubcategoria && badgeCatTexto && (
+                                      <span className="text-xs font-medium text-slate-900 dark:text-slate-100 truncate block">
+                                        {badgeCatTexto}
+                                      </span>
+                                    )}
+                                    {precoOriginal && (
+                                      <span className="inline-block bg-red-600 text-white font-black text-[8px] px-1 py-0.2 rounded uppercase">
+                                        PROMO
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+
+                                <div className="text-right shrink-0 ml-2">
+                                  {precoOriginal && (
+                                    <span className={`text-[10px] line-through block ${isDark ? 'text-slate-400' : 'text-slate-700'}`}>
+                                      R$ {Number(precoOriginal).toFixed(2)}
+                                    </span>
+                                  )}
+                                  <span className={`font-black text-xs ${isDark ? 'text-emerald-400' : 'text-emerald-800'}`}>
+                                    R$ {Number(precoFinal).toFixed(2)}{isFracionado ? `/${obterSiglaUnidade(produto)}` : ''}
+                                  </span>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
               </section>
-            ))}
+              );
+            })}
           </div>
         )}
       </div>

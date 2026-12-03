@@ -3,7 +3,7 @@
 // Modal de Seleção de Horário e Profissional para Serviços no PDV
 // =============================================================================
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import {
   X,
   Calendar,
@@ -47,6 +47,15 @@ const somarDiasYmdPdv = (ymd: string, deltaDias: number): string => {
   if (p.length !== 3 || !p[0] || !p[1] || !p[2]) return ymd;
   const d = new Date(p[0], p[1] - 1, p[2] + deltaDias);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+const diferencaDiasCalendarioYmdPdv = (dataMaiorYmd: string, dataMenorYmd: string): number => {
+  const p1 = dataMaiorYmd.split('-').map(Number);
+  const p2 = dataMenorYmd.split('-').map(Number);
+  if (p1.length !== 3 || p2.length !== 3) return 0;
+  const utc1 = Date.UTC(p1[0], p1[1] - 1, p1[2]);
+  const utc2 = Date.UTC(p2[0], p2[1] - 1, p2[2]);
+  return Math.round((utc1 - utc2) / 86_400_000);
 };
 
 const timeStringToMinutesPdv = (hhmm: string): number => {
@@ -197,8 +206,26 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
     return mapa;
   });
   const [sequenciaAtivaDiasAnt, setSequenciaAtivaDiasAnt] = useState<number | null>(null);
+  const ultimoPrimeiroDiasAntRef = useRef<number | null>(null);
+  const [tetoExpedientePorDiaSemana, setTetoExpedientePorDiaSemana] = useState<Record<number, number>>({});
   const [observacoes, setObservacoes] = useState<string>(agendamentoExistente?.observacoes || '');
   const [erro, setErro] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!isOpen || !lojaId) return;
+    let montado = true;
+    agendamentoService
+      .obterTetoExpedienteSalaoPorDiaSemana(lojaId)
+      .then((mapa) => {
+        if (montado) setTetoExpedientePorDiaSemana(mapa);
+      })
+      .catch(() => {
+        // Fallback padrão 18:00 tratado em calcularLimiteDiaPdv
+      });
+    return () => {
+      montado = false;
+    };
+  }, [isOpen, lojaId]);
 
   const duracao = produto.duracao_estimada_minutos || 30;
 
@@ -217,57 +244,98 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         ehMultiDias: false,
         totalDias: 1,
         duracaoTotalReal: duracao,
-        dias: [] as Array<{ diasAnt: number; rotulo: string; duracaoMin: number; dataExecucao: string }>
+        dias: [] as Array<{
+          diasAnt: number;
+          diasAntOriginais: number[];
+          rotulo: string;
+          duracaoMin: number;
+          dataExecucao: string;
+        }>
       };
     }
 
-    const dataPiso = dataSelecionada < dataHojeStr ? dataHojeStr : dataSelecionada;
+    const dataInicioEfetiva = dataSelecionada < dataHojeStr ? dataHojeStr : dataSelecionada;
     const dataEventoEfetiva =
       exigeDataEvento && dataEvento
-        ? dataEvento < dataPiso
-          ? dataPiso
+        ? dataEvento < dataInicioEfetiva
+          ? dataInicioEfetiva
           : dataEvento
         : null;
-    const referenciaDia0 = dataEventoEfetiva || dataSelecionada;
+    const referenciaDia0 = dataEventoEfetiva || dataInicioEfetiva;
 
-    const porDia = new Map<number, ServicoEtapaEquipe[]>();
+    const maxDiasAnt = Math.max(
+      ...etapasEquipe.map((e) => Math.max(0, Math.round(Number(e.dias_antecedencia || 0)))),
+      0
+    );
+
+    // Agrupa por data efetiva de execução e subagrupa por dias_antecedencia original para calcular duração real
+    const porDataEfetiva = new Map<string, Map<number, ServicoEtapaEquipe[]>>();
     for (const et of etapasEquipe) {
-      const d = Math.max(0, Math.round(Number(et.dias_antecedencia || 0)));
-      const arr = porDia.get(d) || [];
-      arr.push(et);
-      porDia.set(d, arr);
+      const diasAntOrig = Math.max(0, Math.round(Number(et.dias_antecedencia || 0)));
+      let dataExecucao = referenciaDia0;
+      if (diasAntOrig === maxDiasAnt && maxDiasAnt > 0) {
+        dataExecucao = dataInicioEfetiva;
+      } else if (diasAntOrig === 0) {
+        dataExecucao = referenciaDia0;
+      } else {
+        const dataCalc = somarDiasYmdPdv(referenciaDia0, -diasAntOrig);
+        dataExecucao = dataCalc < dataInicioEfetiva ? dataInicioEfetiva : dataCalc;
+      }
+
+      const subgrupos = porDataEfetiva.get(dataExecucao) || new Map<number, ServicoEtapaEquipe[]>();
+      const listaSub = subgrupos.get(diasAntOrig) || [];
+      listaSub.push(et);
+      subgrupos.set(diasAntOrig, listaSub);
+      porDataEfetiva.set(dataExecucao, subgrupos);
     }
 
-    const dias = Array.from(porDia.entries())
-      .sort(([a], [b]) => b - a)
-      .map(([diasAnt, lista]) => {
-        const minOff = Math.min(...lista.map((e) => Math.max(0, Number(e.offset_minutos) || 0)));
-        const maxOff = Math.max(...lista.map((e) => Math.max(0, Number(e.offset_minutos) || 0)));
-        const spanPorOffset = Math.max(
-          ...lista.map(
-            (e) =>
-              Math.max(0, (Number(e.offset_minutos) || 0) - minOff) +
-              Math.max(5, Number(e.duracao_minutos) || 30)
-          ),
-          0
+    const dias = Array.from(porDataEfetiva.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .map(([dataExecucao, subgrupos]) => {
+        let duracaoDia = 0;
+        subgrupos.forEach((lista) => {
+          const minOff = Math.min(...lista.map((e) => Math.max(0, Number(e.offset_minutos) || 0)));
+          const maxOff = Math.max(...lista.map((e) => Math.max(0, Number(e.offset_minutos) || 0)));
+          const spanPorOffset = Math.max(
+            ...lista.map(
+              (e) =>
+                Math.max(0, (Number(e.offset_minutos) || 0) - minOff) +
+                Math.max(5, Number(e.duracao_minutos) || 30)
+            ),
+            0
+          );
+          const somaEtapas = lista.reduce(
+            (acc, e) => acc + Math.max(5, Number(e.duracao_minutos) || 30),
+            0
+          );
+          duracaoDia += maxOff > minOff ? spanPorOffset : somaEtapas;
+        });
+
+        const diasAntesReais = Math.max(
+          0,
+          diferencaDiasCalendarioYmdPdv(referenciaDia0, dataExecucao)
         );
-        const somaEtapas = lista.reduce((acc, e) => acc + Math.max(5, Number(e.duracao_minutos) || 30), 0);
-        const duracaoMin = maxOff > minOff ? spanPorOffset : somaEtapas;
-        const dataIdeal = diasAnt > 0 ? somarDiasYmdPdv(referenciaDia0, -diasAnt) : referenciaDia0;
-        const dataExecucao = dataIdeal < dataPiso ? dataPiso : dataIdeal;
         const rotulo =
-          diasAnt === 0
+          diasAntesReais === 0
             ? 'Dia do Evento'
-            : diasAnt === 1
+            : diasAntesReais === 1
               ? '1 dia antes'
-              : `${diasAnt} dias antes`;
-        return { diasAnt, rotulo, duracaoMin, dataExecucao };
+              : `${diasAntesReais} dias antes`;
+
+        return {
+          diasAnt: diasAntesReais,
+          diasAntOriginais: Array.from(subgrupos.keys()),
+          rotulo,
+          duracaoMin: duracaoDia,
+          dataExecucao
+        };
       });
 
     const duracaoTotalReal = dias.reduce((acc, d) => acc + d.duracaoMin, 0);
     const maxDuracaoDia = Math.max(...dias.map((d) => d.duracaoMin), 0);
     const limiteMinDia = Math.max(1, Number(limiteHorasComboDia || 6)) * 60;
-    const ehMultiDias = dias.length > 1 || maxDuracaoDia > limiteMinDia;
+    const ehMultiDias =
+      dias.length > 1 || maxDuracaoDia > limiteMinDia || (exigeDataEvento && maxDiasAnt > 0);
 
     return {
       ehMultiDias,
@@ -275,18 +343,77 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
       duracaoTotalReal,
       dias
     };
-  }, [ehModoEquipe, etapasEquipe, limiteHorasComboDia, duracao, dataSelecionada, dataHojeStr, exigeDataEvento, dataEvento]);
+  }, [
+    ehModoEquipe,
+    etapasEquipe,
+    limiteHorasComboDia,
+    duracao,
+    dataSelecionada,
+    dataHojeStr,
+    exigeDataEvento,
+    dataEvento
+  ]);
 
   useEffect(() => {
     if (!resumoMultiDias.ehMultiDias || resumoMultiDias.dias.length === 0) {
+      ultimoPrimeiroDiasAntRef.current = null;
       setSequenciaAtivaDiasAnt(null);
       return;
     }
+
+    const primeiroAtualDiasAnt = resumoMultiDias.dias[0].diasAnt;
+    const primeiroAnteriorDiasAnt = ultimoPrimeiroDiasAntRef.current;
+    ultimoPrimeiroDiasAntRef.current = primeiroAtualDiasAnt;
+
     setSequenciaAtivaDiasAnt((prev) => {
+      if (
+        primeiroAnteriorDiasAnt !== null &&
+        prev === primeiroAnteriorDiasAnt &&
+        primeiroAnteriorDiasAnt !== primeiroAtualDiasAnt
+      ) {
+        return primeiroAtualDiasAnt;
+      }
       if (prev !== null && resumoMultiDias.dias.some((d) => d.diasAnt === prev)) {
         return prev;
       }
-      return resumoMultiDias.dias[0].diasAnt;
+      return primeiroAtualDiasAnt;
+    });
+
+    // Sincroniza chaves de horários quando a data de início desloca diasAnt do primeiro dia
+    setHorariosPorSequencia((prev) => {
+      const chavesValidas = new Set(resumoMultiDias.dias.map((d) => d.diasAnt));
+      const proximo: Record<number, string> = {};
+      let mudou = false;
+
+      for (const d of resumoMultiDias.dias) {
+        if (prev[d.diasAnt]) {
+          proximo[d.diasAnt] = prev[d.diasAnt];
+        } else {
+          const chaveMigracao =
+            d.diasAnt === primeiroAtualDiasAnt &&
+            primeiroAnteriorDiasAnt !== null &&
+            primeiroAnteriorDiasAnt !== primeiroAtualDiasAnt &&
+            prev[primeiroAnteriorDiasAnt]
+              ? primeiroAnteriorDiasAnt
+              : d.diasAntOriginais.find((orig) => Boolean(prev[orig]));
+
+          if (chaveMigracao !== undefined && prev[chaveMigracao]) {
+            proximo[d.diasAnt] = prev[chaveMigracao];
+            mudou = true;
+          }
+        }
+      }
+
+      if (!mudou) {
+        const chavesPrev = Object.keys(prev).map(Number);
+        if (
+          chavesPrev.length === Object.keys(proximo).length &&
+          chavesPrev.every((k) => chavesValidas.has(k) && prev[k] === proximo[k])
+        ) {
+          return prev;
+        }
+      }
+      return proximo;
     });
   }, [resumoMultiDias]);
 
@@ -294,26 +421,32 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
     (alocacoesBase: AlocacaoEtapaSugerida[], mapaHorarios: Record<number, string>): AlocacaoEtapaSugerida[] => {
       if (!alocacoesBase || alocacoesBase.length === 0) return alocacoesBase;
 
-      const porDia = new Map<number, AlocacaoEtapaSugerida[]>();
+      const etapasPorId = new Map(etapasEquipe.map((e) => [e.id, e]));
+      const porDataEfetiva = new Map<
+        string,
+        { diaResumo: (typeof resumoMultiDias.dias)[number] | undefined; itens: AlocacaoEtapaSugerida[] }
+      >();
+
       for (const aloc of alocacoesBase) {
-        const d = Math.max(0, Math.round(Number(aloc.dias_antecedencia || 0)));
-        const arr = porDia.get(d) || [];
-        arr.push(aloc);
-        porDia.set(d, arr);
+        const diasAntOrig = Math.max(0, Math.round(Number(aloc.dias_antecedencia || 0)));
+        const diaResumo = resumoMultiDias.dias.find((d) => d.diasAntOriginais.includes(diasAntOrig));
+        const chaveData = diaResumo?.dataExecucao || aloc.data_execucao || dataSelecionada;
+        const grupo = porDataEfetiva.get(chaveData) || { diaResumo, itens: [] };
+        grupo.itens.push(aloc);
+        porDataEfetiva.set(chaveData, grupo);
       }
 
-      const etapasPorId = new Map(etapasEquipe.map((e) => [e.id, e]));
       const resultadoPorChave = new Map<string, AlocacaoEtapaSugerida>();
 
-      porDia.forEach((grupo, diasAnt) => {
-        const horaBase = mapaHorarios[diasAnt];
-        const diaResumo = resumoMultiDias.dias.find((d) => d.diasAnt === diasAnt);
+      porDataEfetiva.forEach(({ diaResumo, itens: grupo }, dataExecEfetiva) => {
+        const horaBase = diaResumo ? mapaHorarios[diaResumo.diasAnt] : undefined;
         if (!horaBase) {
           grupo.forEach((aloc) => {
-            resultadoPorChave.set(
-              `${aloc.etapa_id}:${aloc.ordem}`,
-              diaResumo && !aloc.data_execucao ? { ...aloc, data_execucao: diaResumo.dataExecucao } : aloc
-            );
+            resultadoPorChave.set(`${aloc.etapa_id}:${aloc.ordem}`, {
+              ...aloc,
+              data_execucao: dataExecEfetiva,
+              ...(diaResumo ? { dias_antecedencia: diaResumo.diasAnt } : {})
+            });
           });
           return;
         }
@@ -325,12 +458,13 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         });
         const minOff = Math.min(...offsetsEtapas);
         const maxOff = Math.max(...offsetsEtapas);
-        const temOffsetsDistintos = maxOff > minOff;
+        const temOffsetsDistintos = maxOff > minOff && new Set(grupo.map((g) => g.dias_antecedencia || 0)).size === 1;
 
         const iniciosBase = grupo.map((aloc) => timeStringToMinutesPdv(aloc.hora_inicio));
         const minIniBase = Math.min(...iniciosBase);
         const maxIniBase = Math.max(...iniciosBase);
-        const temIniciosDistintos = maxIniBase > minIniBase;
+        const temIniciosDistintos =
+          maxIniBase > minIniBase && new Set(grupo.map((g) => g.dias_antecedencia || 0)).size === 1;
 
         const grupoOrdenado = [...grupo].sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
         let cursorSeq = baseMin;
@@ -352,7 +486,8 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
           const fimMin = inicioMin + dur;
           resultadoPorChave.set(`${aloc.etapa_id}:${aloc.ordem}`, {
             ...aloc,
-            data_execucao: diaResumo?.dataExecucao || aloc.data_execucao,
+            data_execucao: dataExecEfetiva,
+            ...(diaResumo ? { dias_antecedencia: diaResumo.diasAnt } : {}),
             hora_inicio: minutesToTimeStringPdv(inicioMin),
             hora_fim: minutesToTimeStringPdv(fimMin)
           });
@@ -363,7 +498,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         (aloc) => resultadoPorChave.get(`${aloc.etapa_id}:${aloc.ordem}`) || aloc
       );
     },
-    [etapasEquipe, resumoMultiDias.dias]
+    [etapasEquipe, resumoMultiDias.dias, dataSelecionada]
   );
 
   const maiorAntecedenciaIdeal = useMemo(() => {
@@ -561,6 +696,20 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
           if (!montado) return;
           setSlotsEquipe(listaEquipe);
 
+          const horasDisponiveis = new Set(listaEquipe.map((s) => s.hora_inicio));
+          setHorariosPorSequencia((prev) => {
+            const validado: Record<number, string> = {};
+            let alterado = false;
+            for (const [k, h] of Object.entries(prev)) {
+              if (h && horasDisponiveis.has(h)) {
+                validado[Number(k)] = h;
+              } else {
+                alterado = true;
+              }
+            }
+            return alterado ? validado : prev;
+          });
+
           if (agendamentoExistente?.hora_inicio) {
             const horaAlvo = agendamentoExistente.hora_inicio.slice(0, 5);
             const match = listaEquipe.find((s) => s.hora_inicio === horaAlvo);
@@ -638,7 +787,11 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
     const d = new Date();
     d.setDate(d.getDate() + diasAdicionais);
     const str = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-    setDataSelecionada(str);
+    if (exigeDataEvento && dataEvento && str > dataEvento) {
+      setDataSelecionada(dataEvento);
+    } else {
+      setDataSelecionada(str);
+    }
   };
 
   const profissionalAtivo = profissionais.find(p => p.id === profissionalId);
@@ -671,65 +824,176 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
     );
   }, [slotEquipeSelecionado, resumoMultiDias.ehMultiDias, recalcularAlocacoesComHorariosPorDia, horariosPorSequencia]);
 
-  const primeiroSlotDisponivel = useMemo(() => {
-    if (ehModoEquipe) {
-      return slotsEquipe[0]?.hora_inicio || '08:00';
-    }
-    const primeiroLivre = slots.find((s) => s.disponivel);
-    return primeiroLivre?.hora_inicio || slots[0]?.hora_inicio || '08:00';
-  }, [ehModoEquipe, slotsEquipe, slots]);
+  const calcularLimiteDiaPdv = useCallback(
+    (dataYmd: string, duracaoMin: number, ehDiaDoEvento: boolean) => {
+      const partes = String(dataYmd || '').split('-').map(Number);
+      const diaSemana =
+        partes.length === 3 && partes[0] && partes[1] && partes[2]
+          ? new Date(partes[0], partes[1] - 1, partes[2]).getDay()
+          : 1;
+      const fimExpedienteMin = tetoExpedientePorDiaSemana[diaSemana] ?? 18 * 60;
+      const horaEventoMin =
+        exigeDataEvento && ehDiaDoEvento && horaEvento
+          ? timeStringToMinutesPdv(horaEvento)
+          : null;
+      const tetoTerminoMin =
+        horaEventoMin !== null ? Math.min(fimExpedienteMin, horaEventoMin) : fimExpedienteMin;
+      const limitadoPorEvento = horaEventoMin !== null && horaEventoMin <= fimExpedienteMin;
+      const ultimoInicioValidoMin = tetoTerminoMin - duracaoMin;
 
-  const alertaDuracaoExtensa = useMemo(() => {
-    let duracaoAtiva = duracao;
-    let horaAtiva = '';
-    if (ehModoEquipe) {
-      if (resumoMultiDias.ehMultiDias && sequenciaAtiva) {
-        duracaoAtiva = sequenciaAtiva.duracaoMin;
-        horaAtiva = horariosPorSequencia[sequenciaAtiva.diasAnt] || '';
-      } else {
-        duracaoAtiva = resumoMultiDias.duracaoTotalReal || duracao;
-        horaAtiva = slotEquipeSelecionado?.hora_inicio || '';
+      return {
+        fimExpedienteMin,
+        horaEventoMin,
+        tetoTerminoMin,
+        limitadoPorEvento,
+        ultimoInicioValidoMin,
+        duracaoMin
+      };
+    },
+    [tetoExpedientePorDiaSemana, exigeDataEvento, horaEvento]
+  );
+
+  type ErroBloqueioHorarioPdv = {
+    diasAnt?: number;
+    rotulo: string;
+    horaSelecionada: string;
+    duracaoFormatada: string;
+    horaFimPrevista: string;
+    motivoTeto: string;
+    ultimoInicioValidoMin: number;
+    ultimoInicioValidoFmt: string | null;
+  };
+
+  const {
+    errosBloqueantesPorSequencia,
+    erroBloqueanteDiaUnico,
+    limiteAtivoGrid,
+    erroBannerAtivo
+  } = useMemo(() => {
+    const mapaErrosSeq: Record<number, ErroBloqueioHorarioPdv> = {};
+
+    const construirErro = (
+      rotulo: string,
+      horaSel: string,
+      limite: ReturnType<typeof calcularLimiteDiaPdv>,
+      diasAnt?: number
+    ): ErroBloqueioHorarioPdv | null => {
+      const inicioMin = timeStringToMinutesPdv(horaSel);
+      if (inicioMin <= limite.ultimoInicioValidoMin) return null;
+
+      const horaFimPrevista = minutesToTimeStringPdv(inicioMin + limite.duracaoMin);
+      const motivoTeto = limite.limitadoPorEvento
+        ? `o horário do evento (${minutesToTimeStringPdv(limite.horaEventoMin!)})`
+        : `o expediente do salão (${minutesToTimeStringPdv(limite.fimExpedienteMin)})`;
+
+      return {
+        diasAnt,
+        rotulo,
+        horaSelecionada: horaSel,
+        duracaoFormatada: formatarHorasMinPdv(limite.duracaoMin),
+        horaFimPrevista,
+        motivoTeto,
+        ultimoInicioValidoMin: limite.ultimoInicioValidoMin,
+        ultimoInicioValidoFmt:
+          limite.ultimoInicioValidoMin >= 0
+            ? minutesToTimeStringPdv(limite.ultimoInicioValidoMin)
+            : null
+      };
+    };
+
+    if (ehModoEquipe && resumoMultiDias.ehMultiDias && resumoMultiDias.dias.length > 0) {
+      for (const d of resumoMultiDias.dias) {
+        const horaSel = horariosPorSequencia[d.diasAnt];
+        if (!horaSel) continue;
+        const lim = calcularLimiteDiaPdv(d.dataExecucao, d.duracaoMin, d.diasAnt === 0);
+        const errDia = construirErro(d.rotulo, horaSel, lim, d.diasAnt);
+        if (errDia) {
+          mapaErrosSeq[d.diasAnt] = errDia;
+        }
       }
-    } else {
-      horaAtiva = slotSelecionado?.hora_inicio || '';
+
+      const seqRef = sequenciaAtiva || resumoMultiDias.dias[0];
+      const limGrid = calcularLimiteDiaPdv(
+        seqRef.dataExecucao,
+        seqRef.duracaoMin,
+        seqRef.diasAnt === 0
+      );
+      const banner =
+        (sequenciaAtiva && mapaErrosSeq[sequenciaAtiva.diasAnt]) ||
+        Object.values(mapaErrosSeq)[0] ||
+        null;
+
+      return {
+        errosBloqueantesPorSequencia: mapaErrosSeq,
+        erroBloqueanteDiaUnico: null as ErroBloqueioHorarioPdv | null,
+        limiteAtivoGrid: limGrid,
+        erroBannerAtivo: banner
+      };
     }
 
-    if (!horaAtiva) return null;
-    const inicioMin = timeStringToMinutesPdv(horaAtiva);
-    const primeiroMin = timeStringToMinutesPdv(primeiroSlotDisponivel);
-    if (inicioMin <= primeiroMin) return null;
-
-    const fimPrevistoMin = inicioMin + duracaoAtiva;
-    const ehExtenso = duracaoAtiva >= 240 || fimPrevistoMin > 18 * 60;
-    if (!ehExtenso) return null;
+    const duracaoUnica = ehModoEquipe ? resumoMultiDias.duracaoTotalReal || duracao : duracao;
+    const ehDiaEventoUnico = Boolean(exigeDataEvento && dataEvento && dataSelecionada === dataEvento);
+    const limUnico = calcularLimiteDiaPdv(dataSelecionada, duracaoUnica, ehDiaEventoUnico);
+    const horaUnica = ehModoEquipe
+      ? slotEquipeSelecionado?.hora_inicio || ''
+      : slotSelecionado?.hora_inicio || '';
+    const errUnico = horaUnica ? construirErro('Atendimento', horaUnica, limUnico) : null;
 
     return {
-      duracaoFormatada: formatarHorasMinPdv(duracaoAtiva),
-      horaFimPrevista: minutesToTimeStringPdv(fimPrevistoMin),
-      primeiroSlot: primeiroSlotDisponivel
+      errosBloqueantesPorSequencia: mapaErrosSeq,
+      erroBloqueanteDiaUnico: errUnico,
+      limiteAtivoGrid: limUnico,
+      erroBannerAtivo: errUnico
     };
   }, [
-    duracao,
     ehModoEquipe,
     resumoMultiDias.ehMultiDias,
+    resumoMultiDias.dias,
     resumoMultiDias.duracaoTotalReal,
-    sequenciaAtiva,
     horariosPorSequencia,
+    sequenciaAtiva,
+    calcularLimiteDiaPdv,
+    duracao,
+    exigeDataEvento,
+    dataEvento,
+    dataSelecionada,
     slotEquipeSelecionado?.hora_inicio,
-    slotSelecionado?.hora_inicio,
-    primeiroSlotDisponivel
+    slotSelecionado?.hora_inicio
   ]);
+
+  const temBloqueioHorario =
+    Object.keys(errosBloqueantesPorSequencia).length > 0 || Boolean(erroBloqueanteDiaUnico);
+
+  const primeiroSlotValidoParaBanner = useMemo(() => {
+    if (!erroBannerAtivo) return null;
+    if (ehModoEquipe) {
+      return (
+        slotsEquipe.find(
+          (s) => timeStringToMinutesPdv(s.hora_inicio) <= erroBannerAtivo.ultimoInicioValidoMin
+        ) || null
+      );
+    }
+    return (
+      slots.find(
+        (s) =>
+          s.disponivel &&
+          timeStringToMinutesPdv(s.hora_inicio) <= erroBannerAtivo.ultimoInicioValidoMin
+      ) || null
+    );
+  }, [erroBannerAtivo, ehModoEquipe, slotsEquipe, slots]);
 
   const podeConfirmar = ehModoEquipe
     ? Boolean(
         dataEventoValidaParaConfirmar &&
           slotEquipeSelecionado &&
+          !temBloqueioHorario &&
           (!resumoMultiDias.ehMultiDias || diasPendentesMulti.length === 0) &&
           (modalidadeLocal !== 'externo' || (clienteSelecionadoModal && enderecoValido))
       )
     : Boolean(
         dataEventoValidaParaConfirmar &&
           slotSelecionado &&
+          !temBloqueioHorario &&
           profissionalId &&
           (modalidadeLocal !== 'externo' || (clienteSelecionadoModal && enderecoValido))
       );
@@ -774,6 +1038,14 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         );
         return;
       }
+      if (temBloqueioHorario && erroBannerAtivo) {
+        setErro(
+          erroBannerAtivo.ultimoInicioValidoFmt
+            ? `Não é possível atender iniciando às ${erroBannerAtivo.horaSelecionada}: ${erroBannerAtivo.rotulo} exige ${erroBannerAtivo.duracaoFormatada} e terminaria às ${erroBannerAtivo.horaFimPrevista}, ultrapassando ${erroBannerAtivo.motivoTeto}. Selecione um horário até ${erroBannerAtivo.ultimoInicioValidoFmt}.`
+            : `A duração de ${erroBannerAtivo.rotulo} (${erroBannerAtivo.duracaoFormatada}) ultrapassa ${erroBannerAtivo.motivoTeto}.`
+        );
+        return;
+      }
       if (!slotEquipeSelecionado) {
         setErro('Selecione um horário para o atendimento em equipe.');
         return;
@@ -804,7 +1076,11 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         slotEquipeSelecionado.hora_inicio;
       const alocsPrimeiroDia = primeiroDiaMulti
         ? listaFinal.filter(
-            (a) => Math.max(0, Math.round(Number(a.dias_antecedencia || 0))) === primeiroDiaMulti.diasAnt
+            (a) =>
+              a.data_execucao === primeiroDiaMulti.dataExecucao ||
+              (!a.data_execucao &&
+                Math.max(0, Math.round(Number(a.dias_antecedencia || 0))) ===
+                  primeiroDiaMulti.diasAnt)
           )
         : listaFinal;
       const horaFimPrincipal =
@@ -867,6 +1143,14 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
     }
     if (!slotSelecionado || !slotSelecionado.disponivel) {
       setErro('Selecione um horário disponível para o agendamento.');
+      return;
+    }
+    if (temBloqueioHorario && erroBannerAtivo) {
+      setErro(
+        erroBannerAtivo.ultimoInicioValidoFmt
+          ? `Não é possível atender iniciando às ${erroBannerAtivo.horaSelecionada}: este dia exige ${erroBannerAtivo.duracaoFormatada} e terminaria às ${erroBannerAtivo.horaFimPrevista}, ultrapassando ${erroBannerAtivo.motivoTeto}. Selecione um horário até ${erroBannerAtivo.ultimoInicioValidoFmt}.`
+          : `A duração (${erroBannerAtivo.duracaoFormatada}) ultrapassa ${erroBannerAtivo.motivoTeto}.`
+      );
       return;
     }
 
@@ -1478,13 +1762,18 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                   {resumoMultiDias.dias.map((d) => {
                     const ehAtiva = sequenciaAtiva?.diasAnt === d.diasAnt;
                     const horaEscolhida = horariosPorSequencia[d.diasAnt];
+                    const erroSeq = errosBloqueantesPorSequencia[d.diasAnt];
                     return (
                       <button
                         key={d.diasAnt}
                         type="button"
                         onClick={() => setSequenciaAtivaDiasAnt(d.diasAnt)}
                         className={`p-3 rounded-xl border text-left transition cursor-pointer flex flex-col gap-1 ${
-                          ehAtiva
+                          erroSeq
+                            ? isDark
+                              ? 'bg-rose-950/30 border-rose-500 ring-2 ring-rose-500/40 text-white'
+                              : 'bg-rose-50/80 border-rose-500 ring-2 ring-rose-400/40 text-slate-900'
+                            : ehAtiva
                             ? isDark
                               ? 'bg-emerald-500/15 border-emerald-400 ring-2 ring-emerald-400/30 text-white'
                               : 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-400/40 text-slate-900'
@@ -1502,8 +1791,12 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                         <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
                           {formatarDataPtBr(d.dataExecucao)}
                         </span>
-                        <div className="mt-1">
-                          {horaEscolhida ? (
+                        <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                          {erroSeq ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold bg-rose-100 text-rose-800 dark:bg-rose-500/25 dark:text-rose-200">
+                              ✕ {horaEscolhida} • Ajustar horário
+                            </span>
+                          ) : horaEscolhida ? (
                             <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold bg-emerald-200 text-black dark:bg-emerald-500/25 dark:text-emerald-300">
                               ✓ {horaEscolhida}
                             </span>
@@ -1557,12 +1850,21 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                       const ehSel = ehMulti
                         ? horariosPorSequencia[sequenciaAtiva.diasAnt] === slot.hora_inicio
                         : slotEquipeSelecionado?.hora_inicio === slot.hora_inicio;
+                      const slotInviavel =
+                        timeStringToMinutesPdv(slot.hora_inicio) > limiteAtivoGrid.ultimoInicioValidoMin;
 
                       return (
                         <button
                           key={slot.hora_inicio}
                           type="button"
+                          disabled={slotInviavel}
+                          title={
+                            slotInviavel
+                              ? 'Horário insuficiente para a duração deste dia'
+                              : slot.hora_inicio
+                          }
                           onClick={() => {
+                            if (slotInviavel) return;
                             if (ehMulti && sequenciaAtiva) {
                               const novoMapa = {
                                 ...horariosPorSequencia,
@@ -1585,12 +1887,14 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                               setSlotEquipeSelecionado(slot);
                             }
                           }}
-                          className={`py-3 px-3 rounded-xl border transition flex items-center justify-center cursor-pointer ${
-                            ehSel
-                              ? 'bg-emerald-200 dark:bg-emerald-500/25 text-slate-950 dark:text-emerald-200 border-emerald-500 shadow-sm ring-2 ring-emerald-400/50'
+                          className={`py-3 px-3 rounded-xl border transition flex items-center justify-center ${
+                            slotInviavel
+                              ? 'opacity-35 cursor-not-allowed line-through bg-slate-100 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800 text-slate-400'
+                              : ehSel
+                              ? 'bg-emerald-200 dark:bg-emerald-500/25 text-slate-950 dark:text-emerald-200 border-emerald-500 shadow-sm ring-2 ring-emerald-400/50 cursor-pointer'
                               : isDark
-                              ? 'bg-slate-800 border-slate-700 text-slate-100 hover:border-emerald-400'
-                              : 'bg-white border-slate-300 text-slate-900 hover:border-emerald-500'
+                              ? 'bg-slate-800 border-slate-700 text-slate-100 hover:border-emerald-400 cursor-pointer'
+                              : 'bg-white border-slate-300 text-slate-900 hover:border-emerald-500 cursor-pointer'
                           }`}
                         >
                           <span className="font-mono text-base sm:text-lg font-bold">{slot.hora_inicio}</span>
@@ -1608,44 +1912,56 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                     </div>
                   )}
 
-                  {alertaDuracaoExtensa && (
-                    <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 text-amber-950 dark:text-amber-100 space-y-2.5">
-                      <div className="flex items-start gap-2.5 text-sm font-medium leading-relaxed">
-                        <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                  {erroBannerAtivo && (
+                    <div className="p-3.5 rounded-xl border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-100 space-y-2.5">
+                      <div className="flex items-start gap-2.5 text-sm font-semibold leading-relaxed">
+                        <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
                         <span>
-                          Atenção: este dia possui <strong>{alertaDuracaoExtensa.duracaoFormatada}</strong> de atendimento (término previsto às{' '}
-                          <strong>{alertaDuracaoExtensa.horaFimPrevista}</strong>). Como é um cronograma muito extenso, recomendamos iniciar no primeiro horário (
-                          <strong>{alertaDuracaoExtensa.primeiroSlot}</strong>).
+                          {erroBannerAtivo.ultimoInicioValidoFmt ? (
+                            <>
+                              Não é possível atender iniciando às <strong>{erroBannerAtivo.horaSelecionada}</strong>
+                              {resumoMultiDias.ehMultiDias ? ` (${erroBannerAtivo.rotulo})` : ''}: este dia exige{' '}
+                              <strong>{erroBannerAtivo.duracaoFormatada}</strong> e terminaria às{' '}
+                              <strong>{erroBannerAtivo.horaFimPrevista}</strong>, ultrapassando {erroBannerAtivo.motivoTeto}. Selecione um horário até{' '}
+                              <strong>{erroBannerAtivo.ultimoInicioValidoFmt}</strong>.
+                            </>
+                          ) : (
+                            <>
+                              A duração de <strong>{erroBannerAtivo.rotulo}</strong> ({erroBannerAtivo.duracaoFormatada}) ultrapassa {erroBannerAtivo.motivoTeto}. Ajuste o horário do evento ou divida a carga.
+                            </>
+                          )}
                         </span>
                       </div>
-                      <div>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            const primeiroObj =
-                              slotsEquipe.find((s) => s.hora_inicio === alertaDuracaoExtensa.primeiroSlot) ||
-                              slotsEquipe[0];
-                            if (!primeiroObj) return;
-                            if (resumoMultiDias.ehMultiDias && sequenciaAtiva) {
-                              setHorariosPorSequencia((prev) => ({
-                                ...prev,
-                                [sequenciaAtiva.diasAnt]: primeiroObj.hora_inicio
-                              }));
+                      {primeiroSlotValidoParaBanner && (
+                        <div>
+                          <button
+                            type="button"
+                            onClick={() => {
                               if (
-                                !slotEquipeSelecionado ||
-                                sequenciaAtiva.diasAnt === resumoMultiDias.dias[0]?.diasAnt
+                                resumoMultiDias.ehMultiDias &&
+                                erroBannerAtivo.diasAnt !== undefined
                               ) {
-                                setSlotEquipeSelecionado(primeiroObj);
+                                setHorariosPorSequencia((prev) => ({
+                                  ...prev,
+                                  [erroBannerAtivo.diasAnt!]: primeiroSlotValidoParaBanner.hora_inicio
+                                }));
+                                setSequenciaAtivaDiasAnt(erroBannerAtivo.diasAnt);
+                                if (
+                                  !slotEquipeSelecionado ||
+                                  erroBannerAtivo.diasAnt === resumoMultiDias.dias[0]?.diasAnt
+                                ) {
+                                  setSlotEquipeSelecionado(primeiroSlotValidoParaBanner as SlotDisponibilidadeEquipe);
+                                }
+                              } else {
+                                setSlotEquipeSelecionado(primeiroSlotValidoParaBanner as SlotDisponibilidadeEquipe);
                               }
-                            } else {
-                              setSlotEquipeSelecionado(primeiroObj);
-                            }
-                          }}
-                          className="px-3.5 py-2 rounded-xl text-sm font-bold border border-amber-400 dark:border-amber-500/50 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 hover:bg-amber-100 dark:hover:bg-slate-700 transition cursor-pointer"
-                        >
-                          Usar primeiro horário ({alertaDuracaoExtensa.primeiroSlot})
-                        </button>
-                      </div>
+                            }}
+                            className="px-3.5 py-2 rounded-xl text-sm font-bold border border-rose-400 dark:border-rose-500/50 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 hover:bg-rose-100 dark:hover:bg-slate-700 transition cursor-pointer"
+                          >
+                            Selecionar {primeiroSlotValidoParaBanner.hora_inicio}
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
 
@@ -1742,21 +2058,32 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                 <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 max-h-52 overflow-y-auto p-1">
                   {slots.map((slot) => {
                     const ehSelecionado = slotSelecionado?.hora_inicio === slot.hora_inicio;
+                    const slotInviavel =
+                      timeStringToMinutesPdv(slot.hora_inicio) > limiteAtivoGrid.ultimoInicioValidoMin;
+                    const desabilitado = !slot.disponivel || slotInviavel;
                     return (
                       <button
                         key={slot.hora_inicio}
                         type="button"
-                        disabled={!slot.disponivel}
-                        onClick={() => setSlotSelecionado(slot)}
-                        title={slot.disponivel ? `${slot.hora_inicio} às ${slot.hora_fim}` : (slot.motivo_indisponibilidade || 'Indisponível')}
-                        className={`py-3 px-3 rounded-xl border transition flex items-center justify-center cursor-pointer ${
-                          !slot.disponivel
-                            ? 'opacity-35 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-800 cursor-not-allowed text-slate-400'
+                        disabled={desabilitado}
+                        onClick={() => {
+                          if (!desabilitado) setSlotSelecionado(slot);
+                        }}
+                        title={
+                          slotInviavel
+                            ? 'Horário insuficiente para a duração deste dia'
+                            : slot.disponivel
+                            ? `${slot.hora_inicio} às ${slot.hora_fim}`
+                            : (slot.motivo_indisponibilidade || 'Indisponível')
+                        }
+                        className={`py-3 px-3 rounded-xl border transition flex items-center justify-center ${
+                          desabilitado
+                            ? 'opacity-35 bg-slate-100 dark:bg-slate-900/40 border-slate-200 dark:border-slate-800 cursor-not-allowed line-through text-slate-400'
                             : ehSelecionado
-                            ? 'bg-emerald-200 dark:bg-emerald-500/25 text-slate-950 dark:text-emerald-200 border-emerald-500 shadow-sm ring-2 ring-emerald-400/50'
+                            ? 'bg-emerald-200 dark:bg-emerald-500/25 text-slate-950 dark:text-emerald-200 border-emerald-500 shadow-sm ring-2 ring-emerald-400/50 cursor-pointer'
                             : isDark
-                            ? 'bg-slate-800 border-slate-700 text-slate-100 hover:border-emerald-400'
-                            : 'bg-white border-slate-300 text-slate-900 hover:border-emerald-500'
+                            ? 'bg-slate-800 border-slate-700 text-slate-100 hover:border-emerald-400 cursor-pointer'
+                            : 'bg-white border-slate-300 text-slate-900 hover:border-emerald-500 cursor-pointer'
                         }`}
                       >
                         <span className="font-mono text-base sm:text-lg font-bold">{slot.hora_inicio}</span>
@@ -1765,30 +2092,36 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                   })}
                 </div>
 
-                {alertaDuracaoExtensa && (
-                  <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 text-amber-950 dark:text-amber-100 space-y-2.5">
-                    <div className="flex items-start gap-2.5 text-sm font-medium leading-relaxed">
-                      <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                {erroBannerAtivo && (
+                  <div className="p-3.5 rounded-xl border border-rose-300 dark:border-rose-500/40 bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-100 space-y-2.5">
+                    <div className="flex items-start gap-2.5 text-sm font-semibold leading-relaxed">
+                      <AlertCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
                       <span>
-                        Atenção: este dia possui <strong>{alertaDuracaoExtensa.duracaoFormatada}</strong> de atendimento (término previsto às{' '}
-                        <strong>{alertaDuracaoExtensa.horaFimPrevista}</strong>). Como é um cronograma muito extenso, recomendamos iniciar no primeiro horário (
-                        <strong>{alertaDuracaoExtensa.primeiroSlot}</strong>).
+                        {erroBannerAtivo.ultimoInicioValidoFmt ? (
+                          <>
+                            Não é possível atender iniciando às <strong>{erroBannerAtivo.horaSelecionada}</strong>: este dia exige{' '}
+                            <strong>{erroBannerAtivo.duracaoFormatada}</strong> e terminaria às{' '}
+                            <strong>{erroBannerAtivo.horaFimPrevista}</strong>, ultrapassando {erroBannerAtivo.motivoTeto}. Selecione um horário até{' '}
+                            <strong>{erroBannerAtivo.ultimoInicioValidoFmt}</strong>.
+                          </>
+                        ) : (
+                          <>
+                            A duração ({erroBannerAtivo.duracaoFormatada}) ultrapassa {erroBannerAtivo.motivoTeto}.
+                          </>
+                        )}
                       </span>
                     </div>
-                    <div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const primeiroObj =
-                            slots.find((s) => s.disponivel && s.hora_inicio === alertaDuracaoExtensa.primeiroSlot) ||
-                            slots.find((s) => s.disponivel);
-                          if (primeiroObj) setSlotSelecionado(primeiroObj);
-                        }}
-                        className="px-3.5 py-2 rounded-xl text-sm font-bold border border-amber-400 dark:border-amber-500/50 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 hover:bg-amber-100 dark:hover:bg-slate-700 transition cursor-pointer"
-                      >
-                        Usar primeiro horário ({alertaDuracaoExtensa.primeiroSlot})
-                      </button>
-                    </div>
+                    {primeiroSlotValidoParaBanner && (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => setSlotSelecionado(primeiroSlotValidoParaBanner as SlotHorarioDisponivel)}
+                          className="px-3.5 py-2 rounded-xl text-sm font-bold border border-rose-400 dark:border-rose-500/50 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 hover:bg-rose-100 dark:hover:bg-slate-700 transition cursor-pointer"
+                        >
+                          Selecionar {primeiroSlotValidoParaBanner.hora_inicio}
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1828,7 +2161,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
             type="button"
             onClick={handleConfirmar}
             disabled={!podeConfirmar}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-sm font-bold shadow-xs transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-sm font-bold shadow-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           >
             <Check size={16} />
             <span>
