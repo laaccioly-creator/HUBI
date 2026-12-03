@@ -4856,8 +4856,7 @@ Qualquer dúvida, estamos à disposição!`.trim();
         dias_antecedencia: Math.max(0, Math.round(Number(et.diasAntecedencia || 0))),
         data_hora_inicio: `${et.dataExecucao}T${hi}${offsetLocal}`,
         data_hora_fim: `${et.dataExecucao}T${hf}${offsetLocal}`,
-        status_alocacao: 'alocado',
-        atualizado_em: agoraIso
+        status_alocacao: 'alocado'
       };
 
       const aplicarUpdate = async (payload: Record<string, unknown>) => {
@@ -4917,6 +4916,8 @@ Qualquer dúvida, estamos à disposição!`.trim();
       requer_acao_gerencia: false,
       motivo_escalonamento: null,
       status_agendamento: 'confirmado',
+      resolvido_por_usuario_id: usuarioResponsavelId || null,
+      resolvido_em: agoraIso,
       atualizado_em: agoraIso
     };
 

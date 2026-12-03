@@ -312,16 +312,38 @@ export const AgendaServicosLoja: React.FC = () => {
     return 30;
   }, [duracoesCustomizadas, servicosPorId]);
 
-  // Métricas do Dia
+  // Métricas do Dia (somando agendamentos do dia + combos pendentes deduplicados)
   const metricas = useMemo(() => {
-    const total = agendamentos.length;
-    const confirmados = agendamentos.filter((a) => a.status_agendamento === 'confirmado').length;
-    const agendados = agendamentos.filter((a) => a.status_agendamento === 'agendado').length;
-    const concluidos = agendamentos.filter((a) => a.status_agendamento === 'concluido').length;
-    const emAtendimento = agendamentos.filter((a) => a.status_agendamento === 'em_atendimento').length;
-    const cancelados = agendamentos.filter((a) => a.status_agendamento === 'cancelado').length;
+    const ehPendenteGerencia = (a: AgendamentoServico): boolean =>
+      Boolean(a.requer_acao_gerencia || a.status_agendamento === 'aguardando_alocacao_gerencia');
+
+    const idsVistos = new Set<string>();
+    const combinados: AgendamentoServico[] = [];
+    for (const esc of escalonamentosPendentes) {
+      if (!idsVistos.has(esc.id)) {
+        idsVistos.add(esc.id);
+        combinados.push(esc);
+      }
+    }
+    for (const ag of agendamentos) {
+      if (!idsVistos.has(ag.id)) {
+        idsVistos.add(ag.id);
+        combinados.push(ag);
+      }
+    }
+
+    const total = combinados.length;
+    const confirmados = combinados.filter(
+      (a) => !ehPendenteGerencia(a) && a.status_agendamento === 'confirmado'
+    ).length;
+    const agendados = combinados.filter(
+      (a) => !ehPendenteGerencia(a) && a.status_agendamento === 'agendado'
+    ).length;
+    const concluidos = combinados.filter((a) => a.status_agendamento === 'concluido').length;
+    const emAtendimento = combinados.filter((a) => a.status_agendamento === 'em_atendimento').length;
+    const cancelados = combinados.filter((a) => a.status_agendamento === 'cancelado').length;
     return { total, confirmados, agendados, concluidos, emAtendimento, cancelados };
-  }, [agendamentos]);
+  }, [agendamentos, escalonamentosPendentes]);
 
   // Agendamentos Filtrados por Busca de Texto (incluindo combos pendentes na listagem principal)
   const agendamentosFiltrados = useMemo(() => {
@@ -1001,7 +1023,7 @@ export const AgendaServicosLoja: React.FC = () => {
             isDark ? 'bg-[#05080f] border-slate-800/90' : 'bg-white border-slate-200'
           }`}>
             {/* Cabeçalho da Tabela/Lista */}
-            <div className={`hidden md:grid md:grid-cols-[110px_minmax(220px,1.7fr)_minmax(150px,1.1fr)_minmax(130px,0.9fr)_minmax(160px,1fr)_minmax(185px,1.1fr)] gap-4 items-center text-[11px] font-bold uppercase tracking-wider px-5 py-3.5 border-b shrink-0 ${
+            <div className={`hidden md:grid md:grid-cols-[105px_minmax(200px,1.5fr)_minmax(140px,1fr)_minmax(115px,0.8fr)_minmax(125px,0.85fr)_minmax(265px,1.35fr)] gap-4 items-center text-[11px] font-bold uppercase tracking-wider px-5 py-3.5 border-b shrink-0 ${
               isDark
                 ? 'text-slate-400 bg-[#0b111a] border-slate-800'
                 : 'text-slate-500 bg-slate-50/80 border-slate-200'
@@ -1084,7 +1106,7 @@ export const AgendaServicosLoja: React.FC = () => {
                 return (
                   <div
                     key={item.id}
-                    className={`grid grid-cols-1 md:grid-cols-[110px_minmax(220px,1.7fr)_minmax(150px,1.1fr)_minmax(130px,0.9fr)_minmax(160px,1fr)_minmax(185px,1.1fr)] gap-3 md:gap-4 items-start px-5 py-4 transition-colors ${
+                    className={`grid grid-cols-1 md:grid-cols-[105px_minmax(200px,1.5fr)_minmax(140px,1fr)_minmax(115px,0.8fr)_minmax(125px,0.85fr)_minmax(265px,1.35fr)] gap-3 md:gap-4 items-start px-5 py-4 transition-colors ${
                       escalonado
                         ? isDark
                           ? 'bg-[#05080f] hover:bg-slate-900/40 border-l-4 border-l-amber-400'
@@ -1293,7 +1315,7 @@ export const AgendaServicosLoja: React.FC = () => {
                     <div>{renderBadgeStatus(item.status_agendamento, item.requer_acao_gerencia)}</div>
 
                     {/* 6. AÇÕES */}
-                    <div className="flex items-center justify-start md:justify-end gap-1.5 flex-wrap">
+                    <div className="flex items-center justify-start md:justify-end gap-1.5 flex-nowrap">
                       {(() => {
                         const finalizadoOuCancelado =
                           item.status_agendamento === 'cancelado' || item.status_agendamento === 'concluido';
@@ -1311,14 +1333,14 @@ export const AgendaServicosLoja: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => setAgendamentoParaGerenciarCombo(item)}
-                                  className="bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-semibold shadow-xs rounded-xl px-3.5 py-1.5 text-xs transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                                  className="bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-semibold shadow-xs rounded-xl px-3 py-1.5 text-xs sm:text-sm whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center gap-1.5"
                                   title="Organizar datas, horários e profissionais deste combo"
                                 >
-                                  <CalendarIcon className="w-3.5 h-3.5" />
+                                  <CalendarIcon className="w-3.5 h-3.5 shrink-0" />
                                   <span>Organizar Agenda</span>
                                 </button>
                               ) : (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-amber-50 text-amber-900 border border-amber-200">
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-amber-50 text-amber-900 border border-amber-200 whitespace-nowrap">
                                   <Clock className="w-3 h-3" />
                                   Aguardando organização da equipe
                                 </span>
@@ -1330,10 +1352,10 @@ export const AgendaServicosLoja: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => setAgendamentoParaResolverEquipe(item)}
-                                  className="bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-semibold shadow-xs rounded-xl px-3.5 py-1.5 text-xs transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                                  className="bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-semibold shadow-xs rounded-xl px-3 py-1.5 text-xs sm:text-sm whitespace-nowrap shrink-0 transition-colors cursor-pointer inline-flex items-center gap-1.5"
                                   title="Definir equipe completa e confirmar agendamento"
                                 >
-                                  <Users className="w-3.5 h-3.5" />
+                                  <Users className="w-3.5 h-3.5 shrink-0" />
                                   <span>Definir Profissionais</span>
                                 </button>
                               ) : (
@@ -1685,8 +1707,10 @@ export const AgendaServicosLoja: React.FC = () => {
           usuarioResponsavelId={usuario?.id}
           colaboradoresPrestadores={profissionais}
           onAgendaConfirmada={() => {
+            setAgendamentoParaGerenciarCombo(null);
             carregarAgendamentos();
             carregarEscalonamentosPendentes();
+            carregarContadorLembretes();
           }}
         />
       )}

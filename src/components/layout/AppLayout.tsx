@@ -784,9 +784,20 @@ export const AppLayout: React.FC = () => {
         <div className="px-3 md:px-5 py-2 flex items-center justify-between gap-4">
           {/* IDENTIFICAÇÃO DA LOJA E INFORMATIVO DE TRIAL FIXO COM DROPDOWN DE TROCA RÁPIDA */}
           <div className="relative shrink-0 min-w-52 lg:min-w-64 max-w-[310px]" ref={storeDropdownRef}>
-            <button
-              type="button"
+            <div
+              role={podeTrocarLoja ? 'button' : undefined}
+              tabIndex={podeTrocarLoja ? 0 : undefined}
               onClick={podeTrocarLoja ? () => setStoreDropdownOpen(prev => !prev) : undefined}
+              onKeyDown={
+                podeTrocarLoja
+                  ? (e) => {
+                      if (e.key === 'Enter' || e.key === ' ') {
+                        e.preventDefault();
+                        setStoreDropdownOpen(prev => !prev);
+                      }
+                    }
+                  : undefined
+              }
               className={`flex items-center gap-2.5 group text-left min-w-0 w-full p-1 -m-1 rounded-xl transition ${
                 podeTrocarLoja ? 'cursor-pointer hover:bg-slate-500/5' : 'cursor-default'
               }`}
@@ -851,7 +862,7 @@ export const AppLayout: React.FC = () => {
                   </div>
                 )}
               </div>
-            </button>
+            </div>
 
             {/* Menu Suspenso de Troca Rápida de Loja */}
             {podeTrocarLoja && storeDropdownOpen && (

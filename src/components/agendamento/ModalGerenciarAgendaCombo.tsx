@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Calendar,
@@ -7,9 +8,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Loader2,
-  Send,
   MessageCircle,
-  Sparkles,
   UserCheck
 } from 'lucide-react';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
@@ -21,7 +20,6 @@ import {
   obterDataHojeBrasilYmd,
   somarDiasYmd
 } from '../../services/agendamentoService';
-import { obterModoEnvioPrevistoWhatsapp } from '../../services/whatsappWalletService';
 import type { AgendamentoServico, ConflitoProfissionalEtapa } from '../../types/agendamento';
 import type { Loja, UsuarioLoja } from '../../types';
 
@@ -98,10 +96,6 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
 
   const dataHojeStr = useMemo(() => obterDataHojeBrasilYmd(), [isOpen]);
   const limiteHorasDia = Math.max(1, Number(loja?.limite_horas_combo_dia || 6));
-  const modoWhatsappPrevisto = useMemo(
-    () => obterModoEnvioPrevistoWhatsapp(loja, 'agenda_combo_confirmada'),
-    [loja]
-  );
 
   // Hidrata rascunho inicial a partir das alocações atuais
   useEffect(() => {
@@ -276,12 +270,12 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
         }))
       });
 
+      if (!res.envioAutomatico && res.manualUrl && typeof window !== 'undefined') {
+        window.open(res.manualUrl, '_blank', 'noopener,noreferrer');
+      }
+
       onAgendaConfirmada(res.agendamentoAtualizado);
-      setResultadoEnvio({
-        agendamentoAtualizado: res.agendamentoAtualizado,
-        manualUrl: res.manualUrl,
-        envioAutomatico: res.envioAutomatico
-      });
+      onClose();
     } catch (err: any) {
       setErro(err?.message || 'Não foi possível salvar e confirmar a agenda do combo.');
     } finally {
@@ -289,17 +283,17 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
     }
   };
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-110 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4"
+      className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
       onClick={(e) => {
         if (e.target === e.currentTarget && !salvando) onClose();
       }}
     >
       <div
-        className={`w-full max-w-3xl max-h-[92vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden ${
+        className={`w-full max-w-3xl max-h-[90vh] rounded-2xl border shadow-2xl flex flex-col overflow-hidden ${
           isDark
             ? 'bg-slate-900 border-slate-700 text-white'
             : 'bg-white border-slate-200 text-black'
@@ -307,7 +301,7 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
       >
         {/* Cabeçalho limpo de alto contraste */}
         <div
-          className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${
+          className={`px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0 ${
             isDark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-slate-50'
           }`}
         >
@@ -386,29 +380,6 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
             </div>
           ) : (
             <>
-              {/* Modo de envio WhatsApp previsto */}
-              <div
-                className={`p-3 rounded-xl border text-xs flex items-start gap-2.5 ${
-                  modoWhatsappPrevisto.automatico
-                    ? 'bg-emerald-50 border-emerald-300 text-black'
-                    : 'bg-slate-50 border-slate-300 text-black'
-                }`}
-              >
-                {modoWhatsappPrevisto.automatico ? (
-                  <Sparkles className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
-                ) : (
-                  <Send className="w-4 h-4 text-slate-700 shrink-0 mt-0.5" />
-                )}
-                <div>
-                  <span className="font-bold block">
-                    Disparo de Confirmação via WhatsApp: {modoWhatsappPrevisto.rotulo}
-                  </span>
-                  <span className="text-[11px] text-slate-700">
-                    {modoWhatsappPrevisto.detalhe}
-                  </span>
-                </div>
-              </div>
-
               {/* Aviso de etapas ajustadas por prazo ideal de antecedência curto */}
               {algumaAjustadaPorPrazo && (
                 <div className="p-3 rounded-xl bg-white border border-slate-200 border-l-4 border-l-amber-500 text-black text-xs flex items-start gap-2.5 shadow-xs">
@@ -609,7 +580,7 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
         {/* Rodapé */}
         {!resultadoEnvio && (
           <div
-            className={`px-5 py-3.5 border-t flex items-center justify-end gap-2 ${
+            className={`px-5 py-3.5 border-t flex items-center justify-end gap-2 shrink-0 ${
               isDark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-slate-50'
             }`}
           >
@@ -637,6 +608,7 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
           </div>
         )}
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
