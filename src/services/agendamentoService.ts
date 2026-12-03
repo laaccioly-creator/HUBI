@@ -1663,6 +1663,7 @@ export const agendamentoService = {
     dataFim?: string;
     profissionalId?: string;
     status?: StatusAgendamento;
+    incluirConcluidos?: boolean;
     limite?: number;
   }): Promise<AgendamentoServico[]> {
     if (!params.lojaId) return [];
@@ -1684,6 +1685,62 @@ export const agendamentoService = {
       }
     }
 
+    let idsPorDataExecucao: string[] = [];
+    if (params.dataInicio) {
+      try {
+        let qAlocData = supabase
+          .from('agendamento_alocacoes_equipe')
+          .select('agendamento_id')
+          .eq('loja_id', params.lojaId)
+          .neq('status_alocacao', 'cancelado');
+
+        if (params.dataFim && params.dataInicio === params.dataFim) {
+          qAlocData = qAlocData.eq('data_execucao', params.dataInicio);
+        } else {
+          qAlocData = qAlocData.gte('data_execucao', params.dataInicio);
+          if (params.dataFim) {
+            qAlocData = qAlocData.lte('data_execucao', params.dataFim);
+          }
+        }
+
+        const { data: alocsData } = await qAlocData;
+        idsPorDataExecucao = Array.from(
+          new Set((alocsData || []).map((r: any) => String(r.agendamento_id || '')).filter(Boolean))
+        );
+      } catch {
+        idsPorDataExecucao = [];
+      }
+    }
+
+    const aplicarFiltrosComuns = <T extends any>(q: T): T => {
+      let queryBuilder: any = q;
+      if (params.profissionalId) {
+        if (idsEquipeDoProfissional.length > 0) {
+          queryBuilder = queryBuilder.or(
+            `profissional_id.eq.${params.profissionalId},id.in.(${idsEquipeDoProfissional.join(',')})`
+          );
+        } else {
+          queryBuilder = queryBuilder.eq('profissional_id', params.profissionalId);
+        }
+      }
+
+      if (params.status) {
+        if (params.status === 'aguardando_alocacao_gerencia') {
+          queryBuilder = queryBuilder
+            .or('status_agendamento.eq.aguardando_alocacao_gerencia,requer_acao_gerencia.eq.true')
+            .not('status_agendamento', 'in', '(cancelado,concluido,nao_compareceu)');
+        } else {
+          queryBuilder = queryBuilder.eq('status_agendamento', params.status);
+        }
+      } else if (params.incluirConcluidos === false) {
+        queryBuilder = queryBuilder.not('status_agendamento', 'in', '(cancelado,concluido,nao_compareceu)');
+      } else {
+        queryBuilder = queryBuilder.not('status_agendamento', 'in', '(cancelado,nao_compareceu)');
+      }
+
+      return queryBuilder as T;
+    };
+
     let query = supabase
       .from('agendamentos_servicos')
       .select('*')
@@ -1696,26 +1753,7 @@ export const agendamentoService = {
       if (params.dataFim) query = query.lte('data_agendamento', params.dataFim);
     }
 
-    if (params.profissionalId) {
-      if (idsEquipeDoProfissional.length > 0) {
-        query = query.or(
-          `profissional_id.eq.${params.profissionalId},id.in.(${idsEquipeDoProfissional.join(',')})`
-        );
-      } else {
-        query = query.eq('profissional_id', params.profissionalId);
-      }
-    }
-    if (params.status) {
-      if (params.status === 'aguardando_alocacao_gerencia') {
-        query = query
-          .or('status_agendamento.eq.aguardando_alocacao_gerencia,requer_acao_gerencia.eq.true')
-          .not('status_agendamento', 'in', '(cancelado,concluido,nao_compareceu)');
-      } else {
-        query = query.eq('status_agendamento', params.status);
-      }
-    } else {
-      query = query.not('status_agendamento', 'in', '(cancelado,nao_compareceu)');
-    }
+    query = aplicarFiltrosComuns(query);
     if (params.limite) query = query.limit(params.limite);
 
     const { data: rawData, error: rawError } = await query
@@ -1728,12 +1766,38 @@ export const agendamentoService = {
       throw new Error(`Falha ao consultar agendamentos no banco: ${detalhe}`);
     }
 
-    if (!rawData || rawData.length === 0) {
+    const rawRows: Array<Record<string, unknown>> = [...((rawData || []) as Array<Record<string, unknown>>)];
+
+    if (idsPorDataExecucao.length > 0) {
+      const idsPrincipais = new Set(rawRows.map((r) => String(r.id || '')).filter(Boolean));
+      const idsExtras = idsPorDataExecucao.filter((id) => !idsPrincipais.has(id));
+      if (idsExtras.length > 0) {
+        let qExtras = supabase
+          .from('agendamentos_servicos')
+          .select('*')
+          .eq('loja_id', params.lojaId)
+          .in('id', idsExtras);
+        qExtras = aplicarFiltrosComuns(qExtras);
+
+        const { data: extrasData, error: extrasErr } = await qExtras;
+        if (!extrasErr && extrasData && extrasData.length > 0) {
+          rawRows.push(...(extrasData as Array<Record<string, unknown>>));
+        }
+      }
+    }
+
+    if (rawRows.length === 0) {
       return [];
     }
 
+    rawRows.sort((a, b) => {
+      const dtCmp = String(a.data_agendamento || '').localeCompare(String(b.data_agendamento || ''));
+      if (dtCmp !== 0) return dtCmp;
+      return String(a.hora_inicio || '').localeCompare(String(b.hora_inicio || ''));
+    });
+
     const hidratados = await this.hidratarAgendamentosEmMemoria(
-      rawData as Array<Record<string, unknown>>,
+      rawRows,
       params.lojaId
     );
     const filtrarPedidosCancelados =

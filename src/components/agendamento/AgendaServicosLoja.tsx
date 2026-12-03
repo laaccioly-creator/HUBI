@@ -3,7 +3,7 @@
 // Painel Visual de Controle e Gestão da Agenda de Serviços da Loja
 // =============================================================================
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   ArrowLeft,
@@ -20,8 +20,6 @@ import {
   CalendarDays,
   RefreshCw,
   Plus,
-  ChevronLeft,
-  ChevronRight,
   MessageCircle,
   Phone,
   Search,
@@ -91,11 +89,12 @@ export const AgendaServicosLoja: React.FC = () => {
   const navigate = useNavigate();
 
   // 1. Estados de Filtros e Seleção
-  const [dataSelecionada, setDataSelecionada] = useState<string>(() => obterDataLocalYYYYMMDD());
+  const [dataSelecionada, setDataSelecionada] = useState<string>('');
   const [profissionalFiltro, setProfissionalFiltro] = useState<string>('todos');
   const [statusFiltro, setStatusFiltro] = useState<string>('todos');
   const [buscaTexto, setBuscaTexto] = useState<string>('');
   const [somenteEscalonamentos, setSomenteEscalonamentos] = useState<boolean>(false);
+  const inputDataFiltroRef = useRef<HTMLInputElement | null>(null);
 
   // 2. Estados de Dados
   const [agendamentos, setAgendamentos] = useState<AgendamentoServico[]>([]);
@@ -210,17 +209,19 @@ export const AgendaServicosLoja: React.FC = () => {
     }
   }, [loja?.id]);
 
-  // Carrega agendamentos da data selecionada
+  // Carrega agendamentos de hoje em diante (ou da data específica filtrada)
   const carregarAgendamentos = useCallback(async () => {
     if (!loja?.id) return;
     setCarregando(true);
     try {
+      const hoje = obterDataLocalYYYYMMDD();
       const dados = await agendamentoService.listarAgendamentosLoja({
         lojaId: loja.id,
-        dataInicio: dataSelecionada,
-        dataFim: dataSelecionada,
+        dataInicio: dataSelecionada || hoje,
+        dataFim: dataSelecionada || undefined,
         profissionalId: profissionalFiltro !== 'todos' ? profissionalFiltro : undefined,
-        status: statusFiltro !== 'todos' ? (statusFiltro as StatusAgendamento) : undefined
+        status: statusFiltro !== 'todos' ? (statusFiltro as StatusAgendamento) : undefined,
+        incluirConcluidos: statusFiltro === 'concluido'
       });
       setAgendamentos(dados || []);
     } catch (err: unknown) {
@@ -258,26 +259,6 @@ export const AgendaServicosLoja: React.FC = () => {
     };
   }, [carregarAgendamentos, carregarContadorLembretes, carregarEscalonamentosPendentes]);
 
-  // Navegação de Dias
-  const mudarDia = (deltaDias: number) => {
-    const [ano, mes, dia] = dataSelecionada.split('-').map(Number);
-    const novaData = new Date(ano, mes - 1, dia);
-    novaData.setDate(novaData.getDate() + deltaDias);
-    const str = `${novaData.getFullYear()}-${String(novaData.getMonth() + 1).padStart(2, '0')}-${String(novaData.getDate()).padStart(2, '0')}`;
-    setDataSelecionada(str);
-  };
-
-  const hojeStr = useMemo(() => {
-    const agora = new Date();
-    return `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}-${String(agora.getDate()).padStart(2, '0')}`;
-  }, []);
-
-  const amanhaStr = useMemo(() => {
-    const d = new Date();
-    d.setDate(d.getDate() + 1);
-    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  }, []);
-
   const servicosPorId = useMemo(() => {
     const mapa = new Map<string, Produto>();
     servicos.forEach((s) => mapa.set(s.id, s));
@@ -312,17 +293,43 @@ export const AgendaServicosLoja: React.FC = () => {
     return 30;
   }, [duracoesCustomizadas, servicosPorId]);
 
-  // Métricas do Dia (somando agendamentos do dia + combos pendentes deduplicados)
+  const correspondeAData = useCallback((item: AgendamentoServico, dataYmd: string): boolean => {
+    if (!dataYmd) return true;
+    if (item.data_agendamento === dataYmd) return true;
+    return Boolean(
+      item.alocacoes_equipe?.some(
+        (al) =>
+          (al.data_execucao || extrairDataExecucaoDeAlocacao(al.data_hora_inicio, item.data_agendamento)) ===
+          dataYmd
+      )
+    );
+  }, []);
+
+  const escalonamentosVisaoAtual = useMemo(() => {
+    return escalonamentosPendentes.filter((a) => {
+      const passaProf =
+        profissionalFiltro === 'todos' ||
+        a.profissional_id === profissionalFiltro ||
+        Boolean(a.alocacoes_equipe?.some((al) => al.profissional_id === profissionalFiltro));
+      if (!passaProf) return false;
+      if (dataSelecionada && !correspondeAData(a, dataSelecionada)) return false;
+      return true;
+    });
+  }, [escalonamentosPendentes, profissionalFiltro, dataSelecionada, correspondeAData]);
+
+  // Métricas da Visão Atual (agendamentos carregados + combos pendentes deduplicados)
   const metricas = useMemo(() => {
     const ehPendenteGerencia = (a: AgendamentoServico): boolean =>
       Boolean(a.requer_acao_gerencia || a.status_agendamento === 'aguardando_alocacao_gerencia');
 
     const idsVistos = new Set<string>();
     const combinados: AgendamentoServico[] = [];
-    for (const esc of escalonamentosPendentes) {
-      if (!idsVistos.has(esc.id)) {
-        idsVistos.add(esc.id);
-        combinados.push(esc);
+    if (statusFiltro === 'todos' || statusFiltro === 'aguardando_alocacao_gerencia') {
+      for (const esc of escalonamentosVisaoAtual) {
+        if (!idsVistos.has(esc.id)) {
+          idsVistos.add(esc.id);
+          combinados.push(esc);
+        }
       }
     }
     for (const ag of agendamentos) {
@@ -333,6 +340,7 @@ export const AgendaServicosLoja: React.FC = () => {
     }
 
     const total = combinados.length;
+    const pendentes = combinados.filter(ehPendenteGerencia).length;
     const confirmados = combinados.filter(
       (a) => !ehPendenteGerencia(a) && a.status_agendamento === 'confirmado'
     ).length;
@@ -342,27 +350,18 @@ export const AgendaServicosLoja: React.FC = () => {
     const concluidos = combinados.filter((a) => a.status_agendamento === 'concluido').length;
     const emAtendimento = combinados.filter((a) => a.status_agendamento === 'em_atendimento').length;
     const cancelados = combinados.filter((a) => a.status_agendamento === 'cancelado').length;
-    return { total, confirmados, agendados, concluidos, emAtendimento, cancelados };
-  }, [agendamentos, escalonamentosPendentes]);
+    return { total, pendentes, confirmados, agendados, concluidos, emAtendimento, cancelados };
+  }, [agendamentos, escalonamentosVisaoAtual, statusFiltro]);
 
-  // Agendamentos Filtrados por Busca de Texto (incluindo combos pendentes na listagem principal)
+  // Agendamentos Filtrados por Busca de Texto e ordenados cronologicamente (data + hora ASC)
   const agendamentosFiltrados = useMemo(() => {
-    const escalonamentosFiltradosPorProf =
-      profissionalFiltro === 'todos'
-        ? escalonamentosPendentes
-        : escalonamentosPendentes.filter(
-            (a) =>
-              a.profissional_id === profissionalFiltro ||
-              Boolean(a.alocacoes_equipe?.some((al) => al.profissional_id === profissionalFiltro))
-          );
-
     let baseLista: AgendamentoServico[];
     if (somenteEscalonamentos || statusFiltro === 'aguardando_alocacao_gerencia') {
-      baseLista = escalonamentosFiltradosPorProf;
+      baseLista = escalonamentosVisaoAtual;
     } else if (statusFiltro === 'todos') {
       const vistos = new Set<string>();
       const combinados: AgendamentoServico[] = [];
-      for (const esc of escalonamentosFiltradosPorProf) {
+      for (const esc of escalonamentosVisaoAtual) {
         if (!vistos.has(esc.id)) {
           vistos.add(esc.id);
           combinados.push(esc);
@@ -379,27 +378,35 @@ export const AgendaServicosLoja: React.FC = () => {
       baseLista = agendamentos;
     }
 
-    if (!buscaTexto.trim()) return baseLista;
-    const t = buscaTexto.toLowerCase().trim();
-    return baseLista.filter(
-      (a) =>
-        a.cliente_nome.toLowerCase().includes(t) ||
-        a.cliente_whatsapp.includes(t) ||
-        (a.produto?.nome && a.produto.nome.toLowerCase().includes(t)) ||
-        (a.profissional?.nome_completo && a.profissional.nome_completo.toLowerCase().includes(t)) ||
-        (a.alocacoes_equipe?.some(
-          (al) =>
-            (al.etapa?.nome_etapa && al.etapa.nome_etapa.toLowerCase().includes(t)) ||
-            (al.profissional?.nome_completo && al.profissional.nome_completo.toLowerCase().includes(t))
-        ) ??
-          false)
-    );
+    const filtrados = !buscaTexto.trim()
+      ? baseLista
+      : (() => {
+          const t = buscaTexto.toLowerCase().trim();
+          return baseLista.filter(
+            (a) =>
+              a.cliente_nome.toLowerCase().includes(t) ||
+              a.cliente_whatsapp.includes(t) ||
+              (a.produto?.nome && a.produto.nome.toLowerCase().includes(t)) ||
+              (a.profissional?.nome_completo && a.profissional.nome_completo.toLowerCase().includes(t)) ||
+              (a.alocacoes_equipe?.some(
+                (al) =>
+                  (al.etapa?.nome_etapa && al.etapa.nome_etapa.toLowerCase().includes(t)) ||
+                  (al.profissional?.nome_completo && al.profissional.nome_completo.toLowerCase().includes(t))
+              ) ??
+                false)
+          );
+        })();
+
+    return [...filtrados].sort((a, b) => {
+      const cmpData = (a.data_agendamento || '').localeCompare(b.data_agendamento || '');
+      if (cmpData !== 0) return cmpData;
+      return (a.hora_inicio || '').localeCompare(b.hora_inicio || '');
+    });
   }, [
     agendamentos,
-    escalonamentosPendentes,
+    escalonamentosVisaoAtual,
     somenteEscalonamentos,
     statusFiltro,
-    profissionalFiltro,
     buscaTexto
   ]);
 
@@ -742,7 +749,7 @@ export const AgendaServicosLoja: React.FC = () => {
             <span className={`text-xs font-bold uppercase tracking-wider block ${
               isDark ? 'text-slate-400' : 'text-slate-500'
             }`}>
-              TOTAL DO DIA
+              TOTAL
             </span>
             <span className={`text-2xl font-extrabold mt-1 block ${
               isDark ? 'text-white' : 'text-slate-900'
@@ -783,9 +790,9 @@ export const AgendaServicosLoja: React.FC = () => {
 
           <button
             type="button"
-            disabled={escalonamentosPendentes.length === 0}
+            disabled={metricas.pendentes === 0}
             onClick={() => {
-              if (escalonamentosPendentes.length > 0) {
+              if (metricas.pendentes > 0) {
                 setSomenteEscalonamentos((prev) => {
                   const proximo = !prev;
                   if (proximo && statusFiltro !== 'todos') {
@@ -796,7 +803,7 @@ export const AgendaServicosLoja: React.FC = () => {
               }
             }}
             className={`rounded-2xl shadow-sm p-5 text-center border transition ${
-              escalonamentosPendentes.length > 0 ? 'cursor-pointer' : 'cursor-default'
+              metricas.pendentes > 0 ? 'cursor-pointer' : 'cursor-default'
             } ${
               somenteEscalonamentos
                 ? isDark
@@ -807,7 +814,7 @@ export const AgendaServicosLoja: React.FC = () => {
                 : 'bg-white border-slate-200/80 hover:border-slate-300'
             }`}
             title={
-              escalonamentosPendentes.length > 0
+              metricas.pendentes > 0
                 ? 'Filtrar combos aguardando organização de agenda'
                 : 'Nenhum combo aguardando organização de agenda'
             }
@@ -818,7 +825,7 @@ export const AgendaServicosLoja: React.FC = () => {
               PENDENTES
             </span>
             <span className={`text-2xl font-extrabold mt-1 block ${
-              escalonamentosPendentes.length > 0
+              metricas.pendentes > 0
                 ? isDark
                   ? 'text-amber-400'
                   : 'text-amber-600'
@@ -826,7 +833,7 @@ export const AgendaServicosLoja: React.FC = () => {
                 ? 'text-slate-400'
                 : 'text-slate-500'
             }`}>
-              {escalonamentosPendentes.length}
+              {metricas.pendentes}
             </span>
           </button>
 
@@ -878,76 +885,60 @@ export const AgendaServicosLoja: React.FC = () => {
             )}
           </div>
 
-          {/* Navegação de Data + Hoje / Amanhã */}
-          <div className="flex items-center gap-2 flex-wrap">
-            <div className={`h-10 inline-flex items-center gap-1 rounded-xl border px-1 shadow-xs ${
-              isDark ? 'bg-[#0f172a] border-slate-800' : 'bg-white border-slate-200'
-            }`}>
-              <button
-                type="button"
-                onClick={() => mudarDia(-1)}
-                className={`p-1.5 rounded-lg transition cursor-pointer ${
-                  isDark ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-100 text-slate-700'
+          {/* Filtro Opcional de Data */}
+          <div className={`h-10 inline-flex items-center gap-1.5 rounded-xl border px-3 shadow-xs ${
+            isDark ? 'bg-[#0f172a] border-slate-800' : 'bg-white border-slate-200'
+          }`}>
+            <div
+              className="relative flex items-center gap-2 cursor-pointer py-1"
+              onClick={() => {
+                try {
+                  (inputDataFiltroRef.current as (HTMLInputElement & { showPicker?: () => void }) | null)?.showPicker?.();
+                } catch {
+                  inputDataFiltroRef.current?.focus();
+                }
+              }}
+              title="Filtrar por uma data específica (opcional)"
+            >
+              <CalendarIcon className="w-4 h-4 text-emerald-500 shrink-0" />
+              <span
+                className={`text-xs font-bold whitespace-nowrap select-none ${
+                  dataSelecionada
+                    ? isDark
+                      ? 'text-white'
+                      : 'text-slate-900'
+                    : isDark
+                    ? 'text-slate-400'
+                    : 'text-slate-500'
                 }`}
-                title="Dia Anterior"
               >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-
-              <div className="flex items-center gap-2 px-1.5">
-                <CalendarIcon className="w-4 h-4 text-emerald-500 shrink-0" />
-                <input
-                  type="date"
-                  value={dataSelecionada}
-                  onChange={(e) => setDataSelecionada(e.target.value)}
-                  className={`bg-transparent font-bold text-xs focus:outline-none cursor-pointer ${
-                    isDark ? 'text-white' : 'text-slate-900'
-                  }`}
-                />
-              </div>
-
-              <button
-                type="button"
-                onClick={() => mudarDia(1)}
-                className={`p-1.5 rounded-lg transition cursor-pointer ${
-                  isDark ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-100 text-slate-700'
-                }`}
-                title="Próximo Dia"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
+                {dataSelecionada ? formatarDataPtBr(dataSelecionada) : 'Todas as datas'}
+              </span>
+              <input
+                ref={inputDataFiltroRef}
+                type="date"
+                aria-label="Filtrar por data"
+                value={dataSelecionada}
+                onChange={(e) => setDataSelecionada(e.target.value)}
+                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+              />
             </div>
 
-            <div className={`h-10 inline-flex items-center gap-1 p-1 rounded-xl border shadow-xs ${
-              isDark ? 'bg-[#0f172a] border-slate-800' : 'bg-white border-slate-200'
-            }`}>
+            {dataSelecionada && (
               <button
                 type="button"
-                onClick={() => setDataSelecionada(hojeStr)}
-                className={`h-8 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  dataSelecionada === hojeStr
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : isDark
-                    ? 'text-slate-400 hover:text-white hover:bg-slate-800/70'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                onClick={() => setDataSelecionada('')}
+                className={`p-1 rounded-md transition cursor-pointer ${
+                  isDark
+                    ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
                 }`}
+                title="Limpar data"
+                aria-label="Limpar data"
               >
-                Hoje
+                <X className="w-3.5 h-3.5" />
               </button>
-              <button
-                type="button"
-                onClick={() => setDataSelecionada(amanhaStr)}
-                className={`h-8 px-3 rounded-lg text-xs font-bold transition cursor-pointer ${
-                  dataSelecionada === amanhaStr
-                    ? 'bg-emerald-600 text-white shadow-xs'
-                    : isDark
-                    ? 'text-slate-400 hover:text-white hover:bg-slate-800/70'
-                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                }`}
-              >
-                Amanhã
-              </button>
-            </div>
+            )}
           </div>
 
           {/* Selects Profissional e Status */}
@@ -1004,10 +995,12 @@ export const AgendaServicosLoja: React.FC = () => {
           }`}>
             <CalendarDays className="w-12 h-12 text-slate-500 mb-3 opacity-40" />
             <h3 className={`font-bold text-sm sm:text-base ${isDark ? 'text-white' : 'text-slate-900'}`}>
-              Nenhum agendamento para esta data
+              {dataSelecionada ? 'Nenhum agendamento para esta data' : 'Nenhum agendamento encontrado'}
             </h3>
             <p className={`text-xs mt-1 max-w-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              Não há clientes agendados para {formatarDataPtBr(dataSelecionada)} com os filtros atuais.
+              {dataSelecionada
+                ? `Não há clientes agendados para ${formatarDataPtBr(dataSelecionada)} com os filtros atuais.`
+                : 'Não há atendimentos futuros ou de hoje com os filtros atuais.'}
             </p>
             <button
               type="button"
@@ -1125,15 +1118,13 @@ export const AgendaServicosLoja: React.FC = () => {
                             : 'bg-slate-100 border-slate-200/80'
                         }`}
                       >
-                        {(somenteEscalonamentos || item.data_agendamento !== dataSelecionada) && (
-                          <span
-                            className={`text-[10px] font-bold block mb-0.5 ${
-                              isDark ? 'text-slate-200' : 'text-slate-900'
-                            }`}
-                          >
-                            {formatarDataPtBr(item.data_agendamento)}
-                          </span>
-                        )}
+                        <span
+                          className={`text-[10px] font-bold block mb-0.5 ${
+                            isDark ? 'text-slate-200' : 'text-slate-900'
+                          }`}
+                        >
+                          {formatarDataPtBr(item.data_agendamento)}
+                        </span>
                         <span className={`text-sm font-extrabold block leading-tight ${
                           isDark ? 'text-emerald-400' : 'text-emerald-700'
                         }`}>
