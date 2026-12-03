@@ -1450,6 +1450,8 @@ export const agendamentoService = {
         cliente_nome: nomeCliente,
         cliente_whatsapp: whatsappCliente,
         data_agendamento: ag.data_agendamento,
+        data_evento: ag.data_evento || null,
+        hora_evento: ag.hora_evento ? normalizarHoraComSegundos(ag.hora_evento) : null,
         hora_inicio: horaInicio,
         hora_fim: horaFim,
         data_hora_inicio: `${ag.data_agendamento}T${horaInicio}${offsetLocal}`,
@@ -1482,11 +1484,20 @@ export const agendamentoService = {
         .insert(payloads)
         .select('*');
 
-      if (error && (error.message || '').toLowerCase().includes('combo_multi_dias')) {
-        const payloadsSemCombo = payloads.map(({ combo_multi_dias: _omit, ...rest }) => rest);
+      if (
+        error &&
+        ((error.message || '').toLowerCase().includes('data_evento') ||
+          (error.message || '').toLowerCase().includes('hora_evento') ||
+          (error.message || '').toLowerCase().includes('combo_multi_dias'))
+      ) {
+        const msgLow = (error.message || '').toLowerCase();
+        const payloadsCompat = payloads.map(({ data_evento: _de, hora_evento: _he, combo_multi_dias: _cm, ...rest }) => ({
+          ...rest,
+          ...(msgLow.includes('combo_multi_dias') ? {} : { combo_multi_dias: _cm })
+        }));
         const retryRes = await supabase
           .from('agendamentos_servicos')
-          .insert(payloadsSemCombo)
+          .insert(payloadsCompat)
           .select('*');
         inseridosRows = retryRes.data;
         error = retryRes.error;
@@ -1925,6 +1936,11 @@ export const agendamentoService = {
       (agendamento.modo_atendimento === 'equipe' ? 'Equipe Especializada' : 'Profissional Designado');
     const horaInicioFmt = (agendamento.hora_inicio || '').slice(0, 5);
     const horaFimFmt = (agendamento.hora_fim || '').slice(0, 5);
+    const blocoDataEvento = agendamento.data_evento
+      ? `\n🎉 *Data do Evento:* ${formatarDataPtBr(agendamento.data_evento)}${
+          agendamento.hora_evento ? ` às ${String(agendamento.hora_evento).slice(0, 5)}` : ''
+        }`
+      : '';
     const linkPublico = `${obterUrlBasePublica()}/confirmar-agendamento/${agendamento.token_confirmacao}`;
     const localTexto = agendamento.modalidade_local === 'externo'
       ? (agendamento.endereco_prestacao_snapshot ? `No seu endereço: ${agendamento.endereco_prestacao_snapshot}` : 'No seu endereço')
@@ -1933,7 +1949,7 @@ export const agendamentoService = {
     if (tipo === 'confirmacao_criacao') {
       return `✨ *Agendamento Confirmado - ${nomeLoja}*
 
-Olá, *${agendamento.cliente_nome}*! Seu horário foi reservado com sucesso:
+Olá, *${agendamento.cliente_nome}*! Seu horário foi reservado com sucesso:${blocoDataEvento}
 
 📅 *Data Principal:* ${dataFormatada}
 ⏰ *Horário:* ${horaInicioFmt} às ${horaFimFmt}
@@ -1956,7 +1972,7 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
 
     return `⏰ *Lembrete de Agendamento - ${nomeLoja}*
 
-${saudacaoLembrete}
+${saudacaoLembrete}${blocoDataEvento}
 
 📅 *Data:* ${dataFormatada}
 ⏰ *Horário:* ${horaInicioFmt} às ${horaFimFmt}
@@ -2158,6 +2174,8 @@ Esperamos por você!`.trim();
         cliente_nome: agRaw.cliente_nome,
         cliente_whatsapp: agRaw.cliente_whatsapp,
         data_agendamento: agRaw.data_agendamento,
+        data_evento: agRaw.data_evento || null,
+        hora_evento: agRaw.hora_evento || null,
         hora_inicio: agRaw.hora_inicio,
         hora_fim: agRaw.hora_fim,
         data_hora_inicio: agRaw.data_hora_inicio,
@@ -3387,7 +3405,8 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     dataStr: string,
     duracaoFallbackMinutos = 60,
     antecedenciaMinimaHoras = 0,
-    limiteHorasComboDia = 6
+    limiteHorasComboDia = 6,
+    dataEvento?: string | null
   ): Promise<SlotDisponibilidadeEquipe[]> {
     if (!lojaId || !produtoId || !dataStr) return [];
 
@@ -3414,6 +3433,14 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     };
 
     const hojeBrasil = obterDataHojeBrasilYmd();
+    const dataPiso = dataStr < hojeBrasil ? hojeBrasil : dataStr;
+    const dataEventoLimpa = dataEvento && /^\d{4}-\d{2}-\d{2}$/.test(dataEvento) ? dataEvento : null;
+    const dataEventoEfetiva = dataEventoLimpa
+      ? dataEventoLimpa < dataPiso
+        ? dataPiso
+        : dataEventoLimpa
+      : null;
+    const referenciaDia0 = dataEventoEfetiva || dataStr;
     const diasAntAjustados = new Set<number>();
 
     const etapasComCandidatos = await Promise.all(
@@ -3423,9 +3450,9 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
             ? et.profissionais
             : await obterPrestadoresFallback();
         const diasAnt = Math.max(0, Math.round(Number(et.dias_antecedencia || 0)));
-        const dataIdeal = diasAnt > 0 ? somarDiasYmd(dataStr, -diasAnt) : dataStr;
-        const ajustadoPorPrazoCurto = dataIdeal < hojeBrasil;
-        const dataExec = ajustadoPorPrazoCurto ? hojeBrasil : dataIdeal;
+        const dataIdeal = diasAnt > 0 ? somarDiasYmd(referenciaDia0, -diasAnt) : referenciaDia0;
+        const ajustadoPorPrazoCurto = dataIdeal < dataPiso;
+        const dataExec = ajustadoPorPrazoCurto ? dataPiso : dataIdeal;
         if (ajustadoPorPrazoCurto && diasAnt > 0) {
           diasAntAjustados.add(diasAnt);
         }
@@ -3461,9 +3488,9 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     const limiteMinutosDia = Math.max(60, Math.round(Number(limiteHorasComboDia || 6) * 60));
     const excedeLimiteHorasDia = duracaoMaximaDiaMinutos > limiteMinutosDia;
 
-    // Etapas cuja data de execução é a principal (dataStr ou >= dataStr); etapas anteriores ficam em D_ant < dataStr (sempre >= hojeBrasil)
+    // Etapas na data escolhida de início (dataStr) vão no eixo principal; etapas em qualquer outra data (< dataStr ou até dataEvento) ficam distribuídas em suas respectivas datas (>= dataPiso)
     const etapasDiaPrincipalBruto = etapasComCandidatos.filter(
-      (e) => e.data_execucao >= dataStr || (e.dias_antecedencia === 0 && e.data_execucao === dataStr)
+      (e) => e.data_execucao === dataStr
     );
     const minOffsetDiaPrincipal =
       etapasDiaPrincipalBruto.length > 0
@@ -3473,10 +3500,11 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
       ...e,
       offset_minutos: Math.max(0, e.offset_minutos - minOffsetDiaPrincipal)
     }));
-    const etapasDiasAnteriores = etapasComCandidatos.filter((e) => e.data_execucao < dataStr);
+    const etapasDiasAnteriores = etapasComCandidatos.filter((e) => e.data_execucao !== dataStr);
     const comboMultiDias =
       etapasComCandidatos.some((e) => e.dias_antecedencia > 0) ||
       etapasDiasAnteriores.length > 0 ||
+      Boolean(dataEventoEfetiva) ||
       excedeLimiteHorasDia;
 
     const motivosEscalonamento: string[] = [];
@@ -3486,12 +3514,14 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
         .map((d) => `${d}d`)
         .join(', ');
       motivosEscalonamento.push(
-        `Prazo ideal de antecedência (${prazosFmt}) já passou; etapa antecipada ajustada para a partir de hoje para encaixe pela equipe.`
+        dataEventoEfetiva
+          ? `Antecedência recomendada (${prazosFmt}) ajustada para iniciar em ${formatarDataPtBr(dataPiso)} até o evento em ${formatarDataPtBr(dataEventoEfetiva)}.`
+          : `Prazo ideal de antecedência (${prazosFmt}) já passou; etapa antecipada ajustada para a partir de hoje para encaixe pela equipe.`
       );
     }
     if (etapasDiasAnteriores.length > 0) {
       motivosEscalonamento.push(
-        `Combo multi-dias (${etapasDiasAnteriores.length} etapa(s) com antecedência prévia).`
+        `Combo multi-dias (${etapasDiasAnteriores.length} etapa(s) distribuída(s) entre as datas do cronograma).`
       );
     }
     if (excedeLimiteHorasDia) {
@@ -3913,6 +3943,8 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
         cliente_nome: clienteNome.trim() || 'Cliente',
         cliente_whatsapp: clienteWhatsapp.trim(),
         data_agendamento: agendamento.data_agendamento,
+        data_evento: agendamento.data_evento || null,
+        hora_evento: agendamento.hora_evento ? normalizarHoraComSegundos(agendamento.hora_evento) : null,
         hora_inicio: horaIni,
         hora_fim: horaFim,
         data_hora_inicio: `${agendamento.data_agendamento}T${horaIni}${offsetLocal}`,
@@ -3935,11 +3967,20 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
       .insert(payloads)
       .select('*');
 
-    if (erroAgs && (erroAgs.message || '').toLowerCase().includes('combo_multi_dias')) {
-      const payloadsSemCombo = payloads.map(({ combo_multi_dias: _omit, ...rest }) => rest);
+    if (
+      erroAgs &&
+      ((erroAgs.message || '').toLowerCase().includes('data_evento') ||
+        (erroAgs.message || '').toLowerCase().includes('hora_evento') ||
+        (erroAgs.message || '').toLowerCase().includes('combo_multi_dias'))
+    ) {
+      const msgLow = (erroAgs.message || '').toLowerCase();
+      const payloadsCompat = payloads.map(({ data_evento: _de, hora_evento: _he, combo_multi_dias: _cm, ...rest }) => ({
+        ...rest,
+        ...(msgLow.includes('combo_multi_dias') ? {} : { combo_multi_dias: _cm })
+      }));
       const retryCat = await supabase
         .from('agendamentos_servicos')
-        .insert(payloadsSemCombo)
+        .insert(payloadsCompat)
         .select('*');
       gravadosRaw = retryCat.data;
       erroAgs = retryCat.error;
@@ -4617,10 +4658,16 @@ Acesse a *Agenda de Serviços* no sistema e clique em *"Montar / Resolver Equipe
           : 'No seu endereço'
         : `Na nossa loja: ${loja.endereco_logradouro || ''} ${loja.endereco_numero || ''}`.trim();
 
+    const blocoDataEvento = agendamento.data_evento
+      ? `\n🎉 *Data do Evento:* ${formatarDataPtBr(agendamento.data_evento)}${
+          agendamento.hora_evento ? ` às ${String(agendamento.hora_evento).slice(0, 5)}` : ''
+        }\n`
+      : '\n';
+
     return `✨ *Cronograma do Combo Confirmado - ${nomeLoja}*
 
 Olá, *${nomeCliente}*! Organizamos e confirmamos todos os horários do seu pacote *${nomeServico}*:
-
+${blocoDataEvento}
 ${blocosDias || `📅 *${formatarDataPtBr(agendamento.data_agendamento)}* às ${(agendamento.hora_inicio || '').slice(0, 5)}`}
 
 📍 *Local:* ${localTexto}

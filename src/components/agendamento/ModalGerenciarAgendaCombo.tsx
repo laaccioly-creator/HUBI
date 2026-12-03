@@ -128,8 +128,12 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
         agendamento.data_agendamento;
       const diasAnt = Number(al.dias_antecedencia || 0);
       const veioPassada = Boolean(dtSalva && dtSalva < dataHojeStr);
-      const dtIdeal = diasAnt > 0 ? somarDiasYmd(agendamento.data_agendamento, -diasAnt) : agendamento.data_agendamento;
-      const ajustadaPrazo = veioPassada || (diasAnt > 0 && dtIdeal < dataHojeStr);
+      const referenciaIdealDia0 = agendamento.data_evento || agendamento.data_agendamento;
+      const dtIdeal = diasAnt > 0 ? somarDiasYmd(referenciaIdealDia0, -diasAnt) : referenciaIdealDia0;
+      const pisoInicio = agendamento.data_agendamento && agendamento.data_agendamento > dataHojeStr
+        ? agendamento.data_agendamento
+        : dataHojeStr;
+      const ajustadaPrazo = veioPassada || (diasAnt > 0 && dtIdeal < pisoInicio);
       const dtExec = veioPassada ? dataHojeStr : dtSalva;
 
       return {
@@ -317,6 +321,17 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
             <p className={`text-xs mt-0.5 truncate ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
               {agendamento.produto?.nome || 'Combo de Serviços'} • Cliente: <strong>{agendamento.cliente_nome}</strong>
             </p>
+            <div className="flex flex-wrap items-center gap-1.5 mt-1.5 text-[11px]">
+              {agendamento.data_evento && (
+                <span className="px-2 py-0.5 rounded-md bg-emerald-100 text-black border border-emerald-300 font-bold">
+                  Evento: {formatarDataPtBr(agendamento.data_evento)}
+                  {agendamento.hora_evento ? ` às ${String(agendamento.hora_evento).slice(0, 5)}` : ''}
+                </span>
+              )}
+              <span className="px-2 py-0.5 rounded-md bg-white text-black border border-slate-300 font-semibold">
+                Início solicitado pelo cliente: <strong>{formatarDataPtBr(agendamento.data_agendamento)}</strong>
+              </span>
+            </div>
           </div>
           <button
             type="button"
@@ -465,7 +480,7 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
                           )}
                           {et.diasAntecedencia > 0 && (
                             <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-900 border border-slate-200 font-semibold">
-                              Antecedência ideal: -{et.diasAntecedencia}d
+                              Ideal sugerido: {et.diasAntecedencia}d antes
                             </span>
                           )}
                           <span className="px-2 py-0.5 rounded-md bg-white text-black border border-slate-300 font-semibold inline-flex items-center gap-1">

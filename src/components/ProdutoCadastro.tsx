@@ -801,6 +801,7 @@ export const ProdutoCadastro: React.FC = () => {
   const [permiteEscalonamentoGerencia, setPermiteEscalonamentoGerencia] = useState<boolean>(() => (rascunhoSalvo as any)?.permiteEscalonamentoGerencia !== false);
   const [duracaoEstimadaMinutos, setDuracaoEstimadaMinutos] = useState<number>(() => Number((rascunhoSalvo as any)?.duracaoEstimadaMinutos) || 30);
   const [diasAntecedenciaPadrao, setDiasAntecedenciaPadrao] = useState<number>(() => Math.max(0, Number((rascunhoSalvo as any)?.diasAntecedenciaPadrao) || 0));
+  const [requerDataEvento, setRequerDataEvento] = useState<boolean>(() => Boolean((rascunhoSalvo as any)?.requerDataEvento || false));
   const [localPrestacaoServico, setLocalPrestacaoServico] = useState<LocalPrestacaoServico>(() => (rascunhoSalvo as any)?.localPrestacaoServico || 'loja');
   const [profissionaisHabilitadosIds, setProfissionaisHabilitadosIds] = useState<string[]>([]);
   const [colaboradoresPrestadoresLoja, setColaboradoresPrestadoresLoja] = useState<UsuarioLoja[]>([]);
@@ -1167,6 +1168,7 @@ export const ProdutoCadastro: React.FC = () => {
     setPermiteEscalonamentoGerencia(true);
     setDuracaoEstimadaMinutos(30);
     setDiasAntecedenciaPadrao(0);
+    setRequerDataEvento(false);
     setLocalPrestacaoServico('loja');
     setModoTaxaDomicilio('padrao');
     setTaxaDeslocamentoEspecifica(0);
@@ -1280,6 +1282,9 @@ export const ProdutoCadastro: React.FC = () => {
       if (parsed.diasAntecedenciaPadrao !== undefined) {
         setDiasAntecedenciaPadrao(Math.max(0, Number(parsed.diasAntecedenciaPadrao) || 0));
       }
+      if (parsed.requerDataEvento !== undefined) {
+        setRequerDataEvento(Boolean(parsed.requerDataEvento));
+      }
       if (parsed.localPrestacaoServico !== undefined) setLocalPrestacaoServico(parsed.localPrestacaoServico);
       if (parsed.modoTaxaDomicilio !== undefined) setModoTaxaDomicilio(parsed.modoTaxaDomicilio);
       if (parsed.taxaDeslocamentoEspecifica !== undefined) {
@@ -1356,6 +1361,7 @@ export const ProdutoCadastro: React.FC = () => {
           requerAgendamento,
           duracaoEstimadaMinutos,
           diasAntecedenciaPadrao,
+          requerDataEvento,
           localPrestacaoServico,
           modoTaxaDomicilio,
           taxaDeslocamentoEspecifica,
@@ -1414,6 +1420,7 @@ export const ProdutoCadastro: React.FC = () => {
       requerAgendamento,
       duracaoEstimadaMinutos,
       diasAntecedenciaPadrao,
+      requerDataEvento,
       localPrestacaoServico,
       modoTaxaDomicilio,
       taxaDeslocamentoEspecifica,
@@ -1813,6 +1820,7 @@ export const ProdutoCadastro: React.FC = () => {
             setPermiteEscalonamentoGerencia((prod as any).permite_escalonamento_gerencia !== false);
             setDuracaoEstimadaMinutos(Number((prod as any).duracao_estimada_minutos) || 30);
             setDiasAntecedenciaPadrao(Math.max(0, Number((prod as any).dias_antecedencia_padrao) || 0));
+            setRequerDataEvento(Boolean((prod as any).requer_data_evento));
             setLocalPrestacaoServico(((prod as any).local_prestacao_servico as any) || 'loja');
 
             // Taxa de deslocamento a domicílio / visita técnica (Nível 2 - Exceção do Serviço)
@@ -2095,6 +2103,7 @@ export const ProdutoCadastro: React.FC = () => {
           setPermiteEscalonamentoGerencia((prod as any).permite_escalonamento_gerencia !== false);
           setDuracaoEstimadaMinutos(Number((prod as any).duracao_estimada_minutos) || 30);
           setDiasAntecedenciaPadrao(Math.max(0, Number((prod as any).dias_antecedencia_padrao) || 0));
+          setRequerDataEvento(Boolean((prod as any).requer_data_evento));
           setLocalPrestacaoServico(((prod as any).local_prestacao_servico as any) || 'loja');
 
           const taxaServico = (prod as any).taxa_deslocamento_domicilio;
@@ -3135,6 +3144,7 @@ export const ProdutoCadastro: React.FC = () => {
           tipoItem === 'servico' && requerAgendamento && !ehCombo
             ? Math.max(0, Math.round(Number(diasAntecedenciaPadrao) || 0))
             : 0,
+        requer_data_evento: tipoItem === 'servico' && (requerAgendamento || ehCombo) ? Boolean(requerDataEvento) : false,
         local_prestacao_servico: tipoItem === 'servico' ? localPrestacaoServico : 'loja',
         taxa_deslocamento_domicilio: (tipoItem === 'servico' && (localPrestacaoServico === 'externo' || localPrestacaoServico === 'ambos'))
           ? (modoTaxaDomicilio === 'especifico'
@@ -3171,10 +3181,11 @@ export const ProdutoCadastro: React.FC = () => {
           erroUpdate.message?.includes('permite_escalonamento_gerencia') ||
           erroUpdate.message?.includes('exclusivo_combo') ||
           erroUpdate.message?.includes('dias_antecedencia_padrao') ||
+          erroUpdate.message?.includes('requer_data_evento') ||
           (erroUpdate as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando atualizar com payload base...');
-          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, exclusivo_combo, dias_antecedencia_padrao, ...dadosSemNovasColunas } = novoProduto;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, exclusivo_combo, dias_antecedencia_padrao, requer_data_evento, ...dadosSemNovasColunas } = novoProduto;
           const retry = await supabase
             .from('produtos')
             .update(dadosSemNovasColunas)
@@ -3207,10 +3218,11 @@ export const ProdutoCadastro: React.FC = () => {
           erroProd.message?.includes('permite_escalonamento_gerencia') ||
           erroProd.message?.includes('exclusivo_combo') ||
           erroProd.message?.includes('dias_antecedencia_padrao') ||
+          erroProd.message?.includes('requer_data_evento') ||
           (erroProd as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando cadastrar com payload base...');
-          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, exclusivo_combo, dias_antecedencia_padrao, ...dadosSemNovasColunas } = novoProduto;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, exclusivo_combo, dias_antecedencia_padrao, requer_data_evento, ...dadosSemNovasColunas } = novoProduto;
           const retry = await supabase
             .from('produtos')
             .insert([dadosSemNovasColunas])
@@ -4491,6 +4503,28 @@ export const ProdutoCadastro: React.FC = () => {
                     <div className="w-9 h-5 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500 bg-slate-300 dark:bg-slate-700"></div>
                   </label>
                 </div>
+
+                {(requerAgendamento || ehCombo) && (
+                  <div className="flex items-center justify-between gap-3 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-900/50">
+                    <div className="space-y-0.5">
+                      <span className="text-sm font-bold text-black dark:text-white block">
+                        Exige Data do Evento (Casamento, Formatura, Festa...)
+                      </span>
+                      <span className="text-xs sm:text-sm leading-relaxed text-slate-700 dark:text-slate-300 block">
+                        Cliente informa a data do evento e escolhe livremente a data de início; os dias de antecedência atuam como orientação ideal (sem trava).
+                      </span>
+                    </div>
+                    <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                      <input
+                        type="checkbox"
+                        checked={requerDataEvento}
+                        onChange={(e) => setRequerDataEvento(e.target.checked)}
+                        className="sr-only peer"
+                      />
+                      <div className="w-9 h-5 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500 bg-slate-300 dark:bg-slate-700"></div>
+                    </label>
+                  </div>
+                )}
 
                 {requerAgendamento && (
                   <div className="space-y-6 animate-in fade-in duration-200 pt-1">

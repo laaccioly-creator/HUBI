@@ -689,6 +689,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     permiteEscalonamentoGerencia?: boolean;
     duracaoEstimadaMinutos?: number;
     diasAntecedenciaPadrao?: number;
+    requerDataEvento?: boolean;
     localPrestacaoServico?: LocalPrestacaoServico;
     modoTaxaDomicilio: 'padrao' | 'especifico' | 'gratis';
     taxaDeslocamentoDomicilio: string;
@@ -737,6 +738,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     permiteEscalonamentoGerencia: true,
     duracaoEstimadaMinutos: 30,
     diasAntecedenciaPadrao: 0,
+    requerDataEvento: false,
     localPrestacaoServico: 'loja',
     modoTaxaDomicilio: 'padrao',
     taxaDeslocamentoDomicilio: '',
@@ -1352,6 +1354,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       permiteEscalonamentoGerencia: true,
       duracaoEstimadaMinutos: 30,
       diasAntecedenciaPadrao: 0,
+      requerDataEvento: false,
       localPrestacaoServico: 'loja' as LocalPrestacaoServico,
       modoTaxaDomicilio: 'padrao' as 'padrao' | 'especifico' | 'gratis',
       taxaDeslocamentoDomicilio: '',
@@ -1812,6 +1815,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       permiteEscalonamentoGerencia: (p as any).permite_escalonamento_gerencia !== false,
       duracaoEstimadaMinutos: p.duracao_estimada_minutos || 30,
       diasAntecedenciaPadrao: Math.max(0, Number((p as any).dias_antecedencia_padrao) || 0),
+      requerDataEvento: Boolean((p as any).requer_data_evento),
       localPrestacaoServico: p.local_prestacao_servico || 'loja',
       modoTaxaDomicilio: modoTaxa,
       taxaDeslocamentoDomicilio: taxaServico != null && Number(taxaServico) > 0 ? String(taxaServico) : '',
@@ -2028,6 +2032,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           isServico && formData.requerAgendamento && !formData.ehCombo
             ? Math.max(0, Math.round(Number(formData.diasAntecedenciaPadrao) || 0))
             : 0,
+        requer_data_evento: isServico && (formData.requerAgendamento || formData.ehCombo) ? Boolean(formData.requerDataEvento) : false,
         local_prestacao_servico: isServico ? (formData.localPrestacaoServico || 'loja') : 'loja',
         taxa_deslocamento_domicilio: taxaDomicilioFinal,
         abater_taxa_domicilio_ao_fechar: abaterTaxaDomicilioFinal
@@ -2058,10 +2063,11 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           error.message?.includes('permite_escalonamento_gerencia') ||
           error.message?.includes('exclusivo_combo') ||
           error.message?.includes('dias_antecedencia_padrao') ||
+          error.message?.includes('requer_data_evento') ||
           (error as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando atualizar sem elas...');
-          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, exclusivo_combo, dias_antecedencia_padrao, ...payloadBase } = payload;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, exclusivo_combo, dias_antecedencia_padrao, requer_data_evento, ...payloadBase } = payload;
           const retry = await supabase
             .from('produtos')
             .update({
@@ -2102,10 +2108,11 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           error.message?.includes('permite_escalonamento_gerencia') ||
           error.message?.includes('exclusivo_combo') ||
           error.message?.includes('dias_antecedencia_padrao') ||
+          error.message?.includes('requer_data_evento') ||
           (error as any).details?.includes('peso_kg')
         )) {
           console.warn('Colunas novas ausentes no schema de produtos. Tentando cadastrar sem elas...');
-          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, exclusivo_combo, dias_antecedencia_padrao, ...payloadBase } = payload;
+          const { subcategoria_id, sub_subcategoria_id, tipo_item, peso_kg, altura_cm, largura_cm, comprimento_cm, unidade_medida, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, modo_atendimento, permite_escalonamento_gerencia, exclusivo_combo, dias_antecedencia_padrao, requer_data_evento, ...payloadBase } = payload;
           const retry = await supabase
             .from('produtos')
             .insert([{
@@ -5674,6 +5681,31 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                             <div className="w-9 h-5 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500 bg-slate-300 dark:bg-slate-700"></div>
                           </label>
                         </div>
+
+                        {(formData.requerAgendamento || formData.ehCombo) && (
+                          <div
+                            className="flex items-center justify-between p-3 rounded-xl border"
+                            style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput }}
+                          >
+                            <div className="space-y-0.5 pr-2">
+                              <span className="text-sm font-bold block" style={{ color: temaCores.textoPrincipal }}>
+                                Exige Data do Evento (Casamento, Formatura, Festa...)
+                              </span>
+                              <span className="text-xs leading-relaxed block" style={{ color: temaCores.textoSecundario }}>
+                                Cliente informa a data do evento e escolhe livremente a data de início; dias de antecedência ficam como orientação ideal.
+                              </span>
+                            </div>
+                            <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                              <input
+                                type="checkbox"
+                                checked={Boolean(formData.requerDataEvento)}
+                                onChange={(e) => setFormData(prev => ({ ...prev, requerDataEvento: e.target.checked }))}
+                                className="sr-only peer"
+                              />
+                              <div className="w-9 h-5 rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:bg-emerald-500 bg-slate-300 dark:bg-slate-700"></div>
+                            </label>
+                          </div>
+                        )}
 
                         {formData.requerAgendamento && !formData.ehCombo && (
                           <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">

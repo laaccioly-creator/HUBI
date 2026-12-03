@@ -1157,6 +1157,13 @@ export const AgendaServicosLoja: React.FC = () => {
                             Multi-Dias
                           </span>
                         )}
+                        {item.data_evento && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-emerald-50 text-black border border-emerald-300">
+                            <CalendarIcon className="w-3 h-3 text-emerald-700" />
+                            Evento: {formatarDataPtBr(item.data_evento)}
+                            {item.hora_evento ? ` às ${String(item.hora_evento).slice(0, 5)}` : ''}
+                          </span>
+                        )}
                       </div>
 
                       {ehEquipeCombo ? (

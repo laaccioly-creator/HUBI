@@ -406,8 +406,15 @@ export const ModalAgendaClienteCatalogo: React.FC<ModalAgendaClienteCatalogoProp
                         {ag.produto?.nome || 'Serviço Agendado'}
                       </h4>
                       <div className="flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300 mt-0.5 flex-wrap">
+                        {ag.data_evento && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-black border border-emerald-300 text-[11px] font-bold">
+                            Evento: {formatarDataPtBr(ag.data_evento)}
+                            {ag.hora_evento ? ` às ${String(ag.hora_evento).slice(0, 5)}` : ''}
+                          </span>
+                        )}
                         <span className="inline-flex items-center gap-1 font-semibold">
                           <Calendar className="w-3.5 h-3.5 text-emerald-700" />
+                          {ag.data_evento ? 'Início: ' : ''}
                           {formatarDataPtBr(ag.data_agendamento)}
                         </span>
                         <span className="inline-flex items-center gap-1 font-mono font-bold text-black dark:text-white">

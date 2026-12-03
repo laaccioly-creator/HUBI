@@ -600,6 +600,7 @@ export interface Produto {
   permite_escalonamento_gerencia?: boolean;
   duracao_estimada_minutos?: number;
   dias_antecedencia_padrao?: number;
+  requer_data_evento?: boolean;
   local_prestacao_servico?: LocalPrestacaoServico;
   taxa_deslocamento_domicilio?: number | null;
   abater_taxa_domicilio_ao_fechar?: boolean | null;

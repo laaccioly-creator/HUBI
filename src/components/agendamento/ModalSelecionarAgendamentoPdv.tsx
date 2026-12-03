@@ -41,6 +41,13 @@ import type {
 import type { Produto, UsuarioLoja, Cliente } from '../../types';
 import type { ClienteEndereco } from '../../types/shipping';
 
+const somarDiasYmdPdv = (ymd: string, deltaDias: number): string => {
+  const p = ymd.split('-').map(Number);
+  if (p.length !== 3 || !p[0] || !p[1] || !p[2]) return ymd;
+  const d = new Date(p[0], p[1] - 1, p[2] + deltaDias);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
 const isEnderecoCompleto = (end?: ClienteEndereco | null): boolean => {
   if (!end) return false;
   const cepLimpo = (end.cep || '').replace(/\D/g, '');
@@ -135,11 +142,17 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
   const [profissionalCurriculo, setProfissionalCurriculo] = useState<UsuarioLoja | null>(null);
   const [etapasEquipe, setEtapasEquipe] = useState<ServicoEtapaEquipe[]>([]);
 
-  // 3. Data do Serviço
+  // 3. Data do Serviço (e Data do Evento quando aplicável)
   const hojeStr = () => {
     const d = new Date();
     return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
   };
+  const dataHojeStr = hojeStr();
+  const exigeDataEvento = Boolean(produto.requer_data_evento);
+  const [dataEvento, setDataEvento] = useState<string>(agendamentoExistente?.data_evento || '');
+  const [horaEvento, setHoraEvento] = useState<string>(
+    agendamentoExistente?.hora_evento ? String(agendamentoExistente.hora_evento).slice(0, 5) : ''
+  );
 
   const [dataSelecionada, setDataSelecionada] = useState<string>(
     agendamentoExistente?.data_agendamento || hojeStr()
@@ -216,6 +229,35 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
       dias
     };
   }, [ehModoEquipe, etapasEquipe, limiteHorasComboDia, duracao]);
+
+  const maiorAntecedenciaIdeal = useMemo(() => {
+    if (ehModoEquipe && etapasEquipe.length > 0) {
+      return Math.max(...etapasEquipe.map((e) => Math.max(0, Math.round(Number(e.dias_antecedencia || 0)))), 0);
+    }
+    return Math.max(0, Math.round(Number(produto.dias_antecedencia_padrao || 0)));
+  }, [ehModoEquipe, etapasEquipe, produto.dias_antecedencia_padrao]);
+
+  const dataIdealInicio = useMemo(() => {
+    if (!dataEvento) return '';
+    return maiorAntecedenciaIdeal > 0
+      ? somarDiasYmdPdv(dataEvento, -maiorAntecedenciaIdeal)
+      : dataEvento;
+  }, [dataEvento, maiorAntecedenciaIdeal]);
+
+  const dataInicioSugerida = useMemo(() => {
+    if (!dataEvento) return dataHojeStr;
+    return dataIdealInicio < dataHojeStr ? dataHojeStr : dataIdealInicio;
+  }, [dataEvento, dataIdealInicio, dataHojeStr]);
+
+  const atualizarDataEvento = (novaDataEvento: string) => {
+    setDataEvento(novaDataEvento);
+    if (!novaDataEvento) return;
+    const ideal =
+      maiorAntecedenciaIdeal > 0
+        ? somarDiasYmdPdv(novaDataEvento, -maiorAntecedenciaIdeal)
+        : novaDataEvento;
+    setDataSelecionada(ideal < dataHojeStr ? dataHojeStr : ideal);
+  };
 
   // Sincronizar lista de clientes e cliente inicial ao abrir
   useEffect(() => {
@@ -358,7 +400,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
 
   // Recalcular slots quando profissional, modo ou data mudarem
   useEffect(() => {
-    if (!isOpen || !lojaId || !produto?.id || !dataSelecionada) {
+    if (!isOpen || !lojaId || !produto?.id || !dataSelecionada || (exigeDataEvento && !dataEvento)) {
       setSlots([]);
       setSlotsEquipe([]);
       return;
@@ -376,7 +418,8 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
           dataSelecionada,
           duracao,
           0,
-          limiteHorasComboDia
+          limiteHorasComboDia,
+          exigeDataEvento ? dataEvento : null
         )
         .then((listaEquipe) => {
           if (!montado) return;
@@ -446,7 +489,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
     return () => {
       montado = false;
     };
-  }, [isOpen, lojaId, produto?.id, ehModoEquipe, profissionalId, dataSelecionada, duracao, agendamentoExistente, limiteHorasComboDia]);
+  }, [isOpen, lojaId, produto?.id, ehModoEquipe, profissionalId, dataSelecionada, duracao, agendamentoExistente, limiteHorasComboDia, exigeDataEvento, dataEvento]);
 
   // Atalhos de Data
   const aplicarAtalhoData = (diasAdicionais: number) => {
@@ -457,19 +500,38 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
   };
 
   const profissionalAtivo = profissionais.find(p => p.id === profissionalId);
+  const dataEventoValidaParaConfirmar =
+    !exigeDataEvento || (Boolean(dataEvento) && dataEvento >= dataHojeStr && dataSelecionada <= dataEvento);
   const podeConfirmar = ehModoEquipe
     ? Boolean(
-        slotEquipeSelecionado &&
+        dataEventoValidaParaConfirmar &&
+          slotEquipeSelecionado &&
           (modalidadeLocal !== 'externo' || (clienteSelecionadoModal && enderecoValido))
       )
     : Boolean(
-        slotSelecionado &&
+        dataEventoValidaParaConfirmar &&
+          slotSelecionado &&
           profissionalId &&
           (modalidadeLocal !== 'externo' || (clienteSelecionadoModal && enderecoValido))
       );
 
   const handleConfirmar = () => {
     setErro(null);
+
+    if (exigeDataEvento) {
+      if (!dataEvento) {
+        setErro('Informe a data do evento para prosseguir.');
+        return;
+      }
+      if (dataEvento < dataHojeStr) {
+        setErro('A data do evento não pode estar no passado.');
+        return;
+      }
+      if (dataSelecionada > dataEvento) {
+        setErro('A data de início não pode ser posterior à data do evento.');
+        return;
+      }
+    }
 
     if (!dataSelecionada) {
       setErro('Selecione uma data para o serviço.');
@@ -531,6 +593,8 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
           : null,
         alocacoes_equipe: listaFinal,
         data_agendamento: dataSelecionada,
+        data_evento: exigeDataEvento ? dataEvento : null,
+        hora_evento: exigeDataEvento && horaEvento ? horaEvento : null,
         hora_inicio: slotEquipeSelecionado.hora_inicio,
         hora_fim: slotEquipeSelecionado.hora_fim,
         modalidade_local: modalidadeLocal,
@@ -566,6 +630,8 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
       profissional_nome: profissionalAtivo.nome_completo || profissionalAtivo.nome || 'Profissional',
       modo_atendimento: 'individual',
       data_agendamento: dataSelecionada,
+      data_evento: exigeDataEvento ? dataEvento : null,
+      hora_evento: exigeDataEvento && horaEvento ? horaEvento : null,
       hora_inicio: slotSelecionado.hora_inicio,
       hora_fim: slotSelecionado.hora_fim,
       modalidade_local: modalidadeLocal,
@@ -1003,12 +1069,80 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
           </div>
           )}
 
-          {/* PASSO 3: Data do Atendimento */}
+          {/* PASSO 3: Data do Evento (quando exigida) + Data de Início livre */}
+          {exigeDataEvento && (
+            <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 space-y-3">
+              <div className="flex items-center justify-between gap-2 flex-wrap">
+                <label className="text-xs font-extrabold text-black dark:text-white flex items-center gap-1.5">
+                  <Calendar size={14} className="text-emerald-600" />
+                  <span>{ehModoEquipe ? '2A. Data do Evento (Obrigatória)' : '3A. Data do Evento (Obrigatória)'}</span>
+                </label>
+                {dataEvento && (
+                  <span className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400">
+                    {formatarDataPtBr(dataEvento)}
+                    {horaEvento ? ` às ${horaEvento}` : ''}
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div>
+                  <label className="text-[11px] font-bold text-slate-800 dark:text-slate-200 block mb-1">
+                    Data do Evento
+                  </label>
+                  <input
+                    type="date"
+                    min={dataHojeStr}
+                    value={dataEvento}
+                    onChange={(e) => atualizarDataEvento(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-black dark:text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+                <div>
+                  <label className="text-[11px] font-bold text-slate-800 dark:text-slate-200 block mb-1">
+                    Horário do Evento (opcional)
+                  </label>
+                  <input
+                    type="time"
+                    value={horaEvento}
+                    onChange={(e) => setHoraEvento(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-black dark:text-white focus:outline-none focus:border-emerald-500"
+                  />
+                </div>
+              </div>
+
+              {dataEvento && maiorAntecedenciaIdeal > 0 && (
+                <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] text-slate-800 dark:text-slate-200 flex items-start gap-2">
+                  <Info className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                  <span>
+                    <strong>Orientação de prazo ideal:</strong> este serviço recomenda iniciar com{' '}
+                    <strong>
+                      {maiorAntecedenciaIdeal} {maiorAntecedenciaIdeal === 1 ? 'dia' : 'dias'} de antecedência
+                    </strong>{' '}
+                    ({formatarDataPtBr(dataIdealInicio)}).{' '}
+                    {dataIdealInicio < dataHojeStr
+                      ? `Como o evento está próximo, pré-sugerimos iniciar em ${formatarDataPtBr(dataInicioSugerida)} — escolha livremente abaixo sem trava.`
+                      : 'Pré-sugerimos a data ideal abaixo, mas a data de início pode ser ajustada livremente.'}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Data do Atendimento / Início */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                 <Calendar size={14} className="text-emerald-500" />
-                <span>{ehModoEquipe ? '2. Data do Serviço:' : '3. Data do Serviço:'}</span>
+                <span>
+                  {exigeDataEvento
+                    ? ehModoEquipe
+                      ? '2B. Data de Início (livre):'
+                      : '3B. Data de Início (livre):'
+                    : ehModoEquipe
+                      ? '2. Data do Serviço:'
+                      : '3. Data do Serviço:'}
+                </span>
               </label>
               <div className="flex items-center gap-1">
                 <button
@@ -1042,8 +1176,17 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
             <input
               type="date"
               min={hojeStr()}
+              max={exigeDataEvento && dataEvento ? dataEvento : undefined}
               value={dataSelecionada}
-              onChange={(e) => setDataSelecionada(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value;
+                if (!v) return;
+                if (exigeDataEvento && dataEvento && v > dataEvento) {
+                  setDataSelecionada(dataEvento);
+                } else {
+                  setDataSelecionada(v < dataHojeStr ? dataHojeStr : v);
+                }
+              }}
               className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold focus:outline-none focus:border-emerald-500"
             />
           </div>
@@ -1079,7 +1222,11 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
               </div>
             )}
 
-            {carregandoSlots ? (
+            {exigeDataEvento && !dataEvento ? (
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 text-center text-xs font-semibold text-black dark:text-slate-200">
+                Informe a <strong>Data do Evento</strong> acima para visualizar os horários disponíveis.
+              </div>
+            ) : carregandoSlots ? (
               <div className="py-8 text-center text-xs text-slate-400 flex flex-col items-center justify-center gap-2">
                 <Loader2 size={22} className="animate-spin text-emerald-500" />
                 <span>

@@ -2126,7 +2126,8 @@ export const CatalogoPublico: React.FC = () => {
                 it.agendamento.data_agendamento,
                 it.produto.duracao_estimada_minutos || 60,
                 0,
-                Number(loja?.limite_horas_combo_dia || 6)
+                Number(loja?.limite_horas_combo_dia || 6),
+                it.agendamento.data_evento || null
               );
               const slotEquipeAtual = slotsEquipeLivres.find(
                 (s) => s.hora_inicio === it.agendamento?.hora_inicio

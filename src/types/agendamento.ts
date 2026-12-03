@@ -177,6 +177,8 @@ export interface AgendamentoServico {
   cliente_nome: string;
   cliente_whatsapp: string;
   data_agendamento: string; // Formato 'YYYY-MM-DD'
+  data_evento?: string | null; // Formato 'YYYY-MM-DD'
+  hora_evento?: string | null; // Formato 'HH:MM' ou 'HH:MM:SS'
   hora_inicio: string; // Formato 'HH:MM' ou 'HH:MM:SS'
   hora_fim: string; // Formato 'HH:MM' ou 'HH:MM:SS'
   duracao_minutos?: number;
@@ -272,6 +274,8 @@ export interface AgendamentoPublicoDetalhes {
   cliente_nome: string;
   cliente_whatsapp: string;
   data_agendamento: string;
+  data_evento?: string | null;
+  hora_evento?: string | null;
   hora_inicio: string;
   hora_fim: string;
   data_hora_inicio: string;
@@ -427,6 +431,8 @@ export interface ItemAgendamentoInfo {
   motivo_escalonamento?: string | null;
   alocacoes_equipe?: AlocacaoEtapaSugerida[];
   data_agendamento: string; // 'YYYY-MM-DD'
+  data_evento?: string | null; // 'YYYY-MM-DD'
+  hora_evento?: string | null; // 'HH:MM'
   hora_inicio: string; // 'HH:MM'
   hora_fim: string; // 'HH:MM'
   modalidade_local: ModalidadeLocalPrestacao; // 'loja' | 'externo'

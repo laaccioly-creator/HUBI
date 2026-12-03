@@ -663,7 +663,7 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
             <div className="bg-slate-50 border border-slate-200/80 rounded-xl p-4 space-y-1">
               <span className="text-[11px] text-slate-500 font-semibold flex items-center gap-1.5">
                 <Calendar className="w-3.5 h-3.5 text-emerald-600" />
-                Data & Horário
+                {agendamento.data_evento ? 'Início & Horário' : 'Data & Horário'}
               </span>
               <p className="text-sm font-bold text-slate-900 capitalize">
                 {formatarDataPtBr(agendamento.data_agendamento)}
@@ -672,6 +672,12 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
                 <Clock className="w-3.5 h-3.5" />
                 {horaInicioFormatada} às {horaFimFormatada}
               </p>
+              {agendamento.data_evento && (
+                <p className="text-xs font-extrabold text-black pt-1 border-t border-slate-200 mt-1">
+                  Evento: {formatarDataPtBr(agendamento.data_evento)}
+                  {agendamento.hora_evento ? ` às ${String(agendamento.hora_evento).slice(0, 5)}` : ''}
+                </p>
+              )}
             </div>
 
             {/* Profissional Responsável */}
