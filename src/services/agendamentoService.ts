@@ -244,6 +244,20 @@ export function somarDiasYmd(dataYmd: string, deltaDias: number): string {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 
+export function obterDataHojeBrasilYmd(): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Sao_Paulo',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit'
+    }).format(new Date());
+  } catch {
+    const agora = new Date();
+    return `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}-${String(agora.getDate()).padStart(2, '0')}`;
+  }
+}
+
 export function extrairDataExecucaoDeAlocacao(
   dataHoraInicio?: string | null,
   dataFallback?: string | null
@@ -3399,6 +3413,9 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
       return todosPrestadoresCache;
     };
 
+    const hojeBrasil = obterDataHojeBrasilYmd();
+    const diasAntAjustados = new Set<number>();
+
     const etapasComCandidatos = await Promise.all(
       etapas.map(async (et) => {
         const candidatos =
@@ -3406,7 +3423,12 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
             ? et.profissionais
             : await obterPrestadoresFallback();
         const diasAnt = Math.max(0, Math.round(Number(et.dias_antecedencia || 0)));
-        const dataExec = diasAnt > 0 ? somarDiasYmd(dataStr, -diasAnt) : dataStr;
+        const dataIdeal = diasAnt > 0 ? somarDiasYmd(dataStr, -diasAnt) : dataStr;
+        const ajustadoPorPrazoCurto = dataIdeal < hojeBrasil;
+        const dataExec = ajustadoPorPrazoCurto ? hojeBrasil : dataIdeal;
+        if (ajustadoPorPrazoCurto && diasAnt > 0) {
+          diasAntAjustados.add(diasAnt);
+        }
         return {
           id: et.id,
           ordem: et.ordem,
@@ -3439,7 +3461,10 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     const limiteMinutosDia = Math.max(60, Math.round(Number(limiteHorasComboDia || 6) * 60));
     const excedeLimiteHorasDia = duracaoMaximaDiaMinutos > limiteMinutosDia;
 
-    const etapasDiaPrincipalBruto = etapasComCandidatos.filter((e) => e.dias_antecedencia === 0);
+    // Etapas cuja data de execução é a principal (dataStr ou >= dataStr); etapas anteriores ficam em D_ant < dataStr (sempre >= hojeBrasil)
+    const etapasDiaPrincipalBruto = etapasComCandidatos.filter(
+      (e) => e.data_execucao >= dataStr || (e.dias_antecedencia === 0 && e.data_execucao === dataStr)
+    );
     const minOffsetDiaPrincipal =
       etapasDiaPrincipalBruto.length > 0
         ? Math.min(...etapasDiaPrincipalBruto.map((e) => e.offset_minutos))
@@ -3448,10 +3473,22 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
       ...e,
       offset_minutos: Math.max(0, e.offset_minutos - minOffsetDiaPrincipal)
     }));
-    const etapasDiasAnteriores = etapasComCandidatos.filter((e) => e.dias_antecedencia > 0);
-    const comboMultiDias = etapasDiasAnteriores.length > 0 || excedeLimiteHorasDia;
+    const etapasDiasAnteriores = etapasComCandidatos.filter((e) => e.data_execucao < dataStr);
+    const comboMultiDias =
+      etapasComCandidatos.some((e) => e.dias_antecedencia > 0) ||
+      etapasDiasAnteriores.length > 0 ||
+      excedeLimiteHorasDia;
 
     const motivosEscalonamento: string[] = [];
+    if (diasAntAjustados.size > 0) {
+      const prazosFmt = Array.from(diasAntAjustados)
+        .sort((a, b) => b - a)
+        .map((d) => `${d}d`)
+        .join(', ');
+      motivosEscalonamento.push(
+        `Prazo ideal de antecedência (${prazosFmt}) já passou; etapa antecipada ajustada para a partir de hoje para encaixe pela equipe.`
+      );
+    }
     if (etapasDiasAnteriores.length > 0) {
       motivosEscalonamento.push(
         `Combo multi-dias (${etapasDiasAnteriores.length} etapa(s) com antecedência prévia).`
@@ -4622,6 +4659,7 @@ Qualquer dúvida, estamos à disposição!`.trim();
     const { lojaId, loja, agendamento, usuarioResponsavelId, etapasEditadas, enviarWhatsapp = true } = params;
     const offsetLocal = obterOffsetLocalIso();
     const agoraIso = new Date().toISOString();
+    const hojeBrasil = obterDataHojeBrasilYmd();
 
     for (const et of etapasEditadas) {
       if (!et.profissionalId) {
@@ -4629,6 +4667,9 @@ Qualquer dúvida, estamos à disposição!`.trim();
       }
       if (!et.dataExecucao || !et.horaInicio || !et.horaFim) {
         throw new Error('Preencha data e horários válidos para todas as etapas do combo.');
+      }
+      if (et.dataExecucao < hojeBrasil) {
+        throw new Error('Não é possível agendar etapas em datas anteriores a hoje.');
       }
       if (timeStringToMinutes(et.horaFim) <= timeStringToMinutes(et.horaInicio)) {
         throw new Error('O horário de término deve ser posterior ao horário de início em todas as etapas.');

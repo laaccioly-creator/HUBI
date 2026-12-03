@@ -17,7 +17,9 @@ import { useTheme } from '../../contexts/ThemeContext';
 import {
   agendamentoService,
   extrairDataExecucaoDeAlocacao,
-  formatarDataPtBr
+  formatarDataPtBr,
+  obterDataHojeBrasilYmd,
+  somarDiasYmd
 } from '../../services/agendamentoService';
 import { obterModoEnvioPrevistoWhatsapp } from '../../services/whatsappWalletService';
 import type { AgendamentoServico, ConflitoProfissionalEtapa } from '../../types/agendamento';
@@ -35,6 +37,8 @@ interface EtapaAgendaDraft {
   horaInicio: string;
   horaFim: string;
   profissionalId: string;
+  ajustadaPorPrazoCurto?: boolean;
+  dataOriginalPassada?: string | null;
 }
 
 interface ModalGerenciarAgendaComboProps {
@@ -92,6 +96,7 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
     envioAutomatico: boolean;
   } | null>(null);
 
+  const dataHojeStr = useMemo(() => obterDataHojeBrasilYmd(), [isOpen]);
   const limiteHorasDia = Math.max(1, Number(loja?.limite_horas_combo_dia || 6));
   const modoWhatsappPrevisto = useMemo(
     () => obterModoEnvioPrevistoWhatsapp(loja, 'agenda_combo_confirmada'),
@@ -117,10 +122,15 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
       const hIni = formatHoraDeIso(al.data_hora_inicio, agendamento.hora_inicio);
       const hFim = formatHoraDeIso(al.data_hora_fim, agendamento.hora_fim);
       const dur = Math.max(5, Number(al.etapa?.duracao_minutos || timeToMin(hFim) - timeToMin(hIni) || 30));
-      const dtExec =
+      const dtSalva =
         al.data_execucao ||
         extrairDataExecucaoDeAlocacao(al.data_hora_inicio, agendamento.data_agendamento) ||
         agendamento.data_agendamento;
+      const diasAnt = Number(al.dias_antecedencia || 0);
+      const veioPassada = Boolean(dtSalva && dtSalva < dataHojeStr);
+      const dtIdeal = diasAnt > 0 ? somarDiasYmd(agendamento.data_agendamento, -diasAnt) : agendamento.data_agendamento;
+      const ajustadaPrazo = veioPassada || (diasAnt > 0 && dtIdeal < dataHojeStr);
+      const dtExec = veioPassada ? dataHojeStr : dtSalva;
 
       return {
         key: al.id || `${al.etapa_id}_${idx}`,
@@ -129,16 +139,18 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
         ordem: Number(al.etapa?.ordem || idx + 1),
         nomeEtapa: al.etapa?.nome_etapa || `Etapa ${idx + 1}`,
         duracaoMinutos: dur,
-        diasAntecedencia: Number(al.dias_antecedencia || 0),
+        diasAntecedencia: diasAnt,
         dataExecucao: dtExec,
         horaInicio: hIni,
         horaFim: hFim,
-        profissionalId: al.profissional_id || ''
+        profissionalId: al.profissional_id || '',
+        ajustadaPorPrazoCurto: ajustadaPrazo,
+        dataOriginalPassada: veioPassada ? dtSalva : null
       };
     });
 
     setEtapasDraft(drafts);
-  }, [isOpen, agendamento]);
+  }, [isOpen, agendamento, dataHojeStr]);
 
   // Verifica conflitos em tempo real sempre que datas/horários mudam
   useEffect(() => {
@@ -228,10 +240,16 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
         timeToMin(e.horaFim) > timeToMin(e.horaInicio)
     );
 
+  const algumaAjustadaPorPrazo = etapasDraft.some((e) => e.ajustadaPorPrazoCurto);
+
   const handleSalvarEConfirmar = async () => {
     setErro(null);
     if (!todasAlocadas) {
       setErro('Preencha data, horário válido e profissional para todas as etapas do combo.');
+      return;
+    }
+    if (etapasDraft.some((e) => !e.dataExecucao || e.dataExecucao < dataHojeStr)) {
+      setErro('Ajuste todas as datas anteriores a hoje antes de confirmar a agenda.');
       return;
     }
 
@@ -376,15 +394,30 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
                 </div>
               </div>
 
-              {/* Alerta informativo de Soft Limit diário */}
-              {algumDiaExcedeTeto && (
-                <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-black text-xs flex items-start gap-2.5">
+              {/* Aviso de etapas ajustadas por prazo ideal de antecedência curto */}
+              {algumaAjustadaPorPrazo && (
+                <div className="p-3 rounded-xl bg-white border border-slate-200 border-l-4 border-l-amber-500 text-black text-xs flex items-start gap-2.5 shadow-xs">
                   <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                   <div>
                     <span className="font-bold block">
-                      Aviso informativo: carga diária acima do limite automático ({limiteHorasDia}h/dia)
+                      Etapa(s) antecipada(s) ajustada(s) para a partir de hoje
                     </span>
-                    <span className="text-[11px] text-slate-800">
+                    <span className="text-[11px] text-slate-700">
+                      O prazo ideal de antecedência de alguma etapa já havia passado para a data do evento; ajustamos automaticamente para encaixe a partir de {formatarDataPtBr(dataHojeStr)}.
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Alerta informativo de Soft Limit diário */}
+              {algumDiaExcedeTeto && (
+                <div className="p-3 rounded-xl border border-slate-200 border-l-4 border-l-amber-500 bg-white text-black text-xs flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <div>
+                    <span className="font-bold block">
+                      Carga diária acima do limite automático ({limiteHorasDia}h/dia)
+                    </span>
+                    <span className="text-[11px] text-slate-700">
                       Você pode ajustar datas ou manter o encaixe manual normalmente; o sistema não bloqueia a gravação pela equipe autorizada.
                     </span>
                   </div>
@@ -424,14 +457,19 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
                           </span>
                           <span className="text-sm font-bold truncate">{et.nomeEtapa}</span>
                         </div>
-                        <div className="flex items-center gap-1.5 text-[11px]">
+                        <div className="flex items-center gap-1.5 text-[11px] flex-wrap">
+                          {et.ajustadaPorPrazoCurto && (
+                            <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200 font-semibold">
+                              Prazo curto — ajustada
+                            </span>
+                          )}
                           {et.diasAntecedencia > 0 && (
-                            <span className="px-2 py-0.5 rounded-md bg-amber-100 text-black border border-amber-300 font-bold">
-                              Antecedência: -{et.diasAntecedencia}d
+                            <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-900 border border-slate-200 font-semibold">
+                              Antecedência ideal: -{et.diasAntecedencia}d
                             </span>
                           )}
                           <span className="px-2 py-0.5 rounded-md bg-white text-black border border-slate-300 font-semibold inline-flex items-center gap-1">
-                            <Clock className="w-3 h-3 text-emerald-700" />
+                            <Clock className="w-3 h-3 text-slate-700" />
                             {Math.max(5, timeToMin(et.horaFim) - timeToMin(et.horaInicio))} min
                           </span>
                         </div>
@@ -442,6 +480,7 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
                           <label className="block text-[11px] font-bold mb-1">Data de Execução</label>
                           <input
                             type="date"
+                            min={dataHojeStr}
                             value={et.dataExecucao}
                             onChange={(e) => atualizarEtapa(et.key, 'dataExecucao', e.target.value)}
                             className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-black text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-400"

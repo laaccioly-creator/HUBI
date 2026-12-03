@@ -51,6 +51,7 @@ import {
   agendamentoService,
   extrairDataExecucaoDeAlocacao,
   formatarDataPtBr,
+  obterDataHojeBrasilYmd,
   timeStringToMinutes
 } from '../../services/agendamentoService';
 import { SELECT_PROFISSIONAL_PUBLICO } from '../../lib/publicSelects';
@@ -70,6 +71,15 @@ import type {
   SlotHorarioDisponivel
 } from '../../types/agendamento';
 import type { Produto, UsuarioLoja, Cliente, Pedido } from '../../types';
+
+const formatarDuracaoHumana = (minutos: number): string => {
+  const m = Math.max(0, Math.round(minutos));
+  const h = Math.floor(m / 60);
+  const rest = m % 60;
+  if (h === 0) return `${rest}min`;
+  if (rest === 0) return `${h}h`;
+  return `${h}h ${rest}min`;
+};
 
 export const AgendaServicosLoja: React.FC = () => {
   const { loja, usuario } = useAuth();
@@ -496,12 +506,12 @@ export const AgendaServicosLoja: React.FC = () => {
         <span
           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border ${
             isDark
-              ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-              : 'bg-amber-100 text-amber-900 border-amber-400'
+              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+              : 'bg-amber-50 text-amber-900 border-amber-200'
           }`}
         >
-          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
-          Aguardando Equipe (Gerência)
+          <Clock className="w-3.5 h-3.5 shrink-0" />
+          Aguardando Organização
         </span>
       );
     }
@@ -909,25 +919,26 @@ export const AgendaServicosLoja: React.FC = () => {
         </div>
       </div>
 
-      {/* ALERTA GERENCIAL DE ESCALONAMENTO DE EQUIPE */}
+      {/* AVISO DE PACOTES / COMBOS AGUARDANDO ORGANIZAÇÃO DE AGENDA */}
       {escalonamentosPendentes.length > 0 && (
         <div
-          className={`mx-4 md:mx-6 mt-4 p-3.5 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shrink-0 shadow-xs ${
+          className={`mx-4 md:mx-6 mt-4 px-4 py-3 rounded-xl border border-l-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shrink-0 shadow-sm ${
             isDark
-              ? 'bg-amber-500/15 border-amber-500/40 text-amber-200'
-              : 'bg-amber-50 border-amber-300 text-black'
+              ? 'bg-slate-900 border-slate-700 border-l-amber-400 text-white'
+              : 'bg-white border-slate-200 border-l-amber-500 text-black'
           }`}
         >
           <div className="flex items-start sm:items-center gap-2.5">
-            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+            <CalendarIcon className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
             <div>
-              <p className="font-bold">
-                ⚠️ {escalonamentosPendentes.length} agendamento(s) de equipe aguardando definição da Gerência/Owner
+              <p className="font-bold text-sm text-black dark:text-white">
+                {escalonamentosPendentes.length}{' '}
+                {escalonamentosPendentes.length === 1
+                  ? 'pacote/combo aguardando organização de agenda'
+                  : 'pacotes/combos aguardando organização de agenda'}
               </p>
-              <p className={`text-[11px] mt-0.5 ${isDark ? 'text-amber-300/80' : 'text-slate-700'}`}>
-                {podeResolverEquipeGerencia
-                  ? 'Há etapas multi-profissionais pendentes de encaixe. Monte e aprove a equipe para confirmar o atendimento.'
-                  : 'Solicitação escalonada para Gerente ou Administrador/Owner definir os profissionais das etapas pendentes.'}
+              <p className={`text-xs mt-0.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                Defina os dias, horários e profissionais deste pacote para confirmar com o cliente.
               </p>
             </div>
           </div>
@@ -935,15 +946,15 @@ export const AgendaServicosLoja: React.FC = () => {
             <button
               type="button"
               onClick={() => setSomenteEscalonamentos((prev) => !prev)}
-              className={`px-3.5 py-2 rounded-xl font-bold text-xs cursor-pointer transition border shadow-xs ${
+              className={`px-3.5 py-2 rounded-xl font-semibold text-xs cursor-pointer transition border shadow-xs ${
                 somenteEscalonamentos
-                  ? 'bg-slate-200 hover:bg-slate-300 text-black border-slate-300'
+                  ? 'bg-slate-100 hover:bg-slate-200 text-black border-slate-300'
                   : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
               }`}
             >
               {somenteEscalonamentos
                 ? 'Voltar para Agenda do Dia'
-                : `Ver Fila de Escalonamento (${escalonamentosPendentes.length})`}
+                : `Organizar Agenda (${escalonamentosPendentes.length})`}
             </button>
           </div>
         </div>
@@ -1026,18 +1037,75 @@ export const AgendaServicosLoja: React.FC = () => {
                 const isExterno = modalidade === 'externo' || modalidade === 'domicilio';
                 const duracaoMinutos = calcularDuracaoMinutos(item);
                 const escalonado = precisaAcaoGerencia(item);
+                const dataHojeStr = obterDataHojeBrasilYmd();
+                const alocsCombo = item.alocacoes_equipe || [];
+                const ehEquipeCombo = item.modo_atendimento === 'equipe' && alocsCombo.length > 0;
+
+                const resumoDiasCombo = ehEquipeCombo
+                  ? Array.from(
+                      alocsCombo.reduce(
+                        (acc, al) => {
+                          const dt =
+                            al.data_execucao ||
+                            extrairDataExecucaoDeAlocacao(al.data_hora_inicio, item.data_agendamento) ||
+                            item.data_agendamento;
+                          const atual = acc.get(dt) || {
+                            data: dt,
+                            qtdEtapas: 0,
+                            nomesProfs: [] as string[],
+                            semProf: 0,
+                            duracaoMin: 0
+                          };
+                          atual.qtdEtapas += 1;
+                          const nomeProf = al.profissional?.nome_completo?.trim();
+                          if (al.profissional_id && nomeProf) {
+                            const primeiroNome = nomeProf.split(' ')[0];
+                            if (!atual.nomesProfs.includes(primeiroNome)) {
+                              atual.nomesProfs.push(primeiroNome);
+                            }
+                          } else {
+                            atual.semProf += 1;
+                          }
+                          const durEt = Number(al.etapa?.duracao_minutos || 0);
+                          if (durEt > 0) {
+                            atual.duracaoMin += durEt;
+                          } else {
+                            const d1 = new Date(al.data_hora_inicio);
+                            const d2 = new Date(al.data_hora_fim);
+                            const diff = !Number.isNaN(d1.getTime()) && !Number.isNaN(d2.getTime())
+                              ? Math.max(5, Math.round((d2.getTime() - d1.getTime()) / 60000))
+                              : 30;
+                            atual.duracaoMin += diff;
+                          }
+                          acc.set(dt, atual);
+                          return acc;
+                        },
+                        new Map<
+                          string,
+                          { data: string; qtdEtapas: number; nomesProfs: string[]; semProf: number; duracaoMin: number }
+                        >()
+                      )
+                    )
+                      .map(([, val]) => val)
+                      .sort((a, b) => a.data.localeCompare(b.data))
+                  : [];
+
+                const duracaoTotalExibida =
+                  ehEquipeCombo && resumoDiasCombo.length > 0
+                    ? resumoDiasCombo.reduce((acc, d) => acc + d.duracaoMin, 0)
+                    : duracaoMinutos;
 
                 return (
                   <div
                     key={item.id}
-                    className={`grid grid-cols-1 md:grid-cols-[110px_minmax(220px,1.7fr)_minmax(150px,1.1fr)_minmax(130px,0.9fr)_minmax(160px,1fr)_minmax(185px,1.1fr)] gap-3 md:gap-4 items-start md:items-center px-5 py-4 transition-colors ${
+                    className={`grid grid-cols-1 md:grid-cols-[110px_minmax(220px,1.7fr)_minmax(150px,1.1fr)_minmax(130px,0.9fr)_minmax(160px,1fr)_minmax(185px,1.1fr)] gap-3 md:gap-4 items-start px-5 py-4 transition-colors ${
                       escalonado
                         ? isDark
-                          ? 'bg-amber-500/10 hover:bg-amber-500/15 border-l-4 border-l-amber-400'
-                          : 'bg-amber-50/80 hover:bg-amber-100/70 border-l-4 border-l-amber-500'
+                          ? 'bg-[#05080f] hover:bg-slate-900/40 border-l-4 border-l-amber-400'
+                          : 'bg-white hover:bg-slate-50/70 border-l-4 border-l-amber-400'
                         : isDark
                         ? 'hover:bg-slate-900/40'
-                        : 'hover:bg-slate-50/80'
+                        : 'bg-white hover:bg-slate-50/70'
                     }`}
                   >
                     {/* 1. HORÁRIO */}
@@ -1052,19 +1120,19 @@ export const AgendaServicosLoja: React.FC = () => {
                         {(somenteEscalonamentos || item.data_agendamento !== dataSelecionada) && (
                           <span
                             className={`text-[10px] font-bold block mb-0.5 ${
-                              isDark ? 'text-amber-300' : 'text-amber-800'
+                              isDark ? 'text-slate-200' : 'text-slate-900'
                             }`}
                           >
                             {formatarDataPtBr(item.data_agendamento)}
                           </span>
                         )}
                         <span className={`text-sm font-extrabold block leading-tight ${
-                          isDark ? 'text-emerald-400' : 'text-emerald-600'
+                          isDark ? 'text-emerald-400' : 'text-emerald-700'
                         }`}>
                           {(item.hora_inicio || '').slice(0, 5)}
                         </span>
                         <span className={`text-[11px] font-medium block mt-0.5 ${
-                          isDark ? 'text-slate-400' : 'text-slate-500'
+                          isDark ? 'text-slate-400' : 'text-slate-600'
                         }`}>
                           até {(item.hora_fim || '').slice(0, 5)}
                         </span>
@@ -1072,83 +1140,75 @@ export const AgendaServicosLoja: React.FC = () => {
                     </div>
 
                     {/* 2. SERVIÇO & PROFISSIONAL */}
-                    <div className="min-w-0 space-y-1">
+                    <div className="min-w-0 space-y-2">
                       <div className="flex items-center gap-2 flex-wrap">
-                        <h4 className={`font-bold text-sm truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                        <h4 className={`font-bold text-base truncate ${isDark ? 'text-white' : 'text-black'}`}>
                           {item.produto?.nome || 'Serviço Agendado'}
                         </h4>
-                        {item.modo_atendimento === 'equipe' && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 text-black border border-slate-300">
-                            <Users className="w-3 h-3 text-emerald-700" />
-                            Equipe ({item.alocacoes_equipe?.length || 0} etapas)
+                        {ehEquipeCombo && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-900 border border-slate-200">
+                            <Users className="w-3 h-3 text-slate-600" />
+                            Combo • {alocsCombo.length} etapas
                           </span>
                         )}
                         {item.combo_multi_dias && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-100 text-black border border-amber-300">
-                            <CalendarIcon className="w-3 h-3 text-amber-800" />
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-800 border border-slate-200">
+                            <CalendarIcon className="w-3 h-3 text-slate-600" />
                             Multi-Dias
                           </span>
                         )}
                       </div>
 
-                      <div className={`flex items-center gap-3 text-xs flex-wrap ${
-                        isDark ? 'text-slate-400' : 'text-slate-500'
-                      }`}>
-                        {item.modo_atendimento === 'equipe' ? (
-                          <div className="flex items-center gap-1.5 flex-wrap">
-                            {(item.alocacoes_equipe || []).map((aloc) => {
-                              const pendente = aloc.status_alocacao === 'pendente_gerencia' || !aloc.profissional_id;
-                              const dtIni = new Date(aloc.data_hora_inicio);
-                              const dtFim = new Date(aloc.data_hora_fim);
-                              const horaIniFmt = Number.isNaN(dtIni.getTime())
-                                ? '--:--'
-                                : `${String(dtIni.getHours()).padStart(2, '0')}:${String(dtIni.getMinutes()).padStart(2, '0')}`;
-                              const horaFimFmt = Number.isNaN(dtFim.getTime())
-                                ? '--:--'
-                                : `${String(dtFim.getHours()).padStart(2, '0')}:${String(dtFim.getMinutes()).padStart(2, '0')}`;
-                              const dtExec =
-                                aloc.data_execucao ||
-                                extrairDataExecucaoDeAlocacao(aloc.data_hora_inicio, item.data_agendamento);
-                              const nomeEtapa = aloc.etapa?.nome_etapa || 'Etapa';
-                              return (
-                                <span
-                                  key={aloc.id}
-                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-lg text-[11px] font-semibold border ${
-                                    pendente
-                                      ? isDark
-                                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-                                        : 'bg-amber-100 text-amber-900 border-amber-300'
-                                      : isDark
-                                      ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
-                                      : 'bg-emerald-50 text-black border-emerald-200'
-                                  }`}
-                                  title={`${formatarDataPtBr(dtExec)} • ${nomeEtapa}: ${horaIniFmt}–${horaFimFmt}`}
-                                >
-                                  {item.combo_multi_dias && dtExec && (
-                                    <span className="font-mono text-[10px] opacity-80">
-                                      {formatarDataPtBr(dtExec).slice(0, 5)} ·
-                                    </span>
-                                  )}
-                                  <span>{nomeEtapa}:</span>
-                                  <span className="font-bold">
-                                    {aloc.profissional?.nome_completo || 'Pendente'}
-                                  </span>
+                      {ehEquipeCombo ? (
+                        <div className="space-y-1">
+                          {resumoDiasCombo.map((dia) => {
+                            const dataPassada = Boolean(dia.data && dia.data < dataHojeStr);
+                            const profsTexto =
+                              dia.nomesProfs.length > 0
+                                ? `(${dia.nomesProfs.slice(0, 3).join(', ')}${dia.nomesProfs.length > 3 ? '...' : ''})`
+                                : '';
+                            return (
+                              <div
+                                key={dia.data}
+                                className="text-xs leading-snug text-slate-800 dark:text-slate-200 flex items-center gap-1.5 flex-wrap"
+                              >
+                                <span className="font-bold text-black dark:text-white">
+                                  {formatarDataPtBr(dia.data).slice(0, 5)}
                                 </span>
-                              );
-                            })}
-                          </div>
-                        ) : (
+                                <span className="text-slate-500">—</span>
+                                <span>
+                                  {dia.qtdEtapas} {dia.qtdEtapas === 1 ? 'etapa' : 'etapas'}
+                                  {profsTexto ? ` ${profsTexto}` : ''}
+                                </span>
+                                {dia.semProf > 0 && (
+                                  <span className="text-amber-800 dark:text-amber-300 font-medium">
+                                    • {dia.semProf} {dia.semProf === 1 ? 'etapa sem profissional definido' : 'etapas sem profissional definido'}
+                                  </span>
+                                )}
+                                {dataPassada && (
+                                  <span className="text-amber-800 dark:text-amber-300 font-semibold">
+                                    • data anterior a hoje
+                                  </span>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      ) : (
+                        <div className={`flex items-center gap-3 text-xs flex-wrap ${
+                          isDark ? 'text-slate-400' : 'text-slate-600'
+                        }`}>
                           <span className="inline-flex items-center gap-1.5 min-w-0">
                             {item.profissional?.url_foto ? (
                               <img
                                 src={item.profissional.url_foto}
                                 alt={item.profissional.nome_completo || 'Profissional'}
-                                className="w-5 h-5 rounded-md object-cover shrink-0 border border-emerald-500/30"
+                                className="w-5 h-5 rounded-md object-cover shrink-0 border border-slate-200"
                               />
                             ) : (
-                              <User className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                              <User className="w-3.5 h-3.5 text-slate-600 shrink-0" />
                             )}
-                            <span className={`font-medium truncate ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                            <span className={`font-medium truncate ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
                               {item.profissional?.nome_completo || 'Não informado'}
                             </span>
                             {item.profissional?.especialidade_cargo && (
@@ -1157,19 +1217,15 @@ export const AgendaServicosLoja: React.FC = () => {
                               </span>
                             )}
                           </span>
-                        )}
+                        </div>
+                      )}
 
-                        <span className="inline-flex items-center gap-1 shrink-0">
-                          <Clock className="w-3.5 h-3.5 text-slate-400" />
-                          <span>Duração: {duracaoMinutos} min</span>
+                      <div className={`text-xs flex items-center gap-1.5 ${isDark ? 'text-slate-400' : 'text-slate-700'}`}>
+                        <Clock className="w-3.5 h-3.5 text-slate-500 shrink-0" />
+                        <span>
+                          Duração total: <strong className={isDark ? 'text-slate-200' : 'text-black'}>{formatarDuracaoHumana(duracaoTotalExibida)}</strong> ({duracaoTotalExibida} min)
                         </span>
                       </div>
-
-                      {item.motivo_escalonamento && precisaAcaoGerencia(item) && (
-                        <p className={`text-[11px] font-medium ${isDark ? 'text-amber-300' : 'text-amber-900'}`}>
-                          Motivo: {item.motivo_escalonamento}
-                        </p>
-                      )}
 
                       {/* Alerta Operacional de Material para Levar (Pedido Híbrido) */}
                       {item.pedido?.levar_produto_no_atendimento === true &&
@@ -1251,108 +1307,100 @@ export const AgendaServicosLoja: React.FC = () => {
 
                     {/* 6. AÇÕES */}
                     <div className="flex items-center justify-start md:justify-end gap-1.5 flex-wrap">
-                      {/* 1 Ação Principal Contextual */}
                       {(() => {
-                        const ehEquipeCombo =
-                          item.modo_atendimento === 'equipe' && (item.alocacoes_equipe?.length || 0) > 0;
                         const todasAlocsComProfissional =
                           ehEquipeCombo &&
-                          (item.alocacoes_equipe || []).every((al) => Boolean(al.profissional_id));
+                          alocsCombo.every((al) => Boolean(al.profissional_id));
+                        const temDataPassada =
+                          ehEquipeCombo &&
+                          resumoDiasCombo.some((d) => Boolean(d.data && d.data < dataHojeStr));
                         const finalizadoOuCancelado =
                           item.status_agendamento === 'cancelado' || item.status_agendamento === 'concluido';
+                        const podeConfirmarRapidoCombo = todasAlocsComProfissional && !temDataPassada;
 
                         return (
                           <>
-                            {precisaAcaoGerencia(item) && (
+                            {ehEquipeCombo && !finalizadoOuCancelado && (
                               podeResolverEquipeGerencia ? (
                                 <>
-                                  {todasAlocsComProfissional && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setAgendamentoParaGerenciarCombo(item)}
+                                    className={`${
+                                      precisaAcaoGerencia(item)
+                                        ? 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-semibold shadow-xs'
+                                        : 'bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-semibold'
+                                    } rounded-xl px-3.5 py-1.5 text-xs transition-colors cursor-pointer inline-flex items-center gap-1.5`}
+                                    title="Organizar datas, horários e profissionais deste pacote"
+                                  >
+                                    <CalendarIcon className="w-3.5 h-3.5" />
+                                    <span>Organizar Agenda do Combo</span>
+                                  </button>
+
+                                  {precisaAcaoGerencia(item) && podeConfirmarRapidoCombo && (
                                     <button
                                       type="button"
                                       disabled={confirmandoPreAgendaId === item.id}
                                       onClick={() => handleConfirmarPreAgendaCombo(item)}
-                                      className="bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold rounded-xl px-3.5 py-1.5 text-xs shadow-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
-                                      title="Aprovar e confirmar cronograma pré-montado enviando WhatsApp ao cliente"
+                                      className="bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-semibold rounded-xl px-3 py-1.5 text-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
+                                      title="Confirmar cronograma pré-montado e notificar cliente"
                                     >
                                       {confirmandoPreAgendaId === item.id ? (
                                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
                                       ) : (
                                         <CheckCircle2 className="w-3.5 h-3.5" />
                                       )}
-                                      <span>Confirmar Pré-Agenda</span>
-                                    </button>
-                                  )}
-
-                                  {ehEquipeCombo && item.combo_multi_dias ? (
-                                    <button
-                                      type="button"
-                                      onClick={() => setAgendamentoParaGerenciarCombo(item)}
-                                      className="bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-bold rounded-xl px-3 py-1.5 text-xs transition-colors cursor-pointer inline-flex items-center gap-1.5"
-                                      title="Editar datas, horários e profissionais do combo"
-                                    >
-                                      <CalendarIcon className="w-3.5 h-3.5" />
-                                      <span>Editar / Reorganizar Agenda do Combo</span>
-                                    </button>
-                                  ) : (
-                                    <button
-                                      type="button"
-                                      onClick={() => setAgendamentoParaResolverEquipe(item)}
-                                      className={`${
-                                        todasAlocsComProfissional
-                                          ? 'bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-semibold'
-                                          : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold shadow-xs'
-                                      } rounded-xl px-3.5 py-1.5 text-xs transition-colors cursor-pointer inline-flex items-center gap-1.5`}
-                                      title="Definir equipe completa e confirmar agendamento"
-                                    >
-                                      <Users className="w-3.5 h-3.5" />
-                                      <span>
-                                        {todasAlocsComProfissional ? 'Editar Equipe' : 'Montar / Resolver Equipe'}
-                                      </span>
+                                      <span>Confirmar</span>
                                     </button>
                                   )}
                                 </>
+                              ) : precisaAcaoGerencia(item) ? (
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-amber-50 text-amber-900 border border-amber-200">
+                                  <Clock className="w-3 h-3" />
+                                  Aguardando organização da equipe
+                                </span>
+                              ) : null
+                            )}
+
+                            {!ehEquipeCombo && precisaAcaoGerencia(item) && !finalizadoOuCancelado && (
+                              podeResolverEquipeGerencia ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setAgendamentoParaResolverEquipe(item)}
+                                  className="bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-semibold shadow-xs rounded-xl px-3.5 py-1.5 text-xs transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                                  title="Definir equipe completa e confirmar agendamento"
+                                >
+                                  <Users className="w-3.5 h-3.5" />
+                                  <span>Definir Profissionais</span>
+                                </button>
                               ) : (
-                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-semibold bg-amber-100 text-black border border-amber-300">
-                                  <AlertTriangle className="w-3 h-3" />
-                                  Restrito à Gerência
+                                <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-amber-50 text-amber-900 border border-amber-200">
+                                  <Clock className="w-3 h-3" />
+                                  Aguardando organização da equipe
                                 </span>
                               )
                             )}
 
-                            {ehEquipeCombo &&
-                              !precisaAcaoGerencia(item) &&
-                              !finalizadoOuCancelado &&
-                              podeResolverEquipeGerencia && (
+                            {item.status_agendamento === 'agendado' &&
+                              (!ehEquipeCombo || (!precisaAcaoGerencia(item) && podeConfirmarRapidoCombo)) && (
                                 <button
                                   type="button"
-                                  onClick={() => setAgendamentoParaGerenciarCombo(item)}
-                                  className="bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-semibold rounded-xl px-2.5 py-1.5 text-xs transition-colors cursor-pointer inline-flex items-center gap-1"
-                                  title="Editar / Reorganizar datas, horários e profissionais do combo"
+                                  disabled={processandoAcaoId === item.id}
+                                  onClick={() => handleAlterarStatus(item.id, 'confirmado')}
+                                  className="bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-semibold rounded-xl px-3.5 py-1.5 text-xs shadow-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
+                                  title="Confirmar agendamento"
                                 >
-                                  <CalendarIcon className="w-3.5 h-3.5" />
-                                  <span>Editar / Reorganizar Agenda do Combo</span>
+                                  {processandoAcaoId === item.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <CheckCircle2 className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>Confirmar</span>
                                 </button>
                               )}
                           </>
                         );
                       })()}
-
-                      {item.status_agendamento === 'agendado' && (
-                        <button
-                          type="button"
-                          disabled={processandoAcaoId === item.id}
-                          onClick={() => handleAlterarStatus(item.id, 'confirmado')}
-                          className="hubi-btn-cta bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl px-3.5 py-1.5 text-xs shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
-                          title="Confirmar agendamento"
-                        >
-                          {processandoAcaoId === item.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                          )}
-                          <span>Confirmar</span>
-                        </button>
-                      )}
 
                       {item.status_agendamento === 'confirmado' && (
                         <button
