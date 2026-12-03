@@ -156,6 +156,67 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
 
   const duracao = produto.duracao_estimada_minutos || 30;
 
+  const formatarHorasMinPdv = (minutos: number): string => {
+    const m = Math.max(0, Math.round(minutos));
+    const h = Math.floor(m / 60);
+    const rest = m % 60;
+    if (h === 0) return `${rest}min`;
+    if (rest === 0) return `${h}h`;
+    return `${h}h ${rest}min`;
+  };
+
+  const resumoMultiDias = useMemo(() => {
+    if (!ehModoEquipe || etapasEquipe.length === 0) {
+      return {
+        ehMultiDias: false,
+        totalDias: 1,
+        duracaoTotalReal: duracao,
+        dias: [] as Array<{ diasAnt: number; rotulo: string; duracaoMin: number }>
+      };
+    }
+
+    const porDia = new Map<number, ServicoEtapaEquipe[]>();
+    for (const et of etapasEquipe) {
+      const d = Math.max(0, Math.round(Number(et.dias_antecedencia || 0)));
+      const arr = porDia.get(d) || [];
+      arr.push(et);
+      porDia.set(d, arr);
+    }
+
+    const dias = Array.from(porDia.entries())
+      .sort(([a], [b]) => b - a)
+      .map(([diasAnt, lista]) => {
+        const minOff = Math.min(...lista.map((e) => Math.max(0, Number(e.offset_minutos) || 0)));
+        const duracaoMin = Math.max(
+          ...lista.map(
+            (e) =>
+              Math.max(0, (Number(e.offset_minutos) || 0) - minOff) +
+              Math.max(5, Number(e.duracao_minutos) || 30)
+          ),
+          0
+        );
+        const rotulo =
+          diasAnt === 0
+            ? 'Dia do Evento'
+            : diasAnt === 1
+              ? '1 dia antes'
+              : `${diasAnt} dias antes`;
+        return { diasAnt, rotulo, duracaoMin };
+      });
+
+    const duracaoTotalReal = dias.reduce((acc, d) => acc + d.duracaoMin, 0);
+    const maxDuracaoDia = Math.max(...dias.map((d) => d.duracaoMin), 0);
+    const limiteMinDia = Math.max(1, Number(limiteHorasComboDia || 6)) * 60;
+    const ehMultiDias = dias.length > 1 || maxDuracaoDia > limiteMinDia;
+
+    return {
+      ehMultiDias,
+      totalDias: dias.length,
+      duracaoTotalReal,
+      dias
+    };
+  }, [ehModoEquipe, etapasEquipe, limiteHorasComboDia, duracao]);
+
   // Sincronizar lista de clientes e cliente inicial ao abrir
   useEffect(() => {
     if (!isOpen) return;
@@ -989,17 +1050,34 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
 
           {/* PASSO 4: Grade de Horários Disponíveis (Slots) */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
               <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
                 <Clock size={14} className="text-emerald-500" />
                 <span>{ehModoEquipe ? '3. Horário de Início do Pacote:' : '4. Horário do Atendimento:'}</span>
               </label>
-              {(ehModoEquipe ? slotEquipeSelecionado : slotSelecionado) && (
+              {ehModoEquipe && resumoMultiDias.ehMultiDias ? (
+                <span className="text-xs font-extrabold text-black dark:text-white">
+                  Cronograma Multi-Dias ({resumoMultiDias.totalDias} {resumoMultiDias.totalDias === 1 ? 'dia' : 'dias'} • {formatarHorasMinPdv(resumoMultiDias.duracaoTotalReal)} no total)
+                </span>
+              ) : (ehModoEquipe ? slotEquipeSelecionado : slotSelecionado) ? (
                 <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">
                   {(ehModoEquipe ? slotEquipeSelecionado : slotSelecionado)?.hora_inicio} às {(ehModoEquipe ? slotEquipeSelecionado : slotSelecionado)?.hora_fim}
                 </span>
-              )}
+              ) : null}
             </div>
+
+            {ehModoEquipe && resumoMultiDias.ehMultiDias && resumoMultiDias.dias.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {resumoMultiDias.dias.map((d) => (
+                  <span
+                    key={d.diasAnt}
+                    className="px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-black text-[11px] font-semibold"
+                  >
+                    {d.rotulo}: <strong>{d.duracaoMin} min</strong>
+                  </span>
+                ))}
+              </div>
+            )}
 
             {carregandoSlots ? (
               <div className="py-8 text-center text-xs text-slate-400 flex flex-col items-center justify-center gap-2">
@@ -1025,6 +1103,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                   <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto p-1">
                     {slotsEquipe.map((slot) => {
                       const ehSel = slotEquipeSelecionado?.hora_inicio === slot.hora_inicio;
+                      const ehSlotMulti = Boolean(slot.comboMultiDias || resumoMultiDias.ehMultiDias);
                       return (
                         <button
                           key={slot.hora_inicio}
@@ -1035,19 +1114,27 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                           className={`p-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center cursor-pointer ${
                             ehSel
                               ? 'bg-emerald-300 text-black border-emerald-400 shadow-sm ring-2 ring-emerald-400/50'
-                              : slot.disponivelCompleto
+                              : slot.disponivelCompleto || ehSlotMulti
                               ? 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-black dark:text-white hover:border-emerald-500'
                               : 'bg-amber-50 dark:bg-amber-500/10 border-amber-300 dark:border-amber-500/30 text-black dark:text-amber-300 hover:border-amber-500'
                           }`}
                         >
                           <span className="font-mono font-black">{slot.hora_inicio}</span>
-                          <span className="text-[9px] opacity-80">até {slot.hora_fim}</span>
+                          <span className="text-[9px] opacity-80">
+                            {ehSlotMulti ? 'Início preferencial' : `até ${slot.hora_fim}`}
+                          </span>
                           <span className={`mt-1 px-1.5 py-0.5 rounded text-[9px] font-extrabold ${
-                            slot.disponivelCompleto
+                            ehSlotMulti
+                              ? 'bg-slate-100 text-black border border-slate-300'
+                              : slot.disponivelCompleto
                               ? 'bg-emerald-100 text-emerald-900'
                               : 'bg-amber-200 text-black'
                           }`}>
-                            {slot.disponivelCompleto ? 'Equipe livre' : `${slot.etapasDescobertas.length} pend.`}
+                            {ehSlotMulti
+                              ? 'Pré-Agenda'
+                              : slot.disponivelCompleto
+                              ? 'Equipe livre'
+                              : `${slot.etapasDescobertas.length} pend.`}
                           </span>
                         </button>
                       );

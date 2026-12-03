@@ -306,7 +306,8 @@ export function alocarEquipeParaHorarioCandidato(params: {
         )
       : duracaoFallbackMinutos;
 
-  const fimBaseMinutos = inicioBaseMinutos + duracaoTotal;
+  const clampClockMin = (m: number): number => Math.max(0, Math.min(23 * 60 + 59, Math.round(m)));
+  const fimBaseMinutos = clampClockMin(inicioBaseMinutos + duracaoTotal);
 
   const profissionalTrabalhaNaJanela = (profId: string, janIni: number, janFim: number): boolean => {
     const exp = expedientePorProfissional.get(profId);
@@ -391,8 +392,8 @@ export function alocarEquipeParaHorarioCandidato(params: {
         ordem: etapa.ordem,
         offset_minutos: etapa.offset_minutos,
         duracao_minutos: etDur,
-        hora_inicio: minutesToTimeString(etIni),
-        hora_fim: minutesToTimeString(etFim),
+        hora_inicio: minutesToTimeString(clampClockMin(etIni)),
+        hora_fim: minutesToTimeString(clampClockMin(etFim)),
         data_execucao: etapa.data_execucao || dataStr,
         dias_antecedencia: Number(etapa.dias_antecedencia || 0),
         profissional_id: escolhido.id,
@@ -407,8 +408,8 @@ export function alocarEquipeParaHorarioCandidato(params: {
         ordem: etapa.ordem,
         offset_minutos: etapa.offset_minutos,
         duracao_minutos: etDur,
-        hora_inicio: minutesToTimeString(etIni),
-        hora_fim: minutesToTimeString(etFim),
+        hora_inicio: minutesToTimeString(clampClockMin(etIni)),
+        hora_fim: minutesToTimeString(clampClockMin(etFim)),
         data_execucao: etapa.data_execucao || dataStr,
         dias_antecedencia: Number(etapa.dias_antecedencia || 0),
         profissional_id: null,
@@ -3419,9 +3420,20 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
       })
     );
 
-    const duracaoPorDia = new Map<string, number>();
+    const etapasPorData = new Map<string, typeof etapasComCandidatos>();
     etapasComCandidatos.forEach((e) => {
-      duracaoPorDia.set(e.data_execucao, (duracaoPorDia.get(e.data_execucao) || 0) + e.duracao_minutos);
+      const lista = etapasPorData.get(e.data_execucao) || [];
+      lista.push(e);
+      etapasPorData.set(e.data_execucao, lista);
+    });
+    const duracaoPorDia = new Map<string, number>();
+    etapasPorData.forEach((listaDia, dt) => {
+      const minOff = Math.min(...listaDia.map((e) => e.offset_minutos));
+      const spanDia = Math.max(
+        ...listaDia.map((e) => Math.max(0, e.offset_minutos - minOff) + e.duracao_minutos),
+        0
+      );
+      duracaoPorDia.set(dt, spanDia);
     });
     const duracaoMaximaDiaMinutos = Math.max(...Array.from(duracaoPorDia.values()), 0);
     const limiteMinutosDia = Math.max(60, Math.round(Number(limiteHorasComboDia || 6) * 60));
@@ -3710,10 +3722,7 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
 
     const duracaoTotalPrincipal =
       etapasDiaPrincipal.length > 0
-        ? Math.max(
-            ...etapasDiaPrincipal.map((e) => e.offset_minutos + e.duracao_minutos),
-            duracaoFallbackMinutos || 30
-          )
+        ? Math.max(...etapasDiaPrincipal.map((e) => e.offset_minutos + e.duracao_minutos))
         : Math.max(30, duracaoFallbackMinutos || 60);
 
     const agoraMs = Date.now();
@@ -3722,13 +3731,7 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     const stepMin = 30;
     const slots: SlotDisponibilidadeEquipe[] = [];
 
-    for (let inicio = minInicio; inicio + duracaoTotalPrincipal <= maxFim; inicio += stepMin) {
-      const horaIniStr = minutesToTimeString(inicio);
-      const slotInicioMs = new Date(`${dataStr}T${horaIniStr}:00-03:00`).getTime();
-      if (slotInicioMs <= agoraMs || (horasAntecedencia > 0 && slotInicioMs < limiteAntecedenciaMs)) {
-        continue;
-      }
-
+    const criarSlotCandidato = (inicio: number): SlotDisponibilidadeEquipe => {
       if (etapasDiaPrincipal.length > 0) {
         const resultadoSlot = alocarEquipeParaHorarioCandidato({
           inicioBaseMinutos: inicio,
@@ -3739,7 +3742,7 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
           bloqueiosParciaisPorProfissional: ctxPrincipal.bloqueiosParciaisPorProfissional,
           ocupadosPorProfissional: ctxPrincipal.ocupadosPorProfissional,
           contagemAtendimentosDia: ctxPrincipal.contagemAtendimentosDia,
-          duracaoFallbackMinutos
+          duracaoFallbackMinutos: duracaoTotalPrincipal
         });
 
         const todasAlocs = [...alocacoesDiasAnteriores, ...resultadoSlot.alocacoesSugeridas].sort(
@@ -3750,7 +3753,7 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
         );
         const todasDescobertas = [...etapasDescobertasAntecedencia, ...resultadoSlot.etapasDescobertas];
 
-        slots.push({
+        return {
           ...resultadoSlot,
           disponivelCompleto: todasDescobertas.length === 0 && todasAlocs.length > 0,
           alocacoesSugeridas: todasAlocs,
@@ -3759,22 +3762,56 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
           excedeLimiteHorasDia,
           duracaoMaximaDiaMinutos,
           motivosEscalonamento
-        });
-      } else {
-        // Todas as etapas ocorrem em dias prévios; dataStr atua como entrega/conclusão
-        const fimMin = inicio + Math.min(60, duracaoTotalPrincipal);
-        slots.push({
-          hora_inicio: minutesToTimeString(inicio),
-          hora_fim: minutesToTimeString(fimMin),
-          disponivelCompleto: etapasDescobertasAntecedencia.length === 0 && alocacoesDiasAnteriores.length > 0,
-          dentroExpediente: true,
-          alocacoesSugeridas: alocacoesDiasAnteriores,
-          etapasDescobertas: etapasDescobertasAntecedencia,
-          comboMultiDias: true,
-          excedeLimiteHorasDia,
-          duracaoMaximaDiaMinutos,
-          motivosEscalonamento
-        });
+        };
+      }
+
+      const fimMin = Math.min(23 * 60 + 59, inicio + Math.min(60, duracaoTotalPrincipal));
+      return {
+        hora_inicio: minutesToTimeString(inicio),
+        hora_fim: minutesToTimeString(fimMin),
+        disponivelCompleto: etapasDescobertasAntecedencia.length === 0 && alocacoesDiasAnteriores.length > 0,
+        dentroExpediente: true,
+        alocacoesSugeridas: alocacoesDiasAnteriores,
+        etapasDescobertas: etapasDescobertasAntecedencia,
+        comboMultiDias: true,
+        excedeLimiteHorasDia,
+        duracaoMaximaDiaMinutos,
+        motivosEscalonamento
+      };
+    };
+
+    if (comboMultiDias) {
+      // Pacotes multi-dias ou de duração estendida nunca sofrem falso bloqueio por janela contínua única:
+      // oferecem horários preferenciais de início dentro do expediente e pré-montam a pré-agenda.
+      const ultimoInicioPref = Math.max(minInicio, Math.min(20 * 60, maxFim - 60));
+      for (let inicio = minInicio; inicio <= ultimoInicioPref; inicio += stepMin) {
+        const horaIniStr = minutesToTimeString(inicio);
+        const slotInicioMs = new Date(`${dataStr}T${horaIniStr}:00-03:00`).getTime();
+        if (slotInicioMs <= agoraMs || (horasAntecedencia > 0 && slotInicioMs < limiteAntecedenciaMs)) {
+          continue;
+        }
+        slots.push(criarSlotCandidato(inicio));
+      }
+
+      if (slots.length === 0) {
+        const horariosPreferenciaFallback = [8 * 60, 8 * 60 + 30, 9 * 60, 10 * 60, 13 * 60, 14 * 60];
+        for (const inicio of horariosPreferenciaFallback) {
+          const horaIniStr = minutesToTimeString(inicio);
+          const slotInicioMs = new Date(`${dataStr}T${horaIniStr}:00-03:00`).getTime();
+          if (slotInicioMs <= agoraMs || (horasAntecedencia > 0 && slotInicioMs < limiteAntecedenciaMs)) {
+            continue;
+          }
+          slots.push(criarSlotCandidato(inicio));
+        }
+      }
+    } else {
+      for (let inicio = minInicio; inicio + duracaoTotalPrincipal <= maxFim; inicio += stepMin) {
+        const horaIniStr = minutesToTimeString(inicio);
+        const slotInicioMs = new Date(`${dataStr}T${horaIniStr}:00-03:00`).getTime();
+        if (slotInicioMs <= agoraMs || (horasAntecedencia > 0 && slotInicioMs < limiteAntecedenciaMs)) {
+          continue;
+        }
+        slots.push(criarSlotCandidato(inicio));
       }
     }
 

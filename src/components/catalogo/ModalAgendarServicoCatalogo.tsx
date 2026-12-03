@@ -31,9 +31,19 @@ import type {
   ItemAgendamentoInfo,
   ModalidadeLocalPrestacao,
   SlotHorarioDisponivel,
-  SlotDisponibilidadeEquipe
+  SlotDisponibilidadeEquipe,
+  ServicoEtapaEquipe
 } from '../../types/agendamento';
 import type { Produto, UsuarioLoja } from '../../types';
+
+const formatarHorasMin = (minutos: number): string => {
+  const m = Math.max(0, Math.round(minutos));
+  const h = Math.floor(m / 60);
+  const rest = m % 60;
+  if (h === 0) return `${rest}min`;
+  if (rest === 0) return `${h}h`;
+  return `${h}h ${rest}min`;
+};
 
 export interface ModalAgendarServicoCatalogoProps {
   isOpen: boolean;
@@ -84,10 +94,85 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
   const [slotSelecionado, setSlotSelecionado] = useState<SlotHorarioDisponivel | null>(null);
   const [slotsEquipe, setSlotsEquipe] = useState<SlotDisponibilidadeEquipe[]>([]);
   const [slotEquipeSelecionado, setSlotEquipeSelecionado] = useState<SlotDisponibilidadeEquipe | null>(null);
+  const [etapasCombo, setEtapasCombo] = useState<ServicoEtapaEquipe[]>([]);
   const [carregandoSlots, setCarregandoSlots] = useState<boolean>(false);
   const [observacoesCliente, setObservacoesCliente] = useState<string>('');
 
   const carouselRef = useRef<HTMLDivElement>(null);
+
+  // Carrega etapas do combo para identificar imediatamente cronograma multi-dias / duração por dia
+  useEffect(() => {
+    if (!isOpen || !ehModoEquipe || !lojaId || !produto?.id) {
+      setEtapasCombo([]);
+      return;
+    }
+    let ativo = true;
+    agendamentoService
+      .listarEtapasEquipeServico(lojaId, produto.id)
+      .then((lista) => {
+        if (ativo) setEtapasCombo(lista);
+      })
+      .catch(() => {
+        if (ativo) setEtapasCombo([]);
+      });
+    return () => {
+      ativo = false;
+    };
+  }, [isOpen, ehModoEquipe, lojaId, produto?.id]);
+
+  const resumoMultiDias = useMemo(() => {
+    if (!ehModoEquipe || etapasCombo.length === 0) {
+      return {
+        ehMultiDias: false,
+        totalDias: 1,
+        duracaoTotalReal: produto.duracao_estimada_minutos || 30,
+        maxDuracaoDia: produto.duracao_estimada_minutos || 30,
+        dias: [] as Array<{ diasAnt: number; rotulo: string; duracaoMin: number }>
+      };
+    }
+
+    const porDia = new Map<number, ServicoEtapaEquipe[]>();
+    for (const et of etapasCombo) {
+      const d = Math.max(0, Math.round(Number(et.dias_antecedencia || 0)));
+      const arr = porDia.get(d) || [];
+      arr.push(et);
+      porDia.set(d, arr);
+    }
+
+    const dias = Array.from(porDia.entries())
+      .sort(([a], [b]) => b - a)
+      .map(([diasAnt, lista]) => {
+        const minOff = Math.min(...lista.map((e) => Math.max(0, Number(e.offset_minutos) || 0)));
+        const duracaoMin = Math.max(
+          ...lista.map(
+            (e) =>
+              Math.max(0, (Number(e.offset_minutos) || 0) - minOff) +
+              Math.max(5, Number(e.duracao_minutos) || 30)
+          ),
+          0
+        );
+        const rotulo =
+          diasAnt === 0
+            ? 'Dia do Evento'
+            : diasAnt === 1
+              ? '1 dia antes'
+              : `${diasAnt} dias antes`;
+        return { diasAnt, rotulo, duracaoMin };
+      });
+
+    const duracaoTotalReal = dias.reduce((acc, d) => acc + d.duracaoMin, 0);
+    const maxDuracaoDia = Math.max(...dias.map((d) => d.duracaoMin), 0);
+    const limiteMinDia = Math.max(1, Number(limiteHorasComboDia || 6)) * 60;
+    const ehMultiDias = dias.length > 1 || maxDuracaoDia > limiteMinDia;
+
+    return {
+      ehMultiDias,
+      totalDias: dias.length,
+      duracaoTotalReal,
+      maxDuracaoDia,
+      dias
+    };
+  }, [ehModoEquipe, etapasCombo, limiteHorasComboDia, produto.duracao_estimada_minutos]);
 
   // Carrega profissionais habilitados para o serviço (modo individual)
   useEffect(() => {
@@ -416,8 +501,22 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                   Atendimento em Equipe Especializada
                 </span>
                 <p className="text-xs leading-relaxed">
-                  Atendimento em equipe especializada — nossa coordenação alocará os profissionais conforme o roteiro do pacote. Basta escolher o dia e o horário de início desejado abaixo.
+                  {resumoMultiDias.ehMultiDias
+                    ? 'Por se tratar de um pacote especial em múltiplos dias / duração estendida, nossa equipe já pré-montará seu cronograma e confirmará todos os horários pelo WhatsApp antes de liberar o pagamento.'
+                    : 'Atendimento em equipe especializada — nossa coordenação alocará os profissionais conforme o roteiro do pacote. Basta escolher o dia e o horário de início desejado abaixo.'}
                 </p>
+                {resumoMultiDias.ehMultiDias && resumoMultiDias.dias.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                    {resumoMultiDias.dias.map((d) => (
+                      <span
+                        key={d.diasAnt}
+                        className="px-2 py-0.5 rounded-lg bg-white border border-slate-300 text-black text-[11px] font-semibold"
+                      >
+                        {d.rotulo}: <strong>{d.duracaoMin} min</strong>
+                      </span>
+                    ))}
+                  </div>
+                )}
               </div>
             </div>
           ) : (
@@ -575,8 +674,19 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                 <Clock className="w-3.5 h-3.5 text-emerald-500" />
                 <span>{ehModoEquipe ? '3. Horário de Início' : '4. Horário Disponível'}</span>
               </label>
-              <span className="text-[11px] text-slate-400">
-                ⏱️ Duração: <strong className={isDark ? 'text-white' : 'text-slate-900'}>{duracaoMinutos} min</strong>
+              <span className="text-[11px] text-slate-600 dark:text-slate-300 text-right">
+                {ehModoEquipe && resumoMultiDias.ehMultiDias ? (
+                  <strong className={isDark ? 'text-white' : 'text-black'}>
+                    Cronograma Multi-Dias ({resumoMultiDias.totalDias} {resumoMultiDias.totalDias === 1 ? 'dia' : 'dias'} • {formatarHorasMin(resumoMultiDias.duracaoTotalReal)} no total)
+                  </strong>
+                ) : (
+                  <>
+                    ⏱️ Duração:{' '}
+                    <strong className={isDark ? 'text-white' : 'text-slate-900'}>
+                      {duracaoMinutos} min
+                    </strong>
+                  </>
+                )}
               </span>
             </div>
 
@@ -603,7 +713,12 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                   <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-52 overflow-y-auto p-1">
                     {slotsEquipe.map((slot) => {
                       const isSel = slotEquipeSelecionado?.hora_inicio === slot.hora_inicio;
-                      const bloqueado = !slot.disponivelCompleto && !permiteEscalonamentoGerencia && !produto.eh_combo;
+                      const ehSlotMultiDias = Boolean(slot.comboMultiDias || resumoMultiDias.ehMultiDias);
+                      const bloqueado =
+                        !ehSlotMultiDias &&
+                        !slot.disponivelCompleto &&
+                        !permiteEscalonamentoGerencia &&
+                        !produto.eh_combo;
                       return (
                         <button
                           key={slot.hora_inicio}
@@ -615,7 +730,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                               ? 'opacity-35 cursor-not-allowed bg-slate-100 dark:bg-slate-900/30 border-slate-300 dark:border-slate-800 text-slate-500 line-through'
                               : isSel
                               ? 'bg-emerald-300 text-black border-emerald-400 shadow-sm ring-2 ring-emerald-400/50'
-                              : slot.disponivelCompleto
+                              : slot.disponivelCompleto || ehSlotMultiDias
                               ? isDark
                                 ? 'bg-slate-900 hover:bg-slate-800 border-slate-700 text-white'
                                 : 'bg-white hover:bg-emerald-50 border-slate-300 text-black'
@@ -625,13 +740,21 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                           }`}
                         >
                           <span className="text-xs font-black">{slot.hora_inicio}</span>
-                          <span className="text-[10px] opacity-80">às {slot.hora_fim}</span>
+                          <span className="text-[10px] opacity-80">
+                            {ehSlotMultiDias ? 'Início preferencial' : `às ${slot.hora_fim}`}
+                          </span>
                           <span className={`mt-1 px-1.5 py-0.5 rounded-md text-[9px] font-extrabold uppercase ${
-                            slot.disponivelCompleto
+                            ehSlotMultiDias
+                              ? 'bg-slate-100 text-black border border-slate-300'
+                              : slot.disponivelCompleto
                               ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
                               : 'bg-amber-200 text-black border border-amber-400'
                           }`}>
-                            {slot.disponivelCompleto ? 'Disponível' : 'Sob consulta / Escala'}
+                            {ehSlotMultiDias
+                              ? 'Pré-Agenda'
+                              : slot.disponivelCompleto
+                              ? 'Disponível'
+                              : 'Sob consulta / Escala'}
                           </span>
                         </button>
                       );
@@ -780,7 +903,11 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
           >
             <CheckCircle2 className="w-4 h-4" />
             <span>
-              {ehModoEquipe && slotEquipeSelecionado && !slotEquipeSelecionado.disponivelCompleto
+              {ehModoEquipe &&
+              slotEquipeSelecionado &&
+              !slotEquipeSelecionado.disponivelCompleto &&
+              !slotEquipeSelecionado.comboMultiDias &&
+              !resumoMultiDias.ehMultiDias
                 ? 'Solicitar Horário à Gerência'
                 : 'Confirmar e Agendar Horário'}
             </span>

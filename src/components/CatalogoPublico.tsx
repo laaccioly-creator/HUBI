@@ -2124,23 +2124,43 @@ export const CatalogoPublico: React.FC = () => {
                 loja.id,
                 it.produto.id,
                 it.agendamento.data_agendamento,
-                it.produto.duracao_estimada_minutos || 60
+                it.produto.duracao_estimada_minutos || 60,
+                0,
+                Number(loja?.limite_horas_combo_dia || 6)
               );
               const slotEquipeAtual = slotsEquipeLivres.find(
                 (s) => s.hora_inicio === it.agendamento?.hora_inicio
               );
               if (slotEquipeAtual) {
                 const primeiraAlocada = slotEquipeAtual.alocacoesSugeridas.find((a) => a.profissional_id);
+                const ehMultiDias = Boolean(
+                  slotEquipeAtual.comboMultiDias || it.agendamento.combo_multi_dias
+                );
+                const requerGerencia = !slotEquipeAtual.disponivelCompleto || ehMultiDias;
+                const motivosTexto = [
+                  ...(slotEquipeAtual.motivosEscalonamento || []),
+                  ...(!slotEquipeAtual.disponivelCompleto && slotEquipeAtual.etapasDescobertas.length > 0
+                    ? [
+                        `Sem profissional livre em ${formatarDataPtBr(it.agendamento.data_agendamento)} às ${slotEquipeAtual.hora_inicio} para: ${slotEquipeAtual.etapasDescobertas.join(', ')}`
+                      ]
+                    : [])
+                ]
+                  .filter(Boolean)
+                  .join(' | ');
+
                 it.agendamento = {
                   ...it.agendamento,
                   modo_atendimento: 'equipe',
+                  combo_multi_dias: ehMultiDias,
                   profissional_id: primeiraAlocada?.profissional_id || null,
-                  profissional_nome: slotEquipeAtual.disponivelCompleto
-                    ? 'Equipe Especializada'
-                    : 'Equipe (Confirmação prioritária da gerência)',
-                  requer_acao_gerencia: !slotEquipeAtual.disponivelCompleto,
-                  motivo_escalonamento: !slotEquipeAtual.disponivelCompleto
-                    ? `Sem profissional livre em ${formatarDataPtBr(it.agendamento.data_agendamento)} às ${slotEquipeAtual.hora_inicio} para: ${slotEquipeAtual.etapasDescobertas.join(', ')}`
+                  profissional_nome: requerGerencia
+                    ? ehMultiDias
+                      ? 'Equipe (Cronograma Multi-Dias em Pré-Agenda)'
+                      : 'Equipe (Confirmação prioritária da gerência)'
+                    : 'Equipe Especializada',
+                  requer_acao_gerencia: requerGerencia,
+                  motivo_escalonamento: requerGerencia
+                    ? motivosTexto || 'Aguardando confirmação da coordenação da equipe.'
                     : null,
                   alocacoes_equipe: slotEquipeAtual.alocacoesSugeridas
                 };
