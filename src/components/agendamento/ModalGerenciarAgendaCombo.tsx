@@ -9,7 +9,9 @@ import {
   CheckCircle2,
   Loader2,
   MessageCircle,
-  UserCheck
+  UserCheck,
+  Plus,
+  Coffee
 } from 'lucide-react';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -37,6 +39,13 @@ interface EtapaAgendaDraft {
   profissionalId: string;
   ajustadaPorPrazoCurto?: boolean;
   dataOriginalPassada?: string | null;
+}
+
+interface IntervaloAgendaCombo {
+  id: string;
+  data: string;
+  inicio: string;
+  fim: string;
 }
 
 interface ModalGerenciarAgendaComboProps {
@@ -71,6 +80,104 @@ const formatHoraDeIso = (iso?: string | null, fallback?: string): string => {
   return (fallback || '09:00').slice(0, 5);
 };
 
+/**
+ * Recalcula em cascata o início/término das etapas afetadas por intervalos cadastrados por data,
+ * preservando intacto o snapshot base (`etapasBase`) para adição/remoção reversível.
+ */
+const recalcularEtapasComIntervalos = (
+  etapasBase: EtapaAgendaDraft[],
+  intervalos: IntervaloAgendaCombo[]
+): EtapaAgendaDraft[] => {
+  if (intervalos.length === 0) {
+    return etapasBase.map((e) => ({ ...e }));
+  }
+
+  const intervalosPorData = new Map<string, Array<{ iniMin: number; fimMin: number }>>();
+  for (const iv of intervalos) {
+    const iniMin = timeToMin(iv.inicio);
+    const fimMin = timeToMin(iv.fim);
+    if (!iv.data || fimMin <= iniMin) continue;
+    const lista = intervalosPorData.get(iv.data) || [];
+    lista.push({ iniMin, fimMin });
+    intervalosPorData.set(iv.data, lista);
+  }
+
+  if (intervalosPorData.size === 0) {
+    return etapasBase.map((e) => ({ ...e }));
+  }
+
+  for (const [, lista] of intervalosPorData) {
+    lista.sort((a, b) => a.iniMin - b.iniMin || a.fimMin - b.fimMin);
+  }
+
+  const resultado = etapasBase.map((e) => ({ ...e }));
+  const indicesPorData = new Map<string, number[]>();
+  resultado.forEach((et, idx) => {
+    const dt = et.dataExecucao || '';
+    if (!intervalosPorData.has(dt)) return;
+    const arr = indicesPorData.get(dt) || [];
+    arr.push(idx);
+    indicesPorData.set(dt, arr);
+  });
+
+  for (const [dt, indices] of indicesPorData) {
+    const ivsDia = intervalosPorData.get(dt) || [];
+    if (ivsDia.length === 0) continue;
+
+    indices.sort(
+      (ia, ib) =>
+        timeToMin(resultado[ia].horaInicio) - timeToMin(resultado[ib].horaInicio) ||
+        resultado[ia].ordem - resultado[ib].ordem
+    );
+
+    let fimEtapaAnteriorEmpurrada: number | null = null;
+
+    for (const idx of indices) {
+      const et = resultado[idx];
+      const dur = Math.max(
+        5,
+        et.duracaoMinutos || timeToMin(et.horaFim) - timeToMin(et.horaInicio)
+      );
+      let ini = timeToMin(et.horaInicio);
+      let fim = ini + dur;
+      let foiDeslocada = false;
+
+      if (fimEtapaAnteriorEmpurrada !== null && ini < fimEtapaAnteriorEmpurrada) {
+        ini = fimEtapaAnteriorEmpurrada;
+        fim = ini + dur;
+        foiDeslocada = true;
+      }
+
+      let colidiu = true;
+      while (colidiu) {
+        colidiu = false;
+        for (const iv of ivsDia) {
+          if (ini < iv.fimMin && fim > iv.iniMin) {
+            ini = iv.fimMin;
+            fim = ini + dur;
+            foiDeslocada = true;
+            colidiu = true;
+            break;
+          }
+        }
+      }
+
+      if (foiDeslocada) {
+        resultado[idx] = {
+          ...et,
+          horaInicio: minToTime(ini),
+          horaFim: minToTime(fim)
+        };
+        fimEtapaAnteriorEmpurrada = fim;
+      } else if (fimEtapaAnteriorEmpurrada !== null) {
+        fimEtapaAnteriorEmpurrada = Math.max(fimEtapaAnteriorEmpurrada, fim);
+      }
+    }
+  }
+
+  return resultado;
+};
+
 export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps> = ({
   isOpen,
   onClose,
@@ -83,7 +190,13 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
   useRegisterOverlay(isOpen, onClose, 'modal-gerenciar-agenda-combo');
   const { isDark } = useTheme();
 
-  const [etapasDraft, setEtapasDraft] = useState<EtapaAgendaDraft[]>([]);
+  const [etapasBase, setEtapasBase] = useState<EtapaAgendaDraft[]>([]);
+  const [intervalos, setIntervalos] = useState<IntervaloAgendaCombo[]>([]);
+  const [formIntervaloAberto, setFormIntervaloAberto] = useState(false);
+  const [novoIntervaloData, setNovoIntervaloData] = useState('');
+  const [novoIntervaloInicio, setNovoIntervaloInicio] = useState('12:00');
+  const [novoIntervaloFim, setNovoIntervaloFim] = useState('13:00');
+  const [erroIntervalo, setErroIntervalo] = useState<string | null>(null);
   const [conflitos, setConflitos] = useState<Record<string, Record<string, ConflitoProfissionalEtapa>>>({});
   const [verificandoConflitos, setVerificandoConflitos] = useState(false);
   const [salvando, setSalvando] = useState(false);
@@ -93,6 +206,11 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
     manualUrl: string | null;
     envioAutomatico: boolean;
   } | null>(null);
+
+  const etapasDraft = useMemo(
+    () => recalcularEtapasComIntervalos(etapasBase, intervalos),
+    [etapasBase, intervalos]
+  );
 
   const dataHojeStr = useMemo(() => obterDataHojeBrasilYmd(), [isOpen]);
   const limiteHorasDia = Math.max(1, Number(loja?.limite_horas_combo_dia || 6));
@@ -147,7 +265,10 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
       };
     });
 
-    setEtapasDraft(drafts);
+    setEtapasBase(drafts);
+    setIntervalos([]);
+    setFormIntervaloAberto(false);
+    setErroIntervalo(null);
   }, [isOpen, agendamento, dataHojeStr]);
 
   // Verifica conflitos em tempo real sempre que datas/horários mudam
@@ -189,7 +310,7 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
     campo: 'dataExecucao' | 'horaInicio' | 'horaFim' | 'profissionalId',
     valor: string
   ) => {
-    setEtapasDraft((prev) =>
+    setEtapasBase((prev) =>
       prev.map((et) => {
         if (et.key !== key) return et;
         if (campo === 'horaInicio') {
@@ -227,6 +348,45 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
   }, [etapasDraft, agendamento.data_agendamento, limiteHorasDia]);
 
   const algumDiaExcedeTeto = resumoPorDia.some((d) => d.excedeTeto);
+
+  const abrirFormularioIntervalo = () => {
+    const diaMaiorCarga = [...resumoPorDia].sort((a, b) => b.totalMinutos - a.totalMinutos)[0];
+    setNovoIntervaloData(diaMaiorCarga?.data || resumoPorDia[0]?.data || agendamento.data_agendamento);
+    setNovoIntervaloInicio('12:00');
+    setNovoIntervaloFim('13:00');
+    setErroIntervalo(null);
+    setFormIntervaloAberto(true);
+  };
+
+  const handleAplicarIntervalo = () => {
+    setErroIntervalo(null);
+    if (!novoIntervaloData || !novoIntervaloInicio || !novoIntervaloFim) {
+      setErroIntervalo('Selecione a data, o início e o fim do intervalo.');
+      return;
+    }
+    if (timeToMin(novoIntervaloFim) <= timeToMin(novoIntervaloInicio)) {
+      setErroIntervalo('O horário de término do intervalo deve ser maior que o início.');
+      return;
+    }
+
+    const novo: IntervaloAgendaCombo = {
+      id: `iv_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+      data: novoIntervaloData,
+      inicio: novoIntervaloInicio,
+      fim: novoIntervaloFim
+    };
+
+    setIntervalos((prev) =>
+      [...prev, novo].sort(
+        (a, b) => a.data.localeCompare(b.data) || a.inicio.localeCompare(b.inicio)
+      )
+    );
+    setFormIntervaloAberto(false);
+  };
+
+  const handleRemoverIntervalo = (id: string) => {
+    setIntervalos((prev) => prev.filter((iv) => iv.id !== id));
+  };
   const todasAlocadas =
     etapasDraft.length > 0 &&
     etapasDraft.every(
@@ -409,6 +569,153 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
                   </div>
                 </div>
               )}
+
+              {/* Intervalos / Pausas no Cronograma por Data */}
+              <div
+                className={`p-3.5 rounded-xl border space-y-3 ${
+                  isDark ? 'bg-slate-800/60 border-slate-700' : 'bg-slate-50 border-slate-200'
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <Coffee className={`w-4 h-4 shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`} />
+                    <span className={`text-xs font-extrabold uppercase tracking-wide ${isDark ? 'text-white' : 'text-black'}`}>
+                      Intervalos / Pausas no Cronograma
+                    </span>
+                  </div>
+                  {!formIntervaloAberto && (
+                    <button
+                      type="button"
+                      onClick={abrirFormularioIntervalo}
+                      className="bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-100 dark:border-slate-700 font-semibold rounded-xl px-3 py-1.5 text-xs inline-flex items-center gap-1.5 cursor-pointer transition shadow-xs"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>Incluir Intervalo</span>
+                    </button>
+                  )}
+                </div>
+
+                {formIntervaloAberto && (
+                  <div
+                    className={`p-3 rounded-xl border space-y-3 ${
+                      isDark ? 'bg-slate-900/80 border-slate-700' : 'bg-white border-slate-200'
+                    }`}
+                  >
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                      <div>
+                        <label className={`block text-[11px] font-bold mb-1 ${isDark ? 'text-slate-200' : 'text-black'}`}>
+                          Data do Intervalo
+                        </label>
+                        <select
+                          value={novoIntervaloData}
+                          onChange={(e) => setNovoIntervaloData(e.target.value)}
+                          className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-black text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                        >
+                          {resumoPorDia.map((dia) => {
+                            const horas = Math.floor(dia.totalMinutos / 60);
+                            const mins = dia.totalMinutos % 60;
+                            const cargaFmt = mins > 0 ? `${horas}h ${mins}min` : `${horas}h`;
+                            return (
+                              <option key={dia.data} value={dia.data}>
+                                {formatarDataPtBr(dia.data)} ({cargaFmt})
+                              </option>
+                            );
+                          })}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className={`block text-[11px] font-bold mb-1 ${isDark ? 'text-slate-200' : 'text-black'}`}>
+                          Início do Intervalo
+                        </label>
+                        <input
+                          type="time"
+                          value={novoIntervaloInicio}
+                          onChange={(e) => setNovoIntervaloInicio(e.target.value)}
+                          className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-black text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                        />
+                      </div>
+
+                      <div>
+                        <label className={`block text-[11px] font-bold mb-1 ${isDark ? 'text-slate-200' : 'text-black'}`}>
+                          Fim do Intervalo
+                        </label>
+                        <input
+                          type="time"
+                          value={novoIntervaloFim}
+                          onChange={(e) => setNovoIntervaloFim(e.target.value)}
+                          className="w-full px-2.5 py-2 rounded-xl border border-slate-300 bg-white text-black text-xs font-semibold focus:outline-none focus:ring-2 focus:ring-emerald-400"
+                        />
+                      </div>
+                    </div>
+
+                    {erroIntervalo && (
+                      <p className="text-[11px] font-semibold text-rose-600">{erroIntervalo}</p>
+                    )}
+
+                    <div className="flex items-center justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setFormIntervaloAberto(false);
+                          setErroIntervalo(null);
+                        }}
+                        className="px-3 py-1.5 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 text-xs font-semibold cursor-pointer transition"
+                      >
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleAplicarIntervalo}
+                        className="px-3.5 py-1.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-bold cursor-pointer transition"
+                      >
+                        Aplicar Intervalo
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {intervalos.length > 0 ? (
+                  <div className="flex flex-wrap gap-2">
+                    {intervalos.map((iv) => {
+                      const durMin = Math.max(0, timeToMin(iv.fim) - timeToMin(iv.inicio));
+                      return (
+                        <div
+                          key={iv.id}
+                          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold ${
+                            isDark
+                              ? 'bg-slate-900 border-slate-700 text-slate-100'
+                              : 'bg-white border-slate-300 text-black'
+                          }`}
+                        >
+                          <span>
+                            {formatarDataPtBr(iv.data)} • Intervalo: {iv.inicio} às {iv.fim} ({durMin} min)
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => handleRemoverIntervalo(iv.id)}
+                            className={`p-0.5 rounded-md transition cursor-pointer ${
+                              isDark
+                                ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                                : 'text-slate-500 hover:text-rose-700 hover:bg-rose-50'
+                            }`}
+                            title="Remover intervalo e restaurar horários desta data"
+                            aria-label="Remover intervalo"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                ) : (
+                  !formIntervaloAberto && (
+                    <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                      Adicione pausas de almoço ou lanche por data para deslocar automaticamente as etapas afetadas.
+                    </p>
+                  )
+                )}
+              </div>
 
               {/* Lista editável de etapas */}
               <div className="space-y-3">
