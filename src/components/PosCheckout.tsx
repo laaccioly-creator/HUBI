@@ -881,6 +881,15 @@ export const PosCheckout: React.FC = () => {
     setModalDefinirEnvioAberto(true);
   };
 
+  const temItemAguardandoGerenciaAgenda = useMemo(
+    () =>
+      itens.some((it) => {
+        const ag = it.agendamento as (ItemAgendamentoInfo & { requerAcaoGerencia?: boolean }) | null | undefined;
+        return Boolean(ag?.requer_acao_gerencia || ag?.requerAcaoGerencia);
+      }),
+    [itens]
+  );
+
   const handleAbrirFechamento = () => {
     if ((itens?.length || 0) === 0) return;
 
@@ -891,6 +900,14 @@ export const PosCheckout: React.FC = () => {
       mostrarAviso(
         `O serviço "${itemSemAgendamento.produto.nome}" exige agendamento de data e horário. Por favor, clique em "Agendar Horário Obrigatório" no carrinho antes de prosseguir com o pagamento.`,
         'Horário Obrigatório'
+      );
+      return;
+    }
+
+    if (temItemAguardandoGerenciaAgenda) {
+      mostrarAviso(
+        'Agenda pendente de confirmação da gerência antes do pagamento. Clique em Salvar para registrar o pedido.',
+        'Agenda Pendente de Confirmação'
       );
       return;
     }
@@ -1962,6 +1979,13 @@ export const PosCheckout: React.FC = () => {
     }
     if (pedidoEmEdicao?.status === 'cancelado') {
       mostrarAviso('Este pedido foi cancelado e não permite modificações.', 'Ação Bloqueada');
+      return;
+    }
+    if (temItemAguardandoGerenciaAgenda) {
+      mostrarAviso(
+        'Agenda pendente de confirmação da gerência antes do pagamento. Clique em Salvar para registrar o pedido.',
+        'Agenda Pendente de Confirmação'
+      );
       return;
     }
 
@@ -3833,6 +3857,15 @@ export const PosCheckout: React.FC = () => {
           </div>
 
 
+          {temItemAguardandoGerenciaAgenda && (
+            <div className="p-2.5 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 text-amber-950 dark:text-amber-100 text-sm font-medium flex items-start gap-2 leading-snug">
+              <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+              <span>
+                Agenda pendente de confirmação da gerência antes do pagamento. Clique em <strong>Salvar</strong> para registrar o pedido.
+              </span>
+            </div>
+          )}
+
           {/* BOTÕES: SALVAR, OPÇÕES DE ENVIO & FINALIZAR VENDA */}
           <div className="flex flex-row items-center gap-2 pt-1">
             {/* Botão Salvar */}
@@ -3841,7 +3874,11 @@ export const PosCheckout: React.FC = () => {
               disabled={(itens?.length || 0) === 0 || salvandoPendente}
               onClick={handleSalvarPedidoPendente}
               className={`flex-1 py-2 px-2.5 min-h-[44px] rounded-xl text-xs flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed text-center active:scale-95 shadow-xs ${
-                isDark
+                temItemAguardandoGerenciaAgenda
+                  ? isDark
+                    ? 'bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white font-bold shadow-sm'
+                    : 'bg-emerald-300 hover:bg-emerald-400 border border-emerald-400 text-black font-bold shadow-sm'
+                  : isDark
                   ? 'bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white font-bold'
                   : 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black font-semibold'
               }`}
@@ -3886,20 +3923,29 @@ export const PosCheckout: React.FC = () => {
               type="button"
               disabled={
                 (itens?.length || 0) === 0 ||
-                salvandoPendente
+                salvandoPendente ||
+                temItemAguardandoGerenciaAgenda
               }
               onClick={handleAbrirFechamento}
-              className={`flex-1 py-2 px-2 min-h-[44px] rounded-xl text-xs flex items-center justify-center gap-1.5 transition text-center shadow-xs cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed active:scale-95 ${
-                isDark
-                  ? 'bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white font-black'
-                  : 'bg-emerald-300 hover:bg-emerald-400 border border-emerald-400 text-black font-bold'
+              className={`flex-1 py-2 px-2 min-h-[44px] rounded-xl text-xs flex items-center justify-center gap-1.5 transition text-center shadow-xs disabled:opacity-50 disabled:cursor-not-allowed ${
+                temItemAguardandoGerenciaAgenda
+                  ? isDark
+                    ? 'bg-slate-800 border border-slate-700 text-slate-400 font-bold'
+                    : 'bg-slate-200 border border-slate-300 text-slate-500 font-bold'
+                  : isDark
+                  ? 'bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white font-black cursor-pointer active:scale-95'
+                  : 'bg-emerald-300 hover:bg-emerald-400 border border-emerald-400 text-black font-bold cursor-pointer active:scale-95'
               }`}
-              title="Abrir tela de pagamento e concluir venda"
+              title={
+                temItemAguardandoGerenciaAgenda
+                  ? 'Agenda pendente de confirmação da gerência antes do pagamento. Clique em Salvar para registrar o pedido.'
+                  : 'Abrir tela de pagamento e concluir venda'
+              }
             >
               <span className="leading-tight">
                 Finalizar<br />Venda
               </span>
-              <ArrowRight className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-white' : 'text-black'}`} />
+              <ArrowRight className={`w-3.5 h-3.5 shrink-0 ${temItemAguardandoGerenciaAgenda ? 'opacity-60' : isDark ? 'text-white' : 'text-black'}`} />
             </button>
           </div>
         </div>
@@ -4590,11 +4636,11 @@ export const PosCheckout: React.FC = () => {
               </div>
             </div>
 
-            {itens.some((it) => Boolean(it.agendamento?.requer_acao_gerencia)) && (
-              <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-black text-xs flex items-start gap-2">
+            {temItemAguardandoGerenciaAgenda && (
+              <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-black text-sm font-medium flex items-start gap-2">
                 <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
                 <span>
-                  <strong>Solicitação escalonada para a Gerência/Proprietário:</strong> este pedido contém combo com conflito de agenda. Use <strong>Salvar</strong> para concluir o registro como pendente de confirmação até a gerência definir a equipe.
+                  Agenda pendente de confirmação da gerência antes do pagamento. Clique em <strong>Salvar</strong> para registrar o pedido.
                 </span>
               </div>
             )}
@@ -4617,7 +4663,11 @@ export const PosCheckout: React.FC = () => {
                 disabled={salvandoPendente || finalizandoVenda}
                 onClick={handleSalvarComFormaPagamento}
                 className={`flex-1 py-3 px-3 rounded-2xl text-xs shadow-xs flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
-                  isDark
+                  temItemAguardandoGerenciaAgenda
+                    ? isDark
+                      ? 'bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white font-bold'
+                      : 'bg-emerald-300 hover:bg-emerald-400 border border-emerald-400 text-black font-bold'
+                    : isDark
                     ? 'bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white font-bold'
                     : 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black font-semibold'
                 }`}
@@ -4635,6 +4685,7 @@ export const PosCheckout: React.FC = () => {
                 disabled={
                   finalizandoVenda ||
                   salvandoPendente ||
+                  temItemAguardandoGerenciaAgenda ||
                   (ehEnvio && !isFreteConfirmado) ||
                   Math.abs(diferencaPagamento) >= 0.01 ||
                   linhasPagamento.length === 0 ||
@@ -4643,7 +4694,7 @@ export const PosCheckout: React.FC = () => {
                   linhasPagamento.some(l => l.forma_tipo === 'caderneta' && l.valor > (Math.max(0, Number(clienteSelecionado?.limite_caderneta || 0) - Number(clienteSelecionado?.saldo_devedor_caderneta || 0)) + 0.01))
                 }
                 onClick={handleFinalizarVenda}
-                className={`flex-[2] py-3 px-3 rounded-2xl text-xs shadow-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50 cursor-pointer active:scale-98 ${
+                className={`flex-[2] py-3 px-3 rounded-2xl text-xs shadow-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer active:scale-98 ${
                   isDark
                     ? 'bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white font-black shadow-md'
                     : 'bg-emerald-300 hover:bg-emerald-400 border border-emerald-400 text-black font-bold'

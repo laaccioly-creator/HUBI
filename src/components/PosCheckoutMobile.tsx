@@ -179,6 +179,14 @@ export const PosCheckoutMobile: React.FC<PosCheckoutMobileProps> = ({
   } = cart || {};
 
   const itens = useMemo(() => (Array.isArray(rawItens) ? rawItens : []), [rawItens]);
+  const temItemAguardandoGerenciaAgenda = useMemo(
+    () =>
+      itens.some((it) => {
+        const ag = it.agendamento as (ItemAgendamentoInfo & { requerAcaoGerencia?: boolean }) | null | undefined;
+        return Boolean(ag?.requer_acao_gerencia || ag?.requerAcaoGerencia);
+      }),
+    [itens]
+  );
 
   // Status de bloqueio de edição para pedidos confirmados ou em processamento
   const isEdicaoTravada = Boolean(pedidoEmEdicao && !podeEditarPedido(pedidoEmEdicao));
@@ -1984,40 +1992,65 @@ export const PosCheckoutMobile: React.FC<PosCheckoutMobileProps> = ({
         )}
 
         {/* Barra Inferior com Botões de Salvar Pedido (Pendente) & Cobrança */}
-        <div className={`p-3 border-t flex items-center gap-2 ${
+        <div className={`p-3 border-t flex flex-col gap-2 ${
           isDark ? 'bg-[#08131A] border-slate-800' : 'bg-slate-100 border-slate-300'
         }`}>
-          {onSalvarPedidoPendente && (
-            <button
-              type="button"
-              disabled={itens.length === 0 || salvandoPendente}
-              onClick={onSalvarPedidoPendente}
-              className={`hubi-btn-neutral flex-1 h-12 rounded-xl text-xs flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 active:scale-95 shadow-xs ${
-                isDark
-                  ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-slate-100 font-bold'
-                  : 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black font-semibold'
-              }`}
-              title="Salva o pedido como Pendente sem concluir pagamento"
-            >
-              {salvandoPendente ? (
-                <Loader2 className={`w-4 h-4 animate-spin ${isDark ? 'text-white' : 'text-black'}`} />
-              ) : (
-                <FileText className={`w-4 h-4 ${isDark ? 'text-white' : 'text-black'}`} />
-              )}
-              <span className="truncate">{pedidoEmEdicao ? 'Atualizar' : 'Salvar Pedido'}</span>
-            </button>
+          {temItemAguardandoGerenciaAgenda && (
+            <div className="p-2.5 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 text-amber-950 dark:text-amber-100 text-sm font-medium flex items-start gap-2 leading-snug">
+              <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+              <span>
+                Agenda pendente de confirmação da gerência antes do pagamento. Clique em <strong>Salvar</strong> para registrar o pedido.
+              </span>
+            </div>
           )}
 
-          <button
-            type="button"
-            onClick={() => onAbrirFechamento()}
-            disabled={itens.length === 0 || salvandoPendente}
-            className="hubi-btn-cta flex-[1.2] h-12 rounded-xl text-xs flex items-center justify-between px-3 shadow-sm transition cursor-pointer disabled:opacity-50 active:scale-95 bg-emerald-600 hover:bg-emerald-700 text-white font-bold"
-            title="Avançar para pagamento e concluir venda"
-          >
-            <span className="truncate">{totalItens} {totalItens === 1 ? 'item' : 'itens'} • R$ {Number(total || 0).toFixed(2)}</span>
-            <ChevronRight className="w-4 h-4 shrink-0" />
-          </button>
+          <div className="flex items-center gap-2">
+            {onSalvarPedidoPendente && (
+              <button
+                type="button"
+                disabled={itens.length === 0 || salvandoPendente}
+                onClick={onSalvarPedidoPendente}
+                className={`flex-1 h-12 rounded-xl text-xs flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed active:scale-95 shadow-xs ${
+                  temItemAguardandoGerenciaAgenda
+                    ? isDark
+                      ? 'bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white font-bold'
+                      : 'hubi-btn-cta bg-emerald-300 hover:bg-emerald-400 border border-emerald-400 text-black font-bold'
+                    : isDark
+                    ? 'hubi-btn-neutral bg-[#000000] hover:bg-slate-900 border border-slate-700 text-slate-100 font-bold'
+                    : 'hubi-btn-neutral bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black font-semibold'
+                }`}
+                title="Salva o pedido como Pendente sem concluir pagamento"
+              >
+                {salvandoPendente ? (
+                  <Loader2 className={`w-4 h-4 animate-spin ${isDark ? 'text-white' : 'text-black'}`} />
+                ) : (
+                  <FileText className={`w-4 h-4 ${isDark ? 'text-white' : 'text-black'}`} />
+                )}
+                <span className="truncate">{pedidoEmEdicao ? 'Atualizar' : temItemAguardandoGerenciaAgenda ? 'Salvar' : 'Salvar Pedido'}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => onAbrirFechamento()}
+              disabled={itens.length === 0 || salvandoPendente || temItemAguardandoGerenciaAgenda}
+              className={`flex-[1.2] h-12 rounded-xl text-xs flex items-center justify-between px-3 shadow-sm transition disabled:opacity-50 disabled:cursor-not-allowed font-bold ${
+                temItemAguardandoGerenciaAgenda
+                  ? isDark
+                    ? 'bg-slate-800 border border-slate-700 text-slate-400'
+                    : 'bg-slate-200 border border-slate-300 text-slate-500'
+                  : 'hubi-btn-cta cursor-pointer active:scale-95 bg-emerald-600 hover:bg-emerald-700 text-white'
+              }`}
+              title={
+                temItemAguardandoGerenciaAgenda
+                  ? 'Agenda pendente de confirmação da gerência antes do pagamento. Clique em Salvar para registrar o pedido.'
+                  : 'Avançar para pagamento e concluir venda'
+              }
+            >
+              <span className="truncate">{totalItens} {totalItens === 1 ? 'item' : 'itens'} • R$ {Number(total || 0).toFixed(2)}</span>
+              <ChevronRight className="w-4 h-4 shrink-0" />
+            </button>
+          </div>
         </div>
       </div>
     );

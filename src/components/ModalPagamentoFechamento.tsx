@@ -123,6 +123,7 @@ export interface ModalPagamentoFechamentoProps {
   concluirAoQuitar?: boolean;
   onSalvar?: (linhas: LinhaPagamentoRecebimento[]) => Promise<void>;
   loja?: Loja | null;
+  temItemAguardandoGerenciaAgenda?: boolean;
 }
 
 export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> = ({
@@ -132,7 +133,8 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
   onPagamentoConcluido,
   concluirAoQuitar = false,
   onSalvar,
-  loja: lojaProp
+  loja: lojaProp,
+  temItemAguardandoGerenciaAgenda = false
 }) => {
   const auth = useAuth();
   const loja = lojaProp || auth?.loja;
@@ -150,11 +152,53 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
   const [pedidoAtualizado, setPedidoAtualizado] = useState<Pedido | null>(null);
   const [pedidoLocal, setPedidoLocal] = useState<Pedido | null>(pedido);
   const [modalDefinirEnvioAberto, setModalDefinirEnvioAberto] = useState<boolean>(false);
+  const [agendaPendenteGerenciaDb, setAgendaPendenteGerenciaDb] = useState<boolean>(false);
   const inputPrimeiroValorRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     setPedidoLocal(pedido);
   }, [pedido]);
+
+  useEffect(() => {
+    const pedId = (pedidoLocal || pedido)?.id;
+    if (!isOpen || !pedId || !loja?.id) {
+      setAgendaPendenteGerenciaDb(false);
+      return;
+    }
+    let ativo = true;
+    void (async () => {
+      try {
+        const { data, error } = await supabase
+          .from('agendamentos_servicos')
+          .select('id')
+          .eq('loja_id', loja.id)
+          .eq('pedido_id', pedId)
+          .eq('requer_acao_gerencia', true)
+          .not('status_agendamento', 'in', '(cancelado,concluido)')
+          .limit(1);
+        if (ativo && !error) {
+          setAgendaPendenteGerenciaDb(Boolean(data && data.length > 0));
+        }
+      } catch {
+        if (ativo) setAgendaPendenteGerenciaDb(false);
+      }
+    })();
+    return () => {
+      ativo = false;
+    };
+  }, [isOpen, pedidoLocal, pedido, loja?.id]);
+
+  const agendaPendenteNoPedido = Boolean(
+    ((pedidoLocal || pedido) as (Pedido & { agendamentos?: Array<{ requer_acao_gerencia?: boolean; status_agendamento?: string }> }) | null)?.agendamentos?.some(
+      (ag) =>
+        Boolean(ag?.requer_acao_gerencia) &&
+        ag?.status_agendamento !== 'cancelado' &&
+        ag?.status_agendamento !== 'concluido'
+    )
+  );
+  const bloqueadoPorAgendaGerencia = Boolean(
+    temItemAguardandoGerenciaAgenda || agendaPendenteGerenciaDb || agendaPendenteNoPedido
+  );
 
   const recarregarPedido = async () => {
     if (!pedido?.id || !loja?.id) return;
@@ -701,6 +745,11 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
   const handleConfirmarRecebimento = async (e: React.FormEvent) => {
     e.preventDefault();
     setErroMsg(null);
+
+    if (bloqueadoPorAgendaGerencia) {
+      setErroMsg('Agenda pendente de confirmação da gerência antes do pagamento. Use Salvar Previsto ou aguarde a aprovação na Agenda de Serviços.');
+      return;
+    }
 
     if (freteADefinir) {
       setErroMsg('Para efetuar o pagamento, primeiro é necessário definir a opção de frete.');
@@ -1656,6 +1705,15 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
               />
             </div>
 
+            {bloqueadoPorAgendaGerencia && (
+              <div className="p-3 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 text-amber-950 dark:text-amber-100 text-sm font-medium flex items-start gap-2">
+                <AlertCircle className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  Agenda pendente de confirmação da gerência antes do pagamento. Utilize <strong>Salvar Previsto</strong> ou aguarde a aprovação na Agenda de Serviços.
+                </span>
+              </div>
+            )}
+
             {/* Botões de Rodapé: [ Cancelar ], [ Salvar ] e [ Confirmar Pagamento ] */}
             <div className="flex items-center gap-2 pt-0.5">
               <button
@@ -1690,8 +1748,9 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
 
               <button
                 type="submit"
-                disabled={processando || salvando || freteADefinir || totalLinhasPagamento <= 0 || Math.abs(diferencaPagamento) > 0.01 || linhasPagamento.some(l => Number(l.valor) <= 0)}
-                className={`flex-[2] py-2.5 px-3 rounded-2xl text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50 cursor-pointer active:scale-98 ${
+                disabled={processando || salvando || bloqueadoPorAgendaGerencia || freteADefinir || totalLinhasPagamento <= 0 || Math.abs(diferencaPagamento) > 0.01 || linhasPagamento.some(l => Number(l.valor) <= 0)}
+                title={bloqueadoPorAgendaGerencia ? 'Agenda pendente de confirmação da gerência antes do pagamento.' : undefined}
+                className={`flex-[2] py-2.5 px-3 rounded-2xl text-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer active:scale-98 ${
                   isDark
                     ? 'bg-emerald-600 hover:bg-emerald-500 text-white font-black shadow-lg shadow-emerald-600/25'
                     : 'bg-emerald-300 hover:bg-emerald-400 border border-emerald-400 text-black font-bold shadow-xs'
