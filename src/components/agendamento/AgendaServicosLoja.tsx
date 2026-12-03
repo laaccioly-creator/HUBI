@@ -324,9 +324,40 @@ export const AgendaServicosLoja: React.FC = () => {
     return { total, confirmados, agendados, concluidos, emAtendimento, cancelados };
   }, [agendamentos]);
 
-  // Agendamentos Filtrados por Busca de Texto (ou Fila Global de Escalonamento)
+  // Agendamentos Filtrados por Busca de Texto (incluindo combos pendentes na listagem principal)
   const agendamentosFiltrados = useMemo(() => {
-    const baseLista = somenteEscalonamentos ? escalonamentosPendentes : agendamentos;
+    const escalonamentosFiltradosPorProf =
+      profissionalFiltro === 'todos'
+        ? escalonamentosPendentes
+        : escalonamentosPendentes.filter(
+            (a) =>
+              a.profissional_id === profissionalFiltro ||
+              Boolean(a.alocacoes_equipe?.some((al) => al.profissional_id === profissionalFiltro))
+          );
+
+    let baseLista: AgendamentoServico[];
+    if (somenteEscalonamentos || statusFiltro === 'aguardando_alocacao_gerencia') {
+      baseLista = escalonamentosFiltradosPorProf;
+    } else if (statusFiltro === 'todos') {
+      const vistos = new Set<string>();
+      const combinados: AgendamentoServico[] = [];
+      for (const esc of escalonamentosFiltradosPorProf) {
+        if (!vistos.has(esc.id)) {
+          vistos.add(esc.id);
+          combinados.push(esc);
+        }
+      }
+      for (const ag of agendamentos) {
+        if (!vistos.has(ag.id)) {
+          vistos.add(ag.id);
+          combinados.push(ag);
+        }
+      }
+      baseLista = combinados;
+    } else {
+      baseLista = agendamentos;
+    }
+
     if (!buscaTexto.trim()) return baseLista;
     const t = buscaTexto.toLowerCase().trim();
     return baseLista.filter(
@@ -342,7 +373,14 @@ export const AgendaServicosLoja: React.FC = () => {
         ) ??
           false)
     );
-  }, [agendamentos, escalonamentosPendentes, somenteEscalonamentos, buscaTexto]);
+  }, [
+    agendamentos,
+    escalonamentosPendentes,
+    somenteEscalonamentos,
+    statusFiltro,
+    profissionalFiltro,
+    buscaTexto
+  ]);
 
   // Transição de Status
   const handleAlterarStatus = async (agendamentoId: string, novoStatus: StatusAgendamento, motivo?: string) => {
@@ -524,7 +562,7 @@ export const AgendaServicosLoja: React.FC = () => {
           }`}
         >
           <Clock className="w-3.5 h-3.5 shrink-0" />
-          Aguardando Organização
+          Combo aguardando organização de agenda
         </span>
       );
     }
@@ -781,7 +819,13 @@ export const AgendaServicosLoja: React.FC = () => {
             disabled={escalonamentosPendentes.length === 0}
             onClick={() => {
               if (escalonamentosPendentes.length > 0) {
-                setSomenteEscalonamentos((prev) => !prev);
+                setSomenteEscalonamentos((prev) => {
+                  const proximo = !prev;
+                  if (proximo && statusFiltro !== 'todos') {
+                    setStatusFiltro('todos');
+                  }
+                  return proximo;
+                });
               }
             }}
             className={`rounded-2xl shadow-sm p-5 text-center border transition ${
@@ -797,8 +841,8 @@ export const AgendaServicosLoja: React.FC = () => {
             }`}
             title={
               escalonamentosPendentes.length > 0
-                ? 'Filtrar pacotes/combos aguardando organização de agenda'
-                : 'Nenhum pacote/combo aguardando organização de agenda'
+                ? 'Filtrar combos aguardando organização de agenda'
+                : 'Nenhum combo aguardando organização de agenda'
             }
           >
             <span className={`text-xs font-bold uppercase tracking-wider block ${
@@ -970,7 +1014,7 @@ export const AgendaServicosLoja: React.FC = () => {
             }`}
           >
             <option value="todos">Todos os Status</option>
-            <option value="aguardando_alocacao_gerencia">Aguardando Equipe (Gerência)</option>
+            <option value="aguardando_alocacao_gerencia">Combo aguardando organização de agenda</option>
             <option value="agendado">Aguardando Confirmação</option>
             <option value="confirmado">Confirmados</option>
             <option value="em_atendimento">Em Atendimento</option>
@@ -979,47 +1023,6 @@ export const AgendaServicosLoja: React.FC = () => {
           </select>
         </div>
       </div>
-
-      {/* AVISO DE PACOTES / COMBOS AGUARDANDO ORGANIZAÇÃO DE AGENDA */}
-      {escalonamentosPendentes.length > 0 && (
-        <div
-          className={`mx-4 md:mx-6 mt-4 px-4 py-3 rounded-xl border border-l-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shrink-0 shadow-sm ${
-            isDark
-              ? 'bg-slate-900 border-slate-700 border-l-amber-400 text-white'
-              : 'bg-white border-slate-200 border-l-amber-500 text-black'
-          }`}
-        >
-          <div className="flex items-start sm:items-center gap-2.5">
-            <CalendarIcon className="w-4 h-4 text-amber-700 dark:text-amber-400 shrink-0 mt-0.5 sm:mt-0" />
-            <div>
-              <p className="font-bold text-sm text-black dark:text-white">
-                {escalonamentosPendentes.length}{' '}
-                {escalonamentosPendentes.length === 1
-                  ? 'pacote/combo aguardando organização de agenda'
-                  : 'pacotes/combos aguardando organização de agenda'}
-              </p>
-              <p className={`text-xs mt-0.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                Defina os dias, horários e profissionais deste pacote para confirmar com o cliente.
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
-            <button
-              type="button"
-              onClick={() => setSomenteEscalonamentos((prev) => !prev)}
-              className={`px-3.5 py-2 rounded-xl font-semibold text-xs cursor-pointer transition border shadow-xs ${
-                somenteEscalonamentos
-                  ? 'bg-slate-100 hover:bg-slate-200 text-black border-slate-300'
-                  : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
-              }`}
-            >
-              {somenteEscalonamentos
-                ? 'Voltar para Agenda do Dia'
-                : `Organizar Agenda (${escalonamentosPendentes.length})`}
-            </button>
-          </div>
-        </div>
-      )}
 
       {/* 4. LISTAGEM EM TABELA/LISTA UNIFICADA */}
       <div className="flex-1 min-h-0 overflow-hidden p-4 md:p-6 flex flex-col">
@@ -1186,13 +1189,7 @@ export const AgendaServicosLoja: React.FC = () => {
                         {ehEquipeCombo && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-900 border border-slate-200">
                             <Users className="w-3 h-3 text-slate-600" />
-                            Combo • {alocsCombo.length} etapas
-                          </span>
-                        )}
-                        {item.combo_multi_dias && (
-                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-800 border border-slate-200">
-                            <CalendarIcon className="w-3 h-3 text-slate-600" />
-                            Multi-Dias
+                            Combo • Equipe{item.combo_multi_dias ? ' / Multi-dias' : ''} ({alocsCombo.length} etapas)
                           </span>
                         )}
                         {item.data_evento && (
@@ -1376,10 +1373,10 @@ export const AgendaServicosLoja: React.FC = () => {
                                         ? 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-semibold shadow-xs'
                                         : 'bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-semibold'
                                     } rounded-xl px-3.5 py-1.5 text-xs transition-colors cursor-pointer inline-flex items-center gap-1.5`}
-                                    title="Organizar datas, horários e profissionais deste pacote"
+                                    title="Organizar datas, horários e profissionais deste combo"
                                   >
                                     <CalendarIcon className="w-3.5 h-3.5" />
-                                    <span>Organizar Agenda do Combo</span>
+                                    <span>Organizar Agenda</span>
                                   </button>
 
                                   {precisaAcaoGerencia(item) && podeConfirmarRapidoCombo && (
@@ -1447,7 +1444,7 @@ export const AgendaServicosLoja: React.FC = () => {
                         );
                       })()}
 
-                      {item.status_agendamento === 'confirmado' && (
+                      {item.status_agendamento === 'confirmado' && !precisaAcaoGerencia(item) && (
                         <button
                           type="button"
                           disabled={processandoAcaoId === item.id}
