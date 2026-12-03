@@ -114,7 +114,6 @@ export const AgendaServicosLoja: React.FC = () => {
   const [agendamentoParaRemarcar, setAgendamentoParaRemarcar] = useState<AgendamentoServico | null>(null);
   const [agendamentoParaResolverEquipe, setAgendamentoParaResolverEquipe] = useState<AgendamentoServico | null>(null);
   const [agendamentoParaGerenciarCombo, setAgendamentoParaGerenciarCombo] = useState<AgendamentoServico | null>(null);
-  const [confirmandoPreAgendaId, setConfirmandoPreAgendaId] = useState<string | null>(null);
   const [agendamentoParaCancelar, setAgendamentoParaCancelar] = useState<AgendamentoServico | null>(null);
   const [agendamentoEnderecoModal, setAgendamentoEnderecoModal] = useState<AgendamentoServico | null>(null);
   const [pedidoParaRecibo, setPedidoParaRecibo] = useState<Pedido | null>(null);
@@ -496,60 +495,6 @@ export const AgendaServicosLoja: React.FC = () => {
   const precisaAcaoGerencia = (item: AgendamentoServico): boolean =>
     Boolean(item.requer_acao_gerencia || item.status_agendamento === 'aguardando_alocacao_gerencia');
 
-  const handleConfirmarPreAgendaCombo = useCallback(
-    async (item: AgendamentoServico) => {
-      if (!loja?.id || !item.alocacoes_equipe || item.alocacoes_equipe.length === 0) return;
-      setConfirmandoPreAgendaId(item.id);
-      try {
-        const formatHora = (iso?: string | null, fallback?: string): string => {
-          if (iso) {
-            const dt = new Date(iso);
-            if (!Number.isNaN(dt.getTime())) {
-              return `${String(dt.getHours()).padStart(2, '0')}:${String(dt.getMinutes()).padStart(2, '0')}`;
-            }
-          }
-          return (fallback || '09:00').slice(0, 5);
-        };
-
-        const res = await agendamentoService.confirmarESalvarAgendaCombo({
-          lojaId: String(loja.id),
-          loja,
-          agendamento: item,
-          usuarioResponsavelId: usuario?.id || null,
-          enviarWhatsapp: true,
-          etapasEditadas: item.alocacoes_equipe.map((al) => ({
-            alocacaoId: al.id,
-            etapaId: al.etapa_id,
-            profissionalId: al.profissional_id || '',
-            dataExecucao:
-              al.data_execucao ||
-              extrairDataExecucaoDeAlocacao(al.data_hora_inicio, item.data_agendamento) ||
-              item.data_agendamento,
-            horaInicio: formatHora(al.data_hora_inicio, item.hora_inicio),
-            horaFim: formatHora(al.data_hora_fim, item.hora_fim),
-            diasAntecedencia: Number(al.dias_antecedencia || 0)
-          }))
-        });
-
-        await Promise.all([carregarAgendamentos(), carregarEscalonamentosPendentes()]);
-
-        if (res.envioAutomatico) {
-          mostrarSucesso('Pré-agenda confirmada e cronograma enviado automaticamente via WhatsApp!');
-        } else {
-          mostrarSucesso('Pré-agenda confirmada com sucesso!');
-          if (res.manualUrl) {
-            window.open(res.manualUrl, '_blank', 'noopener,noreferrer');
-          }
-        }
-      } catch (err: any) {
-        mostrarErro(err?.message || 'Não foi possível confirmar a pré-agenda do combo.');
-      } finally {
-        setConfirmandoPreAgendaId(null);
-      }
-    },
-    [loja, usuario?.id, carregarAgendamentos, carregarEscalonamentosPendentes, mostrarSucesso, mostrarErro]
-  );
-
   // Badge de Status
   const renderBadgeStatus = (status: StatusAgendamento, requerAcaoGerencia?: boolean) => {
     if (requerAcaoGerencia || status === 'aguardando_alocacao_gerencia') {
@@ -562,7 +507,7 @@ export const AgendaServicosLoja: React.FC = () => {
           }`}
         >
           <Clock className="w-3.5 h-3.5 shrink-0" />
-          Combo aguardando organização de agenda
+          Pendente
         </span>
       );
     }
@@ -848,7 +793,7 @@ export const AgendaServicosLoja: React.FC = () => {
             <span className={`text-xs font-bold uppercase tracking-wider block ${
               isDark ? 'text-slate-400' : 'text-slate-500'
             }`}>
-              AGUARDANDO AGENDA
+              PENDENTES
             </span>
             <span className={`text-2xl font-extrabold mt-1 block ${
               escalonamentosPendentes.length > 0
@@ -1014,7 +959,7 @@ export const AgendaServicosLoja: React.FC = () => {
             }`}
           >
             <option value="todos">Todos os Status</option>
-            <option value="aguardando_alocacao_gerencia">Combo aguardando organização de agenda</option>
+            <option value="aguardando_alocacao_gerencia">Pendentes</option>
             <option value="agendado">Aguardando Confirmação</option>
             <option value="confirmado">Confirmados</option>
             <option value="em_atendimento">Em Atendimento</option>
@@ -1350,58 +1295,34 @@ export const AgendaServicosLoja: React.FC = () => {
                     {/* 6. AÇÕES */}
                     <div className="flex items-center justify-start md:justify-end gap-1.5 flex-wrap">
                       {(() => {
-                        const todasAlocsComProfissional =
-                          ehEquipeCombo &&
-                          alocsCombo.every((al) => Boolean(al.profissional_id));
-                        const temDataPassada =
-                          ehEquipeCombo &&
-                          resumoDiasCombo.some((d) => Boolean(d.data && d.data < dataHojeStr));
                         const finalizadoOuCancelado =
                           item.status_agendamento === 'cancelado' || item.status_agendamento === 'concluido';
-                        const podeConfirmarRapidoCombo = todasAlocsComProfissional && !temDataPassada;
+                        const isComboOuEquipe = Boolean(
+                          ehEquipeCombo ||
+                            item.combo_multi_dias ||
+                            item.modo_atendimento === 'equipe' ||
+                            item.produto?.eh_combo
+                        );
 
                         return (
                           <>
-                            {ehEquipeCombo && !finalizadoOuCancelado && (
+                            {ehEquipeCombo && precisaAcaoGerencia(item) && !finalizadoOuCancelado && (
                               podeResolverEquipeGerencia ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() => setAgendamentoParaGerenciarCombo(item)}
-                                    className={`${
-                                      precisaAcaoGerencia(item)
-                                        ? 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-semibold shadow-xs'
-                                        : 'bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-semibold'
-                                    } rounded-xl px-3.5 py-1.5 text-xs transition-colors cursor-pointer inline-flex items-center gap-1.5`}
-                                    title="Organizar datas, horários e profissionais deste combo"
-                                  >
-                                    <CalendarIcon className="w-3.5 h-3.5" />
-                                    <span>Organizar Agenda</span>
-                                  </button>
-
-                                  {precisaAcaoGerencia(item) && podeConfirmarRapidoCombo && (
-                                    <button
-                                      type="button"
-                                      disabled={confirmandoPreAgendaId === item.id}
-                                      onClick={() => handleConfirmarPreAgendaCombo(item)}
-                                      className="bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-semibold rounded-xl px-3 py-1.5 text-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1.5"
-                                      title="Confirmar cronograma pré-montado e notificar cliente"
-                                    >
-                                      {confirmandoPreAgendaId === item.id ? (
-                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                      ) : (
-                                        <CheckCircle2 className="w-3.5 h-3.5" />
-                                      )}
-                                      <span>Confirmar</span>
-                                    </button>
-                                  )}
-                                </>
-                              ) : precisaAcaoGerencia(item) ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setAgendamentoParaGerenciarCombo(item)}
+                                  className="bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-semibold shadow-xs rounded-xl px-3.5 py-1.5 text-xs transition-colors cursor-pointer inline-flex items-center gap-1.5"
+                                  title="Organizar datas, horários e profissionais deste combo"
+                                >
+                                  <CalendarIcon className="w-3.5 h-3.5" />
+                                  <span>Organizar Agenda</span>
+                                </button>
+                              ) : (
                                 <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium bg-amber-50 text-amber-900 border border-amber-200">
                                   <Clock className="w-3 h-3" />
                                   Aguardando organização da equipe
                                 </span>
-                              ) : null
+                              )
                             )}
 
                             {!ehEquipeCombo && precisaAcaoGerencia(item) && !finalizadoOuCancelado && (
@@ -1424,7 +1345,8 @@ export const AgendaServicosLoja: React.FC = () => {
                             )}
 
                             {item.status_agendamento === 'agendado' &&
-                              (!ehEquipeCombo || (!precisaAcaoGerencia(item) && podeConfirmarRapidoCombo)) && (
+                              !ehEquipeCombo &&
+                              !precisaAcaoGerencia(item) && (
                                 <button
                                   type="button"
                                   disabled={processandoAcaoId === item.id}
@@ -1440,108 +1362,124 @@ export const AgendaServicosLoja: React.FC = () => {
                                   <span>Confirmar</span>
                                 </button>
                               )}
+
+                            {item.status_agendamento === 'confirmado' && !precisaAcaoGerencia(item) && (
+                              <button
+                                type="button"
+                                disabled={processandoAcaoId === item.id}
+                                onClick={() => handleAlterarStatus(item.id, 'em_atendimento')}
+                                className="hubi-btn-cta bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl px-3.5 py-1.5 text-xs shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
+                                title="Iniciar atendimento"
+                              >
+                                {processandoAcaoId === item.id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <PlayCircle className="w-3.5 h-3.5" />
+                                )}
+                                <span>Iniciar</span>
+                              </button>
+                            )}
+
+                            {item.status_agendamento === 'em_atendimento' && (
+                              <button
+                                type="button"
+                                disabled={processandoAcaoId === item.id}
+                                onClick={() => handleAlterarStatus(item.id, 'concluido')}
+                                className="hubi-btn-cta bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl px-3.5 py-1.5 text-xs shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
+                                title="Concluir atendimento"
+                              >
+                                {processandoAcaoId === item.id ? (
+                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                ) : (
+                                  <CheckCheck className="w-3.5 h-3.5" />
+                                )}
+                                <span>Concluir</span>
+                              </button>
+                            )}
+
+                            {/* Ver Recibo do Pedido */}
+                            {item.pedido_id && (
+                              <button
+                                type="button"
+                                disabled={carregandoReciboId === item.id}
+                                onClick={() => void handleAbrirReciboPedido(item)}
+                                className={`p-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-40 ${
+                                  isDark
+                                    ? 'text-slate-300 hover:text-white hover:bg-slate-800'
+                                    : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+                                }`}
+                                title="Ver Recibo do Pedido"
+                              >
+                                {carregandoReciboId === item.id ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <Receipt className="w-4 h-4" />
+                                )}
+                              </button>
+                            )}
+
+                            {/* Lembrete / Cobrar Confirmação via WhatsApp */}
+                            <button
+                              type="button"
+                              disabled={enviandoWppId === item.id || item.status_agendamento === 'cancelado'}
+                              onClick={() =>
+                                handleDispararWhatsApp(
+                                  item,
+                                  item.status_agendamento === 'agendado' ? 'confirmacao_criacao' : 'lembrete'
+                                )
+                              }
+                              className={`p-1.5 rounded-lg transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                                isDark
+                                  ? 'text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/15'
+                                  : 'text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50'
+                              }`}
+                              title={
+                                item.status_agendamento === 'agendado'
+                                  ? 'Cobrar confirmação via WhatsApp'
+                                  : 'Lembrete WhatsApp'
+                              }
+                            >
+                              {enviandoWppId === item.id ? (
+                                <Loader2 className="w-4 h-4 animate-spin" />
+                              ) : (
+                                <MessageCircle className="w-4 h-4" />
+                              )}
+                            </button>
+
+                            {/* Remarcar / Refazer Agenda do Combo */}
+                            {!finalizadoOuCancelado &&
+                              (isComboOuEquipe ? (
+                                !precisaAcaoGerencia(item) && podeResolverEquipeGerencia ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => setAgendamentoParaGerenciarCombo(item)}
+                                    className={`p-1.5 rounded-lg transition cursor-pointer ${
+                                      isDark
+                                        ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                                        : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                                    }`}
+                                    title="Refazer Agenda do Combo"
+                                  >
+                                    <CalendarClock className="w-4 h-4" />
+                                  </button>
+                                ) : null
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setAgendamentoParaRemarcar(item)}
+                                  className={`p-1.5 rounded-lg transition cursor-pointer ${
+                                    isDark
+                                      ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                                      : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+                                  }`}
+                                  title="Remarcar horário"
+                                >
+                                  <CalendarClock className="w-4 h-4" />
+                                </button>
+                              ))}
                           </>
                         );
                       })()}
-
-                      {item.status_agendamento === 'confirmado' && !precisaAcaoGerencia(item) && (
-                        <button
-                          type="button"
-                          disabled={processandoAcaoId === item.id}
-                          onClick={() => handleAlterarStatus(item.id, 'em_atendimento')}
-                          className="hubi-btn-cta bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl px-3.5 py-1.5 text-xs shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
-                          title="Iniciar atendimento"
-                        >
-                          {processandoAcaoId === item.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <PlayCircle className="w-3.5 h-3.5" />
-                          )}
-                          <span>Iniciar</span>
-                        </button>
-                      )}
-
-                      {item.status_agendamento === 'em_atendimento' && (
-                        <button
-                          type="button"
-                          disabled={processandoAcaoId === item.id}
-                          onClick={() => handleAlterarStatus(item.id, 'concluido')}
-                          className="hubi-btn-cta bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl px-3.5 py-1.5 text-xs shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
-                          title="Concluir atendimento"
-                        >
-                          {processandoAcaoId === item.id ? (
-                            <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          ) : (
-                            <CheckCheck className="w-3.5 h-3.5" />
-                          )}
-                          <span>Concluir</span>
-                        </button>
-                      )}
-
-                      {/* Ver Recibo do Pedido */}
-                      {item.pedido_id && (
-                        <button
-                          type="button"
-                          disabled={carregandoReciboId === item.id}
-                          onClick={() => void handleAbrirReciboPedido(item)}
-                          className={`p-1.5 rounded-lg transition-colors cursor-pointer disabled:opacity-40 ${
-                            isDark
-                              ? 'text-slate-300 hover:text-white hover:bg-slate-800'
-                              : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
-                          }`}
-                          title="Ver Recibo do Pedido"
-                        >
-                          {carregandoReciboId === item.id ? (
-                            <Loader2 className="w-4 h-4 animate-spin" />
-                          ) : (
-                            <Receipt className="w-4 h-4" />
-                          )}
-                        </button>
-                      )}
-
-                      {/* Lembrete / Cobrar Confirmação via WhatsApp */}
-                      <button
-                        type="button"
-                        disabled={enviandoWppId === item.id || item.status_agendamento === 'cancelado'}
-                        onClick={() =>
-                          handleDispararWhatsApp(
-                            item,
-                            item.status_agendamento === 'agendado' ? 'confirmacao_criacao' : 'lembrete'
-                          )
-                        }
-                        className={`p-1.5 rounded-lg transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
-                          isDark
-                            ? 'text-emerald-400 hover:text-emerald-300 hover:bg-emerald-500/15'
-                            : 'text-emerald-600 hover:text-emerald-700 hover:bg-emerald-50'
-                        }`}
-                        title={
-                          item.status_agendamento === 'agendado'
-                            ? 'Cobrar confirmação via WhatsApp'
-                            : 'Lembrete WhatsApp'
-                        }
-                      >
-                        {enviandoWppId === item.id ? (
-                          <Loader2 className="w-4 h-4 animate-spin" />
-                        ) : (
-                          <MessageCircle className="w-4 h-4" />
-                        )}
-                      </button>
-
-                      {/* Remarcar */}
-                      {item.status_agendamento !== 'cancelado' && item.status_agendamento !== 'concluido' && (
-                        <button
-                          type="button"
-                          onClick={() => setAgendamentoParaRemarcar(item)}
-                          className={`p-1.5 rounded-lg transition cursor-pointer ${
-                            isDark
-                              ? 'text-slate-400 hover:text-white hover:bg-slate-800'
-                              : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-                          }`}
-                          title="Remarcar horário"
-                        >
-                          <CalendarClock className="w-4 h-4" />
-                        </button>
-                      )}
 
                       {/* Cancelar */}
                       {item.status_agendamento !== 'cancelado' && item.status_agendamento !== 'concluido' && (

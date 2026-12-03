@@ -337,7 +337,13 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
   if (!agendamento) return null;
 
   const status = agendamento.status_agendamento;
+  const ehComboOuEquipe = Boolean(
+    agendamento.combo_multi_dias ||
+      agendamento.modo_atendimento === 'equipe' ||
+      (agendamento.alocacoes_equipe && agendamento.alocacoes_equipe.length > 0)
+  );
   const podeRemarcar =
+    !ehComboOuEquipe &&
     status !== 'concluido' &&
     status !== 'cancelado' &&
     status !== 'nao_compareceu' &&
