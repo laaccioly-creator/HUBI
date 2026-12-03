@@ -62,6 +62,59 @@ function formatarRelogioOffset(minutos: number): string {
   return `${String(h).padStart(2, '0')}:${String(rest).padStart(2, '0')}`;
 }
 
+function formatarDuracaoHorasMinutos(minutos: number): string {
+  const m = Math.max(0, Math.round(minutos));
+  const h = Math.floor(m / 60);
+  const rest = m % 60;
+  if (h === 0) return `${rest}min`;
+  if (rest === 0) return `${h}h`;
+  return `${h}h ${rest}min`;
+}
+
+/**
+ * Recalcula `offset_minutos` exclusivamente relativo ao início de cada grupo de dia (`dias_antecedencia`),
+ * evitando acúmulo indevido de minutos entre dias distintos.
+ */
+function recalcularOffsetsPorDia(
+  lista: ItemComboInput[],
+  mapaProds: Map<string, Produto>,
+  opcoes?: { diasAlteradosIndice?: number }
+): ItemComboInput[] {
+  const cursorPorDia = new Map<number, number>();
+  const qtdNoDia = new Map<number, number>();
+
+  return lista.map((item, idx) => {
+    const diasAnt = Math.max(0, Math.round(Number(item.dias_antecedencia) || 0));
+    const prod = mapaProds.get(item.produto_filho_id);
+    const dur = Math.max(
+      5,
+      item.duracao_override_minutos ??
+        (prod?.duracao_estimada_minutos ? Number(prod.duracao_estimada_minutos) : 30)
+    );
+    const countDia = qtdNoDia.get(diasAnt) || 0;
+    const cursorAtual = cursorPorDia.get(diasAnt) || 0;
+
+    let novoOffset = 0;
+    if (countDia === 0) {
+      novoOffset = 0;
+    } else if (idx !== opcoes?.diasAlteradosIndice && Number(item.offset_minutos) === 0) {
+      novoOffset = 0;
+    } else {
+      novoOffset = cursorAtual;
+    }
+
+    qtdNoDia.set(diasAnt, countDia + 1);
+    cursorPorDia.set(diasAnt, Math.max(cursorAtual, novoOffset + dur));
+
+    return {
+      ...item,
+      ordem: idx + 1,
+      dias_antecedencia: diasAnt,
+      offset_minutos: novoOffset
+    };
+  });
+}
+
 export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
   lojaId,
   produtoAtualId,
@@ -506,36 +559,28 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
       return;
     }
 
-    // Serviço: herda dias_antecedencia_padrao do filho e calcula offset dentro do mesmo dia
+  // Serviço: herda dias_antecedencia_padrao do filho e recalcula offset dentro do mesmo dia
     const diasAntecedenciaHerdado = Math.max(
       0,
       Math.round(Number(produtoSelecionado.dias_antecedencia_padrao || 0))
     );
-    const itensMesmoDia = itens.filter(
-      (it) => Math.max(0, Math.round(Number(it.dias_antecedencia) || 0)) === diasAntecedenciaHerdado
+    const novaLista = recalcularOffsetsPorDia(
+      [
+        ...itens,
+        {
+          produto_filho_id: produtoSelecionado.id,
+          variacao_filho_id: null,
+          quantidade: 1,
+          ordem: itens.length + 1,
+          offset_minutos: 0,
+          duracao_override_minutos: null,
+          dias_antecedencia: diasAntecedenciaHerdado
+        }
+      ],
+      mapaProdutosFilho,
+      { diasAlteradosIndice: itens.length }
     );
-    let offsetSugerido = 0;
-    if (itensMesmoDia.length > 0) {
-      const ultimoMesmoDia = itensMesmoDia[itensMesmoDia.length - 1];
-      const prodUltimo = mapaProdutosFilho.get(ultimoMesmoDia.produto_filho_id);
-      const durUltimo =
-        ultimoMesmoDia.duracao_override_minutos ??
-        (prodUltimo?.duracao_estimada_minutos ? Number(prodUltimo.duracao_estimada_minutos) : 30);
-      offsetSugerido = Number(ultimoMesmoDia.offset_minutos || 0) + Math.max(5, durUltimo);
-    }
-
-    onChangeItens([
-      ...itens,
-      {
-        produto_filho_id: produtoSelecionado.id,
-        variacao_filho_id: null,
-        quantidade: 1,
-        ordem: itens.length + 1,
-        offset_minutos: offsetSugerido,
-        duracao_override_minutos: null,
-        dias_antecedencia: diasAntecedenciaHerdado
-      }
-    ]);
+    onChangeItens(novaLista);
     setFilhoSelecionadoId('');
   };
 
@@ -543,7 +588,9 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
     const filtrados = itens
       .filter((_, i) => i !== index)
       .map((item, idx) => ({ ...item, ordem: idx + 1 }));
-    onChangeItens(filtrados);
+    onChangeItens(
+      tipoItem === 'servico' ? recalcularOffsetsPorDia(filtrados, mapaProdutosFilho) : filtrados
+    );
   };
 
   const handleMoverItem = (index: number, direcao: -1 | 1) => {
@@ -552,21 +599,58 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
     const copia = [...itens];
     const [removido] = copia.splice(index, 1);
     copia.splice(destino, 0, removido);
-    onChangeItens(copia.map((item, idx) => ({ ...item, ordem: idx + 1 })));
+    const reordenados = copia.map((item, idx) => ({ ...item, ordem: idx + 1 }));
+    onChangeItens(
+      tipoItem === 'servico' ? recalcularOffsetsPorDia(reordenados, mapaProdutosFilho) : reordenados
+    );
   };
 
   const handleAtualizarItem = (index: number, patch: Partial<ItemComboInput>) => {
     const copia = [...itens];
     copia[index] = { ...copia[index], ...patch };
+    if (
+      tipoItem === 'servico' &&
+      (patch.dias_antecedencia !== undefined || patch.duracao_override_minutos !== undefined)
+    ) {
+      onChangeItens(
+        recalcularOffsetsPorDia(copia, mapaProdutosFilho, {
+          diasAlteradosIndice: patch.dias_antecedencia !== undefined ? index : undefined
+        })
+      );
+      return;
+    }
     onChangeItens(copia);
   };
+
+  // Autocorreção defensiva caso um combo carregue com primeiro item de algum dia com offset > 0
+  useEffect(() => {
+    if (tipoItem !== 'servico' || !ehCombo || carregandoCatalogo || itens.length === 0 || mapaProdutosFilho.size === 0) {
+      return;
+    }
+    const diasVistos = new Set<number>();
+    let precisaNormalizar = false;
+    for (const item of itens) {
+      const d = Math.max(0, Math.round(Number(item.dias_antecedencia) || 0));
+      if (!diasVistos.has(d)) {
+        diasVistos.add(d);
+        if (Number(item.offset_minutos || 0) > 0) {
+          precisaNormalizar = true;
+          break;
+        }
+      }
+    }
+    if (precisaNormalizar) {
+      onChangeItens(recalcularOffsetsPorDia(itens, mapaProdutosFilho));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tipoItem, ehCombo, carregandoCatalogo, itens, mapaProdutosFilho]);
 
   return (
     <div className="rounded-2xl border border-slate-300 bg-white p-4 space-y-4 shadow-xs text-black">
       {/* Cabeçalho com Switch Principal */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="flex items-start gap-2.5">
-          <div className="w-9 h-9 rounded-xl bg-emerald-100 border border-emerald-300 flex items-center justify-center shrink-0 mt-0.5">
+          <div className="w-9 h-9 rounded-xl bg-slate-100 border border-slate-200 flex items-center justify-center shrink-0 mt-0.5">
             {tipoItem === 'servico' ? (
               <Layers className="w-4 h-4 text-black" />
             ) : (
@@ -941,7 +1025,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                         <div className="flex items-center gap-2 min-w-0">
-                          <span className="w-6 h-6 rounded-lg bg-emerald-300 border border-emerald-400 text-black text-xs font-black flex items-center justify-center shrink-0">
+                          <span className="w-6 h-6 rounded-lg bg-slate-100 border border-slate-300 text-black text-xs font-black flex items-center justify-center shrink-0">
                             {idx + 1}
                           </span>
                           <div className="min-w-0">
@@ -993,7 +1077,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                                           }}
                                           className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-bold flex items-center justify-between cursor-pointer transition ${
                                             diasAntEtapa === op.dias
-                                              ? 'bg-emerald-300 text-black border border-emerald-400'
+                                              ? 'bg-slate-800 text-white'
                                               : 'hover:bg-slate-100 text-black'
                                           }`}
                                         >
@@ -1092,20 +1176,20 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                       {/* Profissionais Habilitados Automaticamente */}
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700">
-                          <Users className="w-3.5 h-3.5 text-emerald-700" />
+                          <Users className="w-3.5 h-3.5 text-slate-600" />
                           Profissionais habilitados ({profsHerdados.length}):
                         </span>
                         {profsHerdados.length > 0 ? (
                           profsHerdados.map((p) => (
                             <span
                               key={p.id}
-                              className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-100 text-black border border-emerald-300"
+                              className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-900 border border-slate-200"
                             >
                               {p.nome_completo || p.nome}
                             </span>
                           ))
                         ) : (
-                          <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-black border border-amber-300">
+                          <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100/70 text-amber-800 border border-amber-200">
                             Nenhum profissional habilitado
                           </span>
                         )}
@@ -1118,7 +1202,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                             <label className="block text-[11px] font-bold text-slate-700 mb-1">
                               Início após (min)
                             </label>
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 flex-wrap">
                               <input
                                 type="number"
                                 min="0"
@@ -1134,22 +1218,22 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                               <button
                                 type="button"
                                 onClick={() => handleAtualizarItem(idx, { offset_minutos: 0 })}
-                                className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                                className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition ${
                                   item.offset_minutos === 0
-                                    ? 'bg-emerald-300 border-emerald-400 text-black'
-                                    : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-black'
+                                    ? 'bg-slate-800 border-slate-800 text-white'
+                                    : 'bg-white hover:bg-slate-100 border-slate-300 text-black'
                                 }`}
                               >
                                 Junto com início (0 min)
                               </button>
-                              {idx > 0 && (
+                              {Boolean(anteriorMesmoDia) && (
                                 <button
                                   type="button"
                                   onClick={() => handleAtualizarItem(idx, { offset_minutos: anteriorOffsetFim })}
-                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
+                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition ${
                                     item.offset_minutos === anteriorOffsetFim
-                                      ? 'bg-emerald-300 border-emerald-400 text-black'
-                                      : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-black'
+                                      ? 'bg-slate-800 border-slate-800 text-white'
+                                      : 'bg-white hover:bg-slate-100 border-slate-300 text-black'
                                   }`}
                                 >
                                   Após anterior ({anteriorOffsetFim}m)
@@ -1184,13 +1268,16 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
               </div>
 
               {/* Linha do Tempo Visual Agrupada por Dia + Duração Total + Soma Avulsa */}
-              <div className="p-3.5 rounded-xl bg-emerald-50 border border-emerald-300 space-y-2.5">
+              <div className="bg-white border border-slate-200 rounded-xl p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="flex items-center gap-2 text-xs font-bold text-black">
-                    <Clock className="w-4 h-4 text-emerald-700" />
-                    <span>Duração Total Geral: {resumoServicos.duracaoTotal} min</span>
+                    <Clock className="w-4 h-4 text-slate-700" />
+                    <span>
+                      Duração Total Geral: {resumoServicos.duracaoTotal} min (
+                      {formatarDuracaoHorasMinutos(resumoServicos.duracaoTotal)})
+                    </span>
                     {resumoServicos.diasResumo.length > 1 && (
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-white border border-emerald-300 text-black">
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-slate-100 border border-slate-200 text-slate-800">
                         {resumoServicos.diasResumo.length} dias de cronograma
                       </span>
                     )}
@@ -1214,7 +1301,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                             onDuracaoTotalCalculada?.(resumoServicos.duracaoTotal);
                           }
                         }}
-                        className="px-2.5 py-1 rounded-lg text-[11px] font-bold bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 cursor-pointer whitespace-nowrap"
+                        className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 cursor-pointer whitespace-nowrap transition"
                       >
                         Usar Referência
                       </button>
@@ -1223,40 +1310,38 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                 </div>
 
                 {resumoServicos.diasResumo.length > 0 && (
-                  <div className="space-y-1.5">
+                  <div className="space-y-2">
                     {resumoServicos.diasResumo.map((dia) => (
                       <div
                         key={dia.diasAntecedencia}
-                        className={`px-3 py-2 rounded-lg border text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-1 ${
-                          dia.excedeLimite
-                            ? 'bg-amber-50 border-amber-300 text-black'
-                            : 'bg-white/95 border-emerald-200 text-black'
-                        }`}
+                        className="bg-slate-50 border border-slate-200 rounded-lg p-3 text-xs flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-black"
                       >
                         <div className="min-w-0">
                           <span className="font-bold text-black">{dia.rotuloDia}: </span>
                           <span className="font-medium text-slate-800">{dia.timelineDia}</span>
                         </div>
-                        <span
-                          className={`text-[11px] font-bold whitespace-nowrap shrink-0 ${
-                            dia.excedeLimite ? 'text-amber-900' : 'text-emerald-800'
-                          }`}
-                        >
-                          {dia.duracaoDiaMinutos} min ({(dia.duracaoDiaMinutos / 60).toFixed(1).replace('.0', '')}h)
-                          {dia.excedeLimite ? ` • Acima de ${limiteHorasComboDia}h` : ''}
-                        </span>
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="text-xs font-semibold text-slate-900 whitespace-nowrap">
+                            {dia.duracaoDiaMinutos} min ({formatarDuracaoHorasMinutos(dia.duracaoDiaMinutos)})
+                          </span>
+                          {dia.excedeLimite && (
+                            <span className="text-amber-800 bg-amber-100/70 px-2 py-0.5 rounded text-xs font-medium whitespace-nowrap">
+                              Acima de {limiteHorasComboDia}h
+                            </span>
+                          )}
+                        </div>
                       </div>
                     ))}
                   </div>
                 )}
 
                 {resumoServicos.temDiaAcimaLimite && (
-                  <div className="flex items-start gap-2 p-2.5 rounded-lg bg-amber-50 border border-amber-300 text-xs text-black">
-                    <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                  <p className="text-xs text-amber-800 flex items-center gap-1.5 pt-0.5">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-700 shrink-0" />
                     <span>
-                      Há dia(s) com carga superior ao limite automático de <strong>{limiteHorasComboDia}h/dia</strong>. Na contratação, o combo entrará automaticamente como pré-agenda para confirmação/fracionamento pela equipe.
+                      Há dia(s) acima do limite automático de <strong>{limiteHorasComboDia}h/dia</strong> — o agendamento entrará como pré-agenda para confirmação da equipe.
                     </span>
-                  </div>
+                  </p>
                 )}
               </div>
 

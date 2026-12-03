@@ -3323,7 +3323,11 @@ export const ProdutoCadastro: React.FC = () => {
               if (tipoItem === 'servico' && Array.isArray(parsedDraft.itensCombo)) {
                 parsedDraft.itensCombo = parsedDraft.itensCombo.map((ic: ItemComboInput) =>
                   ic.produto_filho_id === produtoIdSalvo
-                    ? { ...ic, dias_antecedencia: novosDiasAnt }
+                    ? {
+                        ...ic,
+                        dias_antecedencia: novosDiasAnt,
+                        ...(Number(ic.dias_antecedencia || 0) !== novosDiasAnt ? { offset_minutos: 0 } : {})
+                      }
                     : ic
                 );
               }

@@ -371,6 +371,35 @@ export const CatalogoPublico: React.FC = () => {
   const menuUsuarioMobileRef = useRef<HTMLDivElement>(null);
   const pedidosProcessadosRef = useRef<Set<string>>(new Set());
 
+  useEffect(() => {
+    if (!loja?.id || !loja?.trabalha_com_agenda || !clienteSelecionado?.id) {
+      setQtdAgendamentosFuturosCliente(0);
+      return;
+    }
+    let ativo = true;
+    agendamentoService
+      .listarAgendamentosClienteCatalogo(
+        loja.id,
+        clienteSelecionado.id,
+        clienteSelecionado.whatsapp || clienteSelecionado.telefone || null
+      )
+      .then((lista) => {
+        if (!ativo) return;
+        const fut = lista.filter(
+          (a) =>
+            a.status_agendamento !== 'concluido' &&
+            a.status_agendamento !== 'cancelado' &&
+            a.status_agendamento !== 'nao_compareceu'
+        ).length;
+        setQtdAgendamentosFuturosCliente(fut);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      ativo = false;
+    };
+  }, [loja?.id, loja?.trabalha_com_agenda, clienteSelecionado?.id, clienteSelecionado?.whatsapp, clienteSelecionado?.telefone]);
+
   const atualizarDadosContaCliente = async () => {
     if (!loja?.id || !clienteSelecionado?.id) {
       setSaldoContaClienteReconciliado(0);
@@ -3007,35 +3036,6 @@ Fico no aguardo da confirmação! ✨`;
       setModalAgendaClienteAberto(true);
     }
   };
-
-  useEffect(() => {
-    if (!loja?.id || !loja?.trabalha_com_agenda || !clienteSelecionado?.id) {
-      setQtdAgendamentosFuturosCliente(0);
-      return;
-    }
-    let ativo = true;
-    agendamentoService
-      .listarAgendamentosClienteCatalogo(
-        loja.id,
-        clienteSelecionado.id,
-        clienteSelecionado.whatsapp || clienteSelecionado.telefone || null
-      )
-      .then((lista) => {
-        if (!ativo) return;
-        const fut = lista.filter(
-          (a) =>
-            a.status_agendamento !== 'concluido' &&
-            a.status_agendamento !== 'cancelado' &&
-            a.status_agendamento !== 'nao_compareceu'
-        ).length;
-        setQtdAgendamentosFuturosCliente(fut);
-      })
-      .catch(() => undefined);
-
-    return () => {
-      ativo = false;
-    };
-  }, [loja?.id, loja?.trabalha_com_agenda, clienteSelecionado?.id, clienteSelecionado?.whatsapp, clienteSelecionado?.telefone]);
 
   const abrirFavoritosCliente = () => {
     if (!clienteSelecionado?.id) {
