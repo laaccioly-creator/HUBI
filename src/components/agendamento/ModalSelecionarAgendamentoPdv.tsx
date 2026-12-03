@@ -35,6 +35,7 @@ import type {
   SlotHorarioDisponivel,
   SlotDisponibilidadeEquipe,
   ServicoEtapaEquipe,
+  AlocacaoEtapaSugerida,
   ItemAgendamentoInfo,
   ModalidadeLocalPrestacao
 } from '../../types/agendamento';
@@ -46,6 +47,21 @@ const somarDiasYmdPdv = (ymd: string, deltaDias: number): string => {
   if (p.length !== 3 || !p[0] || !p[1] || !p[2]) return ymd;
   const d = new Date(p[0], p[1] - 1, p[2] + deltaDias);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+};
+
+const timeStringToMinutesPdv = (hhmm: string): number => {
+  const [hStr, mStr] = String(hhmm || '00:00').slice(0, 5).split(':');
+  const h = Number(hStr);
+  const m = Number(mStr);
+  if (!Number.isFinite(h) || !Number.isFinite(m)) return 0;
+  return h * 60 + m;
+};
+
+const minutesToTimeStringPdv = (totalMin: number): string => {
+  const clamped = Math.max(0, Math.round(totalMin));
+  const h = Math.floor(clamped / 60) % 24;
+  const m = clamped % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
 };
 
 const isEnderecoCompleto = (end?: ClienteEndereco | null): boolean => {
@@ -164,6 +180,23 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
   const [carregandoSlots, setCarregandoSlots] = useState<boolean>(false);
   const [slotSelecionado, setSlotSelecionado] = useState<SlotHorarioDisponivel | null>(null);
   const [slotEquipeSelecionado, setSlotEquipeSelecionado] = useState<SlotDisponibilidadeEquipe | null>(null);
+  const [horariosPorSequencia, setHorariosPorSequencia] = useState<Record<number, string>>(() => {
+    if (agendamentoExistente?.horarios_por_dia) {
+      return { ...agendamentoExistente.horarios_por_dia };
+    }
+    const mapa: Record<number, string> = {};
+    if (agendamentoExistente?.alocacoes_equipe) {
+      for (const aloc of agendamentoExistente.alocacoes_equipe) {
+        const d = Math.max(0, Math.round(Number(aloc.dias_antecedencia || 0)));
+        const hi = String(aloc.hora_inicio || '').slice(0, 5);
+        if (hi && (!mapa[d] || hi < mapa[d])) {
+          mapa[d] = hi;
+        }
+      }
+    }
+    return mapa;
+  });
+  const [sequenciaAtivaDiasAnt, setSequenciaAtivaDiasAnt] = useState<number | null>(null);
   const [observacoes, setObservacoes] = useState<string>(agendamentoExistente?.observacoes || '');
   const [erro, setErro] = useState<string | null>(null);
 
@@ -184,9 +217,18 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         ehMultiDias: false,
         totalDias: 1,
         duracaoTotalReal: duracao,
-        dias: [] as Array<{ diasAnt: number; rotulo: string; duracaoMin: number }>
+        dias: [] as Array<{ diasAnt: number; rotulo: string; duracaoMin: number; dataExecucao: string }>
       };
     }
+
+    const dataPiso = dataSelecionada < dataHojeStr ? dataHojeStr : dataSelecionada;
+    const dataEventoEfetiva =
+      exigeDataEvento && dataEvento
+        ? dataEvento < dataPiso
+          ? dataPiso
+          : dataEvento
+        : null;
+    const referenciaDia0 = dataEventoEfetiva || dataSelecionada;
 
     const porDia = new Map<number, ServicoEtapaEquipe[]>();
     for (const et of etapasEquipe) {
@@ -200,7 +242,8 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
       .sort(([a], [b]) => b - a)
       .map(([diasAnt, lista]) => {
         const minOff = Math.min(...lista.map((e) => Math.max(0, Number(e.offset_minutos) || 0)));
-        const duracaoMin = Math.max(
+        const maxOff = Math.max(...lista.map((e) => Math.max(0, Number(e.offset_minutos) || 0)));
+        const spanPorOffset = Math.max(
           ...lista.map(
             (e) =>
               Math.max(0, (Number(e.offset_minutos) || 0) - minOff) +
@@ -208,13 +251,17 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
           ),
           0
         );
+        const somaEtapas = lista.reduce((acc, e) => acc + Math.max(5, Number(e.duracao_minutos) || 30), 0);
+        const duracaoMin = maxOff > minOff ? spanPorOffset : somaEtapas;
+        const dataIdeal = diasAnt > 0 ? somarDiasYmdPdv(referenciaDia0, -diasAnt) : referenciaDia0;
+        const dataExecucao = dataIdeal < dataPiso ? dataPiso : dataIdeal;
         const rotulo =
           diasAnt === 0
             ? 'Dia do Evento'
             : diasAnt === 1
               ? '1 dia antes'
               : `${diasAnt} dias antes`;
-        return { diasAnt, rotulo, duracaoMin };
+        return { diasAnt, rotulo, duracaoMin, dataExecucao };
       });
 
     const duracaoTotalReal = dias.reduce((acc, d) => acc + d.duracaoMin, 0);
@@ -228,7 +275,96 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
       duracaoTotalReal,
       dias
     };
-  }, [ehModoEquipe, etapasEquipe, limiteHorasComboDia, duracao]);
+  }, [ehModoEquipe, etapasEquipe, limiteHorasComboDia, duracao, dataSelecionada, dataHojeStr, exigeDataEvento, dataEvento]);
+
+  useEffect(() => {
+    if (!resumoMultiDias.ehMultiDias || resumoMultiDias.dias.length === 0) {
+      setSequenciaAtivaDiasAnt(null);
+      return;
+    }
+    setSequenciaAtivaDiasAnt((prev) => {
+      if (prev !== null && resumoMultiDias.dias.some((d) => d.diasAnt === prev)) {
+        return prev;
+      }
+      return resumoMultiDias.dias[0].diasAnt;
+    });
+  }, [resumoMultiDias]);
+
+  const recalcularAlocacoesComHorariosPorDia = useCallback(
+    (alocacoesBase: AlocacaoEtapaSugerida[], mapaHorarios: Record<number, string>): AlocacaoEtapaSugerida[] => {
+      if (!alocacoesBase || alocacoesBase.length === 0) return alocacoesBase;
+
+      const porDia = new Map<number, AlocacaoEtapaSugerida[]>();
+      for (const aloc of alocacoesBase) {
+        const d = Math.max(0, Math.round(Number(aloc.dias_antecedencia || 0)));
+        const arr = porDia.get(d) || [];
+        arr.push(aloc);
+        porDia.set(d, arr);
+      }
+
+      const etapasPorId = new Map(etapasEquipe.map((e) => [e.id, e]));
+      const resultadoPorChave = new Map<string, AlocacaoEtapaSugerida>();
+
+      porDia.forEach((grupo, diasAnt) => {
+        const horaBase = mapaHorarios[diasAnt];
+        const diaResumo = resumoMultiDias.dias.find((d) => d.diasAnt === diasAnt);
+        if (!horaBase) {
+          grupo.forEach((aloc) => {
+            resultadoPorChave.set(
+              `${aloc.etapa_id}:${aloc.ordem}`,
+              diaResumo && !aloc.data_execucao ? { ...aloc, data_execucao: diaResumo.dataExecucao } : aloc
+            );
+          });
+          return;
+        }
+
+        const baseMin = timeStringToMinutesPdv(horaBase);
+        const offsetsEtapas = grupo.map((aloc) => {
+          const et = etapasPorId.get(aloc.etapa_id);
+          return Math.max(0, Number(et?.offset_minutos ?? aloc.offset_minutos ?? 0));
+        });
+        const minOff = Math.min(...offsetsEtapas);
+        const maxOff = Math.max(...offsetsEtapas);
+        const temOffsetsDistintos = maxOff > minOff;
+
+        const iniciosBase = grupo.map((aloc) => timeStringToMinutesPdv(aloc.hora_inicio));
+        const minIniBase = Math.min(...iniciosBase);
+        const maxIniBase = Math.max(...iniciosBase);
+        const temIniciosDistintos = maxIniBase > minIniBase;
+
+        const grupoOrdenado = [...grupo].sort((a, b) => (a.ordem || 0) - (b.ordem || 0));
+        let cursorSeq = baseMin;
+
+        grupoOrdenado.forEach((aloc) => {
+          const dur = Math.max(5, Number(aloc.duracao_minutos || 30));
+          let inicioMin = baseMin;
+          if (temOffsetsDistintos) {
+            const et = etapasPorId.get(aloc.etapa_id);
+            const off = Math.max(0, Number(et?.offset_minutos ?? aloc.offset_minutos ?? 0));
+            inicioMin = baseMin + Math.max(0, off - minOff);
+          } else if (temIniciosDistintos) {
+            inicioMin = baseMin + Math.max(0, timeStringToMinutesPdv(aloc.hora_inicio) - minIniBase);
+          } else {
+            inicioMin = cursorSeq;
+            cursorSeq += dur;
+          }
+
+          const fimMin = inicioMin + dur;
+          resultadoPorChave.set(`${aloc.etapa_id}:${aloc.ordem}`, {
+            ...aloc,
+            data_execucao: diaResumo?.dataExecucao || aloc.data_execucao,
+            hora_inicio: minutesToTimeStringPdv(inicioMin),
+            hora_fim: minutesToTimeStringPdv(fimMin)
+          });
+        });
+      });
+
+      return alocacoesBase.map(
+        (aloc) => resultadoPorChave.get(`${aloc.etapa_id}:${aloc.ordem}`) || aloc
+      );
+    },
+    [etapasEquipe, resumoMultiDias.dias]
+  );
 
   const maiorAntecedenciaIdeal = useMemo(() => {
     if (ehModoEquipe && etapasEquipe.length > 0) {
@@ -433,7 +569,13 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
               return;
             }
           }
-          setSlotEquipeSelecionado(null);
+          setSlotEquipeSelecionado((prev) => {
+            if (prev) {
+              const mantido = listaEquipe.find((s) => s.hora_inicio === prev.hora_inicio);
+              if (mantido) return mantido;
+            }
+            return null;
+          });
         })
         .catch((err) => {
           if (!montado) return;
@@ -502,10 +644,87 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
   const profissionalAtivo = profissionais.find(p => p.id === profissionalId);
   const dataEventoValidaParaConfirmar =
     !exigeDataEvento || (Boolean(dataEvento) && dataEvento >= dataHojeStr && dataSelecionada <= dataEvento);
+
+  const diasPendentesMulti = useMemo(() => {
+    if (!ehModoEquipe || !resumoMultiDias.ehMultiDias || resumoMultiDias.dias.length === 0) {
+      return [];
+    }
+    return resumoMultiDias.dias.filter((d) => !horariosPorSequencia[d.diasAnt]);
+  }, [ehModoEquipe, resumoMultiDias, horariosPorSequencia]);
+
+  const sequenciaAtiva = useMemo(() => {
+    if (!ehModoEquipe || !resumoMultiDias.ehMultiDias || resumoMultiDias.dias.length === 0) {
+      return null;
+    }
+    return (
+      resumoMultiDias.dias.find((d) => d.diasAnt === sequenciaAtivaDiasAnt) ||
+      resumoMultiDias.dias[0]
+    );
+  }, [ehModoEquipe, resumoMultiDias, sequenciaAtivaDiasAnt]);
+
+  const alocacoesComHorariosCalculados = useMemo(() => {
+    if (!slotEquipeSelecionado) return [];
+    if (!resumoMultiDias.ehMultiDias) return slotEquipeSelecionado.alocacoesSugeridas;
+    return recalcularAlocacoesComHorariosPorDia(
+      slotEquipeSelecionado.alocacoesSugeridas,
+      horariosPorSequencia
+    );
+  }, [slotEquipeSelecionado, resumoMultiDias.ehMultiDias, recalcularAlocacoesComHorariosPorDia, horariosPorSequencia]);
+
+  const primeiroSlotDisponivel = useMemo(() => {
+    if (ehModoEquipe) {
+      return slotsEquipe[0]?.hora_inicio || '08:00';
+    }
+    const primeiroLivre = slots.find((s) => s.disponivel);
+    return primeiroLivre?.hora_inicio || slots[0]?.hora_inicio || '08:00';
+  }, [ehModoEquipe, slotsEquipe, slots]);
+
+  const alertaDuracaoExtensa = useMemo(() => {
+    let duracaoAtiva = duracao;
+    let horaAtiva = '';
+    if (ehModoEquipe) {
+      if (resumoMultiDias.ehMultiDias && sequenciaAtiva) {
+        duracaoAtiva = sequenciaAtiva.duracaoMin;
+        horaAtiva = horariosPorSequencia[sequenciaAtiva.diasAnt] || '';
+      } else {
+        duracaoAtiva = resumoMultiDias.duracaoTotalReal || duracao;
+        horaAtiva = slotEquipeSelecionado?.hora_inicio || '';
+      }
+    } else {
+      horaAtiva = slotSelecionado?.hora_inicio || '';
+    }
+
+    if (!horaAtiva) return null;
+    const inicioMin = timeStringToMinutesPdv(horaAtiva);
+    const primeiroMin = timeStringToMinutesPdv(primeiroSlotDisponivel);
+    if (inicioMin <= primeiroMin) return null;
+
+    const fimPrevistoMin = inicioMin + duracaoAtiva;
+    const ehExtenso = duracaoAtiva >= 240 || fimPrevistoMin > 18 * 60;
+    if (!ehExtenso) return null;
+
+    return {
+      duracaoFormatada: formatarHorasMinPdv(duracaoAtiva),
+      horaFimPrevista: minutesToTimeStringPdv(fimPrevistoMin),
+      primeiroSlot: primeiroSlotDisponivel
+    };
+  }, [
+    duracao,
+    ehModoEquipe,
+    resumoMultiDias.ehMultiDias,
+    resumoMultiDias.duracaoTotalReal,
+    sequenciaAtiva,
+    horariosPorSequencia,
+    slotEquipeSelecionado?.hora_inicio,
+    slotSelecionado?.hora_inicio,
+    primeiroSlotDisponivel
+  ]);
+
   const podeConfirmar = ehModoEquipe
     ? Boolean(
         dataEventoValidaParaConfirmar &&
           slotEquipeSelecionado &&
+          (!resumoMultiDias.ehMultiDias || diasPendentesMulti.length === 0) &&
           (modalidadeLocal !== 'externo' || (clienteSelecionadoModal && enderecoValido))
       )
     : Boolean(
@@ -549,6 +768,12 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
     }
 
     if (ehModoEquipe) {
+      if (resumoMultiDias.ehMultiDias && diasPendentesMulti.length > 0) {
+        setErro(
+          `Selecione o horário de início para: ${diasPendentesMulti.map((d) => d.rotulo).join(', ')}.`
+        );
+        return;
+      }
       if (!slotEquipeSelecionado) {
         setErro('Selecione um horário para o atendimento em equipe.');
         return;
@@ -557,9 +782,14 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         onSincronizarClienteCarrinho(clienteSelecionadoModal);
       }
 
-      const listaFinal = slotEquipeSelecionado.alocacoesSugeridas;
+      const ehMultiDias = Boolean(slotEquipeSelecionado.comboMultiDias || resumoMultiDias.ehMultiDias);
+      const listaFinal = ehMultiDias
+        ? recalcularAlocacoesComHorariosPorDia(
+            slotEquipeSelecionado.alocacoesSugeridas,
+            horariosPorSequencia
+          )
+        : slotEquipeSelecionado.alocacoesSugeridas;
       const etapasPendentes = listaFinal.filter((a) => !a.profissional_id).map((a) => a.nome_etapa);
-      const ehMultiDias = Boolean(slotEquipeSelecionado.comboMultiDias);
       const requerGerencia =
         !slotEquipeSelecionado.disponivelCompleto || etapasPendentes.length > 0 || ehMultiDias;
       const primeiraAlocada = listaFinal.find((a) => a.profissional_id);
@@ -567,11 +797,29 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         slotEquipeSelecionado.etapasDescobertas.length > 0
           ? slotEquipeSelecionado.etapasDescobertas
           : etapasPendentes;
+
+      const primeiroDiaMulti = ehMultiDias ? resumoMultiDias.dias[0] : null;
+      const horaInicioPrincipal =
+        (primeiroDiaMulti && horariosPorSequencia[primeiroDiaMulti.diasAnt]) ||
+        slotEquipeSelecionado.hora_inicio;
+      const alocsPrimeiroDia = primeiroDiaMulti
+        ? listaFinal.filter(
+            (a) => Math.max(0, Math.round(Number(a.dias_antecedencia || 0))) === primeiroDiaMulti.diasAnt
+          )
+        : listaFinal;
+      const horaFimPrincipal =
+        alocsPrimeiroDia.length > 0
+          ? alocsPrimeiroDia.reduce(
+              (maior, a) => (a.hora_fim > maior ? a.hora_fim : maior),
+              alocsPrimeiroDia[0].hora_fim
+            )
+          : slotEquipeSelecionado.hora_fim;
+
       const motivosTexto = [
         ...(slotEquipeSelecionado.motivosEscalonamento || []),
         ...(etapasSemProf.length > 0
           ? [
-              `Sem profissional livre em ${formatarDataPtBr(dataSelecionada)} às ${slotEquipeSelecionado.hora_inicio} para: ${etapasSemProf.join(', ')}`
+              `Sem profissional livre em ${formatarDataPtBr(dataSelecionada)} às ${horaInicioPrincipal} para: ${etapasSemProf.join(', ')}`
             ]
           : [])
       ]
@@ -587,6 +835,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
           : listaFinal.map((a) => a.profissional_nome).filter(Boolean).join(' + ') || 'Equipe Especializada',
         modo_atendimento: 'equipe',
         combo_multi_dias: ehMultiDias,
+        horarios_por_dia: ehMultiDias ? { ...horariosPorSequencia } : undefined,
         requer_acao_gerencia: requerGerencia,
         motivo_escalonamento: requerGerencia
           ? motivosTexto || 'Aguardando confirmação da equipe responsável.'
@@ -595,8 +844,8 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         data_agendamento: dataSelecionada,
         data_evento: exigeDataEvento ? dataEvento : null,
         hora_evento: exigeDataEvento && horaEvento ? horaEvento : null,
-        hora_inicio: slotEquipeSelecionado.hora_inicio,
-        hora_fim: slotEquipeSelecionado.hora_fim,
+        hora_inicio: horaInicioPrincipal,
+        hora_fim: horaFimPrincipal,
         modalidade_local: modalidadeLocal,
         cliente_id: clienteSelecionadoModal?.id || null,
         cliente_endereco_id: modalidadeLocal === 'externo' ? (enderecoSelecionado?.id || null) : null,
@@ -660,20 +909,20 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
       >
         {/* Cabeçalho */}
         <div className="flex items-center justify-between p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-2xl bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2.5 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 border border-emerald-500/20 shrink-0">
               <Calendar size={22} />
             </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h2 className="text-base sm:text-lg font-black tracking-tight">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-xl font-bold tracking-tight text-slate-900 dark:text-white">
                   Agendar Horário do Serviço
                 </h2>
-                <span className="px-2 py-0.5 rounded-full text-[10px] font-black uppercase tracking-wider bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30">
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30">
                   {duracao} min
                 </span>
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5 truncate max-w-md">
+              <p className="text-base font-medium text-slate-800 dark:text-slate-200 mt-0.5 truncate max-w-md">
                 {produto.nome}
               </p>
             </div>
@@ -681,7 +930,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
           <button
             type="button"
             onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+            className="p-2 rounded-xl text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer shrink-0"
           >
             <X size={20} />
           </button>
@@ -689,7 +938,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
 
         {/* Mensagem de Erro (se houver) */}
         {erro && (
-          <div className="mx-4 sm:mx-5 mt-3 p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-rose-700 dark:text-rose-300 text-xs flex items-center gap-2 shrink-0">
+          <div className="mx-4 sm:mx-5 mt-3 p-3.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/50 text-rose-700 dark:text-rose-300 text-sm font-medium flex items-center gap-2 shrink-0">
             <AlertCircle size={16} className="shrink-0" />
             <span>{erro}</span>
           </div>
@@ -700,11 +949,11 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
           {/* SEÇÃO: Identificação do Cliente */}
           <div className="space-y-2 relative">
             <div className="flex items-center justify-between gap-2">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                <User size={14} className="text-emerald-500" />
+              <label className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <User size={15} className="text-emerald-600 dark:text-emerald-400" />
                 <span>Cliente do Agendamento:</span>
                 {modalidadeLocal === 'externo' && (
-                  <span className="text-[10px] font-bold text-amber-600 dark:text-amber-400">
+                  <span className="text-xs font-bold text-amber-700 dark:text-amber-400">
                     (Obrigatório para domicílio)
                   </span>
                 )}
@@ -712,22 +961,22 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
               <button
                 type="button"
                 onClick={() => setModalNovoClienteAberto(true)}
-                className="hubi-btn-neutral inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 text-[11px] font-bold transition cursor-pointer"
+                className="hubi-btn-neutral inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/30 text-emerald-700 dark:text-emerald-400 text-xs font-bold transition cursor-pointer"
               >
-                <Plus size={12} />
+                <Plus size={13} />
                 <span>Novo Cliente</span>
               </button>
             </div>
 
             {clienteSelecionadoModal ? (
-              <div className={`p-3 rounded-xl border flex items-center justify-between gap-2 ${
+              <div className={`p-3.5 rounded-xl border flex items-center justify-between gap-2 ${
                 isDark
                   ? 'bg-emerald-950/20 border-emerald-500/30 text-white'
                   : 'bg-emerald-50/70 border-emerald-200 text-slate-900'
               }`}>
                 <div className="min-w-0">
-                  <p className="text-xs font-black truncate">{clienteSelecionadoModal.nome}</p>
-                  <p className="text-[11px] text-slate-500 dark:text-slate-400 truncate">
+                  <p className="text-sm font-bold truncate">{clienteSelecionadoModal.nome}</p>
+                  <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
                     {clienteSelecionadoModal.whatsapp || clienteSelecionadoModal.telefone || 'Sem WhatsApp'}
                     {clienteSelecionadoModal.numero_documento ? ` • Doc: ${clienteSelecionadoModal.numero_documento}` : ''}
                   </p>
@@ -739,7 +988,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                     setBuscaCliente('');
                     setDropdownClientesAberto(true);
                   }}
-                  className="px-2.5 py-1 rounded-lg text-[11px] font-bold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:border-emerald-500 transition shrink-0 cursor-pointer"
+                  className="px-3 py-1.5 rounded-lg text-xs font-bold border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-800 dark:text-slate-200 hover:border-emerald-500 transition shrink-0 cursor-pointer"
                 >
                   Trocar
                 </button>
@@ -747,7 +996,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
             ) : (
               <div className="relative">
                 <div className="relative flex items-center">
-                  <Search size={14} className="absolute left-3 text-slate-400 pointer-events-none" />
+                  <Search size={15} className="absolute left-3.5 text-slate-400 pointer-events-none" />
                   <input
                     type="text"
                     value={buscaCliente}
@@ -757,10 +1006,10 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                       setDropdownClientesAberto(true);
                     }}
                     placeholder="Buscar cliente por nome, WhatsApp ou CPF..."
-                    className={`w-full pl-9 pr-8 py-2.5 rounded-xl border text-xs font-semibold focus:outline-none focus:border-emerald-500 ${
+                    className={`w-full pl-10 pr-8 py-2.5 rounded-xl border text-sm font-semibold focus:outline-none focus:border-emerald-500 ${
                       isDark
                         ? 'bg-slate-900 border-slate-700 text-white placeholder:text-slate-500'
-                        : 'bg-slate-50 border-slate-200 text-slate-900 placeholder:text-slate-400'
+                        : 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-500'
                     }`}
                   />
                   {buscaCliente && (
@@ -769,7 +1018,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                       onClick={() => setBuscaCliente('')}
                       className="absolute right-2.5 p-1 text-slate-400 hover:text-slate-600 cursor-pointer"
                     >
-                      <X size={13} />
+                      <X size={14} />
                     </button>
                   )}
                 </div>
@@ -779,12 +1028,12 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                     isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-200 text-slate-900'
                   }`}>
                     {carregandoClientes ? (
-                      <div className="p-3 text-xs text-slate-400 flex items-center justify-center gap-2">
-                        <Loader2 size={14} className="animate-spin text-emerald-500" />
+                      <div className="p-3 text-sm text-slate-400 flex items-center justify-center gap-2">
+                        <Loader2 size={15} className="animate-spin text-emerald-500" />
                         <span>Carregando clientes...</span>
                       </div>
                     ) : clientesFiltrados.length === 0 ? (
-                      <div className="p-3 text-center text-xs text-slate-500 space-y-2">
+                      <div className="p-3 text-center text-sm text-slate-600 dark:text-slate-400 space-y-2">
                         <p>Nenhum cliente encontrado.</p>
                         <button
                           type="button"
@@ -792,7 +1041,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                             setDropdownClientesAberto(false);
                             setModalNovoClienteAberto(true);
                           }}
-                          className="hubi-btn-neutral inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-[11px] font-bold cursor-pointer"
+                          className="hubi-btn-neutral inline-flex items-center gap-1 px-3 py-1.5 rounded-xl bg-emerald-600 text-white text-xs font-bold cursor-pointer"
                         >
                           <Plus size={12} />
                           <span>Cadastrar Novo Cliente</span>
@@ -808,20 +1057,20 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                             setBuscaCliente('');
                             setDropdownClientesAberto(false);
                           }}
-                          className={`w-full px-3 py-2.5 text-left border-b last:border-b-0 flex items-center justify-between gap-2 transition cursor-pointer ${
+                          className={`w-full px-3.5 py-2.5 text-left border-b last:border-b-0 flex items-center justify-between gap-2 transition cursor-pointer ${
                             isDark
                               ? 'border-slate-800 hover:bg-slate-800/80'
                               : 'border-slate-100 hover:bg-slate-50'
                           }`}
                         >
                           <div className="min-w-0">
-                            <span className="text-xs font-bold block truncate">{c.nome}</span>
-                            <span className="text-[11px] text-slate-500 dark:text-slate-400 block truncate">
+                            <span className="text-sm font-bold block truncate">{c.nome}</span>
+                            <span className="text-xs text-slate-600 dark:text-slate-400 block truncate">
                               {c.whatsapp || c.telefone || 'Sem telefone'}
                               {c.numero_documento ? ` • ${c.numero_documento}` : ''}
                             </span>
                           </div>
-                          <span className="text-[10px] font-bold text-emerald-600 dark:text-emerald-400 shrink-0">
+                          <span className="text-xs font-bold text-emerald-700 dark:text-emerald-400 shrink-0">
                             Selecionar
                           </span>
                         </button>
@@ -835,45 +1084,45 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
 
           {/* PASSO 1: Local de Prestação do Serviço */}
           <div className="space-y-2">
-            <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-              <MapPin size={14} className="text-emerald-500" />
+            <label className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+              <MapPin size={15} className="text-emerald-600 dark:text-emerald-400" />
               <span>1. Onde o serviço será realizado?</span>
             </label>
 
             {modoFixo ? (
-              <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-xs font-semibold flex items-center gap-2 text-slate-700 dark:text-slate-300">
-                {modoFixo === 'loja' ? <Building2 size={16} className="text-emerald-500" /> : <Home size={16} className="text-emerald-500" />}
+              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-sm font-semibold flex items-center gap-2 text-slate-800 dark:text-slate-200">
+                {modoFixo === 'loja' ? <Building2 size={16} className="text-emerald-600 dark:text-emerald-400" /> : <Home size={16} className="text-emerald-600 dark:text-emerald-400" />}
                 <span>
                   {modoFixo === 'loja'
                     ? 'Prestação na própria loja (Balcão)'
                     : 'Prestação externa (No endereço do cliente)'}
                 </span>
-                <span className="text-[10px] text-slate-400 font-bold ml-auto">(Fixo para este serviço)</span>
+                <span className="text-xs text-slate-500 dark:text-slate-400 font-bold ml-auto">(Fixo para este serviço)</span>
               </div>
             ) : (
-              <div className="grid grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
                   onClick={() => setModalidadeLocal('loja')}
-                  className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
+                  className={`p-3 rounded-xl border text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
                     modalidadeLocal === 'loja'
                       ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300'
+                      : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-slate-400'
                   }`}
                 >
-                  <Building2 size={15} />
+                  <Building2 size={16} />
                   <span>Na Loja (Presencial)</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setModalidadeLocal('externo')}
-                  className={`p-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
+                  className={`p-3 rounded-xl border text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
                     modalidadeLocal === 'externo'
                       ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                      : 'bg-slate-50 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-700 dark:text-slate-300 hover:border-slate-300'
+                      : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-slate-400'
                   }`}
                 >
-                  <Home size={15} />
+                  <Home size={16} />
                   <span>Externo (Domicílio)</span>
                 </button>
               </div>
@@ -958,23 +1207,23 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
 
           {/* PASSO 2: Seleção do Profissional (ou informativo de equipe automática) */}
           {ehModoEquipe ? (
-            <div className="p-3.5 rounded-2xl border border-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 dark:border-emerald-500/30 flex items-start gap-3">
-              <div className="w-9 h-9 rounded-xl bg-emerald-300 text-black border border-emerald-400 flex items-center justify-center shrink-0">
+            <div className="p-4 rounded-2xl border border-emerald-300 bg-emerald-50 dark:bg-emerald-500/10 dark:border-emerald-500/30 flex items-start gap-3">
+              <div className="w-10 h-10 rounded-xl bg-emerald-300 text-black border border-emerald-400 flex items-center justify-center shrink-0">
                 <Users className="w-5 h-5" />
               </div>
-              <div className="space-y-0.5 text-xs text-black dark:text-slate-100">
-                <span className="font-black uppercase tracking-wider block">
+              <div className="space-y-1 text-sm text-slate-900 dark:text-slate-100">
+                <span className="font-bold uppercase tracking-wider block text-xs">
                   Alocação Automática de Equipe ({etapasEquipe.length} etapas)
                 </span>
                 <p className="leading-relaxed">
-                  Informe apenas a data e o horário desejado abaixo. O sistema escalará automaticamente um profissional habilitado e livre para cada serviço do combo, ou encaminhará à Gerência caso haja conflito de agenda.
+                  Informe as datas e escolha os horários abaixo. O sistema escalará automaticamente um profissional habilitado e livre para cada serviço do combo, ou encaminhará à Gerência caso haja conflito de agenda.
                 </p>
               </div>
             </div>
           ) : (
           <div className="space-y-2">
-            <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-              <UserCheck size={14} className="text-emerald-500" />
+            <label className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+              <UserCheck size={15} className="text-emerald-600 dark:text-emerald-400" />
               <span>2. Escolha o Profissional / Atendente:</span>
             </label>
 
@@ -1071,23 +1320,23 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
 
           {/* PASSO 3: Data do Evento (quando exigida) + Data de Início livre */}
           {exigeDataEvento && (
-            <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 space-y-3">
+            <div className="p-4 rounded-2xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 space-y-3.5">
               <div className="flex items-center justify-between gap-2 flex-wrap">
-                <label className="text-xs font-extrabold text-black dark:text-white flex items-center gap-1.5">
-                  <Calendar size={14} className="text-emerald-600" />
+                <label className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                  <Calendar size={16} className="text-emerald-600 dark:text-emerald-400" />
                   <span>{ehModoEquipe ? '2A. Data do Evento (Obrigatória)' : '3A. Data do Evento (Obrigatória)'}</span>
                 </label>
                 {dataEvento && (
-                  <span className="text-xs font-extrabold text-emerald-700 dark:text-emerald-400">
+                  <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
                     {formatarDataPtBr(dataEvento)}
                     {horaEvento ? ` às ${horaEvento}` : ''}
                   </span>
                 )}
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[11px] font-bold text-slate-800 dark:text-slate-200 block mb-1">
+                  <label className="text-sm font-bold text-slate-900 dark:text-slate-100 block mb-1.5">
                     Data do Evento
                   </label>
                   <input
@@ -1095,25 +1344,25 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                     min={dataHojeStr}
                     value={dataEvento}
                     onChange={(e) => atualizarDataEvento(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-black dark:text-white focus:outline-none focus:border-emerald-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-base font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
                 <div>
-                  <label className="text-[11px] font-bold text-slate-800 dark:text-slate-200 block mb-1">
+                  <label className="text-sm font-bold text-slate-900 dark:text-slate-100 block mb-1.5">
                     Horário do Evento (opcional)
                   </label>
                   <input
                     type="time"
                     value={horaEvento}
                     onChange={(e) => setHoraEvento(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold text-black dark:text-white focus:outline-none focus:border-emerald-500"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-base font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
                   />
                 </div>
               </div>
 
               {dataEvento && maiorAntecedenciaIdeal > 0 && (
-                <div className="p-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-[11px] text-slate-800 dark:text-slate-200 flex items-start gap-2">
-                  <Info className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <div className="p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm leading-relaxed text-slate-900 dark:text-slate-100 flex items-start gap-2.5">
+                  <Info className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-1" />
                   <span>
                     <strong>Orientação de prazo ideal:</strong> este serviço recomenda iniciar com{' '}
                     <strong>
@@ -1131,9 +1380,9 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
 
           {/* Data do Atendimento / Início */}
           <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                <Calendar size={14} className="text-emerald-500" />
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <label className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <Calendar size={16} className="text-emerald-600 dark:text-emerald-400" />
                 <span>
                   {exigeDataEvento
                     ? ehModoEquipe
@@ -1144,14 +1393,14 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                       : '3. Data do Serviço:'}
                 </span>
               </label>
-              <div className="flex items-center gap-1">
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => aplicarAtalhoData(0)}
-                  className={`px-2 py-0.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                  className={`px-3 py-1.5 rounded-lg text-sm font-semibold border transition cursor-pointer ${
                     dataSelecionada === hojeStr()
                       ? 'bg-emerald-600 text-white border-emerald-600'
-                      : 'bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400'
+                      : 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-slate-400'
                   }`}
                 >
                   Hoje
@@ -1159,14 +1408,22 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                 <button
                   type="button"
                   onClick={() => aplicarAtalhoData(1)}
-                  className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-slate-300 transition cursor-pointer"
+                  className={`px-3 py-1.5 rounded-lg text-sm font-semibold border transition cursor-pointer ${
+                    dataSelecionada === somarDiasYmdPdv(hojeStr(), 1)
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-slate-400'
+                  }`}
                 >
                   Amanhã
                 </button>
                 <button
                   type="button"
                   onClick={() => aplicarAtalhoData(2)}
-                  className="px-2 py-0.5 rounded-lg text-[11px] font-bold bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-400 hover:border-slate-300 transition cursor-pointer"
+                  className={`px-3 py-1.5 rounded-lg text-sm font-semibold border transition cursor-pointer ${
+                    dataSelecionada === somarDiasYmdPdv(hojeStr(), 2)
+                      ? 'bg-emerald-600 text-white border-emerald-600'
+                      : 'bg-slate-100 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-slate-400'
+                  }`}
                 >
                   +2 dias
                 </button>
@@ -1187,47 +1444,94 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                   setDataSelecionada(v < dataHojeStr ? dataHojeStr : v);
                 }
               }}
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-bold focus:outline-none focus:border-emerald-500"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-base font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
             />
           </div>
 
           {/* PASSO 4: Grade de Horários Disponíveis (Slots) */}
-          <div className="space-y-2">
+          <div className="space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                <Clock size={14} className="text-emerald-500" />
-                <span>{ehModoEquipe ? '3. Horário de Início do Pacote:' : '4. Horário do Atendimento:'}</span>
+              <label className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
+                <Clock size={16} className="text-emerald-600 dark:text-emerald-400" />
+                <span>
+                  {ehModoEquipe
+                    ? resumoMultiDias.ehMultiDias
+                      ? '3. Horários por Dia / Sequência:'
+                      : '3. Horário de Início do Pacote:'
+                    : '4. Horário do Atendimento:'}
+                </span>
               </label>
               {ehModoEquipe && resumoMultiDias.ehMultiDias ? (
-                <span className="text-xs font-extrabold text-black dark:text-white">
+                <span className="text-sm font-bold text-slate-900 dark:text-slate-100">
                   Cronograma Multi-Dias ({resumoMultiDias.totalDias} {resumoMultiDias.totalDias === 1 ? 'dia' : 'dias'} • {formatarHorasMinPdv(resumoMultiDias.duracaoTotalReal)} no total)
                 </span>
               ) : (ehModoEquipe ? slotEquipeSelecionado : slotSelecionado) ? (
-                <span className="text-xs font-black text-emerald-600 dark:text-emerald-400">
+                <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
                   {(ehModoEquipe ? slotEquipeSelecionado : slotSelecionado)?.hora_inicio} às {(ehModoEquipe ? slotEquipeSelecionado : slotSelecionado)?.hora_fim}
                 </span>
               ) : null}
             </div>
 
             {ehModoEquipe && resumoMultiDias.ehMultiDias && resumoMultiDias.dias.length > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5">
-                {resumoMultiDias.dias.map((d) => (
-                  <span
-                    key={d.diasAnt}
-                    className="px-2 py-0.5 rounded-lg bg-slate-100 border border-slate-200 text-black text-[11px] font-semibold"
-                  >
-                    {d.rotulo}: <strong>{d.duracaoMin} min</strong>
-                  </span>
-                ))}
+              <div className="space-y-2">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  {resumoMultiDias.dias.map((d) => {
+                    const ehAtiva = sequenciaAtiva?.diasAnt === d.diasAnt;
+                    const horaEscolhida = horariosPorSequencia[d.diasAnt];
+                    return (
+                      <button
+                        key={d.diasAnt}
+                        type="button"
+                        onClick={() => setSequenciaAtivaDiasAnt(d.diasAnt)}
+                        className={`p-3 rounded-xl border text-left transition cursor-pointer flex flex-col gap-1 ${
+                          ehAtiva
+                            ? isDark
+                              ? 'bg-emerald-500/15 border-emerald-400 ring-2 ring-emerald-400/30 text-white'
+                              : 'bg-emerald-50 border-emerald-500 ring-2 ring-emerald-400/40 text-slate-900'
+                            : isDark
+                            ? 'bg-slate-800/80 border-slate-700 text-slate-200 hover:border-slate-500'
+                            : 'bg-white border-slate-300 text-slate-900 hover:border-slate-400'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-sm font-bold">{d.rotulo}</span>
+                          <span className="text-xs font-bold px-2 py-0.5 rounded-md bg-slate-200/80 dark:bg-slate-700 text-slate-900 dark:text-slate-100">
+                            {formatarHorasMinPdv(d.duracaoMin)}
+                          </span>
+                        </div>
+                        <span className="text-xs font-medium text-slate-600 dark:text-slate-300">
+                          {formatarDataPtBr(d.dataExecucao)}
+                        </span>
+                        <div className="mt-1">
+                          {horaEscolhida ? (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-xs font-bold bg-emerald-200 text-black dark:bg-emerald-500/25 dark:text-emerald-300">
+                              ✓ {horaEscolhida}
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-xs font-semibold bg-amber-100 text-amber-900 dark:bg-amber-500/20 dark:text-amber-300">
+                              Selecionar horário
+                            </span>
+                          )}
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {sequenciaAtiva && (
+                  <p className="text-sm font-medium text-slate-800 dark:text-slate-200">
+                    Definindo horário de início para <strong>{sequenciaAtiva.rotulo}</strong> ({formatarDataPtBr(sequenciaAtiva.dataExecucao)} • {formatarHorasMinPdv(sequenciaAtiva.duracaoMin)}):
+                  </p>
+                )}
               </div>
             )}
 
             {exigeDataEvento && !dataEvento ? (
-              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 text-center text-xs font-semibold text-black dark:text-slate-200">
+              <div className="p-4 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 text-center text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Informe a <strong>Data do Evento</strong> acima para visualizar os horários disponíveis.
               </div>
             ) : carregandoSlots ? (
-              <div className="py-8 text-center text-xs text-slate-400 flex flex-col items-center justify-center gap-2">
+              <div className="py-8 text-center text-sm text-slate-600 dark:text-slate-300 flex flex-col items-center justify-center gap-2">
                 <Loader2 size={22} className="animate-spin text-emerald-500" />
                 <span>
                   {ehModoEquipe
@@ -1237,78 +1541,137 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
               </div>
             ) : ehModoEquipe ? (
               slotsEquipe.length === 0 ? (
-                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-center text-xs text-slate-500 space-y-1">
-                  <p className="font-semibold text-black dark:text-slate-200">
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-center text-sm text-slate-600 dark:text-slate-300 space-y-1">
+                  <p className="font-semibold text-slate-900 dark:text-slate-100">
                     Nenhum horário disponível para equipe nesta data.
                   </p>
-                  <p className="text-[11px]">
+                  <p className="text-xs">
                     Verifique o expediente dos colaboradores ou selecione outro dia acima.
                   </p>
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto p-1">
+                  <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 max-h-52 overflow-y-auto p-1">
                     {slotsEquipe.map((slot) => {
-                      const ehSel = slotEquipeSelecionado?.hora_inicio === slot.hora_inicio;
-                      const ehSlotMulti = Boolean(slot.comboMultiDias || resumoMultiDias.ehMultiDias);
+                      const ehMulti = resumoMultiDias.ehMultiDias && sequenciaAtiva !== null;
+                      const ehSel = ehMulti
+                        ? horariosPorSequencia[sequenciaAtiva.diasAnt] === slot.hora_inicio
+                        : slotEquipeSelecionado?.hora_inicio === slot.hora_inicio;
+
                       return (
                         <button
                           key={slot.hora_inicio}
                           type="button"
                           onClick={() => {
-                            setSlotEquipeSelecionado(slot);
+                            if (ehMulti && sequenciaAtiva) {
+                              const novoMapa = {
+                                ...horariosPorSequencia,
+                                [sequenciaAtiva.diasAnt]: slot.hora_inicio
+                              };
+                              setHorariosPorSequencia(novoMapa);
+                              if (
+                                !slotEquipeSelecionado ||
+                                sequenciaAtiva.diasAnt === resumoMultiDias.dias[0]?.diasAnt
+                              ) {
+                                setSlotEquipeSelecionado(slot);
+                              }
+                              const proximoPendente = resumoMultiDias.dias.find(
+                                (d) => d.diasAnt !== sequenciaAtiva.diasAnt && !novoMapa[d.diasAnt]
+                              );
+                              if (proximoPendente) {
+                                setSequenciaAtivaDiasAnt(proximoPendente.diasAnt);
+                              }
+                            } else {
+                              setSlotEquipeSelecionado(slot);
+                            }
                           }}
-                          className={`p-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center cursor-pointer ${
+                          className={`py-3 px-3 rounded-xl border transition flex items-center justify-center cursor-pointer ${
                             ehSel
-                              ? 'bg-emerald-300 text-black border-emerald-400 shadow-sm ring-2 ring-emerald-400/50'
-                              : slot.disponivelCompleto || ehSlotMulti
-                              ? 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-black dark:text-white hover:border-emerald-500'
-                              : 'bg-amber-50 dark:bg-amber-500/10 border-amber-300 dark:border-amber-500/30 text-black dark:text-amber-300 hover:border-amber-500'
+                              ? 'bg-emerald-200 dark:bg-emerald-500/25 text-slate-950 dark:text-emerald-200 border-emerald-500 shadow-sm ring-2 ring-emerald-400/50'
+                              : isDark
+                              ? 'bg-slate-800 border-slate-700 text-slate-100 hover:border-emerald-400'
+                              : 'bg-white border-slate-300 text-slate-900 hover:border-emerald-500'
                           }`}
                         >
-                          <span className="font-mono font-black">{slot.hora_inicio}</span>
-                          <span className="text-[9px] opacity-80">
-                            {ehSlotMulti ? 'Início preferencial' : `até ${slot.hora_fim}`}
-                          </span>
-                          <span className={`mt-1 px-1.5 py-0.5 rounded text-[9px] font-extrabold ${
-                            ehSlotMulti
-                              ? 'bg-slate-100 text-black border border-slate-300'
-                              : slot.disponivelCompleto
-                              ? 'bg-emerald-100 text-emerald-900'
-                              : 'bg-amber-200 text-black'
-                          }`}>
-                            {ehSlotMulti
-                              ? 'Pré-Agenda'
-                              : slot.disponivelCompleto
-                              ? 'Equipe livre'
-                              : `${slot.etapasDescobertas.length} pend.`}
-                          </span>
+                          <span className="font-mono text-base sm:text-lg font-bold">{slot.hora_inicio}</span>
                         </button>
                       );
                     })}
                   </div>
 
+                  {ehModoEquipe && resumoMultiDias.ehMultiDias && diasPendentesMulti.length > 0 && (
+                    <div className="p-3 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 text-sm font-semibold text-slate-800 dark:text-slate-200">
+                      Falta selecionar horário para:{' '}
+                      <span className="text-amber-700 dark:text-amber-300">
+                        {diasPendentesMulti.map((d) => `${d.rotulo} (${formatarDataPtBr(d.dataExecucao)})`).join(', ')}
+                      </span>
+                    </div>
+                  )}
+
+                  {alertaDuracaoExtensa && (
+                    <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 text-amber-950 dark:text-amber-100 space-y-2.5">
+                      <div className="flex items-start gap-2.5 text-sm font-medium leading-relaxed">
+                        <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                        <span>
+                          Atenção: este dia possui <strong>{alertaDuracaoExtensa.duracaoFormatada}</strong> de atendimento (término previsto às{' '}
+                          <strong>{alertaDuracaoExtensa.horaFimPrevista}</strong>). Como é um cronograma muito extenso, recomendamos iniciar no primeiro horário (
+                          <strong>{alertaDuracaoExtensa.primeiroSlot}</strong>).
+                        </span>
+                      </div>
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const primeiroObj =
+                              slotsEquipe.find((s) => s.hora_inicio === alertaDuracaoExtensa.primeiroSlot) ||
+                              slotsEquipe[0];
+                            if (!primeiroObj) return;
+                            if (resumoMultiDias.ehMultiDias && sequenciaAtiva) {
+                              setHorariosPorSequencia((prev) => ({
+                                ...prev,
+                                [sequenciaAtiva.diasAnt]: primeiroObj.hora_inicio
+                              }));
+                              if (
+                                !slotEquipeSelecionado ||
+                                sequenciaAtiva.diasAnt === resumoMultiDias.dias[0]?.diasAnt
+                              ) {
+                                setSlotEquipeSelecionado(primeiroObj);
+                              }
+                            } else {
+                              setSlotEquipeSelecionado(primeiroObj);
+                            }
+                          }}
+                          className="px-3.5 py-2 rounded-xl text-sm font-bold border border-amber-400 dark:border-amber-500/50 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 hover:bg-amber-100 dark:hover:bg-slate-700 transition cursor-pointer"
+                        >
+                          Usar primeiro horário ({alertaDuracaoExtensa.primeiroSlot})
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Resumo Somente Leitura da Alocação Automática por Etapa */}
-                  {slotEquipeSelecionado && slotEquipeSelecionado.alocacoesSugeridas.length > 0 && (
+                  {slotEquipeSelecionado && alocacoesComHorariosCalculados.length > 0 && (
                     <div className="p-3.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/40 space-y-2.5">
                       <div className="flex items-center justify-between gap-2 flex-wrap">
-                        <span className="text-xs font-black text-black dark:text-white">
-                          Alocação Automática por Etapa ({slotEquipeSelecionado.hora_inicio}–{slotEquipeSelecionado.hora_fim})
+                        <span className="text-sm font-bold text-slate-900 dark:text-white">
+                          {resumoMultiDias.ehMultiDias
+                            ? 'Alocação Automática por Etapa'
+                            : `Alocação Automática por Etapa (${slotEquipeSelecionado.hora_inicio}–${slotEquipeSelecionado.hora_fim})`}
                         </span>
                         {!slotEquipeSelecionado.disponivelCompleto ? (
-                          <span className="px-2 py-0.5 rounded-lg bg-amber-200 text-black border border-amber-400 text-[10px] font-extrabold">
+                          <span className="px-2.5 py-0.5 rounded-lg bg-amber-200 text-black border border-amber-400 text-xs font-bold">
                             Escalonado para Gerência / Proprietário
                           </span>
                         ) : (
-                          <span className="px-2 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 border border-emerald-300 text-[10px] font-extrabold">
+                          <span className="px-2.5 py-0.5 rounded-lg bg-emerald-100 text-emerald-900 border border-emerald-300 text-xs font-bold">
                             Equipe 100% Alocada
                           </span>
                         )}
                       </div>
 
                       {slotEquipeSelecionado.comboMultiDias && (
-                        <div className="p-2.5 rounded-xl border border-emerald-300 bg-emerald-50 text-black text-xs flex items-start gap-2">
-                          <Calendar className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />
+                        <div className="p-3 rounded-xl border border-emerald-300 bg-emerald-50 text-black text-sm flex items-start gap-2 leading-relaxed">
+                          <Calendar className="w-4 h-4 text-emerald-700 shrink-0 mt-1" />
                           <span>
                             <strong>Pré-Agenda Multi-Dias:</strong>{' '}
                             {slotEquipeSelecionado.excedeLimiteHorasDia
@@ -1320,8 +1683,8 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                       )}
 
                       {!slotEquipeSelecionado.disponivelCompleto && (
-                        <div className="p-2.5 rounded-xl border border-amber-300 bg-amber-50 text-black text-xs flex items-start gap-2">
-                          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                        <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-black text-sm flex items-start gap-2 leading-relaxed">
+                          <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-1" />
                           <span>
                             Há indisponibilidade automática nesta data/hora ({slotEquipeSelecionado.etapasDescobertas.join(', ')}). A solicitação será encaminhada para confirmação da <strong>Gerência/Proprietário</strong> e você poderá registrar o pedido como pendente de confirmação.
                           </span>
@@ -1329,32 +1692,32 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                       )}
 
                       <div className="space-y-1.5">
-                        {slotEquipeSelecionado.alocacoesSugeridas.map((aloc, idx) => (
+                        {alocacoesComHorariosCalculados.map((aloc, idx) => (
                           <div
                             key={aloc.etapa_id}
                             className="p-2.5 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 flex items-center justify-between gap-2"
                           >
                             <div className="min-w-0">
-                              <span className="text-xs font-bold text-black dark:text-white block truncate">
+                              <span className="text-sm font-bold text-slate-900 dark:text-white block truncate">
                                 {idx + 1}. {aloc.nome_etapa}
                               </span>
                               <div className="flex items-center gap-1.5 flex-wrap mt-0.5">
-                                {slotEquipeSelecionado.comboMultiDias && aloc.data_execucao && (
-                                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-black border border-slate-300 text-[10px] font-bold">
+                                {(slotEquipeSelecionado.comboMultiDias || resumoMultiDias.ehMultiDias) && aloc.data_execucao && (
+                                  <span className="px-2 py-0.5 rounded bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-600 text-xs font-bold">
                                     {formatarDataPtBr(aloc.data_execucao)}
                                   </span>
                                 )}
-                                <span className="text-[11px] font-mono text-slate-600 dark:text-slate-400">
+                                <span className="text-xs font-mono font-semibold text-slate-700 dark:text-slate-300">
                                   {aloc.hora_inicio} – {aloc.hora_fim} ({aloc.duracao_minutos} min)
                                 </span>
                               </div>
                             </div>
                             {aloc.profissional_id && aloc.profissional_nome ? (
-                              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-300 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30 text-[11px] font-bold shrink-0">
+                              <span className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-900 border border-emerald-300 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30 text-xs font-bold shrink-0">
                                 {aloc.profissional_nome}
                               </span>
                             ) : (
-                              <span className="px-2.5 py-1 rounded-lg bg-amber-100 text-black border border-amber-300 text-[11px] font-bold shrink-0">
+                              <span className="px-2.5 py-1 rounded-lg bg-amber-100 text-black border border-amber-300 text-xs font-bold shrink-0">
                                 Aguardando Gerência
                               </span>
                             )}
@@ -1366,47 +1729,75 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                 </div>
               )
             ) : slots.length === 0 ? (
-              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-center text-xs text-slate-400 space-y-1">
-                <p className="font-semibold text-slate-600 dark:text-slate-300">
+              <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-center text-sm text-slate-600 dark:text-slate-300 space-y-1">
+                <p className="font-semibold text-slate-900 dark:text-slate-100">
                   Nenhum horário disponível para esta data.
                 </p>
-                <p className="text-[11px]">
+                <p className="text-xs">
                   O profissional pode não ter expediente neste dia da semana ou todos os horários já foram reservados.
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2 max-h-48 overflow-y-auto p-1">
-                {slots.map((slot) => {
-                  const ehSelecionado = slotSelecionado?.hora_inicio === slot.hora_inicio;
-                  return (
-                    <button
-                      key={slot.hora_inicio}
-                      type="button"
-                      disabled={!slot.disponivel}
-                      onClick={() => setSlotSelecionado(slot)}
-                      title={slot.disponivel ? `${slot.hora_inicio} às ${slot.hora_fim}` : (slot.motivo_indisponibilidade || 'Indisponível')}
-                      className={`p-2 rounded-xl text-xs font-bold border transition flex flex-col items-center justify-center cursor-pointer ${
-                        !slot.disponivel
-                          ? 'opacity-35 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-800 cursor-not-allowed text-slate-400'
-                          : ehSelecionado
-                          ? 'bg-emerald-600 text-white border-emerald-600 shadow-md shadow-emerald-600/20 font-black scale-102 ring-1 ring-emerald-400'
-                          : 'bg-white dark:bg-slate-800 border-slate-200 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-emerald-500'
-                      }`}
-                    >
-                      <span className="font-mono">{slot.hora_inicio}</span>
-                      <span className={`text-[9px] ${ehSelecionado ? 'text-white/80' : 'text-slate-400'}`}>
-                        até {slot.hora_fim}
+              <div className="space-y-3">
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 max-h-52 overflow-y-auto p-1">
+                  {slots.map((slot) => {
+                    const ehSelecionado = slotSelecionado?.hora_inicio === slot.hora_inicio;
+                    return (
+                      <button
+                        key={slot.hora_inicio}
+                        type="button"
+                        disabled={!slot.disponivel}
+                        onClick={() => setSlotSelecionado(slot)}
+                        title={slot.disponivel ? `${slot.hora_inicio} às ${slot.hora_fim}` : (slot.motivo_indisponibilidade || 'Indisponível')}
+                        className={`py-3 px-3 rounded-xl border transition flex items-center justify-center cursor-pointer ${
+                          !slot.disponivel
+                            ? 'opacity-35 bg-slate-100 dark:bg-slate-800 border-slate-200 dark:border-slate-800 cursor-not-allowed text-slate-400'
+                            : ehSelecionado
+                            ? 'bg-emerald-200 dark:bg-emerald-500/25 text-slate-950 dark:text-emerald-200 border-emerald-500 shadow-sm ring-2 ring-emerald-400/50'
+                            : isDark
+                            ? 'bg-slate-800 border-slate-700 text-slate-100 hover:border-emerald-400'
+                            : 'bg-white border-slate-300 text-slate-900 hover:border-emerald-500'
+                        }`}
+                      >
+                        <span className="font-mono text-base sm:text-lg font-bold">{slot.hora_inicio}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {alertaDuracaoExtensa && (
+                  <div className="p-3.5 rounded-xl border border-amber-300 dark:border-amber-500/40 bg-amber-50 dark:bg-amber-500/10 text-amber-950 dark:text-amber-100 space-y-2.5">
+                    <div className="flex items-start gap-2.5 text-sm font-medium leading-relaxed">
+                      <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                      <span>
+                        Atenção: este dia possui <strong>{alertaDuracaoExtensa.duracaoFormatada}</strong> de atendimento (término previsto às{' '}
+                        <strong>{alertaDuracaoExtensa.horaFimPrevista}</strong>). Como é um cronograma muito extenso, recomendamos iniciar no primeiro horário (
+                        <strong>{alertaDuracaoExtensa.primeiroSlot}</strong>).
                       </span>
-                    </button>
-                  );
-                })}
+                    </div>
+                    <div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const primeiroObj =
+                            slots.find((s) => s.disponivel && s.hora_inicio === alertaDuracaoExtensa.primeiroSlot) ||
+                            slots.find((s) => s.disponivel);
+                          if (primeiroObj) setSlotSelecionado(primeiroObj);
+                        }}
+                        className="px-3.5 py-2 rounded-xl text-sm font-bold border border-amber-400 dark:border-amber-500/50 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 hover:bg-amber-100 dark:hover:bg-slate-700 transition cursor-pointer"
+                      >
+                        Usar primeiro horário ({alertaDuracaoExtensa.primeiroSlot})
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
 
           {/* PASSO 5: Observações adicionais */}
           <div className="space-y-1.5 pt-1">
-            <label className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
+            <label className="text-sm font-bold text-slate-900 dark:text-slate-100 block">
               Observações / Instruções para o Atendimento (Opcional):
             </label>
             <input
@@ -1414,7 +1805,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
               placeholder="Ex: Cliente tem preferência por corte na tesoura"
               value={observacoes}
               onChange={(e) => setObservacoes(e.target.value)}
-              className="w-full px-3.5 py-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-xs font-semibold focus:outline-none focus:border-emerald-500"
+              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-base font-semibold text-slate-900 dark:text-slate-100 focus:outline-none focus:border-emerald-500"
             />
           </div>
         </div>
@@ -1424,8 +1815,10 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
           <button
             type="button"
             onClick={onClose}
-            className={`px-4 py-2.5 rounded-xl text-xs transition cursor-pointer ${
-              isDark ? 'font-bold text-slate-400 hover:bg-slate-800' : 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black font-semibold'
+            className={`px-4 py-2.5 rounded-xl text-sm font-bold border transition cursor-pointer ${
+              isDark
+                ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
+                : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300'
             }`}
           >
             Cancelar
@@ -1435,9 +1828,9 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
             type="button"
             onClick={handleConfirmar}
             disabled={!podeConfirmar}
-            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-sm font-bold shadow-xs transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
           >
-            <Check size={15} />
+            <Check size={16} />
             <span>
               {ehModoEquipe && slotEquipeSelecionado && !slotEquipeSelecionado.disponivelCompleto
                 ? 'Encaminhar à Gerência / Registrar Pendente'

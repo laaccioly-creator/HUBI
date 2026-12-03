@@ -1283,7 +1283,7 @@ export const agendamentoService = {
   async criarAgendamento(params: {
     lojaId: string;
     produtoId: string;
-    profissionalId: string;
+    profissionalId: string | null;
     clienteNome: string;
     clienteWhatsapp: string;
     dataAgendamento: string; // 'YYYY-MM-DD'
@@ -1297,14 +1297,26 @@ export const agendamentoService = {
     enderecoPrestacaoSnapshot?: string | null;
     observacoes?: string | null;
     criadoPorUsuarioId?: string | null;
+    horariosPorDia?: Record<number, string>;
+    alocacoesEquipe?: AlocacaoEtapaSugerida[];
   }): Promise<AgendamentoServico> {
     const dataHoraInicio = new Date(`${params.dataAgendamento}T${params.horaInicio}:00`).toISOString();
     const dataHoraFim = new Date(`${params.dataAgendamento}T${params.horaFim}:00`).toISOString();
+    const temEquipe = Array.isArray(params.alocacoesEquipe) && params.alocacoesEquipe.length > 0;
+    const datasAloc = new Set(
+      (params.alocacoesEquipe || [])
+        .map((al) => al.data_execucao || params.dataAgendamento)
+        .filter(Boolean)
+    );
+    const ehMultiDias =
+      datasAloc.size > 1 ||
+      Boolean(params.horariosPorDia && Object.keys(params.horariosPorDia).length > 1);
 
     const payload = {
       loja_id: params.lojaId,
       produto_id: params.produtoId,
       profissional_id: params.profissionalId,
+      ...(temEquipe ? { modo_atendimento: 'equipe', combo_multi_dias: ehMultiDias } : {}),
       cliente_nome: params.clienteNome.trim(),
       cliente_whatsapp: params.clienteWhatsapp.trim(),
       data_agendamento: params.dataAgendamento,
@@ -1321,6 +1333,45 @@ export const agendamentoService = {
       status_agendamento: 'agendado' as StatusAgendamento,
       observacoes: params.observacoes || null,
       criado_por_usuario_id: params.criadoPorUsuarioId || null
+    };
+
+    const persistirAlocacoesSeNecessario = async (agendamentoId: string) => {
+      if (!temEquipe || !params.alocacoesEquipe) return;
+      const offsetLocal = obterOffsetLocalIso();
+      const rows = params.alocacoesEquipe.map((aloc) => {
+        const hi = normalizarHoraComSegundos(aloc.hora_inicio);
+        const hf = normalizarHoraComSegundos(aloc.hora_fim);
+        const dataExec = aloc.data_execucao || params.dataAgendamento;
+        return {
+          loja_id: params.lojaId,
+          agendamento_id: agendamentoId,
+          etapa_id: aloc.etapa_id,
+          profissional_id: aloc.profissional_id || null,
+          data_execucao: dataExec,
+          dias_antecedencia: Math.max(0, Math.round(Number(aloc.dias_antecedencia || 0))),
+          data_hora_inicio: `${dataExec}T${hi}${offsetLocal}`,
+          data_hora_fim: `${dataExec}T${hf}${offsetLocal}`,
+          status_alocacao: aloc.profissional_id ? 'alocado' : 'pendente_gerencia'
+        };
+      });
+
+      let { error: alocErr } = await supabase
+        .from('agendamento_alocacoes_equipe')
+        .insert(rows);
+      if (
+        alocErr &&
+        ((alocErr.message || '').toLowerCase().includes('data_execucao') ||
+          (alocErr.message || '').toLowerCase().includes('dias_antecedencia'))
+      ) {
+        const rowsFallback = rows.map(({ data_execucao: _d, dias_antecedencia: _da, ...rest }) => rest);
+        const retryAloc = await supabase.from('agendamento_alocacoes_equipe').insert(rowsFallback);
+        alocErr = retryAloc.error;
+      }
+      if (alocErr) {
+        logger.error('AgendamentoService', 'criar_agendamento_alocacoes', alocErr, {
+          loja_id: params.lojaId
+        });
+      }
     };
 
     // Tenta inserção com join de relações
@@ -1366,6 +1417,7 @@ export const agendamentoService = {
         .single();
 
       if (!error && data) {
+        await persistirAlocacoesSeNecessario((data as { id: string }).id);
         return data as unknown as AgendamentoServico;
       }
     } catch {
@@ -1383,6 +1435,7 @@ export const agendamentoService = {
       throw insertError;
     }
 
+    await persistirAlocacoesSeNecessario((rawData as { id: string }).id);
     const hidratados = await this.hidratarAgendamentosEmMemoria([rawData as Record<string, unknown>], params.lojaId);
     return hidratados[0] || (rawData as unknown as AgendamentoServico);
   },
@@ -1654,10 +1707,14 @@ export const agendamentoService = {
     }
     if (params.status) {
       if (params.status === 'aguardando_alocacao_gerencia') {
-        query = query.or('status_agendamento.eq.aguardando_alocacao_gerencia,requer_acao_gerencia.eq.true');
+        query = query
+          .or('status_agendamento.eq.aguardando_alocacao_gerencia,requer_acao_gerencia.eq.true')
+          .not('status_agendamento', 'in', '(cancelado,concluido,nao_compareceu)');
       } else {
         query = query.eq('status_agendamento', params.status);
       }
+    } else {
+      query = query.not('status_agendamento', 'in', '(cancelado,nao_compareceu)');
     }
     if (params.limite) query = query.limit(params.limite);
 
@@ -1679,13 +1736,19 @@ export const agendamentoService = {
       rawData as Array<Record<string, unknown>>,
       params.lojaId
     );
-    return await this.anexarPedidosHibridosEmAgendamentos(hidratados, params.lojaId);
+    const filtrarPedidosCancelados =
+      params.status !== 'cancelado' && params.status !== 'nao_compareceu';
+    return await this.anexarPedidosHibridosEmAgendamentos(hidratados, params.lojaId, {
+      filtrarPedidosCancelados
+    });
   },
 
   async anexarPedidosHibridosEmAgendamentos(
     lista: AgendamentoServico[],
-    lojaId: string
+    lojaId: string,
+    opcoes?: { filtrarPedidosCancelados?: boolean }
   ): Promise<AgendamentoServico[]> {
+    const filtrarPedidosCancelados = opcoes?.filtrarPedidosCancelados !== false;
     const pedidoIds = Array.from(
       new Set(lista.map((ag) => ag.pedido_id).filter((id): id is string => Boolean(id)))
     );
@@ -1694,24 +1757,25 @@ export const agendamentoService = {
     try {
       const { data: pedidosData } = await supabase
         .from('pedidos')
-        .select('id, numero_pedido, levar_produto_no_atendimento')
+        .select('id, numero_pedido, levar_produto_no_atendimento, status')
         .eq('loja_id', lojaId)
         .in('id', pedidoIds);
 
       const pedidosMap = new Map<
         string,
-        { id: string; numero_pedido: number; levar_produto_no_atendimento?: boolean }
+        { id: string; numero_pedido: number; status?: string; levar_produto_no_atendimento?: boolean }
       >();
       (pedidosData || []).forEach((p) => {
         pedidosMap.set(p.id, {
           id: p.id,
           numero_pedido: Number(p.numero_pedido || 0),
+          status: p.status ? String(p.status) : undefined,
           levar_produto_no_atendimento: Boolean(p.levar_produto_no_atendimento)
         });
       });
 
       const pedidoIdsComMaterial = Array.from(pedidosMap.values())
-        .filter((p) => p.levar_produto_no_atendimento)
+        .filter((p) => p.levar_produto_no_atendimento && (!filtrarPedidosCancelados || p.status !== 'cancelado'))
         .map((p) => p.id);
 
       const itensPorPedido = new Map<
@@ -1738,7 +1802,15 @@ export const agendamentoService = {
         });
       }
 
-      return lista.map((ag) => {
+      const listaFiltrada = filtrarPedidosCancelados
+        ? lista.filter((ag) => {
+            if (!ag.pedido_id) return true;
+            const ped = pedidosMap.get(ag.pedido_id);
+            return ped?.status !== 'cancelado';
+          })
+        : lista;
+
+      return listaFiltrada.map((ag) => {
         if (!ag.pedido_id) return ag;
         const ped = pedidosMap.get(ag.pedido_id) || null;
         const itensFisicos = itensPorPedido.get(ag.pedido_id) || [];
@@ -1750,6 +1822,41 @@ export const agendamentoService = {
       });
     } catch {
       return lista;
+    }
+  },
+
+  async filtrarAgendamentosSemPedidoCancelado(
+    lista: AgendamentoServico[],
+    lojaId: string
+  ): Promise<AgendamentoServico[]> {
+    const ativos = (lista || []).filter(
+      (ag) =>
+        ag.status_agendamento !== 'cancelado' &&
+        ag.status_agendamento !== 'nao_compareceu'
+    );
+    if (ativos.length === 0) return [];
+
+    const pedidoIds = Array.from(
+      new Set(ativos.map((ag) => ag.pedido_id).filter((id): id is string => Boolean(id)))
+    );
+    if (pedidoIds.length === 0) return ativos;
+
+    try {
+      const { data: pedidosCancelados, error } = await supabase
+        .from('pedidos')
+        .select('id, status')
+        .eq('loja_id', lojaId)
+        .in('id', pedidoIds)
+        .eq('status', 'cancelado');
+
+      if (error || !pedidosCancelados || pedidosCancelados.length === 0) {
+        return ativos;
+      }
+
+      const idsCancelados = new Set(pedidosCancelados.map((p) => String(p.id)));
+      return ativos.filter((ag) => !ag.pedido_id || !idsCancelados.has(ag.pedido_id));
+    } catch {
+      return ativos;
     }
   },
 
@@ -2252,6 +2359,7 @@ Esperamos por você!`.trim();
       return query
         .eq('loja_id', lojaId)
         .in('status_agendamento', ['agendado', 'confirmado'])
+        .not('status_agendamento', 'in', '(cancelado,nao_compareceu)')
         .eq('lembrete_enviado', false)
         .gte('data_hora_inicio', agora.toISOString())
         .lte('data_hora_inicio', limiteHoras.toISOString())
@@ -2271,7 +2379,10 @@ Esperamos por você!`.trim();
       );
 
       if (!error && Array.isArray(data)) {
-        return data as unknown as AgendamentoServico[];
+        return await this.filtrarAgendamentosSemPedidoCancelado(
+          data as unknown as AgendamentoServico[],
+          lojaId
+        );
       }
     } catch {
       // Falha no join explícito por nome de constraint, tenta fallback
@@ -2290,7 +2401,10 @@ Esperamos por você!`.trim();
       );
 
       if (!error && Array.isArray(data)) {
-        return data as unknown as AgendamentoServico[];
+        return await this.filtrarAgendamentosSemPedidoCancelado(
+          data as unknown as AgendamentoServico[],
+          lojaId
+        );
       }
     } catch {
       // Prossegue para fallback resiliente em memória
@@ -2308,7 +2422,11 @@ Esperamos por você!`.trim();
         return [];
       }
 
-      return await this.hidratarAgendamentosEmMemoria(rawData as Array<Record<string, unknown>>, lojaId);
+      const hidratados = await this.hidratarAgendamentosEmMemoria(
+        rawData as Array<Record<string, unknown>>,
+        lojaId
+      );
+      return await this.filtrarAgendamentosSemPedidoCancelado(hidratados, lojaId);
     } catch {
       return [];
     }
@@ -4188,7 +4306,15 @@ Acesse a *Agenda de Serviços* no sistema e clique em *"Montar / Resolver Equipe
       data as Array<Record<string, unknown>>,
       lojaId
     );
-    return await this.anexarPedidosHibridosEmAgendamentos(hidratados, lojaId);
+    const comPedidos = await this.anexarPedidosHibridosEmAgendamentos(hidratados, lojaId, {
+      filtrarPedidosCancelados: true
+    });
+    return comPedidos.filter(
+      (ag) =>
+        ag.status_agendamento !== 'cancelado' &&
+        ag.status_agendamento !== 'concluido' &&
+        ag.status_agendamento !== 'nao_compareceu'
+    );
   },
 
   /**
@@ -4986,5 +5112,62 @@ Qualquer dúvida, estamos à disposição!`.trim();
     const { data: rawAgs, error: rawErr } = await query;
     if (rawErr || !rawAgs) return [];
     return await this.hidratarAgendamentosEmMemoria(rawAgs as Array<Record<string, unknown>>, lojaId);
+  },
+
+  /**
+   * Cancela defensivamente todos os agendamentos e alocações ativos vinculados a um pedido cancelado
+   */
+  async cancelarAgendamentosDoPedido(
+    lojaId: string,
+    pedidoId: string,
+    motivo?: string
+  ): Promise<void> {
+    if (!lojaId || !pedidoId) return;
+
+    const { data: agendamentosAtivos, error: errBusca } = await supabase
+      .from('agendamentos_servicos')
+      .select('id')
+      .eq('loja_id', lojaId)
+      .eq('pedido_id', pedidoId)
+      .not('status_agendamento', 'in', '(cancelado,concluido)');
+
+    if (errBusca || !agendamentosAtivos || agendamentosAtivos.length === 0) {
+      return;
+    }
+
+    const ids = agendamentosAtivos
+      .map((a: { id?: string }) => String(a.id || ''))
+      .filter(Boolean);
+    if (ids.length === 0) return;
+
+    const agoraIso = new Date().toISOString();
+    const motivoLimpo = motivo?.trim() || 'Pedido cancelado no painel';
+
+    const { error: errUpdateAg } = await supabase
+      .from('agendamentos_servicos')
+      .update({
+        status_agendamento: 'cancelado',
+        requer_acao_gerencia: false,
+        cancelado_em: agoraIso,
+        motivo_cancelamento: motivoLimpo,
+        atualizado_em: agoraIso
+      })
+      .eq('loja_id', lojaId)
+      .in('id', ids);
+
+    if (errUpdateAg) {
+      throw errUpdateAg;
+    }
+
+    const { error: errUpdateAloc } = await supabase
+      .from('agendamento_alocacoes_equipe')
+      .update({ status_alocacao: 'cancelado' })
+      .eq('loja_id', lojaId)
+      .in('agendamento_id', ids)
+      .neq('status_alocacao', 'cancelado');
+
+    if (errUpdateAloc) {
+      console.warn('[agendamentoService] Aviso ao cancelar alocações do pedido:', errUpdateAloc);
+    }
   }
 };

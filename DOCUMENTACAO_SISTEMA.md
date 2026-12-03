@@ -1143,16 +1143,19 @@ Estruturas dedicadas da Onda 2 do **Anti-REA-Shield** (`20261126_anti_rea_shield
    - Se o produto for um kit/combo (`eh_combo = true`), consulta `itens_combo` e deduz o estoque dos produtos filhos proporcionalmente.
 2. **Estorno de Estoque em Cancelamento (`trg_cancelar_pedido_estornar_estoque`):**
    - Disparado em `AFTER UPDATE` na tabela `pedidos` quando `status` muda para `cancelado`. Estorna instantaneamente as quantidades dos itens de volta aos seus respectivos produtos ou variações.
-3. **Auditoria Automática de Transição de Status (`fn_auditar_transicao_status_pedidos`):**
+3. **Cancelamento em Cascata de Agendamentos (`trg_cancelar_agendamentos_ao_cancelar_pedido` / `fn_cancelar_agendamentos_ao_cancelar_pedido`):**
+   - Disparado em `AFTER UPDATE OF status` na tabela `pedidos` quando `NEW.status = 'cancelado'` e `OLD.status IS DISTINCT FROM 'cancelado'`.
+   - Cancela automaticamente os registros ativos em `agendamentos_servicos` (`requer_acao_gerencia = false`, `cancelado_em`, `motivo_cancelamento`) e suas etapas em `agendamento_alocacoes_equipe` (`status_alocacao = 'cancelado'`) vinculados ao pedido e à mesma `loja_id`.
+4. **Auditoria Automática de Transição de Status (`fn_auditar_transicao_status_pedidos`):**
    - Disparado em `AFTER UPDATE` na tabela `pedidos` quando `OLD.status IS DISTINCT FROM NEW.status`.
    - Previne duplicidade com janela de idempotência defensiva (3 segundos).
    - Registra automaticamente o evento na tabela `historico_pedidos` contendo `status_anterior`, `status_novo`, `motivo`, transportadora/app envolvido e descrição humana detalhada.
-4. **Sincronização de Regime de Caixa (`fn_sincronizar_data_pagamento_pedido`, `fn_preencher_data_pagamento_item` & `fn_sincronizar_pedido_apos_pagamento`):**
+5. **Sincronização de Regime de Caixa (`fn_sincronizar_data_pagamento_pedido`, `fn_preencher_data_pagamento_item` & `fn_sincronizar_pedido_apos_pagamento`):**
    - Mantém `pedidos.data_pagamento` e `pagamentos_pedido.data_pagamento` sincronizados automaticamente nas quitações em tempo real (limpando em pedidos `aguardando_pagamento`, `aguardando_pesagem` ou `cancelado`).
    - Alimenta as RPCs `obter_metricas_cockpit_f1` e `obter_metricas_cockpit` com apuração financeira por data efetiva de recebimento.
-5. **Segurança de Senhas e Criação de Operadores (`fn_garantir_bcrypt_senha_hash_usuario`, `validar_senha_colaborador`, `atualizar_senha_hash_colaborador` & `criar_usuario_operador`):**
+6. **Segurança de Senhas e Criação de Operadores (`fn_garantir_bcrypt_senha_hash_usuario`, `validar_senha_colaborador`, `atualizar_senha_hash_colaborador` & `criar_usuario_operador`):**
    - Garante criptografia automática com `pgcrypto` (`bcrypt`) em `usuarios_loja.senha_hash` via trigger e permite criação/autenticação de operadores sem dependência obrigatória de conta `auth.users`.
-6. **Funções Security Definer & Utilitários de Banco:**
+7. **Funções Security Definer & Utilitários de Banco:**
    - `public.normalizar_telefone_com_ddi(tel TEXT)`: Função `IMMUTABLE` que sanitiza caracteres não-dígito e adiciona o DDI nacional 55 determinístico para telefones com 10 e 11 dígitos.
    - `public.usuario_pertence_loja(p_loja_id UUID)`: Valida em tempo real se `auth.uid()` possui vínculo ativo com a loja solicitada.
    - `public.eh_gerente_ou_admin(p_loja_id UUID)`: Valida se o usuário tem privilégio gerencial para visualizar relatórios ou alterar parâmetros globais.

@@ -1811,6 +1811,19 @@ export const PedidosLista: React.FC = () => {
           } catch (errEstornoCaixa) {
             console.warn('Falha ao estornar movimentações e transações do caixa:', errEstornoCaixa);
           }
+
+          // 6. Sincronização defensiva de agendamentos de serviços vinculados ao pedido cancelado
+          try {
+            await agendamentoService.cancelarAgendamentosDoPedido(loja.id, pedidoId, motivoCancelamento);
+          } catch (errCancelAg) {
+            console.warn('Aviso ao sincronizar cancelamento de agendamentos do pedido:', errCancelAg);
+          }
+
+          window.dispatchEvent(
+            new CustomEvent('hubi:agenda-atualizada', {
+              detail: { lojaId: loja.id, pedidoId, acao: 'cancelado' }
+            })
+          );
         }
       }
 
@@ -1830,6 +1843,9 @@ export const PedidosLista: React.FC = () => {
       }
 
       if (pedidoSelecionado && pedidoSelecionado.id === pedidoId) {
+        if (novoStatus === 'cancelado') {
+          setAgendamentosPedido([]);
+        }
         setPedidoSelecionado((prev) =>
           prev
             ? { ...prev, status: novoStatus, estoque_baixado: novoEstoqueBaixado, observacoes: observacoesAtualizadas }

@@ -246,6 +246,19 @@ export const AgendaServicosLoja: React.FC = () => {
     carregarEscalonamentosPendentes();
   }, [carregarAgendamentos, carregarContadorLembretes, carregarEscalonamentosPendentes]);
 
+  useEffect(() => {
+    const aoAtualizarAgenda = () => {
+      carregarAgendamentos();
+      carregarContadorLembretes();
+      carregarEscalonamentosPendentes();
+    };
+
+    window.addEventListener('hubi:agenda-atualizada', aoAtualizarAgenda);
+    return () => {
+      window.removeEventListener('hubi:agenda-atualizada', aoAtualizarAgenda);
+    };
+  }, [carregarAgendamentos, carregarContadorLembretes, carregarEscalonamentosPendentes]);
+
   // Navegação de Dias
   const mudarDia = (deltaDias: number) => {
     const [ano, mes, dia] = dataSelecionada.split('-').map(Number);
@@ -647,6 +660,7 @@ export const AgendaServicosLoja: React.FC = () => {
               onClick={() => {
                 carregarAgendamentos();
                 carregarContadorLembretes();
+                carregarEscalonamentosPendentes();
               }}
               disabled={carregando}
               className={`h-10 px-3.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer shadow-xs ${
@@ -665,20 +679,20 @@ export const AgendaServicosLoja: React.FC = () => {
               type="button"
               onClick={() => setModalLembretesAberto(true)}
               className={`h-10 px-3.5 rounded-xl border text-xs font-bold inline-flex items-center gap-2 transition cursor-pointer shadow-xs ${
-                totalLembretesPendentes > 0
-                  ? isDark
-                    ? 'bg-amber-500/15 border-amber-500/30 text-amber-400 hover:bg-amber-500/25'
-                    : 'bg-amber-50 border-amber-300 text-amber-700 hover:bg-amber-100'
-                  : isDark
-                  ? 'border-slate-800/80 bg-[#05080f] hover:bg-slate-900 text-slate-200'
-                  : 'border-slate-200/80 bg-white hover:bg-slate-50 text-slate-700'
+                isDark
+                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
+                  : 'bg-white hover:bg-slate-100 text-slate-800 border-slate-300'
               }`}
               title="Lembretes de atendimento via WhatsApp"
             >
-              <Bell className={`w-4 h-4 ${totalLembretesPendentes > 0 ? 'text-amber-500 animate-bounce' : ''}`} />
+              <Bell className="w-4 h-4" />
               <span className="hidden sm:inline">Lembretes</span>
               {totalLembretesPendentes > 0 ? (
-                <span className="px-1.5 py-0.5 rounded-full bg-amber-500 text-slate-950 text-[10px] font-black leading-none">
+                <span
+                  className={`px-1.5 py-0.5 rounded-full text-[10px] font-bold leading-none ${
+                    isDark ? 'bg-slate-700 text-slate-100' : 'bg-slate-200 text-slate-800'
+                  }`}
+                >
                   {totalLembretesPendentes}
                 </span>
               ) : null}
@@ -703,7 +717,11 @@ export const AgendaServicosLoja: React.FC = () => {
             <button
               type="button"
               onClick={() => setModalNovoAberto(true)}
-              className="hubi-btn-cta h-10 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center justify-center gap-2 transition cursor-pointer shadow-sm border border-emerald-500"
+              className={`hubi-btn-cta h-10 px-4 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-2 transition cursor-pointer shadow-sm border ${
+                isDark
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-500'
+                  : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
+              }`}
             >
               <Plus className="w-4 h-4" />
               <span>+ Novo Agendamento</span>
@@ -711,8 +729,8 @@ export const AgendaServicosLoja: React.FC = () => {
           </div>
         </div>
 
-        {/* 2. CARDS DE MÉTRICAS (4 KPI CARDS CENTRALIZADOS) */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* 2. CARDS DE MÉTRICAS (5 KPI CARDS CENTRALIZADOS) */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
           <div className={`rounded-2xl shadow-sm p-5 text-center border ${
             isDark ? 'bg-[#05080f] border-slate-800/80' : 'bg-white border-slate-200/80'
           }`}>
@@ -757,6 +775,49 @@ export const AgendaServicosLoja: React.FC = () => {
               {metricas.agendados}
             </span>
           </div>
+
+          <button
+            type="button"
+            disabled={escalonamentosPendentes.length === 0}
+            onClick={() => {
+              if (escalonamentosPendentes.length > 0) {
+                setSomenteEscalonamentos((prev) => !prev);
+              }
+            }}
+            className={`rounded-2xl shadow-sm p-5 text-center border transition ${
+              escalonamentosPendentes.length > 0 ? 'cursor-pointer' : 'cursor-default'
+            } ${
+              somenteEscalonamentos
+                ? isDark
+                  ? 'bg-[#05080f] border-amber-400 ring-2 ring-amber-400/30'
+                  : 'bg-white border-amber-500 ring-2 ring-amber-500/20'
+                : isDark
+                ? 'bg-[#05080f] border-slate-800/80 hover:border-slate-700'
+                : 'bg-white border-slate-200/80 hover:border-slate-300'
+            }`}
+            title={
+              escalonamentosPendentes.length > 0
+                ? 'Filtrar pacotes/combos aguardando organização de agenda'
+                : 'Nenhum pacote/combo aguardando organização de agenda'
+            }
+          >
+            <span className={`text-xs font-bold uppercase tracking-wider block ${
+              isDark ? 'text-slate-400' : 'text-slate-500'
+            }`}>
+              AGUARDANDO AGENDA
+            </span>
+            <span className={`text-2xl font-extrabold mt-1 block ${
+              escalonamentosPendentes.length > 0
+                ? isDark
+                  ? 'text-amber-400'
+                  : 'text-amber-600'
+                : isDark
+                ? 'text-slate-400'
+                : 'text-slate-500'
+            }`}>
+              {escalonamentosPendentes.length}
+            </span>
+          </button>
 
           <div className={`rounded-2xl shadow-sm p-5 text-center border ${
             isDark ? 'bg-[#05080f] border-slate-800/80' : 'bg-white border-slate-200/80'
@@ -957,29 +1018,6 @@ export const AgendaServicosLoja: React.FC = () => {
                 : `Organizar Agenda (${escalonamentosPendentes.length})`}
             </button>
           </div>
-        </div>
-      )}
-
-      {/* ALERTA DE LEMBRETES PENDENTES */}
-      {totalLembretesPendentes > 0 && (
-        <div className={`mx-4 md:mx-6 mt-4 p-3 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs shrink-0 ${
-          isDark
-            ? 'bg-amber-500/10 border-amber-500/25 text-amber-400'
-            : 'bg-amber-50 border-amber-200 text-amber-800'
-        }`}>
-          <div className="flex items-center gap-2">
-            <Bell className="w-4 h-4 text-amber-500 shrink-0" />
-            <span>
-              Você tem <strong>{totalLembretesPendentes} lembrete(s) pendente(s)</strong> para atendimentos próximos. Notifique seus clientes para garantir presença!
-            </span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setModalLembretesAberto(true)}
-            className="px-3 py-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs shrink-0 cursor-pointer transition shadow-xs self-end sm:self-auto"
-          >
-            Ver Fila de Lembretes ({totalLembretesPendentes})
-          </button>
         </div>
       )}
 

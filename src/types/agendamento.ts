@@ -170,6 +170,7 @@ export interface AgendamentoServico {
   modo_atendimento?: ModoAtendimentoServico;
   requer_acao_gerencia?: boolean;
   combo_multi_dias?: boolean;
+  horarios_por_dia?: Record<number, string>;
   motivo_escalonamento?: string | null;
   resolvido_por_usuario_id?: string | null;
   resolvido_em?: string | null;
@@ -210,6 +211,7 @@ export interface AgendamentoServico {
   pedido?: {
     id: string;
     numero_pedido: number;
+    status?: string;
     levar_produto_no_atendimento?: boolean;
   } | null;
   itens_fisicos_levar?: Array<{
@@ -428,6 +430,7 @@ export interface ItemAgendamentoInfo {
   modo_atendimento?: ModoAtendimentoServico;
   requer_acao_gerencia?: boolean;
   combo_multi_dias?: boolean;
+  horarios_por_dia?: Record<number, string>;
   motivo_escalonamento?: string | null;
   alocacoes_equipe?: AlocacaoEtapaSugerida[];
   data_agendamento: string; // 'YYYY-MM-DD'
