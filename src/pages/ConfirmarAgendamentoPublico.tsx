@@ -487,10 +487,10 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
     const hojeYmd = obterDataLocalYYYYMMDD();
     const [anoH, mesH, diaH] = hojeYmd.split('-').map(Number);
     for (let i = 0; i < 14; i++) {
-      const d = new Date(Date.UTC(anoH, mesH - 1, diaH + i, 12, 0, 0));
-      const ano = d.getUTCFullYear();
-      const mes = String(d.getUTCMonth() + 1).padStart(2, '0');
-      const dia = String(d.getUTCDate()).padStart(2, '0');
+      const d = new Date(anoH, mesH - 1, diaH + i, 12, 0, 0);
+      const ano = d.getFullYear();
+      const mes = String(d.getMonth() + 1).padStart(2, '0');
+      const dia = String(d.getDate()).padStart(2, '0');
       const dataStr = `${ano}-${mes}-${dia}`;
 
       const nomeDia = formatarDataLocal(dataStr, { weekday: 'short' }).replace('.', '');
@@ -1008,7 +1008,11 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
             {/* Confirmação da Remarcação */}
             <button
               type="button"
-              disabled={processandoAcao || !novaHora}
+              disabled={
+                processandoAcao ||
+                !novaHora ||
+                !slotsDisponiveis.some((s) => s.disponivel && s.hora_inicio === novaHora)
+              }
               onClick={handleConfirmarRemarcacao}
               className="w-full h-11 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2 shadow-sm"
             >

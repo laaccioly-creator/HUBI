@@ -1114,7 +1114,7 @@ export const agendamentoService = {
     if (!ano || !mes || !dia || partesData.length !== 3) {
       return [];
     }
-    const diaSemana = new Date(ano, mes - 1, dia).getDay() as DiaSemana;
+    const diaSemana = new Date(ano, mes - 1, dia, 12, 0, 0).getDay() as DiaSemana;
 
     // 2. Consulta de horários configurados do profissional (lendo coluna real 'ativo')
     const { data: horarios, error: expErr } = await supabase
@@ -4026,7 +4026,7 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     await Promise.all(
       datasNecessarias.map(async (dataAlvo) => {
         const [a, m, d] = dataAlvo.split('-').map(Number);
-        const diaSemanaAlvo = new Date(a, m - 1, d).getDay() as DiaSemana;
+        const diaSemanaAlvo = new Date(a, m - 1, d, 12, 0, 0).getDay() as DiaSemana;
         const expedientePorProfissional = new Map<string, RegraExpedienteDiaEquipe | null>();
         const diaInteiroBloqueadoPorProfissional = new Set<string>();
         const bloqueiosParciaisPorProfissional = new Map<string, FaixaMinutosBloqueio[]>();

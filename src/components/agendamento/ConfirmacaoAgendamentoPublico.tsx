@@ -282,14 +282,13 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
   // Próximos 14 dias para remarcação
   const diasDisponiveisRemarcacao = useMemo(() => {
     const lista: { data: string; diaSemana: string; diaMes: string }[] = [];
-    const hoje = new Date();
     const hojeYmd = obterDataLocalYYYYMMDD();
     const [anoH, mesH, diaH] = hojeYmd.split('-').map(Number);
     for (let i = 0; i < 14; i++) {
-      const d = new Date(Date.UTC(anoH, mesH - 1, diaH + i, 12, 0, 0));
-      const ano = d.getUTCFullYear();
-      const mes = String(d.getUTCMonth() + 1).padStart(2, '0');
-      const dia = String(d.getUTCDate()).padStart(2, '0');
+      const d = new Date(anoH, mesH - 1, diaH + i, 12, 0, 0);
+      const ano = d.getFullYear();
+      const mes = String(d.getMonth() + 1).padStart(2, '0');
+      const dia = String(d.getDate()).padStart(2, '0');
       const dataStr = `${ano}-${mes}-${dia}`;
 
       const nomeDia = formatarDataLocal(dataStr, { weekday: 'short' }).replace('.', '');
@@ -634,7 +633,11 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
             {/* Botão Confirmar Remarcação */}
             <button
               type="button"
-              disabled={processandoAcao || !novaHora}
+              disabled={
+                processandoAcao ||
+                !novaHora ||
+                !slotsDisponiveis.some((s) => s.disponivel && s.hora_inicio === novaHora)
+              }
               onClick={handleConfirmarRemarcacao}
               className="w-full py-3 px-4 rounded-2xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-xs transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
             >
