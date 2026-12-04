@@ -132,8 +132,17 @@ export const AgendaServicosLoja: React.FC = () => {
         setPopoverPeriodoAberto(false);
       }
     };
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        setPopoverPeriodoAberto(false);
+      }
+    };
     document.addEventListener('mousedown', handleClickFora);
-    return () => document.removeEventListener('mousedown', handleClickFora);
+    document.addEventListener('keydown', handleKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', handleClickFora);
+      document.removeEventListener('keydown', handleKeyDown);
+    };
   }, [popoverPeriodoAberto]);
 
   // 2. Estados de Dados
@@ -1092,7 +1101,7 @@ export const AgendaServicosLoja: React.FC = () => {
           </div>
 
           {/* Seletor de Período Inteligente */}
-          <div ref={popoverPeriodoRef} className="relative">
+          <div ref={popoverPeriodoRef} className="relative z-30">
             <div
               className={`h-10 inline-flex items-center gap-1 rounded-xl border px-2.5 shadow-xs ${
                 modoPeriodo !== 'hoje_para_frente'
@@ -1106,7 +1115,8 @@ export const AgendaServicosLoja: React.FC = () => {
             >
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
+                  e.stopPropagation();
                   setExpandirPersonalizado(modoPeriodo === 'personalizado');
                   setRascunhoDataInicio(dataInicioPersonalizada);
                   setRascunhoDataFim(dataFimPersonalizada);
@@ -1133,7 +1143,8 @@ export const AgendaServicosLoja: React.FC = () => {
               {modoPeriodo !== 'hoje_para_frente' && (
                 <button
                   type="button"
-                  onClick={() => {
+                  onClick={(e) => {
+                    e.stopPropagation();
                     setModoPeriodo('hoje_para_frente');
                     setExpandirPersonalizado(false);
                     setPopoverPeriodoAberto(false);
@@ -1155,12 +1166,16 @@ export const AgendaServicosLoja: React.FC = () => {
               <>
                 {/* Backdrop mobile */}
                 <div
-                  className="fixed inset-0 bg-black/60 z-40 md:hidden"
-                  onClick={() => setPopoverPeriodoAberto(false)}
+                  className="fixed inset-0 bg-black/40 z-[60] md:hidden"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setPopoverPeriodoAberto(false);
+                  }}
                 />
 
                 <div
-                  className={`fixed inset-x-0 bottom-0 z-50 rounded-t-3xl p-4 border-t shadow-2xl md:inset-auto md:top-full md:mt-2 md:left-0 md:w-80 md:rounded-2xl md:border md:p-3 ${
+                  onClick={(e) => e.stopPropagation()}
+                  className={`fixed inset-x-0 bottom-0 z-[70] rounded-t-3xl p-4 border-t shadow-2xl md:absolute md:inset-auto md:top-full md:mt-2 md:right-0 md:w-80 md:rounded-2xl md:border md:p-3 md:shadow-xl ${
                     isDark
                       ? 'bg-[#0f172a] border-slate-700 text-white'
                       : 'bg-white border-slate-200 text-slate-900'
