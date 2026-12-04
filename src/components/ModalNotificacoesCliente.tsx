@@ -108,7 +108,7 @@ export const ModalNotificacoesCliente: React.FC<ModalNotificacoesClienteProps> =
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4 animate-in fade-in cursor-pointer"
+      className="fixed inset-0 z-[9999] flex items-center justify-center bg-black/80 backdrop-blur-sm p-3 sm:p-4 animate-in fade-in cursor-pointer"
     >
       <div
         onClick={(e) => e.stopPropagation()}

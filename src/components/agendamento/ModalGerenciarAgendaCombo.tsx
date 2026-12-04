@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -11,7 +11,8 @@ import {
   MessageCircle,
   UserCheck,
   Plus,
-  Coffee
+  Coffee,
+  Link2
 } from 'lucide-react';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -247,6 +248,8 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
   const [novoIntervaloInicio, setNovoIntervaloInicio] = useState('12:00');
   const [novoIntervaloFim, setNovoIntervaloFim] = useState('13:00');
   const [erroIntervalo, setErroIntervalo] = useState<string | null>(null);
+  const [dropdownJuntoComKey, setDropdownJuntoComKey] = useState<string | null>(null);
+  const dropdownJuntoComRef = useRef<HTMLDivElement | null>(null);
   const [conflitos, setConflitos] = useState<Record<string, Record<string, ConflitoProfissionalEtapa>>>({});
   const [verificandoConflitos, setVerificandoConflitos] = useState(false);
   const [salvando, setSalvando] = useState(false);
@@ -319,7 +322,34 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
     setIntervalos([]);
     setFormIntervaloAberto(false);
     setErroIntervalo(null);
+    setDropdownJuntoComKey(null);
   }, [isOpen, agendamento, dataHojeStr]);
+
+  // Fechar popover "Junto com" ao clicar fora ou pressionar ESC
+  useEffect(() => {
+    if (!dropdownJuntoComKey) return;
+
+    const handleMouseDown = (e: MouseEvent) => {
+      if (dropdownJuntoComRef.current && !dropdownJuntoComRef.current.contains(e.target as Node)) {
+        setDropdownJuntoComKey(null);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setDropdownJuntoComKey(null);
+      }
+    };
+
+    document.addEventListener('mousedown', handleMouseDown, true);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown, true);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [dropdownJuntoComKey]);
 
   // Verifica conflitos em tempo real sempre que datas/horários mudam
   useEffect(() => {
@@ -460,56 +490,178 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
     };
   }, [etapasDraft]);
 
-  const handleTornarSimultaneoAoAnterior = (idx: number) => {
-    if (idx <= 0) return;
-    const anterior = etapasDraft[idx - 1];
-    const atual = etapasDraft[idx];
-    if (!anterior || !atual) return;
+  const reorganizarEtapasMesmoDia = (
+    base: EtapaAgendaDraft[],
+    dataAlvo: string,
+    acao:
+      | { tipo: 'vincular'; keyA: string; keyB: string }
+      | { tipo: 'desvincular'; key: string }
+  ): EtapaAgendaDraft[] => {
+    const durEfetiva = (e: EtapaAgendaDraft) =>
+      Math.max(5, e.duracaoMinutos || timeToMin(e.horaFim) - timeToMin(e.horaInicio));
 
-    const novaData = anterior.dataExecucao;
-    const novoInicio = anterior.horaInicio;
-    const durAtual = Math.max(
-      5,
-      atual.duracaoMinutos || timeToMin(atual.horaFim) - timeToMin(atual.horaInicio)
-    );
-    const novoFim = minToTime(timeToMin(novoInicio) + durAtual);
-    const iniMin = timeToMin(novoInicio);
-    const fimMin = timeToMin(novoFim);
+    const etapasDiaOrig = base.filter((e) => e.dataExecucao === dataAlvo);
+    if (etapasDiaOrig.length < 2) return base;
 
-    const profsOcupadosNoCombo = new Set<string>();
-    if (anterior.profissionalId) profsOcupadosNoCombo.add(anterior.profissionalId);
+    const inicioDiaMin = Math.min(...etapasDiaOrig.map((e) => timeToMin(e.horaInicio)));
 
-    for (const outra of etapasDraft) {
-      if (outra.key === atual.key || outra.dataExecucao !== novaData || !outra.profissionalId) {
-        continue;
-      }
-      const oIni = timeToMin(outra.horaInicio);
-      const oFim = timeToMin(outra.horaFim);
-      if (iniMin < oFim && fimMin > oIni) {
-        profsOcupadosNoCombo.add(outra.profissionalId);
+    // Mapear vínculos simultâneos já existentes na data alvo antes da reorganização
+    const linkAnchorPorEtapa = new Map<EtapaAgendaDraft, EtapaAgendaDraft>();
+    for (let i = 0; i < base.length; i++) {
+      if (base[i].dataExecucao !== dataAlvo) continue;
+      for (let j = 0; j < i; j++) {
+        if (base[j].dataExecucao !== dataAlvo) continue;
+        if (base[j].horaInicio === base[i].horaInicio) {
+          linkAnchorPorEtapa.set(base[i], base[j]);
+          break;
+        }
       }
     }
 
-    const conflitosEtapa = conflitos[atual.key] || conflitos[atual.etapaId] || {};
-    const profLivre =
-      colaboradoresPrestadores.find(
-        (p) => !profsOcupadosNoCombo.has(p.id) && !conflitosEtapa[p.id]?.ocupado
-      )?.id ||
-      colaboradoresPrestadores.find((p) => !profsOcupadosNoCombo.has(p.id))?.id ||
-      atual.profissionalId;
+    const listaTrabalho = [...base];
+    let chaveDeslocadaParaProf: string | null = null;
+    let chaveAncoraRef: string | null = null;
 
+    if (acao.tipo === 'vincular') {
+      const idxA = base.findIndex((e) => e.key === acao.keyA);
+      const idxB = base.findIndex((e) => e.key === acao.keyB);
+      if (
+        idxA < 0 ||
+        idxB < 0 ||
+        idxA === idxB ||
+        base[idxA].dataExecucao !== dataAlvo ||
+        base[idxB].dataExecucao !== dataAlvo
+      ) {
+        return base;
+      }
+
+      const durA = durEfetiva(base[idxA]);
+      const durB = durEfetiva(base[idxB]);
+
+      // Durações diferentes -> maior duração é âncora; Durações iguais -> primeira na ordem atual é âncora
+      const idxAncora =
+        durA !== durB ? (durA > durB ? idxA : idxB) : Math.min(idxA, idxB);
+      const idxDeslocado = idxAncora === idxA ? idxB : idxA;
+
+      const etAncora = base[idxAncora];
+      const etDeslocado = base[idxDeslocado];
+
+      for (const [k, v] of Array.from(linkAnchorPorEtapa.entries())) {
+        if (v === etDeslocado) {
+          linkAnchorPorEtapa.delete(k);
+        }
+      }
+
+      const raizAncora = linkAnchorPorEtapa.get(etAncora) ?? etAncora;
+      linkAnchorPorEtapa.set(etDeslocado, raizAncora);
+
+      const posDeslocado = listaTrabalho.indexOf(etDeslocado);
+      if (posDeslocado >= 0) {
+        listaTrabalho.splice(posDeslocado, 1);
+        const posAncora = listaTrabalho.indexOf(etAncora);
+        if (posAncora >= 0) {
+          listaTrabalho.splice(posAncora + 1, 0, etDeslocado);
+        } else {
+          listaTrabalho.push(etDeslocado);
+        }
+      }
+
+      chaveDeslocadaParaProf = etDeslocado.key;
+      chaveAncoraRef = etAncora.key;
+    } else {
+      const etAlvo = base.find((e) => e.key === acao.key);
+      if (etAlvo) {
+        linkAnchorPorEtapa.delete(etAlvo);
+      }
+    }
+
+    // Recalcular horários do dia alvo sequencialmente sem deixar buracos
+    let cursorMin = inicioDiaMin;
+    let primeiroNoDia = true;
+    const novoIniPorEtapa = new Map<EtapaAgendaDraft, number>();
+
+    const recalculados = listaTrabalho.map((et) => {
+      if (et.dataExecucao !== dataAlvo) return et;
+
+      const dur = durEfetiva(et);
+      const anchorEt = linkAnchorPorEtapa.get(et);
+      let iniMin: number;
+
+      if (primeiroNoDia) {
+        iniMin = inicioDiaMin;
+        primeiroNoDia = false;
+      } else if (anchorEt && novoIniPorEtapa.has(anchorEt)) {
+        iniMin = novoIniPorEtapa.get(anchorEt)!;
+      } else {
+        iniMin = cursorMin;
+      }
+
+      const fimMin = iniMin + dur;
+      novoIniPorEtapa.set(et, iniMin);
+      cursorMin = Math.max(cursorMin, fimMin);
+
+      return {
+        ...et,
+        horaInicio: minToTime(iniMin),
+        horaFim: minToTime(fimMin)
+      };
+    });
+
+    if (chaveDeslocadaParaProf) {
+      const draftPosIntervalos = recalcularEtapasComIntervalos(recalculados, intervalos);
+      const draftAlvo = draftPosIntervalos.find((e) => e.key === chaveDeslocadaParaProf);
+      const draftAncora = chaveAncoraRef
+        ? draftPosIntervalos.find((e) => e.key === chaveAncoraRef)
+        : undefined;
+
+      if (draftAlvo) {
+        const iniAlvo = timeToMin(draftAlvo.horaInicio);
+        const fimAlvo = timeToMin(draftAlvo.horaFim);
+        const profsOcupados = new Set<string>();
+        if (draftAncora?.profissionalId) profsOcupados.add(draftAncora.profissionalId);
+
+        for (const outra of draftPosIntervalos) {
+          if (outra.key === draftAlvo.key || outra.dataExecucao !== dataAlvo || !outra.profissionalId) {
+            continue;
+          }
+          const oIni = timeToMin(outra.horaInicio);
+          const oFim = timeToMin(outra.horaFim);
+          if (iniAlvo < oFim && fimAlvo > oIni) {
+            profsOcupados.add(outra.profissionalId);
+          }
+        }
+
+        const precisaTrocarProf =
+          !draftAlvo.profissionalId || profsOcupados.has(draftAlvo.profissionalId);
+        if (precisaTrocarProf) {
+          const conflitosEtapa = conflitos[draftAlvo.key] || conflitos[draftAlvo.etapaId] || {};
+          const profLivre =
+            colaboradoresPrestadores.find(
+              (p) => !profsOcupados.has(p.id) && !conflitosEtapa[p.id]?.ocupado
+            )?.id ||
+            colaboradoresPrestadores.find((p) => !profsOcupados.has(p.id))?.id ||
+            draftAlvo.profissionalId;
+
+          return recalculados.map((et) =>
+            et.key === chaveDeslocadaParaProf ? { ...et, profissionalId: profLivre } : et
+          );
+        }
+      }
+    }
+
+    return recalculados;
+  };
+
+  const handleVincularJuntoCom = (keyA: string, keyB: string, dataAlvo: string) => {
     setEtapasBase((prev) =>
-      prev.map((et) =>
-        et.key === atual.key
-          ? {
-              ...et,
-              dataExecucao: novaData,
-              horaInicio: novoInicio,
-              horaFim: novoFim,
-              profissionalId: profLivre
-            }
-          : et
-      )
+      reorganizarEtapasMesmoDia(prev, dataAlvo, { tipo: 'vincular', keyA, keyB })
+    );
+    setDropdownJuntoComKey(null);
+  };
+
+  const handleDesvincularJuntoCom = (key: string, dataAlvo: string) => {
+    setEtapasBase((prev) =>
+      reorganizarEtapasMesmoDia(prev, dataAlvo, { tipo: 'desvincular', key })
     );
   };
 
@@ -913,6 +1065,17 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
                     analiseSimultaneidade.simultaneoDistintoPorKey[et.key]
                   );
 
+                  const etapasMesmoDia = etapasDraft
+                    .map((outra, outraIdx) => ({ outra, outraIdx }))
+                    .filter(
+                      ({ outra }) =>
+                        outra.key !== et.key && outra.dataExecucao === et.dataExecucao
+                    );
+                  const ancoraJuntoCom = etapasMesmoDia.find(
+                    ({ outra, outraIdx }) =>
+                      outraIdx < idx && outra.horaInicio === et.horaInicio
+                  );
+
                   return (
                     <div
                       key={et.key}
@@ -940,15 +1103,79 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
                               Simultâneo • Profissionais distintos
                             </span>
                           )}
-                          {idx > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => handleTornarSimultaneoAoAnterior(idx)}
-                              className="bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-100 dark:border-slate-700 font-semibold rounded-lg px-2.5 py-1 text-[11px] transition cursor-pointer"
-                              title="Copiar data e horário da etapa anterior e alocar outro profissional livre"
+                          {ancoraJuntoCom && (
+                            <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-950 border border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-700 font-semibold">
+                              <Link2 className="w-3 h-3 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                              <span>
+                                Junto com: #{ancoraJuntoCom.outraIdx + 1} {ancoraJuntoCom.outra.nomeEtapa}
+                              </span>
+                              <button
+                                type="button"
+                                onClick={() => handleDesvincularJuntoCom(et.key, et.dataExecucao)}
+                                className="p-0.5 rounded hover:bg-emerald-200/70 dark:hover:bg-emerald-800/60 cursor-pointer transition"
+                                title="Desvincular e restaurar sequenciamento normal do dia"
+                                aria-label="Desvincular etapa"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </span>
+                          )}
+                          {etapasMesmoDia.length > 0 && (
+                            <div
+                              className="relative"
+                              ref={dropdownJuntoComKey === et.key ? dropdownJuntoComRef : null}
                             >
-                              Simultâneo ao anterior
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setDropdownJuntoComKey((prev) =>
+                                    prev === et.key ? null : et.key
+                                  )
+                                }
+                                className="bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-100 dark:border-slate-700 font-semibold rounded-lg px-2.5 py-1 text-xs sm:text-sm inline-flex items-center gap-1.5 transition cursor-pointer"
+                                title="Agrupar esta etapa no mesmo horário de outro serviço da mesma data"
+                              >
+                                <Link2 className="w-3.5 h-3.5 shrink-0" />
+                                <span>Junto com</span>
+                              </button>
+
+                              {dropdownJuntoComKey === et.key && (
+                                <div className="absolute right-0 sm:left-0 top-full mt-1.5 w-72 sm:w-80 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 shadow-xl rounded-xl z-50 p-2 space-y-1">
+                                  <span className="block px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
+                                    Executar junto com ({formatarDataPtBr(et.dataExecucao)}):
+                                  </span>
+                                  {etapasMesmoDia.map(({ outra, outraIdx }) => {
+                                    const durOutra = Math.max(
+                                      5,
+                                      timeToMin(outra.horaFim) - timeToMin(outra.horaInicio)
+                                    );
+                                    const mesmoHorario = outra.horaInicio === et.horaInicio;
+                                    return (
+                                      <button
+                                        key={outra.key}
+                                        type="button"
+                                        onClick={() =>
+                                          handleVincularJuntoCom(et.key, outra.key, et.dataExecucao)
+                                        }
+                                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition ${
+                                          mesmoHorario
+                                            ? 'bg-emerald-50 text-emerald-950 border border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-700'
+                                            : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100'
+                                        }`}
+                                      >
+                                        <span className="truncate">
+                                          #{outraIdx + 1} {outra.nomeEtapa} ({outra.horaInicio}–
+                                          {outra.horaFim} • {durOutra} min)
+                                        </span>
+                                        {mesmoHorario && (
+                                          <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
                           )}
                           {et.ajustadaPorPrazoCurto && (
                             <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200 font-semibold">

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   X,
   Calendar,
@@ -282,11 +283,11 @@ export const ModalAgendaClienteCatalogo: React.FC<ModalAgendaClienteCatalogoProp
     }
   };
 
-  if (!isOpen) return null;
+  if (!isOpen || typeof document === 'undefined') return null;
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-100 flex items-center justify-center bg-black/60 backdrop-blur-xs p-3 sm:p-4"
+      className="fixed inset-0 z-[9999] flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -300,7 +301,7 @@ export const ModalAgendaClienteCatalogo: React.FC<ModalAgendaClienteCatalogoProp
       >
         {/* Cabeçalho */}
         <div
-          className={`px-5 py-4 border-b flex items-center justify-between gap-3 ${
+          className={`px-5 py-4 border-b flex items-center justify-between gap-3 shrink-0 ${
             isDark ? 'border-slate-800 bg-slate-900' : 'border-slate-200 bg-slate-50'
           }`}
         >
@@ -326,7 +327,7 @@ export const ModalAgendaClienteCatalogo: React.FC<ModalAgendaClienteCatalogoProp
         </div>
 
         {/* Abas Próximos / Histórico */}
-        <div className={`px-5 pt-3 pb-2 border-b flex items-center gap-2 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+        <div className={`px-5 pt-3 pb-2 border-b flex items-center gap-2 shrink-0 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
           <button
             type="button"
             onClick={() => setAbaAtiva('proximos')}
@@ -534,6 +535,7 @@ export const ModalAgendaClienteCatalogo: React.FC<ModalAgendaClienteCatalogoProp
           )}
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 };
