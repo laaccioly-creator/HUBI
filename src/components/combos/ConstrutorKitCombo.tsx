@@ -76,6 +76,9 @@ function formatarDuracaoHorasMinutos(minutos: number): string {
 /**
  * Recalcula `offset_minutos` exclusivamente relativo ao início de cada grupo de dia (`dias_antecedencia`),
  * evitando acúmulo indevido de minutos entre dias distintos e preservando vínculos "Junto com" no mesmo dia.
+ * Ao vincular dois serviços via `vincularPar`, aplica a regra determinística:
+ *  - Durações diferentes: o de maior duração é âncora e o de menor é movido para logo abaixo dele.
+ *  - Durações iguais: o primeiro da ordem atual é âncora e o posterior é puxado para logo abaixo dele.
  */
 function recalcularOffsetsPorDia(
   lista: ItemComboInput[],
@@ -86,7 +89,16 @@ function recalcularOffsetsPorDia(
     vincularPar?: { idx: number; anchorIdx: number };
   }
 ): ItemComboInput[] {
-  const linkAnchorPorIdx = new Map<number, number>();
+  const obterDuracaoEfetiva = (item: ItemComboInput): number => {
+    const prod = mapaProds.get(item.produto_filho_id);
+    return Math.max(
+      5,
+      item.duracao_override_minutos ??
+        (prod?.duracao_estimada_minutos ? Number(prod.duracao_estimada_minutos) : 30)
+    );
+  };
+
+  const linkAnchorPorItem = new Map<ItemComboInput, ItemComboInput>();
 
   for (let i = 0; i < lista.length; i++) {
     if (i === opcoes?.diasAlteradosIndice || i === opcoes?.desvincularIndice) continue;
@@ -97,51 +109,79 @@ function recalcularOffsetsPorDia(
       const diasJ = Math.max(0, Math.round(Number(lista[j].dias_antecedencia) || 0));
       const offJ = Math.max(0, Number(lista[j].offset_minutos || 0));
       if (diasJ === diasI && offJ === offI) {
-        linkAnchorPorIdx.set(i, j);
+        linkAnchorPorItem.set(lista[i], lista[j]);
         break;
       }
     }
   }
 
+  let listaTrabalho = [...lista];
+
   if (opcoes?.vincularPar) {
-    const menor = Math.min(opcoes.vincularPar.idx, opcoes.vincularPar.anchorIdx);
-    const maior = Math.max(opcoes.vincularPar.idx, opcoes.vincularPar.anchorIdx);
-    if (menor !== maior) {
-      const diasMenor = Math.max(0, Math.round(Number(lista[menor]?.dias_antecedencia) || 0));
-      const diasMaior = Math.max(0, Math.round(Number(lista[maior]?.dias_antecedencia) || 0));
-      if (diasMenor === diasMaior) {
-        const alvoRaiz = linkAnchorPorIdx.get(menor) ?? menor;
-        linkAnchorPorIdx.set(maior, alvoRaiz);
+    const { idx, anchorIdx } = opcoes.vincularPar;
+    if (idx !== anchorIdx && lista[idx] && lista[anchorIdx]) {
+      const diasA = Math.max(0, Math.round(Number(lista[idx].dias_antecedencia) || 0));
+      const diasB = Math.max(0, Math.round(Number(lista[anchorIdx].dias_antecedencia) || 0));
+
+      if (diasA === diasB) {
+        const durA = obterDuracaoEfetiva(lista[idx]);
+        const durB = obterDuracaoEfetiva(lista[anchorIdx]);
+
+        const indiceAncora =
+          durA !== durB
+            ? durA > durB
+              ? idx
+              : anchorIdx
+            : Math.min(idx, anchorIdx);
+        const indiceDeslocado = indiceAncora === idx ? anchorIdx : idx;
+
+        const itemAncora = lista[indiceAncora];
+        const itemDeslocado = lista[indiceDeslocado];
+
+        for (const [chave, valor] of Array.from(linkAnchorPorItem.entries())) {
+          if (valor === itemDeslocado) {
+            linkAnchorPorItem.delete(chave);
+          }
+        }
+
+        const raizAncora = linkAnchorPorItem.get(itemAncora) ?? itemAncora;
+        linkAnchorPorItem.set(itemDeslocado, raizAncora);
+
+        const posDeslocadoAtual = listaTrabalho.indexOf(itemDeslocado);
+        if (posDeslocadoAtual >= 0) {
+          listaTrabalho.splice(posDeslocadoAtual, 1);
+          const posAncoraAtual = listaTrabalho.indexOf(itemAncora);
+          if (posAncoraAtual >= 0) {
+            listaTrabalho.splice(posAncoraAtual + 1, 0, itemDeslocado);
+          } else {
+            listaTrabalho.push(itemDeslocado);
+          }
+        }
       }
     }
   }
 
   const cursorPorDia = new Map<number, number>();
   const qtdNoDia = new Map<number, number>();
-  const novoOffsetPorIdx = new Map<number, number>();
+  const novoOffsetPorItem = new Map<ItemComboInput, number>();
 
-  return lista.map((item, idx) => {
+  return listaTrabalho.map((item, idx) => {
     const diasAnt = Math.max(0, Math.round(Number(item.dias_antecedencia) || 0));
-    const prod = mapaProds.get(item.produto_filho_id);
-    const dur = Math.max(
-      5,
-      item.duracao_override_minutos ??
-        (prod?.duracao_estimada_minutos ? Number(prod.duracao_estimada_minutos) : 30)
-    );
+    const dur = obterDuracaoEfetiva(item);
     const countDia = qtdNoDia.get(diasAnt) || 0;
     const cursorAtual = cursorPorDia.get(diasAnt) || 0;
 
-    const anchorIdx = linkAnchorPorIdx.get(idx);
+    const anchorItem = linkAnchorPorItem.get(item);
     let novoOffset = 0;
     if (countDia === 0) {
       novoOffset = 0;
-    } else if (anchorIdx !== undefined && novoOffsetPorIdx.has(anchorIdx)) {
-      novoOffset = novoOffsetPorIdx.get(anchorIdx)!;
+    } else if (anchorItem && novoOffsetPorItem.has(anchorItem)) {
+      novoOffset = novoOffsetPorItem.get(anchorItem)!;
     } else {
       novoOffset = cursorAtual;
     }
 
-    novoOffsetPorIdx.set(idx, novoOffset);
+    novoOffsetPorItem.set(item, novoOffset);
     qtdNoDia.set(diasAnt, countDia + 1);
     cursorPorDia.set(diasAnt, Math.max(cursorAtual, novoOffset + dur));
 
