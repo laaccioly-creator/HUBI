@@ -304,7 +304,7 @@
 | **onboardingSetupService** | `src/services/onboardingSetupService.ts` | Persistência e consulta do questionário inicial e marcos de implantação em `loja_onboarding_setup`. |
 | **configuracoesPlataformaService** | `src/services/configuracoesPlataformaService.ts` | Singleton de governança com cache em memória para parâmetros de trial, valores base, tarifas da Carteira WhatsApp e Super Admin. |
 | **whatsappWalletService** | `src/services/whatsappWalletService.ts` | Motor híbrido de notificações WhatsApp (Janela 24h gratuita, Disparo Tarifado Cloud API e Fallback Manual Gratuito), extrato e recarga Pix da carteira pré-paga. |
-| **agendamentoService** | `src/services/agendamentoService.ts` | Motor de cálculo de slots disponíveis sem overbooking, gestão de expedientes, vínculo serviço-profissionais, remarcação atômica, templates de mensagens WhatsApp e helpers puros de atraso (`isAgendamentoAtrasado`, `compararAgendamentosPorPrioridadeCronologica`). |
+| **agendamentoService** | `src/services/agendamentoService.ts` | Motor de cálculo de slots disponíveis sem overbooking, gestão de expedientes, vínculo serviço-profissionais, remarcação atômica, templates de mensagens WhatsApp, resolução de períodos (`ModoPeriodoAgenda`, `resolverIntervaloPeriodoAgenda`) e helpers puros de atraso (`isAgendamentoAtrasado`, `compararAgendamentosPorPrioridadeCronologica`). |
 
 ### Inteligência Artificial e Família TypeSafe AI / Jev
 | Serviço | Arquivo | Responsabilidade |
@@ -417,7 +417,7 @@
 
 | Componente | Arquivo | Rota / Localização | Resumo da Responsabilidade |
 | :--- | :--- | :--- | :--- |
-| **AgendaServicosLoja** | `src/components/agendamento/AgendaServicosLoja.tsx` | `/agenda` | Painel visual de controle da agenda: visão em grade horária / slots, filtros por data, profissional e atrasados, fila prioritária de atendimentos atrasados em aberto, KPIs e ações operacionais (iniciar, concluir retroativo, cancelar, não compareceu e remarcar). |
+| **AgendaServicosLoja** | `src/components/agendamento/AgendaServicosLoja.tsx` | `/agenda` | Painel visual de controle da agenda: seletor de período completo (`Hoje para frente`, `Hoje`, `Esta semana`, `Semana passada`, `Este mês`, `Mês passado` e `Período personalizado`), filtros por profissional e status/atrasados, fila prioritária de atendimentos atrasados em aberto, KPIs sincronizados com o intervalo e ações operacionais (concluir retroativo, iniciar somente no prazo, cancelar, não compareceu e remarcar). |
 | **ModalSelecionarAgendamentoPdv** | `src/components/agendamento/ModalSelecionarAgendamentoPdv.tsx` | PDV (`PosCheckout.tsx` e `PosCheckoutMobile.tsx`) | Modal obrigatório ao adicionar itens do tipo serviço agendável no caixa físico. Permite selecionar local (loja/externo), profissional, data e slot livre em tempo real. |
 | **ModalExpedienteProfissional** | `src/components/agendamento/ModalExpedienteProfissional.tsx` | Usuários (`UsuariosGestao.tsx`) | Configuração semanal de grade de horários de expediente de cada funcionário (7 dias da semana, horários de entrada/saída e intervalo de almoço). |
 | **ModalServicosProfissional** | `src/components/agendamento/ModalServicosProfissional.tsx` | Usuários (`UsuariosGestao.tsx`) | Vínculo especializado dos serviços que cada profissional está habilitado a executar, duração customizada e comissão. |

@@ -39,7 +39,8 @@ import {
   Info,
   Users,
   AlertTriangle,
-  DollarSign
+  DollarSign,
+  ChevronDown
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -53,7 +54,9 @@ import {
   formatarDataPtBr,
   isAgendamentoAtrasado,
   obterDataHojeBrasilYmd,
-  timeStringToMinutes
+  resolverIntervaloPeriodoAgenda,
+  timeStringToMinutes,
+  type ModoPeriodoAgenda
 } from '../../services/agendamentoService';
 import { SELECT_PROFISSIONAL_PUBLICO } from '../../lib/publicSelects';
 import { whatsappWalletService } from '../../services/whatsappWalletService';
@@ -93,12 +96,45 @@ export const AgendaServicosLoja: React.FC = () => {
   const navigate = useNavigate();
 
   // 1. Estados de Filtros e Seleção
-  const [dataSelecionada, setDataSelecionada] = useState<string>('');
+  const [modoPeriodo, setModoPeriodo] = useState<ModoPeriodoAgenda>('hoje_para_frente');
+  const [dataInicioPersonalizada, setDataInicioPersonalizada] = useState<string>(() => obterDataLocalYYYYMMDD());
+  const [dataFimPersonalizada, setDataFimPersonalizada] = useState<string>(() => obterDataLocalYYYYMMDD());
+  const [rascunhoDataInicio, setRascunhoDataInicio] = useState<string>(() => obterDataLocalYYYYMMDD());
+  const [rascunhoDataFim, setRascunhoDataFim] = useState<string>(() => obterDataLocalYYYYMMDD());
+  const [popoverPeriodoAberto, setPopoverPeriodoAberto] = useState<boolean>(false);
+  const [expandirPersonalizado, setExpandirPersonalizado] = useState<boolean>(false);
   const [profissionalFiltro, setProfissionalFiltro] = useState<string>('todos');
   const [statusFiltro, setStatusFiltro] = useState<string>('todos');
   const [buscaTexto, setBuscaTexto] = useState<string>('');
   const [somenteEscalonamentos, setSomenteEscalonamentos] = useState<boolean>(false);
-  const inputDataFiltroRef = useRef<HTMLInputElement | null>(null);
+  const popoverPeriodoRef = useRef<HTMLDivElement | null>(null);
+
+  const intervaloPeriodo = useMemo(
+    () =>
+      resolverIntervaloPeriodoAgenda(modoPeriodo, {
+        dataInicioPersonalizada,
+        dataFimPersonalizada
+      }),
+    [modoPeriodo, dataInicioPersonalizada, dataFimPersonalizada]
+  );
+
+  useRegisterOverlay(
+    popoverPeriodoAberto,
+    () => setPopoverPeriodoAberto(false),
+    'popover-periodo-agenda',
+    'popover'
+  );
+
+  useEffect(() => {
+    if (!popoverPeriodoAberto) return;
+    const handleClickFora = (event: MouseEvent) => {
+      if (popoverPeriodoRef.current && !popoverPeriodoRef.current.contains(event.target as Node)) {
+        setPopoverPeriodoAberto(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickFora);
+    return () => document.removeEventListener('mousedown', handleClickFora);
+  }, [popoverPeriodoAberto]);
 
   // 2. Estados de Dados
   const [agendamentos, setAgendamentos] = useState<AgendamentoServico[]>([]);
@@ -215,23 +251,24 @@ export const AgendaServicosLoja: React.FC = () => {
     }
   }, [loja?.id]);
 
-  // Carrega agendamentos de hoje em diante (ou da data específica filtrada)
+  const ehFiltroHistoricoNoPadrao =
+    modoPeriodo === 'hoje_para_frente' &&
+    (statusFiltro === 'concluido' || statusFiltro === 'cancelado' || statusFiltro === 'nao_compareceu');
+
+  // Carrega agendamentos conforme o período selecionado (padrão: hoje para frente + atrasados em aberto)
   const carregarAgendamentos = useCallback(async () => {
     if (!loja?.id) return;
     setCarregando(true);
     try {
-      const hoje = obterDataLocalYYYYMMDD();
       const dados = await agendamentoService.listarAgendamentosLoja({
         lojaId: loja.id,
-        dataInicio: dataSelecionada || hoje,
-        dataFim: dataSelecionada || undefined,
+        modoPeriodo,
+        dataInicio: intervaloPeriodo.dataInicio,
+        dataFim: intervaloPeriodo.dataFim,
         profissionalId: profissionalFiltro !== 'todos' ? profissionalFiltro : undefined,
-        status:
-          statusFiltro !== 'todos' && statusFiltro !== 'atrasado'
-            ? (statusFiltro as StatusAgendamento)
-            : undefined,
-        incluirConcluidos: statusFiltro === 'concluido',
-        incluirAtrasadosEmAberto: !dataSelecionada
+        status: ehFiltroHistoricoNoPadrao ? (statusFiltro as StatusAgendamento) : undefined,
+        incluirConcluidos: true,
+        incluirAtrasadosEmAberto: modoPeriodo === 'hoje_para_frente'
       });
       setAgendamentos(dados || []);
     } catch (err: unknown) {
@@ -242,7 +279,16 @@ export const AgendaServicosLoja: React.FC = () => {
     } finally {
       setCarregando(false);
     }
-  }, [loja?.id, dataSelecionada, profissionalFiltro, statusFiltro, mostrarErro]);
+  }, [
+    loja?.id,
+    modoPeriodo,
+    intervaloPeriodo.dataInicio,
+    intervaloPeriodo.dataFim,
+    profissionalFiltro,
+    ehFiltroHistoricoNoPadrao,
+    ehFiltroHistoricoNoPadrao ? statusFiltro : '',
+    mostrarErro
+  ]);
 
   useEffect(() => {
     carregarProfissionais();
@@ -303,17 +349,24 @@ export const AgendaServicosLoja: React.FC = () => {
     return 30;
   }, [duracoesCustomizadas, servicosPorId]);
 
-  const correspondeAData = useCallback((item: AgendamentoServico, dataYmd: string): boolean => {
-    if (!dataYmd) return true;
-    if (item.data_agendamento === dataYmd) return true;
-    return Boolean(
-      item.alocacoes_equipe?.some(
-        (al) =>
-          (al.data_execucao || extrairDataExecucaoDeAlocacao(al.data_hora_inicio, item.data_agendamento)) ===
-          dataYmd
-      )
-    );
-  }, []);
+  const correspondeAoIntervalo = useCallback(
+    (item: AgendamentoServico, dataInicio?: string, dataFim?: string): boolean => {
+      if (!dataInicio && !dataFim) return true;
+      const dentro = (d?: string | null): boolean => {
+        if (!d) return false;
+        if (dataInicio && d < dataInicio) return false;
+        if (dataFim && d > dataFim) return false;
+        return true;
+      };
+      if (dentro(item.data_agendamento)) return true;
+      return Boolean(
+        item.alocacoes_equipe?.some((al) =>
+          dentro(al.data_execucao || extrairDataExecucaoDeAlocacao(al.data_hora_inicio, item.data_agendamento))
+        )
+      );
+    },
+    []
+  );
 
   const escalonamentosVisaoAtual = useMemo(() => {
     return escalonamentosPendentes.filter((a) => {
@@ -322,58 +375,85 @@ export const AgendaServicosLoja: React.FC = () => {
         a.profissional_id === profissionalFiltro ||
         Boolean(a.alocacoes_equipe?.some((al) => al.profissional_id === profissionalFiltro));
       if (!passaProf) return false;
-      if (dataSelecionada && !correspondeAData(a, dataSelecionada)) return false;
+      if (modoPeriodo !== 'hoje_para_frente') {
+        return correspondeAoIntervalo(a, intervaloPeriodo.dataInicio, intervaloPeriodo.dataFim);
+      }
       return true;
     });
-  }, [escalonamentosPendentes, profissionalFiltro, dataSelecionada, correspondeAData]);
+  }, [
+    escalonamentosPendentes,
+    profissionalFiltro,
+    modoPeriodo,
+    intervaloPeriodo.dataInicio,
+    intervaloPeriodo.dataFim,
+    correspondeAoIntervalo
+  ]);
 
-  // Métricas da Visão Atual (agendamentos carregados + combos pendentes deduplicados)
+  // Base unificada do intervalo selecionado + profissional + termo de busca (alimenta KPIs e listagem)
+  const agendamentosBasePeriodoEBusca = useMemo(() => {
+    const vistos = new Set<string>();
+    const combinados: AgendamentoServico[] = [];
+
+    if (!ehFiltroHistoricoNoPadrao) {
+      for (const esc of escalonamentosVisaoAtual) {
+        if (!vistos.has(esc.id)) {
+          vistos.add(esc.id);
+          combinados.push(esc);
+        }
+      }
+    }
+
+    for (const ag of agendamentos) {
+      if (!vistos.has(ag.id)) {
+        vistos.add(ag.id);
+        combinados.push(ag);
+      }
+    }
+
+    if (!buscaTexto.trim()) return combinados;
+    const t = buscaTexto.toLowerCase().trim();
+    return combinados.filter(
+      (a) =>
+        a.cliente_nome.toLowerCase().includes(t) ||
+        a.cliente_whatsapp.includes(t) ||
+        (a.produto?.nome && a.produto.nome.toLowerCase().includes(t)) ||
+        (a.profissional?.nome_completo && a.profissional.nome_completo.toLowerCase().includes(t)) ||
+        (a.alocacoes_equipe?.some(
+          (al) =>
+            (al.etapa?.nome_etapa && al.etapa.nome_etapa.toLowerCase().includes(t)) ||
+            (al.profissional?.nome_completo && al.profissional.nome_completo.toLowerCase().includes(t))
+        ) ??
+          false)
+    );
+  }, [agendamentos, escalonamentosVisaoAtual, ehFiltroHistoricoNoPadrao, buscaTexto]);
+
+  // Métricas da Visão Atual sincronizadas com o intervalo, profissional e termo de busca
   const metricas = useMemo(() => {
     const agora = new Date();
     const ehPendenteGerencia = (a: AgendamentoServico): boolean =>
       Boolean(a.requer_acao_gerencia || a.status_agendamento === 'aguardando_alocacao_gerencia');
 
-    const idsVistos = new Set<string>();
-    const combinadosRaw: AgendamentoServico[] = [];
-    if (statusFiltro === 'todos' || statusFiltro === 'aguardando_alocacao_gerencia') {
-      for (const esc of escalonamentosVisaoAtual) {
-        if (!idsVistos.has(esc.id)) {
-          idsVistos.add(esc.id);
-          combinadosRaw.push(esc);
-        }
-      }
-    }
-    for (const ag of agendamentos) {
-      if (!idsVistos.has(ag.id)) {
-        idsVistos.add(ag.id);
-        combinadosRaw.push(ag);
-      }
-    }
-
-    const combinados =
-      statusFiltro === 'atrasado'
-        ? combinadosRaw.filter((a) => isAgendamentoAtrasado(a, agora))
-        : combinadosRaw;
-
-    const total = combinados.length;
-    const pendentesGerencia = combinados.filter(ehPendenteGerencia).length;
-    const atrasados = combinados.filter((a) => isAgendamentoAtrasado(a, agora)).length;
-    const atrasadosNaoIniciados = combinados.filter(
+    const base = agendamentosBasePeriodoEBusca;
+    const total = base.length;
+    const pendentesGerencia = base.filter(ehPendenteGerencia).length;
+    const atrasados = base.filter((a) => isAgendamentoAtrasado(a, agora)).length;
+    const atrasadosNaoIniciados = base.filter(
       (a) =>
         !ehPendenteGerencia(a) &&
         isAgendamentoAtrasado(a, agora) &&
         (a.status_agendamento === 'agendado' || a.status_agendamento === 'confirmado')
     ).length;
     const pendentes = pendentesGerencia + atrasadosNaoIniciados;
-    const confirmados = combinados.filter(
+    const confirmados = base.filter(
       (a) => !ehPendenteGerencia(a) && a.status_agendamento === 'confirmado'
     ).length;
-    const agendados = combinados.filter(
+    const agendados = base.filter(
       (a) => !ehPendenteGerencia(a) && a.status_agendamento === 'agendado'
     ).length;
-    const concluidos = combinados.filter((a) => a.status_agendamento === 'concluido').length;
-    const emAtendimento = combinados.filter((a) => a.status_agendamento === 'em_atendimento').length;
-    const cancelados = combinados.filter((a) => a.status_agendamento === 'cancelado').length;
+    const concluidos = base.filter((a) => a.status_agendamento === 'concluido').length;
+    const emAtendimento = base.filter((a) => a.status_agendamento === 'em_atendimento').length;
+    const cancelados = base.filter((a) => a.status_agendamento === 'cancelado').length;
+
     return {
       total,
       pendentes,
@@ -385,57 +465,37 @@ export const AgendaServicosLoja: React.FC = () => {
       emAtendimento,
       cancelados
     };
-  }, [agendamentos, escalonamentosVisaoAtual, statusFiltro]);
+  }, [agendamentosBasePeriodoEBusca]);
 
-  // Agendamentos Filtrados por Busca de Texto e ordenados cronologicamente (atrasados em aberto no topo quando "Todas as datas")
+  // Agendamentos Filtrados por Status sobre a base do intervalo e ordenados cronologicamente
   const agendamentosFiltrados = useMemo(() => {
     const agora = new Date();
-    let baseLista: AgendamentoServico[];
+    const ehPendenteGerencia = (a: AgendamentoServico): boolean =>
+      Boolean(a.requer_acao_gerencia || a.status_agendamento === 'aguardando_alocacao_gerencia');
+
+    let filtrados: AgendamentoServico[];
     if (somenteEscalonamentos || statusFiltro === 'aguardando_alocacao_gerencia') {
-      baseLista = escalonamentosVisaoAtual;
+      filtrados = agendamentosBasePeriodoEBusca.filter(ehPendenteGerencia);
     } else if (statusFiltro === 'atrasado') {
-      baseLista = agendamentos.filter((a) => isAgendamentoAtrasado(a, agora));
+      filtrados = agendamentosBasePeriodoEBusca.filter((a) => isAgendamentoAtrasado(a, agora));
     } else if (statusFiltro === 'todos') {
-      const vistos = new Set<string>();
-      const combinados: AgendamentoServico[] = [];
-      for (const esc of escalonamentosVisaoAtual) {
-        if (!vistos.has(esc.id)) {
-          vistos.add(esc.id);
-          combinados.push(esc);
-        }
-      }
-      for (const ag of agendamentos) {
-        if (!vistos.has(ag.id)) {
-          vistos.add(ag.id);
-          combinados.push(ag);
-        }
-      }
-      baseLista = combinados;
+      filtrados = agendamentosBasePeriodoEBusca;
     } else {
-      baseLista = agendamentos;
+      filtrados = agendamentosBasePeriodoEBusca.filter((a) => {
+        if (statusFiltro === 'agendado' || statusFiltro === 'confirmado') {
+          return !ehPendenteGerencia(a) && a.status_agendamento === statusFiltro;
+        }
+        return a.status_agendamento === statusFiltro;
+      });
     }
 
-    const filtrados = !buscaTexto.trim()
-      ? baseLista
-      : (() => {
-          const t = buscaTexto.toLowerCase().trim();
-          return baseLista.filter(
-            (a) =>
-              a.cliente_nome.toLowerCase().includes(t) ||
-              a.cliente_whatsapp.includes(t) ||
-              (a.produto?.nome && a.produto.nome.toLowerCase().includes(t)) ||
-              (a.profissional?.nome_completo && a.profissional.nome_completo.toLowerCase().includes(t)) ||
-              (a.alocacoes_equipe?.some(
-                (al) =>
-                  (al.etapa?.nome_etapa && al.etapa.nome_etapa.toLowerCase().includes(t)) ||
-                  (al.profissional?.nome_completo && al.profissional.nome_completo.toLowerCase().includes(t))
-              ) ??
-                false)
-          );
-        })();
-
     return [...filtrados].sort((a, b) => {
-      if (!dataSelecionada) {
+      if (ehFiltroHistoricoNoPadrao) {
+        const cmpData = (b.data_agendamento || '').localeCompare(a.data_agendamento || '');
+        if (cmpData !== 0) return cmpData;
+        return (b.hora_inicio || '').localeCompare(a.hora_inicio || '');
+      }
+      if (modoPeriodo === 'hoje_para_frente') {
         return compararAgendamentosPorPrioridadeCronologica(a, b, agora);
       }
       const cmpData = (a.data_agendamento || '').localeCompare(b.data_agendamento || '');
@@ -443,12 +503,11 @@ export const AgendaServicosLoja: React.FC = () => {
       return (a.hora_inicio || '').localeCompare(b.hora_inicio || '');
     });
   }, [
-    agendamentos,
-    escalonamentosVisaoAtual,
+    agendamentosBasePeriodoEBusca,
     somenteEscalonamentos,
     statusFiltro,
-    buscaTexto,
-    dataSelecionada
+    modoPeriodo,
+    ehFiltroHistoricoNoPadrao
   ]);
 
   // Transição de Status
@@ -1032,59 +1091,232 @@ export const AgendaServicosLoja: React.FC = () => {
             )}
           </div>
 
-          {/* Filtro Opcional de Data */}
-          <div className={`h-10 inline-flex items-center gap-1.5 rounded-xl border px-3 shadow-xs ${
-            isDark ? 'bg-[#0f172a] border-slate-800' : 'bg-white border-slate-200'
-          }`}>
+          {/* Seletor de Período Inteligente */}
+          <div ref={popoverPeriodoRef} className="relative">
             <div
-              className="relative flex items-center gap-2 cursor-pointer py-1"
-              onClick={() => {
-                try {
-                  (inputDataFiltroRef.current as (HTMLInputElement & { showPicker?: () => void }) | null)?.showPicker?.();
-                } catch {
-                  inputDataFiltroRef.current?.focus();
-                }
-              }}
-              title="Filtrar por uma data específica (opcional)"
+              className={`h-10 inline-flex items-center gap-1 rounded-xl border px-2.5 shadow-xs ${
+                modoPeriodo !== 'hoje_para_frente'
+                  ? isDark
+                    ? 'bg-[#0f172a] border-emerald-500/50'
+                    : 'bg-emerald-50/70 border-emerald-400'
+                  : isDark
+                  ? 'bg-[#0f172a] border-slate-800'
+                  : 'bg-white border-slate-200'
+              }`}
             >
-              <CalendarIcon className="w-4 h-4 text-emerald-500 shrink-0" />
-              <span
-                className={`text-xs font-bold whitespace-nowrap select-none ${
-                  dataSelecionada
-                    ? isDark
-                      ? 'text-white'
-                      : 'text-slate-900'
-                    : isDark
-                    ? 'text-slate-400'
-                    : 'text-slate-500'
-                }`}
-              >
-                {dataSelecionada ? formatarDataPtBr(dataSelecionada) : 'Todas as datas'}
-              </span>
-              <input
-                ref={inputDataFiltroRef}
-                type="date"
-                aria-label="Filtrar por data"
-                value={dataSelecionada}
-                onChange={(e) => setDataSelecionada(e.target.value)}
-                className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
-              />
-            </div>
-
-            {dataSelecionada && (
               <button
                 type="button"
-                onClick={() => setDataSelecionada('')}
-                className={`p-1 rounded-md transition cursor-pointer ${
-                  isDark
-                    ? 'text-slate-400 hover:text-white hover:bg-slate-800'
-                    : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-                }`}
-                title="Limpar data"
-                aria-label="Limpar data"
+                onClick={() => {
+                  setExpandirPersonalizado(modoPeriodo === 'personalizado');
+                  setRascunhoDataInicio(dataInicioPersonalizada);
+                  setRascunhoDataFim(dataFimPersonalizada);
+                  setPopoverPeriodoAberto((prev) => !prev);
+                }}
+                className="flex items-center gap-2 py-1 px-0.5 cursor-pointer"
+                title="Selecionar período da agenda"
               >
-                <X className="w-3.5 h-3.5" />
+                <CalendarIcon className="w-4 h-4 text-emerald-500 shrink-0" />
+                <span
+                  className={`text-xs font-bold whitespace-nowrap select-none ${
+                    isDark ? 'text-white' : 'text-slate-900'
+                  }`}
+                >
+                  {intervaloPeriodo.rotulo}
+                </span>
+                <ChevronDown
+                  className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                    popoverPeriodoAberto ? 'rotate-180' : ''
+                  } ${isDark ? 'text-slate-400' : 'text-slate-600'}`}
+                />
               </button>
+
+              {modoPeriodo !== 'hoje_para_frente' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setModoPeriodo('hoje_para_frente');
+                    setExpandirPersonalizado(false);
+                    setPopoverPeriodoAberto(false);
+                  }}
+                  className={`p-1 rounded-md transition cursor-pointer ${
+                    isDark
+                      ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      : 'text-slate-600 hover:text-black hover:bg-emerald-100'
+                  }`}
+                  title="Voltar para Hoje para frente"
+                  aria-label="Voltar para Hoje para frente"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {popoverPeriodoAberto && (
+              <>
+                {/* Backdrop mobile */}
+                <div
+                  className="fixed inset-0 bg-black/60 z-40 md:hidden"
+                  onClick={() => setPopoverPeriodoAberto(false)}
+                />
+
+                <div
+                  className={`fixed inset-x-0 bottom-0 z-50 rounded-t-3xl p-4 border-t shadow-2xl md:inset-auto md:top-full md:mt-2 md:left-0 md:w-80 md:rounded-2xl md:border md:p-3 ${
+                    isDark
+                      ? 'bg-[#0f172a] border-slate-700 text-white'
+                      : 'bg-white border-slate-200 text-slate-900'
+                  }`}
+                >
+                  <div className="flex items-center justify-between mb-2 md:hidden">
+                    <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                      Selecionar Período
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setPopoverPeriodoAberto(false)}
+                      className={`p-1.5 rounded-lg ${
+                        isDark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-100'
+                      }`}
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  <div className="space-y-1">
+                    {(
+                      [
+                        { id: 'hoje_para_frente', label: 'Hoje para frente', badge: 'Padrão' },
+                        { id: 'hoje', label: 'Hoje' },
+                        { id: 'esta_semana', label: 'Esta semana' },
+                        { id: 'semana_passada', label: 'Semana passada' },
+                        { id: 'este_mes', label: 'Este mês' },
+                        { id: 'mes_passado', label: 'Mês passado' }
+                      ] as Array<{ id: ModoPeriodoAgenda; label: string; badge?: string }>
+                    ).map((op) => {
+                      const ativo = modoPeriodo === op.id && !expandirPersonalizado;
+                      return (
+                        <button
+                          key={op.id}
+                          type="button"
+                          onClick={() => {
+                            setModoPeriodo(op.id);
+                            setExpandirPersonalizado(false);
+                            setPopoverPeriodoAberto(false);
+                          }}
+                          className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                            ativo
+                              ? isDark
+                                ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                                : 'bg-emerald-100 text-black border-emerald-400'
+                              : isDark
+                              ? 'border-transparent text-slate-200 hover:bg-slate-800/80'
+                              : 'border-transparent text-slate-800 hover:bg-slate-100'
+                          }`}
+                        >
+                          <span>{op.label}</span>
+                          {op.badge && (
+                            <span
+                              className={`text-[10px] px-1.5 py-0.5 rounded-md font-semibold ${
+                                isDark ? 'bg-slate-800 text-slate-300' : 'bg-slate-200 text-slate-700'
+                              }`}
+                            >
+                              {op.badge}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+
+                    <button
+                      type="button"
+                      onClick={() => setExpandirPersonalizado((prev) => !prev)}
+                      className={`w-full flex items-center justify-between px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                        modoPeriodo === 'personalizado' || expandirPersonalizado
+                          ? isDark
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                            : 'bg-emerald-100 text-black border-emerald-400'
+                          : isDark
+                          ? 'border-transparent text-slate-200 hover:bg-slate-800/80'
+                          : 'border-transparent text-slate-800 hover:bg-slate-100'
+                      }`}
+                    >
+                      <span>Período personalizado</span>
+                      <ChevronDown
+                        className={`w-3.5 h-3.5 transition-transform ${
+                          expandirPersonalizado ? 'rotate-180' : ''
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {(expandirPersonalizado || modoPeriodo === 'personalizado') && (
+                    <div
+                      className={`mt-2.5 pt-2.5 border-t space-y-2.5 ${
+                        isDark ? 'border-slate-800' : 'border-slate-200'
+                      }`}
+                    >
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label
+                            className={`text-[11px] font-bold block mb-1 ${
+                              isDark ? 'text-slate-300' : 'text-slate-700'
+                            }`}
+                          >
+                            Data Início
+                          </label>
+                          <input
+                            type="date"
+                            value={rascunhoDataInicio}
+                            onChange={(e) => setRascunhoDataInicio(e.target.value)}
+                            className={`w-full h-9 px-2.5 rounded-xl border text-xs font-medium ${
+                              isDark
+                                ? 'bg-slate-900 border-slate-700 text-white'
+                                : 'bg-white border-slate-300 text-slate-900'
+                            }`}
+                          />
+                        </div>
+                        <div>
+                          <label
+                            className={`text-[11px] font-bold block mb-1 ${
+                              isDark ? 'text-slate-300' : 'text-slate-700'
+                            }`}
+                          >
+                            Data Fim
+                          </label>
+                          <input
+                            type="date"
+                            value={rascunhoDataFim}
+                            onChange={(e) => setRascunhoDataFim(e.target.value)}
+                            className={`w-full h-9 px-2.5 rounded-xl border text-xs font-medium ${
+                              isDark
+                                ? 'bg-slate-900 border-slate-700 text-white'
+                                : 'bg-white border-slate-300 text-slate-900'
+                            }`}
+                          />
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const ini = rascunhoDataInicio || obterDataLocalYYYYMMDD();
+                          const fim = rascunhoDataFim || ini;
+                          setDataInicioPersonalizada(ini <= fim ? ini : fim);
+                          setDataFimPersonalizada(ini <= fim ? fim : ini);
+                          setModoPeriodo('personalizado');
+                          setPopoverPeriodoAberto(false);
+                        }}
+                        className={`w-full h-9 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          isDark
+                            ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                            : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
+                        }`}
+                      >
+                        Aplicar
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </>
             )}
           </div>
 
@@ -1125,6 +1357,7 @@ export const AgendaServicosLoja: React.FC = () => {
             <option value="confirmado">Confirmados</option>
             <option value="em_atendimento">Em Atendimento</option>
             <option value="concluido">Concluídos</option>
+            <option value="nao_compareceu">Não Compareceu</option>
             <option value="cancelado">Cancelados</option>
           </select>
         </div>
@@ -1145,15 +1378,15 @@ export const AgendaServicosLoja: React.FC = () => {
             <h3 className={`font-bold text-sm sm:text-base ${isDark ? 'text-white' : 'text-slate-900'}`}>
               {statusFiltro === 'atrasado'
                 ? 'Nenhum agendamento atrasado'
-                : dataSelecionada
-                ? 'Nenhum agendamento para esta data'
+                : modoPeriodo !== 'hoje_para_frente'
+                ? 'Nenhum agendamento neste período'
                 : 'Nenhum agendamento encontrado'}
             </h3>
             <p className={`text-xs mt-1 max-w-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
               {statusFiltro === 'atrasado'
                 ? 'Não há atendimentos atrasados em aberto com os filtros atuais.'
-                : dataSelecionada
-                ? `Não há clientes agendados para ${formatarDataPtBr(dataSelecionada)} com os filtros atuais.`
+                : modoPeriodo !== 'hoje_para_frente'
+                ? `Não há clientes agendados em "${intervaloPeriodo.rotulo}" com os filtros atuais.`
                 : 'Não há atendimentos futuros, de hoje ou pendentes com os filtros atuais.'}
             </p>
             <button
@@ -1572,7 +1805,27 @@ export const AgendaServicosLoja: React.FC = () => {
 
                             {item.status_agendamento === 'agendado' &&
                               !ehEquipeCombo &&
-                              !precisaAcaoGerencia(item) && (
+                              !precisaAcaoGerencia(item) &&
+                              (atrasado ? (
+                                <button
+                                  type="button"
+                                  disabled={processandoAcaoId === item.id}
+                                  onClick={() => handleAlterarStatus(item.id, 'concluido')}
+                                  className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 border ${
+                                    isDark
+                                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                                      : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
+                                  }`}
+                                  title="Concluir atendimento retroativamente"
+                                >
+                                  {processandoAcaoId === item.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <CheckCheck className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>Concluir</span>
+                                </button>
+                              ) : (
                                 <button
                                   type="button"
                                   disabled={processandoAcaoId === item.id}
@@ -1587,7 +1840,7 @@ export const AgendaServicosLoja: React.FC = () => {
                                   )}
                                   <span>Confirmar</span>
                                 </button>
-                              )}
+                              ))}
 
                             {item.status_agendamento === 'confirmado' && !precisaAcaoGerencia(item) && (
                               pagamentoPendenteNoPedido(item) ? (
@@ -1609,47 +1862,44 @@ export const AgendaServicosLoja: React.FC = () => {
                                   )}
                                   <span>Receber</span>
                                 </button>
-                              ) : (
-                                <>
-                                  <button
-                                    type="button"
-                                    disabled={processandoAcaoId === item.id}
-                                    onClick={() => handleAlterarStatus(item.id, 'em_atendimento')}
-                                    className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 ${
-                                      isDark
-                                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-500'
-                                        : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
-                                    }`}
-                                    title="Iniciar atendimento"
-                                  >
-                                    {processandoAcaoId === item.id ? (
-                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                    ) : (
-                                      <PlayCircle className="w-3.5 h-3.5" />
-                                    )}
-                                    <span>Iniciar</span>
-                                  </button>
-                                  {atrasado && (
-                                    <button
-                                      type="button"
-                                      disabled={processandoAcaoId === item.id}
-                                      onClick={() => handleAlterarStatus(item.id, 'concluido')}
-                                      className={`font-semibold rounded-xl px-3 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 border ${
-                                        isDark
-                                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
-                                          : 'bg-slate-200 hover:bg-slate-300 text-black border-slate-300'
-                                      }`}
-                                      title="Concluir atendimento retroativamente"
-                                    >
-                                      {processandoAcaoId === item.id ? (
-                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                      ) : (
-                                        <CheckCheck className="w-3.5 h-3.5" />
-                                      )}
-                                      <span>Concluir</span>
-                                    </button>
+                              ) : atrasado ? (
+                                <button
+                                  type="button"
+                                  disabled={processandoAcaoId === item.id}
+                                  onClick={() => handleAlterarStatus(item.id, 'concluido')}
+                                  className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 border ${
+                                    isDark
+                                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                                      : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
+                                  }`}
+                                  title="Concluir atendimento retroativamente"
+                                >
+                                  {processandoAcaoId === item.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <CheckCheck className="w-3.5 h-3.5" />
                                   )}
-                                </>
+                                  <span>Concluir</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={processandoAcaoId === item.id}
+                                  onClick={() => handleAlterarStatus(item.id, 'em_atendimento')}
+                                  className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 ${
+                                    isDark
+                                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-500'
+                                      : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
+                                  }`}
+                                  title="Iniciar atendimento"
+                                >
+                                  {processandoAcaoId === item.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <PlayCircle className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>Iniciar</span>
+                                </button>
                               )
                             )}
 

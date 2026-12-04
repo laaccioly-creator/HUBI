@@ -317,6 +317,131 @@ export function compararAgendamentosPorPrioridadeCronologica(
   return (a.hora_inicio || '').localeCompare(b.hora_inicio || '');
 }
 
+export type ModoPeriodoAgenda =
+  | 'hoje_para_frente'
+  | 'hoje'
+  | 'esta_semana'
+  | 'semana_passada'
+  | 'este_mes'
+  | 'mes_passado'
+  | 'personalizado';
+
+export interface IntervaloPeriodoAgendaResolvido {
+  modo: ModoPeriodoAgenda;
+  dataInicio?: string;
+  dataFim?: string;
+  rotulo: string;
+}
+
+const formatarDataCurtaDiaMes = (dataYmd: string): string => {
+  const partes = (dataYmd || '').split('-');
+  if (partes.length === 3) {
+    return `${partes[2]}/${partes[1]}`;
+  }
+  return dataYmd;
+};
+
+const formatarYmdLocal = (ano: number, mes1a12: number, dia: number): string =>
+  `${ano}-${String(mes1a12).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+
+/**
+ * Resolve o intervalo de datas (YYYY-MM-DD) e o rótulo legível para os presets de período da Agenda.
+ */
+export function resolverIntervaloPeriodoAgenda(
+  modo: ModoPeriodoAgenda,
+  opcoes?: {
+    dataInicioPersonalizada?: string;
+    dataFimPersonalizada?: string;
+    referencia?: Date;
+  }
+): IntervaloPeriodoAgendaResolvido {
+  const hoje = obterDataHojeBrasilYmd(opcoes?.referencia);
+  const [anoStr, mesStr, diaStr] = hoje.split('-');
+  const ano = Number(anoStr) || new Date().getFullYear();
+  const mes = Number(mesStr) || new Date().getMonth() + 1;
+  const dia = Number(diaStr) || new Date().getDate();
+
+  switch (modo) {
+    case 'hoje_para_frente':
+      return {
+        modo,
+        dataInicio: hoje,
+        dataFim: undefined,
+        rotulo: 'Hoje para frente'
+      };
+    case 'hoje':
+      return {
+        modo,
+        dataInicio: hoje,
+        dataFim: hoje,
+        rotulo: 'Hoje'
+      };
+    case 'esta_semana': {
+      const diaSemana = new Date(ano, mes - 1, dia).getDay();
+      const dataInicio = somarDiasYmd(hoje, -diaSemana);
+      const dataFim = somarDiasYmd(dataInicio, 6);
+      return {
+        modo,
+        dataInicio,
+        dataFim,
+        rotulo: `Esta semana (${formatarDataCurtaDiaMes(dataInicio)} - ${formatarDataCurtaDiaMes(dataFim)})`
+      };
+    }
+    case 'semana_passada': {
+      const diaSemana = new Date(ano, mes - 1, dia).getDay();
+      const inicioSemanaAtual = somarDiasYmd(hoje, -diaSemana);
+      const dataInicio = somarDiasYmd(inicioSemanaAtual, -7);
+      const dataFim = somarDiasYmd(inicioSemanaAtual, -1);
+      return {
+        modo,
+        dataInicio,
+        dataFim,
+        rotulo: `Semana passada (${formatarDataCurtaDiaMes(dataInicio)} - ${formatarDataCurtaDiaMes(dataFim)})`
+      };
+    }
+    case 'este_mes': {
+      const ultimoDia = new Date(ano, mes, 0).getDate();
+      const dataInicio = formatarYmdLocal(ano, mes, 1);
+      const dataFim = formatarYmdLocal(ano, mes, ultimoDia);
+      return {
+        modo,
+        dataInicio,
+        dataFim,
+        rotulo: `Este mês (${formatarDataCurtaDiaMes(dataInicio)} - ${formatarDataCurtaDiaMes(dataFim)})`
+      };
+    }
+    case 'mes_passado': {
+      const dtMesPassado = new Date(ano, mes - 2, 1);
+      const anoAnt = dtMesPassado.getFullYear();
+      const mesAnt = dtMesPassado.getMonth() + 1;
+      const ultimoDiaAnt = new Date(anoAnt, mesAnt, 0).getDate();
+      const dataInicio = formatarYmdLocal(anoAnt, mesAnt, 1);
+      const dataFim = formatarYmdLocal(anoAnt, mesAnt, ultimoDiaAnt);
+      return {
+        modo,
+        dataInicio,
+        dataFim,
+        rotulo: `Mês passado (${formatarDataCurtaDiaMes(dataInicio)} - ${formatarDataCurtaDiaMes(dataFim)})`
+      };
+    }
+    case 'personalizado': {
+      const iniBruto = (opcoes?.dataInicioPersonalizada || hoje).trim();
+      const fimBruto = (opcoes?.dataFimPersonalizada || iniBruto).trim();
+      const dataInicio = iniBruto <= fimBruto ? iniBruto : fimBruto;
+      const dataFim = iniBruto <= fimBruto ? fimBruto : iniBruto;
+      return {
+        modo,
+        dataInicio,
+        dataFim,
+        rotulo:
+          dataInicio === dataFim
+            ? formatarDataPtBr(dataInicio)
+            : `${formatarDataPtBr(dataInicio)} - ${formatarDataPtBr(dataFim)}`
+      };
+    }
+  }
+}
+
 export function extrairDataExecucaoDeAlocacao(
   dataHoraInicio?: string | null,
   dataFallback?: string | null
@@ -1718,6 +1843,7 @@ export const agendamentoService = {
    */
   async listarAgendamentosLoja(params: {
     lojaId: string;
+    modoPeriodo?: ModoPeriodoAgenda;
     dataInicio?: string;
     dataFim?: string;
     profissionalId?: string;
@@ -1727,6 +1853,20 @@ export const agendamentoService = {
     limite?: number;
   }): Promise<AgendamentoServico[]> {
     if (!params.lojaId) return [];
+
+    const modoEfetivo: ModoPeriodoAgenda =
+      params.modoPeriodo || (params.dataFim ? 'personalizado' : 'hoje_para_frente');
+    const statusHistoricoFechado =
+      params.status === 'concluido' ||
+      params.status === 'cancelado' ||
+      params.status === 'nao_compareceu';
+    const ignorarTravaDataFutura =
+      modoEfetivo === 'hoje_para_frente' && statusHistoricoFechado;
+    const dataInicioEfetiva =
+      ignorarTravaDataFutura
+        ? undefined
+        : params.dataInicio || (modoEfetivo === 'hoje_para_frente' ? obterDataHojeBrasilYmd() : undefined);
+    const dataFimEfetiva = ignorarTravaDataFutura ? undefined : params.dataFim;
 
     let idsEquipeDoProfissional: string[] = [];
     if (params.profissionalId) {
@@ -1746,7 +1886,7 @@ export const agendamentoService = {
     }
 
     let idsPorDataExecucao: string[] = [];
-    if (params.dataInicio) {
+    if (dataInicioEfetiva) {
       try {
         let qAlocData = supabase
           .from('agendamento_alocacoes_equipe')
@@ -1754,12 +1894,12 @@ export const agendamentoService = {
           .eq('loja_id', params.lojaId)
           .neq('status_alocacao', 'cancelado');
 
-        if (params.dataFim && params.dataInicio === params.dataFim) {
-          qAlocData = qAlocData.eq('data_execucao', params.dataInicio);
+        if (dataFimEfetiva && dataInicioEfetiva === dataFimEfetiva) {
+          qAlocData = qAlocData.eq('data_execucao', dataInicioEfetiva);
         } else {
-          qAlocData = qAlocData.gte('data_execucao', params.dataInicio);
-          if (params.dataFim) {
-            qAlocData = qAlocData.lte('data_execucao', params.dataFim);
+          qAlocData = qAlocData.gte('data_execucao', dataInicioEfetiva);
+          if (dataFimEfetiva) {
+            qAlocData = qAlocData.lte('data_execucao', dataFimEfetiva);
           }
         }
 
@@ -1792,10 +1932,12 @@ export const agendamentoService = {
         } else {
           queryBuilder = queryBuilder.eq('status_agendamento', params.status);
         }
-      } else if (params.incluirConcluidos === false) {
-        queryBuilder = queryBuilder.not('status_agendamento', 'in', '(cancelado,concluido,nao_compareceu)');
-      } else {
-        queryBuilder = queryBuilder.not('status_agendamento', 'in', '(cancelado,nao_compareceu)');
+      } else if (modoEfetivo === 'hoje_para_frente') {
+        if (params.incluirConcluidos === false) {
+          queryBuilder = queryBuilder.not('status_agendamento', 'in', '(cancelado,concluido,nao_compareceu)');
+        } else {
+          queryBuilder = queryBuilder.not('status_agendamento', 'in', '(cancelado,nao_compareceu)');
+        }
       }
 
       return queryBuilder as T;
@@ -1806,19 +1948,19 @@ export const agendamentoService = {
       .select('*')
       .eq('loja_id', params.lojaId);
 
-    if (params.dataInicio && params.dataFim && params.dataInicio === params.dataFim) {
-      query = query.eq('data_agendamento', params.dataInicio);
+    if (dataInicioEfetiva && dataFimEfetiva && dataInicioEfetiva === dataFimEfetiva) {
+      query = query.eq('data_agendamento', dataInicioEfetiva);
     } else {
-      if (params.dataInicio) query = query.gte('data_agendamento', params.dataInicio);
-      if (params.dataFim) query = query.lte('data_agendamento', params.dataFim);
+      if (dataInicioEfetiva) query = query.gte('data_agendamento', dataInicioEfetiva);
+      if (dataFimEfetiva) query = query.lte('data_agendamento', dataFimEfetiva);
     }
 
     query = aplicarFiltrosComuns(query);
     if (params.limite) query = query.limit(params.limite);
 
     const { data: rawData, error: rawError } = await query
-      .order('data_agendamento', { ascending: true })
-      .order('hora_inicio', { ascending: true });
+      .order('data_agendamento', { ascending: !ignorarTravaDataFutura })
+      .order('hora_inicio', { ascending: !ignorarTravaDataFutura });
 
     if (rawError) {
       const detalhe = [rawError.message, rawError.details, rawError.hint].filter(Boolean).join(' — ');
@@ -1829,19 +1971,21 @@ export const agendamentoService = {
     const rawRows: Array<Record<string, unknown>> = [...((rawData || []) as Array<Record<string, unknown>>)];
     const idsJaCarregados = new Set(rawRows.map((r) => String(r.id || '')).filter(Boolean));
 
-    // Visão "Todas as datas" (!dataFim): inclui agendamentos anteriores em aberto para ação da recepção
+    // Visão "Hoje para frente": inclui agendamentos anteriores em aberto para ação da recepção
     const deveIncluirAtrasados =
-      !params.dataFim &&
+      modoEfetivo === 'hoje_para_frente' &&
+      !ignorarTravaDataFutura &&
+      !dataFimEfetiva &&
       params.incluirAtrasadosEmAberto !== false &&
-      Boolean(params.dataInicio) &&
+      Boolean(dataInicioEfetiva) &&
       (!params.status || STATUS_AGENDAMENTO_EM_ABERTO_ATRASO.includes(params.status));
 
-    if (deveIncluirAtrasados && params.dataInicio) {
+    if (deveIncluirAtrasados && dataInicioEfetiva) {
       let queryAtrasados = supabase
         .from('agendamentos_servicos')
         .select('*')
         .eq('loja_id', params.lojaId)
-        .lt('data_agendamento', params.dataInicio)
+        .lt('data_agendamento', dataInicioEfetiva)
         .in('status_agendamento', [...STATUS_AGENDAMENTO_EM_ABERTO_ATRASO]);
 
       queryAtrasados = aplicarFiltrosComuns(queryAtrasados);
@@ -1895,8 +2039,9 @@ export const agendamentoService = {
 
     rawRows.sort((a, b) => {
       const dtCmp = String(a.data_agendamento || '').localeCompare(String(b.data_agendamento || ''));
-      if (dtCmp !== 0) return dtCmp;
-      return String(a.hora_inicio || '').localeCompare(String(b.hora_inicio || ''));
+      if (dtCmp !== 0) return ignorarTravaDataFutura ? -dtCmp : dtCmp;
+      const hrCmp = String(a.hora_inicio || '').localeCompare(String(b.hora_inicio || ''));
+      return ignorarTravaDataFutura ? -hrCmp : hrCmp;
     });
 
     const hidratados = await this.hidratarAgendamentosEmMemoria(
@@ -1909,7 +2054,7 @@ export const agendamentoService = {
       filtrarPedidosCancelados
     });
 
-    if (!params.dataFim) {
+    if (modoEfetivo === 'hoje_para_frente' && !ignorarTravaDataFutura) {
       const agora = new Date();
       return [...comPedidos].sort((a, b) => compararAgendamentosPorPrioridadeCronologica(a, b, agora));
     }
