@@ -212,6 +212,13 @@ export interface AgendamentoServico {
     id: string;
     numero_pedido: number;
     status?: string;
+    status_pagamento?: string | null;
+    valor_total?: number;
+    valor_pago?: number;
+    saldo_devedor?: number;
+    cliente_id?: string | null;
+    cliente_nome_avulso?: string | null;
+    cliente_telefone_avulso?: string | null;
     levar_produto_no_atendimento?: boolean;
   } | null;
   itens_fisicos_levar?: Array<{

@@ -1,8 +1,5 @@
 import React, { useMemo } from 'react';
 import {
-  FileText,
-  CheckCircle,
-  HelpCircle,
   Sparkles,
   ShieldCheck,
   Zap,
@@ -28,10 +25,58 @@ const MAPA_TERMOS_ESPECIAIS: Record<string, string> = {
   abs: 'ABS',
   tpe: 'TPE',
   bpa: 'BPA',
+  spa: 'SPA',
+  vip: 'VIP',
   clitoris: 'clitóris',
   vagina: 'vagina',
   penis: 'pênis',
   anal: 'anal'
+};
+
+const PREPOSICOES_MINUSCULAS_PT = new Set([
+  'a', 'ao', 'aos', 'as', 'à', 'às',
+  'com', 'da', 'das', 'de', 'do', 'dos',
+  'e', 'em', 'na', 'nas', 'no', 'nos',
+  'o', 'os', 'ou', 'para', 'por', 'sem', 'sob', 'um', 'uma'
+]);
+
+const ehPredominantementeMaiuscula = (texto: string): boolean => {
+  const letras = texto.match(/[a-zA-ZÀ-ÿ]/g) || [];
+  if (letras.length < 4) return false;
+  const maiusculas = texto.match(/[A-ZÁÉÍÓÚÂÊÎÔÛÃÕÀÈÌÒÙÄËÏÖÜÇ]/g) || [];
+  return maiusculas.length / letras.length > 0.65;
+};
+
+const converterParaTitleCasePtBr = (texto: string): string => {
+  const limpo = texto.replace(/\t+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  if (!limpo) return '';
+
+  const palavras = limpo.toLowerCase().split(' ');
+  const total = palavras.length;
+
+  return palavras
+    .map((palavra, idx) => {
+      if (!palavra) return '';
+      const limpaSemPontuacao = palavra.replace(/^[^\wÀ-ÿ]+|[^\wÀ-ÿ]+$/g, '');
+      const especial = MAPA_TERMOS_ESPECIAIS[limpaSemPontuacao.toLowerCase()];
+      if (especial) {
+        return palavra.replace(limpaSemPontuacao, especial);
+      }
+
+      const aposDoisPontos = idx > 0 && /[:\-–—]$/.test(palavras[idx - 1]);
+      const ehConectivo =
+        idx > 0 && idx < total - 1 && !aposDoisPontos && PREPOSICOES_MINUSCULAS_PT.has(limpaSemPontuacao);
+      if (ehConectivo) return palavra;
+
+      return palavra.replace(/([a-zà-ÿ])/i, (m) => m.toUpperCase());
+    })
+    .join(' ');
+};
+
+const limparTextoItem = (texto: string): string => {
+  const limpo = texto.replace(/\t+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  if (!limpo) return '';
+  return ehPredominantementeMaiuscula(limpo) ? sanitizarCaixaTexto(limpo) : limpo;
 };
 
 /**
@@ -90,101 +135,215 @@ export const formatarResumoDescricao = (texto?: string | null): string => {
   return sanitizado.replace(/\s+/g, ' ').trim();
 };
 
-interface BlocoDescricao {
-  tipo: 'titulo_secao' | 'item_lista' | 'paragrafo';
+export interface BlocoDescricao {
+  tipo: 'headline' | 'titulo_secao' | 'item_principal' | 'subitem' | 'item_hifen' | 'paragrafo';
   conteudo: string;
-  icone?: 'check' | 'modo_uso' | 'beneficio' | 'precaucao' | 'info';
+  rotuloNegrito?: string;
+  destaqueGrupo?: boolean;
+  icone?: 'modo_uso' | 'beneficio' | 'precaucao' | 'info';
 }
+
+const extrairRotuloEConteudo = (textoLimpo: string): { rotuloNegrito?: string; conteudo: string } => {
+  const match = textoLimpo.match(/^([^:]{2,55}):\s+(.+)$/);
+  if (!match) {
+    return { conteudo: textoLimpo };
+  }
+  return {
+    rotuloNegrito: match[1].trim(),
+    conteudo: match[2].trim()
+  };
+};
 
 /**
  * Analisa a descrição do produto e a divide em blocos estruturados:
- * títulos de seções, tópicos com marcadores e parágrafos corridos.
+ * headline inicial, títulos de seções, tópicos principais (•), subitens recuados (o/◦),
+ * listas com hífen (-) e parágrafos introdutórios.
  */
 export const estruturarDescricaoProduto = (descricaoBruta: string): BlocoDescricao[] => {
   if (!descricaoBruta || !descricaoBruta.trim()) return [];
 
-  // Dividir por quebras de linha preservando a estrutura
-  const linhas = descricaoBruta.split(/\r?\n/);
+  const linhasBrutas = descricaoBruta.split(/\r?\n/);
   const blocos: BlocoDescricao[] = [];
   let bufferParagrafo: string[] = [];
+  let ultimoTipoLista: 'item_principal' | 'subitem' | 'item_hifen' | null = null;
 
   const descarregarBuffer = () => {
     if (bufferParagrafo.length > 0) {
-      const textoCompleto = bufferParagrafo.join(' ').trim();
+      const textoCompleto = bufferParagrafo.join(' ').replace(/\s{2,}/g, ' ').trim();
       if (textoCompleto) {
         blocos.push({
           tipo: 'paragrafo',
-          conteudo: sanitizarCaixaTexto(textoCompleto)
+          conteudo: limparTextoItem(textoCompleto)
         });
       }
       bufferParagrafo = [];
     }
   };
 
-  const regexCabecalhoSecao = /^(modo de usar|como usar|como funciona\s*\/\s*etapas do atendimento|como funciona|etapas do atendimento|principais benef[ií]cios|benef[ií]cios|principais diferenciais|diferenciais|caracter[ií]sticas|composi[cç][aã]o|precau[cç][oõ]es|recomenda[cç][oõ]es e cuidados|recomenda[cç][oõ]es|cuidados|indica[cç][aã]o|para que serve|especifica[cç][oõ]es t[eé]cnicas|especifica[cç][oõ]es|dimens[oõ]es|medidas|material|informa[cç][oõ]es gerais|seguran[cç]a|recomenda[cç][aã]o|conte[uú]do da embalagem|garantia e envio|garantia|importante)[\s:–-]*$/i;
+  const regexCabecalhoSecao =
+    /^(modo de usar|como usar|como funciona\s*\/\s*etapas do atendimento|como funciona|etapas do atendimento|principais benef[ií]cios|benef[ií]cios|principais diferenciais|diferenciais|caracter[ií]sticas|composi[cç][aã]o|precau[cç][oõ]es|recomenda[cç][oõ]es e cuidados|recomenda[cç][oõ]es|cuidados|indica[cç][aã]o|para que serve|especifica[cç][oõ]es t[eé]cnicas|especifica[cç][oõ]es|dimens[oõ]es|medidas|material|informa[cç][oõ]es gerais|seguran[cç]a|recomenda[cç][aã]o|conte[uú]do da embalagem|garantia e envio|garantia|importante)[\s:–-]*$/i;
 
-  const regexItemLista = /^[\s]*([•\-\*–—]|(?:\d+[\.\)]))\s+(.+)$/;
+  const regexSubitemTabOuSimbolo = /^(?:\s*[◦○]\s+|\s*o\t+|[\t ]+o\s+)(.+)$/;
+  const regexSubitemLetraO = /^o\s+(.+)$/;
+  const regexItemPrincipal = /^\s*•(?:\t+|\s+)(.+)$/;
+  const regexItemHifenOuNumero = /^\s*(?:[\-\*–—]|(?:\d+[\.\)]))\s+(.+)$/;
 
-  for (let i = 0; i < linhas.length; i++) {
-    const linha = linhas[i].trim();
+  const ehProximaLinhaSubitem = (indiceAtual: number): boolean => {
+    for (let j = indiceAtual + 1; j < linhasBrutas.length; j++) {
+      const proxBruta = linhasBrutas[j];
+      const proxTrim = proxBruta.trim();
+      if (!proxTrim) continue;
+      return (
+        regexSubitemTabOuSimbolo.test(proxBruta) ||
+        regexSubitemLetraO.test(proxTrim)
+      );
+    }
+    return false;
+  };
 
-    // Linha vazia: finaliza o parágrafo atual
+  const inferirIconeSecao = (titulo: string): BlocoDescricao['icone'] => {
+    const tNorm = titulo.toLowerCase();
+    if (tNorm.includes('modo') || tNorm.includes('como usar') || tNorm.includes('como funciona') || tNorm.includes('etapas')) {
+      return 'modo_uso';
+    }
+    if (tNorm.includes('benef') || tNorm.includes('vantag') || tNorm.includes('diferencia')) {
+      return 'beneficio';
+    }
+    if (
+      tNorm.includes('precauc') ||
+      tNorm.includes('cuidado') ||
+      tNorm.includes('recomenda') ||
+      tNorm.includes('advert') ||
+      tNorm.includes('garantia')
+    ) {
+      return 'precaucao';
+    }
+    return 'info';
+  };
+
+  for (let i = 0; i < linhasBrutas.length; i++) {
+    const linhaBruta = linhasBrutas[i];
+    const linha = linhaBruta.trim();
+
     if (!linha) {
       descarregarBuffer();
+      ultimoTipoLista = null;
       continue;
     }
 
-    // Checar se é um item de lista (começa com bullet, traço, asterisco ou número)
-    const matchLista = linha.match(regexItemLista);
-    if (matchLista) {
+    // 1. Subitens de Nível 2 ("o\t...", "◦ ...", "  o ...")
+    const matchSubTab = linhaBruta.match(regexSubitemTabOuSimbolo);
+    const matchSubO = ultimoTipoLista !== null ? linha.match(regexSubitemLetraO) : null;
+    const matchSubitem = matchSubTab || matchSubO;
+    if (matchSubitem) {
       descarregarBuffer();
-      const itemTexto = sanitizarCaixaTexto(matchLista[2]);
+      const textoItem = limparTextoItem(matchSubitem[1]);
+      const { rotuloNegrito, conteudo } = extrairRotuloEConteudo(textoItem);
       blocos.push({
-        tipo: 'item_lista',
-        conteudo: itemTexto
+        tipo: 'subitem',
+        rotuloNegrito,
+        conteudo
       });
+      ultimoTipoLista = 'subitem';
       continue;
     }
 
-    // Checar se é cabeçalho de seção explícito
-    const limpaParaChecagem = linha.replace(/[:\-–—]+$/, '').trim();
-    if (regexCabecalhoSecao.test(limpaParaChecagem) || (linha.endsWith(':') && linha.length <= 40)) {
+    // 2. Itens Principais ("•\t..." ou "• ...")
+    const matchPrincipal = linhaBruta.match(regexItemPrincipal);
+    if (matchPrincipal) {
       descarregarBuffer();
-      
-      const tituloSanitizado = sanitizarCaixaTexto(limpaParaChecagem);
-      const tituloCapitalizado = tituloSanitizado.charAt(0).toUpperCase() + tituloSanitizado.slice(1);
+      const textoItem = limparTextoItem(matchPrincipal[1]);
+      const terminaComDoisPontos = textoItem.endsWith(':');
+      const { rotuloNegrito, conteudo } = extrairRotuloEConteudo(textoItem);
+      const destaqueGrupo =
+        terminaComDoisPontos || (!rotuloNegrito && ehProximaLinhaSubitem(i));
+      blocos.push({
+        tipo: 'item_principal',
+        rotuloNegrito,
+        conteudo,
+        destaqueGrupo
+      });
+      ultimoTipoLista = 'item_principal';
+      continue;
+    }
 
-      let icone: BlocoDescricao['icone'] = 'info';
-      const tNorm = tituloCapitalizado.toLowerCase();
-      if (tNorm.includes('modo') || tNorm.includes('como usar') || tNorm.includes('como funciona') || tNorm.includes('etapas')) icone = 'modo_uso';
-      else if (tNorm.includes('benef') || tNorm.includes('vantag') || tNorm.includes('diferencia')) icone = 'beneficio';
-      else if (tNorm.includes('precauc') || tNorm.includes('cuidado') || tNorm.includes('recomenda') || tNorm.includes('advert') || tNorm.includes('garantia')) icone = 'precaucao';
-      else if (tNorm.includes('composic') || tNorm.includes('material') || tNorm.includes('especifica') || tNorm.includes('embalagem')) icone = 'info';
+    // 3. Listas com Hífen / Asterisco / Numeradas
+    const matchHifen = linhaBruta.match(regexItemHifenOuNumero);
+    if (matchHifen) {
+      descarregarBuffer();
+      const textoItem = limparTextoItem(matchHifen[1]);
+      const { rotuloNegrito, conteudo } = extrairRotuloEConteudo(textoItem);
+      blocos.push({
+        tipo: 'item_hifen',
+        rotuloNegrito,
+        conteudo
+      });
+      ultimoTipoLista = 'item_hifen';
+      continue;
+    }
+
+    // 4. Cabeçalho de Seção (ex.: "COMO FUNCIONA:", "ETAPAS DO ATENDIMENTO:", "PRINCIPAIS BENEFÍCIOS:")
+    const limpaParaChecagem = linha.replace(/[:\-–—]+$/, '').trim();
+    const ehSecaoConhecida = regexCabecalhoSecao.test(limpaParaChecagem);
+    const ehSecaoMaiusculaCurta =
+      linha.endsWith(':') && ehPredominantementeMaiuscula(linha) && linha.length <= 70;
+
+    if (ehSecaoConhecida || ehSecaoMaiusculaCurta) {
+      descarregarBuffer();
+      ultimoTipoLista = null;
+      const tituloSanitizado = ehPredominantementeMaiuscula(limpaParaChecagem)
+        ? sanitizarCaixaTexto(limpaParaChecagem)
+        : limpaParaChecagem;
+      const tituloCapitalizado = tituloSanitizado.charAt(0).toUpperCase() + tituloSanitizado.slice(1);
 
       blocos.push({
         tipo: 'titulo_secao',
         conteudo: tituloCapitalizado,
-        icone
+        icone: inferirIconeSecao(tituloCapitalizado)
       });
       continue;
     }
 
-    // Texto corrido: adiciona ao buffer do parágrafo atual
+    // 5. Headline / Título inicial em caixa alta (primeira linha não vazia)
+    if (blocos.length === 0 && bufferParagrafo.length === 0 && ehPredominantementeMaiuscula(linha)) {
+      ultimoTipoLista = null;
+      blocos.push({
+        tipo: 'headline',
+        conteudo: converterParaTitleCasePtBr(linha)
+      });
+      continue;
+    }
+
+    // 6. Quebra de linha solta no meio de uma frase dentro de um item de lista ("...couro\ncabeludo...")
+    if (ultimoTipoLista !== null && blocos.length > 0 && !ehPredominantementeMaiuscula(linha)) {
+      const ultimoBloco = blocos[blocos.length - 1];
+      if (
+        ultimoBloco &&
+        (ultimoBloco.tipo === 'subitem' ||
+          ultimoBloco.tipo === 'item_principal' ||
+          ultimoBloco.tipo === 'item_hifen')
+      ) {
+        ultimoBloco.conteudo = `${ultimoBloco.conteudo} ${limparTextoItem(linha)}`.replace(/\s{2,}/g, ' ').trim();
+        continue;
+      }
+    }
+
+    // 7. Parágrafo introdutório / texto corrido
+    ultimoTipoLista = null;
     bufferParagrafo.push(linha);
   }
 
   descarregarBuffer();
-
   return blocos;
 };
 
 /**
- * Componente Principal para exibição elegante e formatada da descrição do produto
+ * Componente Principal para exibição elegante e hierárquica da descrição do produto
  */
 export const DescricaoFormatadaProduto: React.FC<DescricaoFormatadaProps> = ({
   descricao,
   className = '',
-  justificado = true
+  justificado = false
 }) => {
   const blocos = useMemo(() => {
     if (!descricao || !descricao.trim()) return [];
@@ -201,51 +360,123 @@ export const DescricaoFormatadaProduto: React.FC<DescricaoFormatadaProps> = ({
 
   return (
     <div
-      className={`p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/70 text-slate-800 dark:text-slate-900 dark:text-slate-200 text-xs sm:text-sm leading-relaxed space-y-3.5 shadow-inner ${className}`}
+      className={`p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-950/60 border border-slate-200 dark:border-slate-800/70 text-slate-800 dark:text-slate-200 text-sm leading-relaxed space-y-2 shadow-inner ${className}`}
     >
       {blocos.map((bloco, idx) => {
+        if (bloco.tipo === 'headline') {
+          return (
+            <h4
+              key={idx}
+              className="text-base font-bold text-slate-900 dark:text-white leading-snug mb-3"
+            >
+              {bloco.conteudo}
+            </h4>
+          );
+        }
+
         if (bloco.tipo === 'titulo_secao') {
           return (
             <div
               key={idx}
-              className="pt-2 pb-0.5 first:pt-0 flex items-center gap-2 border-b border-slate-200 dark:border-slate-800/60"
+              className="mt-4 first:mt-0 mb-2 flex items-center gap-2 border-b border-slate-200 dark:border-slate-700/70 pb-1"
             >
               {bloco.icone === 'modo_uso' ? (
-                <Zap className="w-4 h-4 text-amber-400 shrink-0" />
+                <Zap className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
               ) : bloco.icone === 'beneficio' ? (
-                <Sparkles className="w-4 h-4 text-emerald-400 shrink-0" />
+                <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
               ) : bloco.icone === 'precaucao' ? (
-                <ShieldCheck className="w-4 h-4 text-rose-400 shrink-0" />
+                <ShieldCheck className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
               ) : (
-                <Info className="w-4 h-4 text-sky-400 shrink-0" />
+                <Info className="w-4 h-4 text-sky-600 dark:text-sky-400 shrink-0" />
               )}
-              <h5 className="font-bold text-xs uppercase tracking-wider text-slate-200">
+              <h5 className="text-xs sm:text-sm font-bold uppercase tracking-wide text-emerald-700 dark:text-emerald-400">
                 {bloco.conteudo}
               </h5>
             </div>
           );
         }
 
-        if (bloco.tipo === 'item_lista') {
+        if (bloco.tipo === 'item_principal') {
           return (
-            <div key={idx} className="flex items-start gap-2.5 pl-1">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 mt-2 shrink-0 ring-4 ring-emerald-500/10" />
+            <div key={idx} className="flex items-start gap-2.5 pt-1">
+              <span className="text-emerald-600 dark:text-emerald-400 font-black leading-6 shrink-0 select-none">
+                •
+              </span>
               <p
-                className={`flex-1 text-slate-700 dark:text-slate-300 ${
-                  justificado ? 'text-justify [text-justify:inter-word]' : 'text-left'
-                }`}
+                className={`flex-1 text-sm leading-relaxed ${
+                  bloco.destaqueGrupo
+                    ? 'font-semibold text-slate-900 dark:text-white'
+                    : 'text-slate-800 dark:text-slate-200'
+                } ${justificado ? 'text-justify [text-justify:inter-word]' : 'text-left'}`}
               >
-                {bloco.conteudo}
+                {bloco.rotuloNegrito ? (
+                  <>
+                    <strong className="font-semibold text-slate-900 dark:text-white">
+                      {bloco.rotuloNegrito}:
+                    </strong>{' '}
+                    {bloco.conteudo}
+                  </>
+                ) : (
+                  bloco.conteudo
+                )}
               </p>
             </div>
           );
         }
 
-        // Parágrafo de texto corrido
+        if (bloco.tipo === 'subitem') {
+          return (
+            <div key={idx} className="flex items-start gap-2.5 pl-5 sm:pl-6 mt-1">
+              <span className="w-1.5 h-1.5 rounded-full border border-emerald-500 mt-2 shrink-0" />
+              <p
+                className={`flex-1 text-sm text-slate-700 dark:text-slate-300 leading-relaxed ${
+                  justificado ? 'text-justify [text-justify:inter-word]' : 'text-left'
+                }`}
+              >
+                {bloco.rotuloNegrito ? (
+                  <>
+                    <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                      {bloco.rotuloNegrito}:
+                    </strong>{' '}
+                    {bloco.conteudo}
+                  </>
+                ) : (
+                  bloco.conteudo
+                )}
+              </p>
+            </div>
+          );
+        }
+
+        if (bloco.tipo === 'item_hifen') {
+          return (
+            <div key={idx} className="flex items-start gap-2.5 pl-1 mt-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 mt-2 shrink-0" />
+              <p
+                className={`flex-1 text-sm text-slate-700 dark:text-slate-300 leading-relaxed ${
+                  justificado ? 'text-justify [text-justify:inter-word]' : 'text-left'
+                }`}
+              >
+                {bloco.rotuloNegrito ? (
+                  <>
+                    <strong className="font-semibold text-slate-900 dark:text-slate-100">
+                      {bloco.rotuloNegrito}:
+                    </strong>{' '}
+                    {bloco.conteudo}
+                  </>
+                ) : (
+                  bloco.conteudo
+                )}
+              </p>
+            </div>
+          );
+        }
+
+        // Parágrafo introdutório / texto corrido
         return (
           <p
             key={idx}
-            className={`text-slate-700 dark:text-slate-300 font-normal ${
+            className={`text-sm leading-relaxed text-slate-700 dark:text-slate-300 mb-3 ${
               justificado ? 'text-justify [text-justify:inter-word]' : 'text-left'
             }`}
           >

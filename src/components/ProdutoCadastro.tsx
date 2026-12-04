@@ -44,7 +44,8 @@ import {
   Home,
   ExternalLink,
   Copy,
-  Pencil
+  Pencil,
+  Maximize2
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -97,6 +98,7 @@ import { ModalOnboardingSerpApi } from './ModalOnboardingSerpApi';
 import { SpinnerPesquisandoIA } from './SpinnerPesquisandoIA';
 import { ModalDuvidaProdutoIA } from './ModalDuvidaProdutoIA';
 import { ModalProdutoDuplicado } from './ModalProdutoDuplicado';
+import { ModalEditorDescricaoComercial } from './ModalEditorDescricaoComercial';
 import {
   buscarProdutoDuplicado,
   normalizarTextoProduto,
@@ -853,6 +855,7 @@ export const ProdutoCadastro: React.FC = () => {
   const [comprimentoCm, setComprimentoCm] = useState<string>(() => rascunhoSalvo?.comprimentoCm || '');
   const [detectandoDimensoes, setDetectandoDimensoes] = useState<boolean>(false);
   const [melhorandoDescricaoIA, setMelhorandoDescricaoIA] = useState<boolean>(false);
+  const [modalEditorDescricaoAberto, setModalEditorDescricaoAberto] = useState<boolean>(false);
 
   // Preços
   const [precoCusto, setPrecoCusto] = useState<string>(() => rascunhoSalvo?.precoCusto || '0.00');
@@ -2759,8 +2762,9 @@ export const ProdutoCadastro: React.FC = () => {
   const handlePreencherComIA = () => handleExecutarPreenchimentoIA('preencher');
   const handleAtualizarComIA = () => handleExecutarPreenchimentoIA('atualizar');
 
-  const handleMelhorarDescricaoComIA = async () => {
-    if (!nome.trim() && !descricao.trim()) {
+  const handleMelhorarDescricaoComIA = async (rascunhoOverride?: string) => {
+    const descricaoBase = rascunhoOverride !== undefined ? rascunhoOverride : descricao;
+    if (!nome.trim() && !descricaoBase.trim()) {
       mostrarAviso('Por favor, informe o Nome ou rascunho da Descrição para que a IA possa aprimorar.', 'Descrição Comercial');
       return;
     }
@@ -2774,7 +2778,7 @@ export const ProdutoCadastro: React.FC = () => {
       const novaDescricao = await gerarDescricaoExclusivaIA({
         nome: nome.trim(),
         tipoItem: tipoItemAtual,
-        descricaoAtual: descricao,
+        descricaoAtual: descricaoBase,
         categoriaNome: contextoTaxonomia.categoriaNome,
         subcategoriaNome: contextoTaxonomia.subcategoriaNome,
         grupoNome: contextoTaxonomia.grupoNome,
@@ -4100,25 +4104,36 @@ export const ProdutoCadastro: React.FC = () => {
                       </span>
                     )}
                   </div>
-                  <button
-                    type="button"
-                    disabled={melhorandoDescricaoIA}
-                    onClick={handleMelhorarDescricaoComIA}
-                    className="hubi-btn-neutral inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-500/30 dark:hover:bg-emerald-900/50 text-[11px] font-bold transition shadow-2xs cursor-pointer disabled:opacity-50"
-                    title="Aprimorar descrição comercial com inteligência artificial"
-                  >
-                    {melhorandoDescricaoIA ? (
-                      <>
-                        <Loader2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400 animate-spin" />
-                        <span>Melhorando...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Sparkles className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
-                        <span>Melhorar com IA</span>
-                      </>
-                    )}
-                  </button>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => setModalEditorDescricaoAberto(true)}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-100 dark:border-slate-700 text-[11px] font-bold transition shadow-2xs cursor-pointer"
+                      title="Abrir editor amplo da descrição comercial"
+                    >
+                      <Maximize2 className="w-3 h-3" />
+                      <span>Expandir / Editar</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={melhorandoDescricaoIA}
+                      onClick={() => void handleMelhorarDescricaoComIA()}
+                      className="hubi-btn-neutral inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 dark:bg-emerald-950/40 dark:text-emerald-300 dark:border-emerald-500/30 dark:hover:bg-emerald-900/50 text-[11px] font-bold transition shadow-2xs cursor-pointer disabled:opacity-50"
+                      title="Aprimorar descrição comercial com inteligência artificial"
+                    >
+                      {melhorandoDescricaoIA ? (
+                        <>
+                          <Loader2 className="w-3 h-3 text-emerald-600 dark:text-emerald-400 animate-spin" />
+                          <span>Melhorando...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
+                          <span>Melhorar com IA</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
                 </div>
                 <textarea
                   rows={3}
@@ -5870,6 +5885,24 @@ export const ProdutoCadastro: React.FC = () => {
         precoCalculado={totaisReferenciaCombo.precoAvulsoTotal}
         custoReferencia={totaisReferenciaCombo.custoTotal}
         salvando={salvando}
+      />
+
+      {/* Modal de Edição Ampliada da Descrição Comercial */}
+      <ModalEditorDescricaoComercial
+        isOpen={modalEditorDescricaoAberto}
+        onClose={() => setModalEditorDescricaoAberto(false)}
+        valorAtual={descricao}
+        nomeItem={nome}
+        tipoItem={tipoItem === 'servico' ? 'servico' : 'produto'}
+        melhorandoIA={melhorandoDescricaoIA}
+        onAplicar={(novoTexto) => {
+          descricaoEditadaManualRef.current = true;
+          setDescricao(novoTexto);
+        }}
+        onMelhorarComIA={async (rascunhoAtual) => {
+          descricaoEditadaManualRef.current = true;
+          await handleMelhorarDescricaoComIA(rascunhoAtual);
+        }}
       />
 
       {/* Overlay com Spinner circular e "Pesquisando" centralizado durante operações de IA */}

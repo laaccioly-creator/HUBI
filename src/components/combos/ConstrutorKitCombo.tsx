@@ -19,7 +19,9 @@ import {
   ExternalLink,
   CheckCircle2,
   Pencil,
-  ChevronDown
+  ChevronDown,
+  Link2,
+  X
 } from 'lucide-react';
 import {
   calcularDuracaoTotalComboServicos,
@@ -73,15 +75,50 @@ function formatarDuracaoHorasMinutos(minutos: number): string {
 
 /**
  * Recalcula `offset_minutos` exclusivamente relativo ao início de cada grupo de dia (`dias_antecedencia`),
- * evitando acúmulo indevido de minutos entre dias distintos.
+ * evitando acúmulo indevido de minutos entre dias distintos e preservando vínculos "Junto com" no mesmo dia.
  */
 function recalcularOffsetsPorDia(
   lista: ItemComboInput[],
   mapaProds: Map<string, Produto>,
-  opcoes?: { diasAlteradosIndice?: number }
+  opcoes?: {
+    diasAlteradosIndice?: number;
+    desvincularIndice?: number;
+    vincularPar?: { idx: number; anchorIdx: number };
+  }
 ): ItemComboInput[] {
+  const linkAnchorPorIdx = new Map<number, number>();
+
+  for (let i = 0; i < lista.length; i++) {
+    if (i === opcoes?.diasAlteradosIndice || i === opcoes?.desvincularIndice) continue;
+    const diasI = Math.max(0, Math.round(Number(lista[i].dias_antecedencia) || 0));
+    const offI = Math.max(0, Number(lista[i].offset_minutos || 0));
+    for (let j = 0; j < i; j++) {
+      if (j === opcoes?.diasAlteradosIndice) continue;
+      const diasJ = Math.max(0, Math.round(Number(lista[j].dias_antecedencia) || 0));
+      const offJ = Math.max(0, Number(lista[j].offset_minutos || 0));
+      if (diasJ === diasI && offJ === offI) {
+        linkAnchorPorIdx.set(i, j);
+        break;
+      }
+    }
+  }
+
+  if (opcoes?.vincularPar) {
+    const menor = Math.min(opcoes.vincularPar.idx, opcoes.vincularPar.anchorIdx);
+    const maior = Math.max(opcoes.vincularPar.idx, opcoes.vincularPar.anchorIdx);
+    if (menor !== maior) {
+      const diasMenor = Math.max(0, Math.round(Number(lista[menor]?.dias_antecedencia) || 0));
+      const diasMaior = Math.max(0, Math.round(Number(lista[maior]?.dias_antecedencia) || 0));
+      if (diasMenor === diasMaior) {
+        const alvoRaiz = linkAnchorPorIdx.get(menor) ?? menor;
+        linkAnchorPorIdx.set(maior, alvoRaiz);
+      }
+    }
+  }
+
   const cursorPorDia = new Map<number, number>();
   const qtdNoDia = new Map<number, number>();
+  const novoOffsetPorIdx = new Map<number, number>();
 
   return lista.map((item, idx) => {
     const diasAnt = Math.max(0, Math.round(Number(item.dias_antecedencia) || 0));
@@ -94,15 +131,17 @@ function recalcularOffsetsPorDia(
     const countDia = qtdNoDia.get(diasAnt) || 0;
     const cursorAtual = cursorPorDia.get(diasAnt) || 0;
 
+    const anchorIdx = linkAnchorPorIdx.get(idx);
     let novoOffset = 0;
     if (countDia === 0) {
       novoOffset = 0;
-    } else if (idx !== opcoes?.diasAlteradosIndice && Number(item.offset_minutos) === 0) {
-      novoOffset = 0;
+    } else if (anchorIdx !== undefined && novoOffsetPorIdx.has(anchorIdx)) {
+      novoOffset = novoOffsetPorIdx.get(anchorIdx)!;
     } else {
       novoOffset = cursorAtual;
     }
 
+    novoOffsetPorIdx.set(idx, novoOffset);
     qtdNoDia.set(diasAnt, countDia + 1);
     cursorPorDia.set(diasAnt, Math.max(cursorAtual, novoOffset + dur));
 
@@ -149,6 +188,8 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
   const [dropdownDiaAbertoIdx, setDropdownDiaAbertoIdx] = useState<number | null>(null);
   const [diasCustomInput, setDiasCustomInput] = useState<string>('0');
   const dropdownDiaRef = useRef<HTMLDivElement | null>(null);
+  const [dropdownJuntoComIdx, setDropdownJuntoComIdx] = useState<number | null>(null);
+  const dropdownJuntoComRef = useRef<HTMLDivElement | null>(null);
 
   // Scroll automático e destaque temporário ao retornar da edição rápida de item filho
   useEffect(() => {
@@ -205,6 +246,32 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
       window.removeEventListener('keydown', handleKeyDown, true);
     };
   }, [dropdownDiaAbertoIdx]);
+
+  // Fechar popover "Junto com" ao clicar fora ou pressionar ESC
+  useEffect(() => {
+    if (dropdownJuntoComIdx === null) return;
+
+    const handleMouseDown = (e: MouseEvent) => {
+      if (dropdownJuntoComRef.current && !dropdownJuntoComRef.current.contains(e.target as Node)) {
+        setDropdownJuntoComIdx(null);
+      }
+    };
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        setDropdownJuntoComIdx(null);
+      }
+    };
+
+    document.addEventListener('mousedown', handleMouseDown, true);
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      document.removeEventListener('mousedown', handleMouseDown, true);
+      window.removeEventListener('keydown', handleKeyDown, true);
+    };
+  }, [dropdownJuntoComIdx]);
 
   const carregarCatalogo = async () => {
     if (!lojaId || !ehCombo) return;
@@ -622,6 +689,23 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
     onChangeItens(copia);
   };
 
+  const handleVincularJuntoCom = (idx: number, anchorIdx: number) => {
+    onChangeItens(
+      recalcularOffsetsPorDia(itens, mapaProdutosFilho, {
+        vincularPar: { idx, anchorIdx }
+      })
+    );
+    setDropdownJuntoComIdx(null);
+  };
+
+  const handleDesvincularJuntoCom = (idx: number) => {
+    onChangeItens(
+      recalcularOffsetsPorDia(itens, mapaProdutosFilho, {
+        desvincularIndice: idx
+      })
+    );
+  };
+
   // Autocorreção defensiva caso um combo carregue com primeiro item de algum dia com offset > 0
   useEffect(() => {
     if (tipoItem !== 'servico' || !ehCombo || carregandoCatalogo || itens.length === 0 || mapaProdutosFilho.size === 0) {
@@ -1013,24 +1097,40 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                       })()
                     : 0;
 
+                  const servicosMesmoDia = itens
+                    .map((outro, outroIdx) => ({ outro, outroIdx }))
+                    .filter(
+                      ({ outro, outroIdx }) =>
+                        outroIdx !== idx &&
+                        Math.max(0, Math.round(Number(outro.dias_antecedencia) || 0)) === diasAntEtapa
+                    );
+                  const ancoraJuntoCom = servicosMesmoDia.find(
+                    ({ outro, outroIdx }) =>
+                      outroIdx < idx &&
+                      Number(outro.offset_minutos || 0) === Number(item.offset_minutos || 0)
+                  );
+                  const ancoraJuntoComNome = ancoraJuntoCom
+                    ? mapaProdutosFilho.get(ancoraJuntoCom.outro.produto_filho_id)?.nome || 'Serviço'
+                    : null;
+
                   return (
                     <div
                       key={`${item.produto_filho_id}_${idx}`}
                       id={`combo-item-card-${item.produto_filho_id}`}
-                      className={`p-3 rounded-xl border bg-slate-50/70 space-y-2.5 transition-all ${
+                      className={`p-3.5 sm:p-4 rounded-xl border bg-slate-50/70 dark:bg-slate-900/50 space-y-3 transition-all ${
                         itemDestacadoId === item.produto_filho_id
                           ? 'ring-2 ring-emerald-400 border-emerald-400'
-                          : 'border-slate-300'
+                          : 'border-slate-300 dark:border-slate-700'
                       }`}
                     >
                       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                        <div className="flex items-center gap-2 min-w-0">
-                          <span className="w-6 h-6 rounded-lg bg-slate-100 border border-slate-300 text-black text-xs font-black flex items-center justify-center shrink-0">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <span className="w-7 h-7 rounded-lg bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-600 text-slate-950 dark:text-white text-xs font-black flex items-center justify-center shrink-0">
                             {idx + 1}
                           </span>
                           <div className="min-w-0">
-                            <div className="flex items-center gap-1.5 flex-wrap">
-                              <span className="font-bold text-sm text-black truncate">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-base font-bold text-slate-950 dark:text-white truncate">
                                 {prod?.nome || 'Serviço'}
                               </span>
                               <div
@@ -1047,7 +1147,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                                       setDropdownDiaAbertoIdx(idx);
                                     }
                                   }}
-                                  className="px-2 py-0.5 rounded-md text-[10px] font-bold bg-white hover:bg-slate-100 border border-slate-300 text-black inline-flex items-center gap-1 cursor-pointer transition"
+                                  className="px-2.5 py-0.5 rounded-md text-xs font-bold bg-white hover:bg-slate-100 border border-slate-300 text-slate-900 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-600 dark:text-slate-100 inline-flex items-center gap-1 cursor-pointer transition"
                                   title="Alterar dia de execução / antecedência desta etapa"
                                 >
                                   <span>
@@ -1057,7 +1157,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                                         ? '1 dia antes (-1d)'
                                         : `${diasAntEtapa} dias antes (-${diasAntEtapa}d)`}
                                   </span>
-                                  <ChevronDown className="w-3 h-3 text-slate-700 shrink-0" />
+                                  <ChevronDown className="w-3.5 h-3.5 text-slate-700 dark:text-slate-300 shrink-0" />
                                 </button>
 
                                 {dropdownDiaAbertoIdx === idx && (
@@ -1125,7 +1225,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                                 )}
                               </div>
                             </div>
-                            <span className="text-[11px] text-slate-600">
+                            <span className="text-sm font-medium text-slate-800 dark:text-slate-200 block mt-0.5">
                               Janela relativa: {formatarRelogioOffset(item.offset_minutos)} –{' '}
                               {formatarRelogioOffset(Number(item.offset_minutos || 0) + duracaoEfetiva)} • Avulso: R${' '}
                               {Number(prod?.preco_venda_varejo || 0).toFixed(2)}
@@ -1138,7 +1238,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                             type="button"
                             disabled={idx === 0}
                             onClick={() => handleMoverItem(idx, -1)}
-                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 cursor-pointer disabled:opacity-40"
+                            className="p-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 cursor-pointer disabled:opacity-40"
                             title="Mover para cima"
                           >
                             <ArrowUp className="w-3.5 h-3.5" />
@@ -1147,7 +1247,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                             type="button"
                             disabled={idx === itens.length - 1}
                             onClick={() => handleMoverItem(idx, 1)}
-                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 cursor-pointer disabled:opacity-40"
+                            className="p-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 cursor-pointer disabled:opacity-40"
                             title="Mover para baixo"
                           >
                             <ArrowDown className="w-3.5 h-3.5" />
@@ -1156,7 +1256,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                             <button
                               type="button"
                               onClick={() => onEditarItemFilho(item.produto_filho_id)}
-                              className="p-1.5 rounded-lg bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 cursor-pointer"
+                              className="p-1.5 rounded-lg bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 cursor-pointer"
                               title="Editar este serviço/produto"
                             >
                               <Pencil className="w-3.5 h-3.5" />
@@ -1165,7 +1265,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                           <button
                             type="button"
                             onClick={() => handleRemoverItem(idx)}
-                            className="p-1.5 rounded-lg bg-slate-100 hover:bg-rose-100 text-black border border-slate-300 cursor-pointer"
+                            className="p-1.5 rounded-lg bg-white hover:bg-rose-100 text-slate-900 border border-slate-300 cursor-pointer"
                             title="Remover serviço do combo"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -1174,35 +1274,35 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                       </div>
 
                       {/* Profissionais Habilitados Automaticamente */}
-                      <div className="flex items-center gap-1.5 flex-wrap">
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-slate-700">
-                          <Users className="w-3.5 h-3.5 text-slate-600" />
+                      <div className="flex items-center gap-2 flex-wrap">
+                        <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100">
+                          <Users className="w-4 h-4 text-slate-700 dark:text-slate-300" />
                           Profissionais habilitados ({profsHerdados.length}):
                         </span>
                         {profsHerdados.length > 0 ? (
                           profsHerdados.map((p) => (
                             <span
                               key={p.id}
-                              className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-900 border border-slate-200"
+                              className="px-2.5 py-1 rounded-full text-xs sm:text-sm font-semibold bg-white text-slate-900 border border-slate-300 dark:bg-slate-800 dark:text-slate-100 dark:border-slate-600"
                             >
                               {p.nome_completo || p.nome}
                             </span>
                           ))
                         ) : (
-                          <span className="px-2 py-0.5 rounded-full text-[11px] font-medium bg-amber-100/70 text-amber-800 border border-amber-200">
+                          <span className="px-2.5 py-1 rounded-full text-xs sm:text-sm font-medium bg-amber-100 text-amber-900 border border-amber-300">
                             Nenhum profissional habilitado
                           </span>
                         )}
                       </div>
 
-                      {/* Controles de Início (Offset) e Duração */}
+                      {/* Controles de Início (Offset), Duração e Vínculo "Junto com" */}
                       <div className="space-y-2 pt-1">
-                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
-                          <div className="sm:col-span-5">
-                            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
+                          <div className="sm:col-span-8">
+                            <label className="block text-sm font-bold text-slate-900 dark:text-slate-100 mb-1">
                               Início após (min)
                             </label>
-                            <div className="flex items-center gap-1.5 flex-wrap">
+                            <div className="flex items-center gap-2 flex-wrap">
                               <input
                                 type="number"
                                 min="0"
@@ -1213,37 +1313,103 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                                     offset_minutos: Math.max(0, Number(e.target.value) || 0)
                                   })
                                 }
-                                className="w-24 h-8 px-2 rounded-lg border border-slate-300 bg-white text-xs font-bold text-black"
+                                className="w-24 h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-base font-bold text-slate-950 dark:text-white"
                               />
-                              <button
-                                type="button"
-                                onClick={() => handleAtualizarItem(idx, { offset_minutos: 0 })}
-                                className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition ${
-                                  item.offset_minutos === 0
-                                    ? 'bg-slate-800 border-slate-800 text-white'
-                                    : 'bg-white hover:bg-slate-100 border-slate-300 text-black'
-                                }`}
-                              >
-                                Junto com início (0 min)
-                              </button>
                               {Boolean(anteriorMesmoDia) && (
                                 <button
                                   type="button"
                                   onClick={() => handleAtualizarItem(idx, { offset_minutos: anteriorOffsetFim })}
-                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer transition ${
+                                  className={`px-3 py-2 rounded-lg text-xs sm:text-sm font-semibold border cursor-pointer transition ${
                                     item.offset_minutos === anteriorOffsetFim
-                                      ? 'bg-slate-800 border-slate-800 text-white'
-                                      : 'bg-white hover:bg-slate-100 border-slate-300 text-black'
+                                      ? 'bg-slate-800 border-slate-800 text-white dark:bg-slate-200 dark:border-slate-200 dark:text-slate-900'
+                                      : 'bg-white hover:bg-slate-100 border-slate-300 text-slate-900 dark:bg-slate-800 dark:hover:bg-slate-700 dark:border-slate-700 dark:text-slate-100'
                                   }`}
                                 >
                                   Após anterior ({anteriorOffsetFim}m)
                                 </button>
                               )}
+
+                              {servicosMesmoDia.length > 0 && (
+                                <>
+                                  {ancoraJuntoCom && (
+                                    <span className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-emerald-50 text-emerald-950 border border-emerald-300 dark:bg-emerald-950/40 dark:text-emerald-200 dark:border-emerald-700 text-xs sm:text-sm font-semibold">
+                                      <Link2 className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-400 shrink-0" />
+                                      <span>
+                                        Junto com: #{ancoraJuntoCom.outroIdx + 1} {ancoraJuntoComNome}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDesvincularJuntoCom(idx)}
+                                        className="p-0.5 rounded hover:bg-emerald-200/70 dark:hover:bg-emerald-800/60 text-emerald-900 dark:text-emerald-200 cursor-pointer transition"
+                                        title="Desvincular e voltar ao sequenciamento normal"
+                                        aria-label="Desvincular execução simultânea"
+                                      >
+                                        <X className="w-3.5 h-3.5" />
+                                      </button>
+                                    </span>
+                                  )}
+
+                                  <div
+                                    className="relative"
+                                    ref={dropdownJuntoComIdx === idx ? dropdownJuntoComRef : null}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setDropdownJuntoComIdx((prev) => (prev === idx ? null : idx))
+                                      }
+                                      className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg text-sm font-semibold bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-100 dark:border-slate-700 cursor-pointer transition"
+                                      title="Escolher outro serviço do mesmo dia para executar simultaneamente"
+                                    >
+                                      <Link2 className="w-3.5 h-3.5 shrink-0" />
+                                      <span>Junto com</span>
+                                    </button>
+
+                                    {dropdownJuntoComIdx === idx && (
+                                      <div className="absolute left-0 top-full mt-1.5 w-72 sm:w-80 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 shadow-xl rounded-xl z-40 p-2 space-y-1">
+                                        <span className="block px-2 py-1 text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
+                                          Executar no mesmo horário de:
+                                        </span>
+                                        {servicosMesmoDia.map(({ outro, outroIdx }) => {
+                                          const prodOutro = mapaProdutosFilho.get(outro.produto_filho_id);
+                                          const durOutro =
+                                            outro.duracao_override_minutos ??
+                                            (prodOutro?.duracao_estimada_minutos
+                                              ? Number(prodOutro.duracao_estimada_minutos)
+                                              : 30);
+                                          const mesmoOffset =
+                                            Number(outro.offset_minutos || 0) ===
+                                            Number(item.offset_minutos || 0);
+                                          return (
+                                            <button
+                                              key={`${outro.produto_filho_id}_${outroIdx}`}
+                                              type="button"
+                                              onClick={() => handleVincularJuntoCom(idx, outroIdx)}
+                                              className={`w-full text-left px-2.5 py-2 rounded-lg text-xs sm:text-sm font-semibold flex items-center justify-between gap-2 cursor-pointer transition ${
+                                                mesmoOffset
+                                                  ? 'bg-emerald-50 text-emerald-950 border border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-700'
+                                                  : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100'
+                                              }`}
+                                            >
+                                              <span className="truncate">
+                                                #{outroIdx + 1} {prodOutro?.nome || 'Serviço'} ({durOutro} min)
+                                              </span>
+                                              {mesmoOffset && (
+                                                <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                                              )}
+                                            </button>
+                                          );
+                                        })}
+                                      </div>
+                                    )}
+                                  </div>
+                                </>
+                              )}
                             </div>
                           </div>
 
-                          <div className="sm:col-span-3">
-                            <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                          <div className="sm:col-span-4">
+                            <label className="block text-sm font-bold text-slate-900 dark:text-slate-100 mb-1">
                               Duração (min)
                             </label>
                             <input
@@ -1257,7 +1423,7 @@ export const ConstrutorKitCombo: React.FC<ConstrutorKitComboProps> = ({
                                   duracao_override_minutos: val === duracaoPadraoFilho ? null : val
                                 });
                               }}
-                              className="w-full h-8 px-2.5 rounded-lg border border-slate-300 bg-white text-xs font-bold text-black"
+                              className="w-full h-10 px-3 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-base font-bold text-slate-950 dark:text-white"
                             />
                           </div>
                         </div>

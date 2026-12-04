@@ -81,8 +81,35 @@ const formatHoraDeIso = (iso?: string | null, fallback?: string): string => {
 };
 
 /**
+ * Calcula a duração líquida real de um dia pela união dos intervalos [inicio, fim] ocupados,
+ * evitando dupla contagem de etapas que acontecem em execução simultânea.
+ */
+const calcularMinutosUniaoIntervalos = (faixas: Array<[number, number]>): number => {
+  const validas = faixas
+    .filter(([ini, fim]) => Number.isFinite(ini) && Number.isFinite(fim) && fim > ini)
+    .sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+  if (validas.length === 0) return 0;
+
+  let total = 0;
+  let [curIni, curFim] = validas[0];
+  for (let i = 1; i < validas.length; i++) {
+    const [ini, fim] = validas[i];
+    if (ini <= curFim) {
+      curFim = Math.max(curFim, fim);
+    } else {
+      total += curFim - curIni;
+      curIni = ini;
+      curFim = fim;
+    }
+  }
+  total += curFim - curIni;
+  return total;
+};
+
+/**
  * Recalcula em cascata o início/término das etapas afetadas por intervalos cadastrados por data,
- * preservando intacto o snapshot base (`etapasBase`) para adição/remoção reversível.
+ * preservando intacto o snapshot base (`etapasBase`) e mantendo alinhamento simultâneo entre
+ * etapas que compartilham o mesmo horário inicial.
  */
 const recalcularEtapasComIntervalos = (
   etapasBase: EtapaAgendaDraft[],
@@ -130,47 +157,70 @@ const recalcularEtapasComIntervalos = (
         resultado[ia].ordem - resultado[ib].ordem
     );
 
-    let fimEtapaAnteriorEmpurrada: number | null = null;
-
+    const gruposPorIni = new Map<number, number[]>();
     for (const idx of indices) {
-      const et = resultado[idx];
-      const dur = Math.max(
-        5,
-        et.duracaoMinutos || timeToMin(et.horaFim) - timeToMin(et.horaInicio)
-      );
-      let ini = timeToMin(et.horaInicio);
-      let fim = ini + dur;
-      let foiDeslocada = false;
+      const iniBase = timeToMin(resultado[idx].horaInicio);
+      const grp = gruposPorIni.get(iniBase) || [];
+      grp.push(idx);
+      gruposPorIni.set(iniBase, grp);
+    }
 
-      if (fimEtapaAnteriorEmpurrada !== null && ini < fimEtapaAnteriorEmpurrada) {
-        ini = fimEtapaAnteriorEmpurrada;
-        fim = ini + dur;
-        foiDeslocada = true;
+    const chavesIniOrdenadas = Array.from(gruposPorIni.keys()).sort((a, b) => a - b);
+    let fimGrupoAnteriorEmpurrado: number | null = null;
+
+    for (const iniBase of chavesIniOrdenadas) {
+      const grpIndices = gruposPorIni.get(iniBase) || [];
+      let grupoIni = iniBase;
+      let grupoDeslocado = false;
+
+      if (fimGrupoAnteriorEmpurrado !== null && grupoIni < fimGrupoAnteriorEmpurrado) {
+        grupoIni = fimGrupoAnteriorEmpurrado;
+        grupoDeslocado = true;
       }
 
       let colidiu = true;
       while (colidiu) {
         colidiu = false;
         for (const iv of ivsDia) {
-          if (ini < iv.fimMin && fim > iv.iniMin) {
-            ini = iv.fimMin;
-            fim = ini + dur;
-            foiDeslocada = true;
+          const algumColide = grpIndices.some((idx) => {
+            const et = resultado[idx];
+            const dur = Math.max(
+              5,
+              et.duracaoMinutos || timeToMin(et.horaFim) - timeToMin(et.horaInicio)
+            );
+            return grupoIni < iv.fimMin && grupoIni + dur > iv.iniMin;
+          });
+          if (algumColide) {
+            grupoIni = iv.fimMin;
+            grupoDeslocado = true;
             colidiu = true;
             break;
           }
         }
       }
 
-      if (foiDeslocada) {
-        resultado[idx] = {
-          ...et,
-          horaInicio: minToTime(ini),
-          horaFim: minToTime(fim)
-        };
-        fimEtapaAnteriorEmpurrada = fim;
-      } else if (fimEtapaAnteriorEmpurrada !== null) {
-        fimEtapaAnteriorEmpurrada = Math.max(fimEtapaAnteriorEmpurrada, fim);
+      let maxFimGrupo = grupoIni;
+      for (const idx of grpIndices) {
+        const et = resultado[idx];
+        const dur = Math.max(
+          5,
+          et.duracaoMinutos || timeToMin(et.horaFim) - timeToMin(et.horaInicio)
+        );
+        const fim = grupoIni + dur;
+        if (fim > maxFimGrupo) maxFimGrupo = fim;
+        if (grupoDeslocado) {
+          resultado[idx] = {
+            ...et,
+            horaInicio: minToTime(grupoIni),
+            horaFim: minToTime(fim)
+          };
+        }
+      }
+
+      if (grupoDeslocado) {
+        fimGrupoAnteriorEmpurrado = Math.max(fimGrupoAnteriorEmpurrado ?? 0, maxFimGrupo);
+      } else if (fimGrupoAnteriorEmpurrado !== null) {
+        fimGrupoAnteriorEmpurrado = Math.max(fimGrupoAnteriorEmpurrado, maxFimGrupo);
       }
     }
   }
@@ -326,26 +376,142 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
     );
   };
 
-  // Resumo por dia + detecção de soft limit diário
+  // Resumo por dia (união de intervalos para duração real de permanência) + soft limit diário
   const resumoPorDia = useMemo(() => {
-    const mapa = new Map<string, { data: string; totalMinutos: number; etapas: EtapaAgendaDraft[] }>();
+    const mapa = new Map<
+      string,
+      { data: string; faixas: Array<[number, number]>; etapas: EtapaAgendaDraft[] }
+    >();
     const ordenadas = [...etapasDraft].sort(
       (a, b) => a.dataExecucao.localeCompare(b.dataExecucao) || a.horaInicio.localeCompare(b.horaInicio)
     );
     for (const et of ordenadas) {
       const dt = et.dataExecucao || agendamento.data_agendamento;
-      const atual = mapa.get(dt) || { data: dt, totalMinutos: 0, etapas: [] };
-      const dur = Math.max(5, timeToMin(et.horaFim) - timeToMin(et.horaInicio));
-      atual.totalMinutos += dur;
+      const atual = mapa.get(dt) || { data: dt, faixas: [], etapas: [] };
+      const iniMin = timeToMin(et.horaInicio);
+      const fimMin = timeToMin(et.horaFim);
+      if (fimMin > iniMin) {
+        atual.faixas.push([iniMin, fimMin]);
+      }
       atual.etapas.push(et);
       mapa.set(dt, atual);
     }
     const limiteMin = limiteHorasDia * 60;
-    return Array.from(mapa.values()).map((d) => ({
-      ...d,
-      excedeTeto: d.totalMinutos > limiteMin
-    }));
+    return Array.from(mapa.values()).map((d) => {
+      const totalMinutos = calcularMinutosUniaoIntervalos(d.faixas);
+      return {
+        data: d.data,
+        totalMinutos,
+        etapas: d.etapas,
+        excedeTeto: totalMinutos > limiteMin
+      };
+    });
   }, [etapasDraft, agendamento.data_agendamento, limiteHorasDia]);
+
+  // Análise de sobreposição interna entre etapas do combo (simultaneidade vs conflito do mesmo profissional)
+  const analiseSimultaneidade = useMemo(() => {
+    const profissionaisEmUsoNoHorarioPorKey: Record<string, Set<string>> = {};
+    const conflitoMesmoProfissionalPorKey: Record<string, string[]> = {};
+    const simultaneoDistintoPorKey: Record<string, boolean> = {};
+
+    for (const et of etapasDraft) {
+      const iniA = timeToMin(et.horaInicio);
+      const fimA = timeToMin(et.horaFim);
+      const emUso = new Set<string>();
+      const conflitosProf: string[] = [];
+      let temSimultaneoDistinto = false;
+
+      if (et.dataExecucao && fimA > iniA) {
+        for (const outra of etapasDraft) {
+          if (outra.key === et.key || outra.dataExecucao !== et.dataExecucao) continue;
+          const iniB = timeToMin(outra.horaInicio);
+          const fimB = timeToMin(outra.horaFim);
+          if (fimB <= iniB) continue;
+
+          if (iniA < fimB && fimA > iniB) {
+            if (outra.profissionalId) {
+              emUso.add(outra.profissionalId);
+            }
+            if (et.profissionalId && outra.profissionalId) {
+              if (et.profissionalId === outra.profissionalId) {
+                conflitosProf.push(outra.nomeEtapa);
+              } else {
+                temSimultaneoDistinto = true;
+              }
+            }
+          }
+        }
+      }
+
+      profissionaisEmUsoNoHorarioPorKey[et.key] = emUso;
+      if (conflitosProf.length > 0) {
+        conflitoMesmoProfissionalPorKey[et.key] = conflitosProf;
+      }
+      simultaneoDistintoPorKey[et.key] = temSimultaneoDistinto && conflitosProf.length === 0;
+    }
+
+    const temConflitoProfissionalInterno = Object.keys(conflitoMesmoProfissionalPorKey).length > 0;
+
+    return {
+      profissionaisEmUsoNoHorarioPorKey,
+      conflitoMesmoProfissionalPorKey,
+      simultaneoDistintoPorKey,
+      temConflitoProfissionalInterno
+    };
+  }, [etapasDraft]);
+
+  const handleTornarSimultaneoAoAnterior = (idx: number) => {
+    if (idx <= 0) return;
+    const anterior = etapasDraft[idx - 1];
+    const atual = etapasDraft[idx];
+    if (!anterior || !atual) return;
+
+    const novaData = anterior.dataExecucao;
+    const novoInicio = anterior.horaInicio;
+    const durAtual = Math.max(
+      5,
+      atual.duracaoMinutos || timeToMin(atual.horaFim) - timeToMin(atual.horaInicio)
+    );
+    const novoFim = minToTime(timeToMin(novoInicio) + durAtual);
+    const iniMin = timeToMin(novoInicio);
+    const fimMin = timeToMin(novoFim);
+
+    const profsOcupadosNoCombo = new Set<string>();
+    if (anterior.profissionalId) profsOcupadosNoCombo.add(anterior.profissionalId);
+
+    for (const outra of etapasDraft) {
+      if (outra.key === atual.key || outra.dataExecucao !== novaData || !outra.profissionalId) {
+        continue;
+      }
+      const oIni = timeToMin(outra.horaInicio);
+      const oFim = timeToMin(outra.horaFim);
+      if (iniMin < oFim && fimMin > oIni) {
+        profsOcupadosNoCombo.add(outra.profissionalId);
+      }
+    }
+
+    const conflitosEtapa = conflitos[atual.key] || conflitos[atual.etapaId] || {};
+    const profLivre =
+      colaboradoresPrestadores.find(
+        (p) => !profsOcupadosNoCombo.has(p.id) && !conflitosEtapa[p.id]?.ocupado
+      )?.id ||
+      colaboradoresPrestadores.find((p) => !profsOcupadosNoCombo.has(p.id))?.id ||
+      atual.profissionalId;
+
+    setEtapasBase((prev) =>
+      prev.map((et) =>
+        et.key === atual.key
+          ? {
+              ...et,
+              dataExecucao: novaData,
+              horaInicio: novoInicio,
+              horaFim: novoFim,
+              profissionalId: profLivre
+            }
+          : et
+      )
+    );
+  };
 
   const algumDiaExcedeTeto = resumoPorDia.some((d) => d.excedeTeto);
 
@@ -408,6 +574,10 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
     }
     if (etapasDraft.some((e) => !e.dataExecucao || e.dataExecucao < dataHojeStr)) {
       setErro('Ajuste todas as datas anteriores a hoje antes de confirmar a agenda.');
+      return;
+    }
+    if (analiseSimultaneidade.temConflitoProfissionalInterno) {
+      setErro('Conflito interno: há profissional alocado em mais de uma etapa do combo no mesmo horário.');
       return;
     }
 
@@ -735,12 +905,25 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
                 {etapasDraft.map((et, idx) => {
                   const conflitosEtapa = conflitos[et.key] || conflitos[et.etapaId] || {};
                   const conflitoAtual = et.profissionalId ? conflitosEtapa[et.profissionalId] : undefined;
+                  const profsEmUsoHorario =
+                    analiseSimultaneidade.profissionaisEmUsoNoHorarioPorKey[et.key] || new Set<string>();
+                  const conflitosMesmoProf =
+                    analiseSimultaneidade.conflitoMesmoProfissionalPorKey[et.key] || [];
+                  const ehSimultaneoDistinto = Boolean(
+                    analiseSimultaneidade.simultaneoDistintoPorKey[et.key]
+                  );
 
                   return (
                     <div
                       key={et.key}
                       className={`p-3.5 rounded-xl border space-y-3 ${
-                        isDark ? 'bg-slate-800/70 border-slate-700' : 'bg-slate-50 border-slate-200'
+                        conflitosMesmoProf.length > 0
+                          ? isDark
+                            ? 'bg-rose-950/30 border-rose-500/60'
+                            : 'bg-rose-50/40 border-rose-300'
+                          : isDark
+                          ? 'bg-slate-800/70 border-slate-700'
+                          : 'bg-slate-50 border-slate-200'
                       }`}
                     >
                       <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -751,6 +934,22 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
                           <span className="text-sm font-bold truncate">{et.nomeEtapa}</span>
                         </div>
                         <div className="flex items-center gap-1.5 text-[11px] flex-wrap">
+                          {ehSimultaneoDistinto && (
+                            <span className="px-2 py-0.5 rounded-md bg-emerald-50 text-emerald-900 border border-emerald-300 font-semibold inline-flex items-center gap-1">
+                              <CheckCircle2 className="w-3 h-3 text-emerald-700" />
+                              Simultâneo • Profissionais distintos
+                            </span>
+                          )}
+                          {idx > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => handleTornarSimultaneoAoAnterior(idx)}
+                              className="bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-100 dark:border-slate-700 font-semibold rounded-lg px-2.5 py-1 text-[11px] transition cursor-pointer"
+                              title="Copiar data e horário da etapa anterior e alocar outro profissional livre"
+                            >
+                              Simultâneo ao anterior
+                            </button>
+                          )}
                           {et.ajustadaPorPrazoCurto && (
                             <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-900 border border-amber-200 font-semibold">
                               Prazo curto — ajustada
@@ -810,16 +1009,32 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
                             <option value="">Selecionar profissional...</option>
                             {colaboradoresPrestadores.map((prof) => {
                               const conf = conflitosEtapa[prof.id];
+                              const emOutraEtapa = profsEmUsoHorario.has(prof.id);
+                              const sufixoStatus = emOutraEtapa
+                                ? ' (Em outra etapa neste horário)'
+                                : conf?.ocupado
+                                ? ` (${conf.motivo || 'Ocupado'})`
+                                : ' (Livre)';
                               return (
                                 <option key={prof.id} value={prof.id}>
                                   {prof.nome_completo}
-                                  {conf?.ocupado ? ` (${conf.motivo || 'Ocupado'})` : ' (Livre)'}
+                                  {sufixoStatus}
                                 </option>
                               );
                             })}
                           </select>
                         </div>
                       </div>
+
+                      {conflitosMesmoProf.length > 0 && (
+                        <div className="p-2.5 rounded-lg bg-rose-100 border border-rose-300 text-rose-950 text-[11px] font-bold flex items-center gap-1.5">
+                          <AlertTriangle className="w-3.5 h-3.5 text-rose-700 shrink-0" />
+                          <span>
+                            Conflito: este profissional já está alocado em outra etapa do combo neste horário (
+                            {conflitosMesmoProf.join(', ')}). Escolha outro profissional ou ajuste o horário.
+                          </span>
+                        </div>
+                      )}
 
                       {conflitoAtual?.ocupado && (
                         <div className="p-2 rounded-lg bg-amber-100 border border-amber-300 text-black text-[11px] font-semibold flex items-center gap-1.5">
@@ -901,7 +1116,7 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
             </button>
             <button
               type="button"
-              disabled={salvando || !todasAlocadas}
+              disabled={salvando || !todasAlocadas || analiseSimultaneidade.temConflitoProfissionalInterno}
               onClick={handleSalvarEConfirmar}
               className="px-4 py-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition"
             >

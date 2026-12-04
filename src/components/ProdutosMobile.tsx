@@ -58,7 +58,8 @@ import {
   MapPin,
   UserCheck,
   ExternalLink,
-  Home
+  Home,
+  Maximize2
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -90,6 +91,7 @@ import { audioService } from '../services/audioService';
 import { MobileHeader } from './layout/MobileHeader';
 import { ModalEntradaEstoque } from './ModalEntradaEstoque';
 import { ModalGerenciarCategorias } from './ModalGerenciarCategorias';
+import { ModalEditorDescricaoComercial } from './ModalEditorDescricaoComercial';
 import { ModalVincularAnuncioMl } from './mercadolivre/ModalVincularAnuncioMl';
 import { ModalConectarMercadoLivre } from './mercadolivre/ModalConectarMercadoLivre';
 import { ModalVincularAnuncioShopee } from './shopee/ModalVincularAnuncioShopee';
@@ -307,6 +309,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const [novoGrupoInlineMobile, setNovoGrupoInlineMobile] = useState<string>('');
   const [salvandoGrupoInlineMobile, setSalvandoGrupoInlineMobile] = useState<boolean>(false);
   const [modalDescricaoAberto, setModalDescricaoAberto] = useState<boolean>(false); // TELA017
+  const [modalEditorDescricaoAmpliado, setModalEditorDescricaoAmpliado] = useState<boolean>(false);
   const [modalScannerAberto, setModalScannerAberto] = useState<boolean>(false); // TELA018
   const [modalUnidadeMedidaAberto, setModalUnidadeMedidaAberto] = useState<boolean>(false); // Seletor Unidade de Medida
   const [unidadesLista, setUnidadesLista] = useState<Array<{ sigla: string; nome: string }>>(() =>
@@ -2457,8 +2460,9 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
   // =========================================================================
   // MELHORAR DESCRIÇÃO COM IA (TELA017)
   // =========================================================================
-  const melhorarDescricaoComIA = async () => {
-    if (!formData.nome.trim() && !formData.descricao.trim()) {
+  const melhorarDescricaoComIA = async (rascunhoOverride?: string) => {
+    const descricaoBase = rascunhoOverride !== undefined ? rascunhoOverride : formData.descricao;
+    if (!formData.nome.trim() && !descricaoBase.trim()) {
       setMensagemFeedback({
         texto: 'Informe o nome ou um rascunho da descrição antes de melhorar com IA.',
         tipo: 'erro'
@@ -2476,7 +2480,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       const novaDescricao = await gerarDescricaoExclusivaIA({
         nome: formData.nome.trim(),
         tipoItem: tipoItemAtual,
-        descricaoAtual: formData.descricao,
+        descricaoAtual: descricaoBase,
         categoriaNome: contextoTaxonomia.categoriaNome,
         subcategoriaNome: contextoTaxonomia.subcategoriaNome,
         grupoNome: contextoTaxonomia.grupoNome,
@@ -4225,12 +4229,23 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
               <label className="text-xs font-extrabold text-slate-500 dark:text-slate-400 uppercase tracking-wider">
                 Texto da Descrição
               </label>
-              {redigindoDescricaoIA && (
-                <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
-                  <Loader2 className="w-3 h-3 animate-spin" />
-                  <span>Redigindo descrição com IA...</span>
-                </span>
-              )}
+              <div className="flex items-center gap-2 flex-wrap">
+                {redigindoDescricaoIA && (
+                  <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                    <Loader2 className="w-3 h-3 animate-spin" />
+                    <span>Redigindo descrição com IA...</span>
+                  </span>
+                )}
+                <button
+                  type="button"
+                  onClick={() => setModalEditorDescricaoAmpliado(true)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white hover:bg-slate-100 text-slate-800 border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-100 dark:border-slate-700 text-[11px] font-bold transition shadow-2xs cursor-pointer"
+                  title="Abrir editor amplo da descrição comercial"
+                >
+                  <Maximize2 className="w-3 h-3" />
+                  <span>Expandir / Editar</span>
+                </button>
+              </div>
             </div>
             <textarea
               rows={9}
@@ -4258,7 +4273,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
               <button
                 type="button"
                 disabled={gerandoDescricaoIA}
-                onClick={melhorarDescricaoComIA}
+                onClick={() => void melhorarDescricaoComIA()}
                 className="hubi-btn-cta px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs sm:text-sm font-extrabold flex items-center gap-2 transition shadow-md cursor-pointer disabled:opacity-50 shrink-0 ml-2"
               >
                 {gerandoDescricaoIA ? (
@@ -4282,6 +4297,23 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
             Salvar Descrição
           </button>
         </div>
+
+        <ModalEditorDescricaoComercial
+          isOpen={modalEditorDescricaoAmpliado}
+          onClose={() => setModalEditorDescricaoAmpliado(false)}
+          valorAtual={formData.descricao}
+          nomeItem={formData.nome}
+          tipoItem={formData.tipoItem === 'servico' ? 'servico' : 'produto'}
+          melhorandoIA={gerandoDescricaoIA}
+          onAplicar={(novoTexto) => {
+            descricaoEditadaManualRef.current = true;
+            setFormData(prev => ({ ...prev, descricao: novoTexto }));
+          }}
+          onMelhorarComIA={async (rascunhoAtual) => {
+            descricaoEditadaManualRef.current = true;
+            await melhorarDescricaoComIA(rascunhoAtual);
+          }}
+        />
       </div>
     );
   }

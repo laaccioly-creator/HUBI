@@ -1821,19 +1821,40 @@ export const agendamentoService = {
     try {
       const { data: pedidosData } = await supabase
         .from('pedidos')
-        .select('id, numero_pedido, levar_produto_no_atendimento, status')
+        .select(
+          'id, numero_pedido, levar_produto_no_atendimento, status, status_pagamento, valor_total, valor_pago, saldo_devedor, cliente_id, cliente_nome_avulso, cliente_telefone_avulso'
+        )
         .eq('loja_id', lojaId)
         .in('id', pedidoIds);
 
       const pedidosMap = new Map<
         string,
-        { id: string; numero_pedido: number; status?: string; levar_produto_no_atendimento?: boolean }
+        {
+          id: string;
+          numero_pedido: number;
+          status?: string;
+          status_pagamento?: string | null;
+          valor_total?: number;
+          valor_pago?: number;
+          saldo_devedor?: number;
+          cliente_id?: string | null;
+          cliente_nome_avulso?: string | null;
+          cliente_telefone_avulso?: string | null;
+          levar_produto_no_atendimento?: boolean;
+        }
       >();
       (pedidosData || []).forEach((p) => {
         pedidosMap.set(p.id, {
           id: p.id,
           numero_pedido: Number(p.numero_pedido || 0),
           status: p.status ? String(p.status) : undefined,
+          status_pagamento: p.status_pagamento ? String(p.status_pagamento) : null,
+          valor_total: p.valor_total !== undefined && p.valor_total !== null ? Number(p.valor_total) : undefined,
+          valor_pago: p.valor_pago !== undefined && p.valor_pago !== null ? Number(p.valor_pago) : undefined,
+          saldo_devedor: p.saldo_devedor !== undefined && p.saldo_devedor !== null ? Number(p.saldo_devedor) : undefined,
+          cliente_id: p.cliente_id ? String(p.cliente_id) : null,
+          cliente_nome_avulso: p.cliente_nome_avulso ? String(p.cliente_nome_avulso) : null,
+          cliente_telefone_avulso: p.cliente_telefone_avulso ? String(p.cliente_telefone_avulso) : null,
           levar_produto_no_atendimento: Boolean(p.levar_produto_no_atendimento)
         });
       });
@@ -3889,64 +3910,86 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
             }
           }
 
-          const etapasOrd = [...etapasDia].sort((a, b) => a.ordem - b.ordem);
-          const reservasDiaPrev = new Map<string, FaixaMinutosBloqueio[]>();
+          const minOffDiaPrev =
+            etapasDia.length > 0
+              ? Math.min(...etapasDia.map((e) => Math.max(0, Number(e.offset_minutos) || 0)))
+              : 0;
+          const etapasDiaNorm = [...etapasDia]
+            .sort(
+              (a, b) =>
+                a.offset_minutos - b.offset_minutos || a.ordem - b.ordem
+            )
+            .map((e) => ({
+              ...e,
+              offset_minutos: Math.max(0, Number(e.offset_minutos) || 0) - minOffDiaPrev
+            }));
 
-          for (const et of etapasOrd) {
-            let alocadoSlot: AlocacaoEtapaSugerida | null = null;
+          const duracaoTotalDiaPrev =
+            etapasDiaNorm.length > 0
+              ? Math.max(...etapasDiaNorm.map((e) => e.offset_minutos + e.duracao_minutos))
+              : 30;
 
-            if (ctxPrev) {
-              for (let candIni = cursorMin; candIni + et.duracao_minutos <= maxFimPrev; candIni += 30) {
-                const sim = alocarEquipeParaHorarioCandidato({
-                  inicioBaseMinutos: candIni,
-                  dataStr: dataPrev,
-                  etapas: [{ ...et, offset_minutos: 0 }],
-                  expedientePorProfissional: ctxPrev.expedientePorProfissional,
-                  diaInteiroBloqueadoPorProfissional: ctxPrev.diaInteiroBloqueadoPorProfissional,
-                  bloqueiosParciaisPorProfissional: ctxPrev.bloqueiosParciaisPorProfissional,
-                  ocupadosPorProfissional: new Map(
-                    Array.from(ctxPrev.ocupadosPorProfissional.entries()).map(([k, v]) => [
-                      k,
-                      [...v, ...(reservasDiaPrev.get(k) || [])]
-                    ])
-                  ),
-                  contagemAtendimentosDia: ctxPrev.contagemAtendimentosDia,
-                  duracaoFallbackMinutos: et.duracao_minutos
-                });
-                if (sim.disponivelCompleto && sim.alocacoesSugeridas[0]) {
-                  alocadoSlot = sim.alocacoesSugeridas[0];
-                  if (alocadoSlot.profissional_id) {
-                    const lst = reservasDiaPrev.get(alocadoSlot.profissional_id) || [];
-                    lst.push({ inicio: candIni, fim: candIni + et.duracao_minutos });
-                    reservasDiaPrev.set(alocadoSlot.profissional_id, lst);
-                  }
-                  cursorMin = candIni + et.duracao_minutos;
-                  break;
-                }
+          let alocadoDiaCompleto = false;
+          if (ctxPrev && etapasDiaNorm.length > 0) {
+            for (
+              let candIni = cursorMin;
+              candIni + duracaoTotalDiaPrev <= maxFimPrev;
+              candIni += 30
+            ) {
+              const sim = alocarEquipeParaHorarioCandidato({
+                inicioBaseMinutos: candIni,
+                dataStr: dataPrev,
+                etapas: etapasDiaNorm,
+                expedientePorProfissional: ctxPrev.expedientePorProfissional,
+                diaInteiroBloqueadoPorProfissional: ctxPrev.diaInteiroBloqueadoPorProfissional,
+                bloqueiosParciaisPorProfissional: ctxPrev.bloqueiosParciaisPorProfissional,
+                ocupadosPorProfissional: ctxPrev.ocupadosPorProfissional,
+                contagemAtendimentosDia: ctxPrev.contagemAtendimentosDia,
+                duracaoFallbackMinutos: duracaoTotalDiaPrev
+              });
+              if (sim.disponivelCompleto && sim.alocacoesSugeridas.length > 0) {
+                alocacoesDiasAnteriores.push(...sim.alocacoesSugeridas);
+                alocadoDiaCompleto = true;
+                break;
               }
             }
+          }
 
-            if (alocadoSlot) {
-              alocacoesDiasAnteriores.push(alocadoSlot);
-            } else {
-              const fallbackIni = cursorMin;
-              const fallbackFim = cursorMin + et.duracao_minutos;
-              cursorMin = fallbackFim;
-              etapasDescobertasAntecedencia.push(et.nome_etapa);
-              alocacoesDiasAnteriores.push({
-                etapa_id: et.id,
-                nome_etapa: et.nome_etapa,
-                ordem: et.ordem,
-                offset_minutos: et.offset_minutos,
-                duracao_minutos: et.duracao_minutos,
-                hora_inicio: minutesToTimeString(fallbackIni),
-                hora_fim: minutesToTimeString(fallbackFim),
-                data_execucao: dataPrev,
-                dias_antecedencia: et.dias_antecedencia,
-                profissional_id: null,
-                profissional_nome: null,
-                status_alocacao: 'pendente_gerencia'
+          if (!alocadoDiaCompleto && etapasDiaNorm.length > 0) {
+            if (ctxPrev) {
+              const simFallback = alocarEquipeParaHorarioCandidato({
+                inicioBaseMinutos: cursorMin,
+                dataStr: dataPrev,
+                etapas: etapasDiaNorm,
+                expedientePorProfissional: ctxPrev.expedientePorProfissional,
+                diaInteiroBloqueadoPorProfissional: ctxPrev.diaInteiroBloqueadoPorProfissional,
+                bloqueiosParciaisPorProfissional: ctxPrev.bloqueiosParciaisPorProfissional,
+                ocupadosPorProfissional: ctxPrev.ocupadosPorProfissional,
+                contagemAtendimentosDia: ctxPrev.contagemAtendimentosDia,
+                duracaoFallbackMinutos: duracaoTotalDiaPrev
               });
+              alocacoesDiasAnteriores.push(...simFallback.alocacoesSugeridas);
+              etapasDescobertasAntecedencia.push(...simFallback.etapasDescobertas);
+            } else {
+              for (const et of etapasDiaNorm) {
+                const fallbackIni = cursorMin + et.offset_minutos;
+                const fallbackFim = fallbackIni + et.duracao_minutos;
+                etapasDescobertasAntecedencia.push(et.nome_etapa);
+                alocacoesDiasAnteriores.push({
+                  etapa_id: et.id,
+                  nome_etapa: et.nome_etapa,
+                  ordem: et.ordem,
+                  offset_minutos: et.offset_minutos,
+                  duracao_minutos: et.duracao_minutos,
+                  hora_inicio: minutesToTimeString(fallbackIni),
+                  hora_fim: minutesToTimeString(fallbackFim),
+                  data_execucao: dataPrev,
+                  dias_antecedencia: et.dias_antecedencia,
+                  profissional_id: null,
+                  profissional_nome: null,
+                  status_alocacao: 'pendente_gerencia'
+                });
+              }
             }
           }
         });

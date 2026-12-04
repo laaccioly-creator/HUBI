@@ -38,7 +38,8 @@ import {
   Bell,
   Info,
   Users,
-  AlertTriangle
+  AlertTriangle,
+  DollarSign
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -61,6 +62,7 @@ import { ModalBloqueioERemanejamentoAgenda } from './ModalBloqueioERemanejamento
 import { ModalResolverEquipeGerencia } from './ModalResolverEquipeGerencia';
 import { ModalGerenciarAgendaCombo } from './ModalGerenciarAgendaCombo';
 import { ReciboPedidoModal } from '../pedidos/ReciboPedidoModal';
+import { ModalPagamentoFechamento } from '../ModalPagamentoFechamento';
 import { obterDataLocalYYYYMMDD } from '../../utils/dateTime';
 import type {
   AgendamentoServico,
@@ -117,6 +119,8 @@ export const AgendaServicosLoja: React.FC = () => {
   const [agendamentoEnderecoModal, setAgendamentoEnderecoModal] = useState<AgendamentoServico | null>(null);
   const [pedidoParaRecibo, setPedidoParaRecibo] = useState<Pedido | null>(null);
   const [carregandoReciboId, setCarregandoReciboId] = useState<string | null>(null);
+  const [pedidoReceberModal, setPedidoReceberModal] = useState<Pedido | null>(null);
+  const [carregandoRecebimentoId, setCarregandoRecebimentoId] = useState<string | null>(null);
   const [motivoCancelamento, setMotivoCancelamento] = useState<string>('');
   const [processandoAcaoId, setProcessandoAcaoId] = useState<string | null>(null);
 
@@ -482,15 +486,10 @@ export const AgendaServicosLoja: React.FC = () => {
     }
   };
 
-  // Carrega o pedido completo vinculado e abre o ReciboPedidoModal
-  const handleAbrirReciboPedido = useCallback(async (agendamento: AgendamentoServico) => {
-    if (!loja?.id || !agendamento.pedido_id) {
-      mostrarAviso('Este agendamento não possui pedido vinculado.');
-      return;
-    }
-
-    setCarregandoReciboId(agendamento.id);
-    try {
+  // Carrega o pedido completo vinculado (reutilizado por Recibo e Recebimento na Agenda)
+  const carregarPedidoCompletoPorId = useCallback(
+    async (pedidoId: string): Promise<Pedido | null> => {
+      if (!loja?.id || !pedidoId) return null;
       const { data, error } = await supabase
         .from('pedidos')
         .select(`
@@ -505,27 +504,77 @@ export const AgendaServicosLoja: React.FC = () => {
           )
         `)
         .eq('loja_id', String(loja.id))
-        .eq('id', agendamento.pedido_id)
+        .eq('id', pedidoId)
         .maybeSingle();
 
-      if (error || !data) {
+      if (error || !data) return null;
+      return data as unknown as Pedido;
+    },
+    [loja?.id]
+  );
+
+  // Carrega o pedido completo vinculado e abre o ReciboPedidoModal
+  const handleAbrirReciboPedido = useCallback(async (agendamento: AgendamentoServico) => {
+    if (!loja?.id || !agendamento.pedido_id) {
+      mostrarAviso('Este agendamento não possui pedido vinculado.');
+      return;
+    }
+
+    setCarregandoReciboId(agendamento.id);
+    try {
+      const pedidoCompleto = await carregarPedidoCompletoPorId(agendamento.pedido_id);
+      if (!pedidoCompleto) {
         mostrarErro('Não foi possível carregar os dados do recibo deste pedido.');
         return;
       }
 
-      setPedidoParaRecibo(data as unknown as Pedido);
+      setPedidoParaRecibo(pedidoCompleto);
     } catch {
       mostrarErro('Não foi possível carregar o recibo do pedido. Tente novamente.');
     } finally {
       setCarregandoReciboId(null);
     }
-  }, [loja?.id, mostrarAviso, mostrarErro]);
+  }, [loja?.id, carregarPedidoCompletoPorId, mostrarAviso, mostrarErro]);
+
+  // Carrega o pedido completo vinculado e abre o ModalPagamentoFechamento
+  const handleAbrirRecebimentoPedido = useCallback(async (agendamento: AgendamentoServico) => {
+    if (!loja?.id || !agendamento.pedido_id) {
+      mostrarAviso('Este agendamento não possui pedido vinculado para recebimento.');
+      return;
+    }
+
+    setCarregandoRecebimentoId(agendamento.id);
+    try {
+      const pedidoCompleto = await carregarPedidoCompletoPorId(agendamento.pedido_id);
+      if (!pedidoCompleto) {
+        mostrarErro('Não foi possível carregar os dados do pedido para recebimento.');
+        return;
+      }
+
+      setPedidoReceberModal(pedidoCompleto);
+    } catch {
+      mostrarErro('Não foi possível abrir o recebimento deste pedido. Tente novamente.');
+    } finally {
+      setCarregandoRecebimentoId(null);
+    }
+  }, [loja?.id, carregarPedidoCompletoPorId, mostrarAviso, mostrarErro]);
+
+  const pagamentoPendenteNoPedido = (item: AgendamentoServico): boolean => {
+    if (!item.pedido_id || !item.pedido) return false;
+    const statusPag = String(item.pedido.status_pagamento || '').toLowerCase();
+    if (!statusPag) return false;
+    return statusPag !== 'pago' && statusPag !== 'fiado' && statusPag !== 'caderneta';
+  };
 
   const precisaAcaoGerencia = (item: AgendamentoServico): boolean =>
     Boolean(item.requer_acao_gerencia || item.status_agendamento === 'aguardando_alocacao_gerencia');
 
   // Badge de Status
-  const renderBadgeStatus = (status: StatusAgendamento, requerAcaoGerencia?: boolean) => {
+  const renderBadgeStatus = (
+    status: StatusAgendamento,
+    requerAcaoGerencia?: boolean,
+    aguardandoPagamento?: boolean
+  ) => {
     if (requerAcaoGerencia || status === 'aguardando_alocacao_gerencia') {
       return (
         <span
@@ -543,7 +592,19 @@ export const AgendaServicosLoja: React.FC = () => {
 
     switch (status) {
       case 'confirmado':
-        return (
+        return aguardandoPagamento ? (
+          <span
+            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+              isDark
+                ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                : 'bg-amber-50 text-amber-900 border-amber-200'
+            }`}
+            title="Agenda confirmada • Aguardando recebimento do pedido para iniciar"
+          >
+            <Clock className="w-3 h-3 shrink-0" />
+            Confirmado • Aguardando pgto
+          </span>
+        ) : (
           <span
             className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-bold border ${
               isDark
@@ -1303,7 +1364,13 @@ export const AgendaServicosLoja: React.FC = () => {
                     </div>
 
                     {/* 5. STATUS */}
-                    <div>{renderBadgeStatus(item.status_agendamento, item.requer_acao_gerencia)}</div>
+                    <div>
+                      {renderBadgeStatus(
+                        item.status_agendamento,
+                        item.requer_acao_gerencia,
+                        pagamentoPendenteNoPedido(item)
+                      )}
+                    </div>
 
                     {/* 6. AÇÕES */}
                     <div className="flex items-center justify-start md:justify-end gap-1.5 flex-nowrap">
@@ -1377,20 +1444,45 @@ export const AgendaServicosLoja: React.FC = () => {
                               )}
 
                             {item.status_agendamento === 'confirmado' && !precisaAcaoGerencia(item) && (
-                              <button
-                                type="button"
-                                disabled={processandoAcaoId === item.id}
-                                onClick={() => handleAlterarStatus(item.id, 'em_atendimento')}
-                                className="hubi-btn-cta bg-emerald-600 hover:bg-emerald-700 text-white font-semibold rounded-xl px-3.5 py-1.5 text-xs shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
-                                title="Iniciar atendimento"
-                              >
-                                {processandoAcaoId === item.id ? (
-                                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                ) : (
-                                  <PlayCircle className="w-3.5 h-3.5" />
-                                )}
-                                <span>Iniciar</span>
-                              </button>
+                              pagamentoPendenteNoPedido(item) ? (
+                                <button
+                                  type="button"
+                                  disabled={carregandoRecebimentoId === item.id}
+                                  onClick={() => void handleAbrirRecebimentoPedido(item)}
+                                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs whitespace-nowrap shrink-0 shadow-xs transition cursor-pointer active:scale-95 disabled:opacity-50 ${
+                                    isDark
+                                      ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-slate-200 font-semibold'
+                                      : 'bg-white hover:bg-slate-50 border-2 border-slate-300 text-black font-bold'
+                                  }`}
+                                  title="Receber pagamento do pedido antes de iniciar o atendimento"
+                                >
+                                  {carregandoRecebimentoId === item.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <DollarSign className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>Receber</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  disabled={processandoAcaoId === item.id}
+                                  onClick={() => handleAlterarStatus(item.id, 'em_atendimento')}
+                                  className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 ${
+                                    isDark
+                                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-500'
+                                      : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
+                                  }`}
+                                  title="Iniciar atendimento"
+                                >
+                                  {processandoAcaoId === item.id ? (
+                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                  ) : (
+                                    <PlayCircle className="w-3.5 h-3.5" />
+                                  )}
+                                  <span>Iniciar</span>
+                                </button>
+                              )
                             )}
 
                             {item.status_agendamento === 'em_atendimento' && (
@@ -1705,6 +1797,37 @@ export const AgendaServicosLoja: React.FC = () => {
           }}
         />
       )}
+
+      {/* 14. MODAL OFICIAL DE PAGAMENTO & FECHAMENTO (RECEBIMENTO DIRETO NA AGENDA) */}
+      <ModalPagamentoFechamento
+        isOpen={!!pedidoReceberModal}
+        pedido={pedidoReceberModal}
+        concluirAoQuitar={false}
+        onClose={() => setPedidoReceberModal(null)}
+        onPagamentoConcluido={async (pedidoAtualizado) => {
+          setPedidoReceberModal(null);
+          if (pedidoAtualizado && pedidoAtualizado.status === 'pendente' && loja?.id) {
+            try {
+              await supabase
+                .from('pedidos')
+                .update({
+                  status: 'confirmado',
+                  atualizado_em: new Date().toISOString()
+                })
+                .eq('loja_id', String(loja.id))
+                .eq('id', pedidoAtualizado.id);
+            } catch (err) {
+              console.warn('[AgendaServicosLoja] Aviso ao confirmar status do pedido após pagamento:', err);
+            }
+          }
+          await Promise.all([
+            carregarAgendamentos(),
+            carregarEscalonamentosPendentes(),
+            carregarContadorLembretes()
+          ]);
+          window.dispatchEvent(new CustomEvent('hubi:agenda-atualizada'));
+        }}
+      />
     </div>
   );
 };
