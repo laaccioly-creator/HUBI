@@ -3,6 +3,7 @@ import { supabase } from '../lib/supabase';
 import { Loja, UsuarioLoja, Organizacao } from '../types';
 import { authClientIsolado } from '../services/usuarioService';
 import { gerarEmailSintetico, normalizarTelefoneComDDI } from '../utils/formatters';
+import { hydratePublicAppUrl } from '../utils/appUrl';
 
 interface AuthContextType {
   loja: Loja | null;
@@ -250,6 +251,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       // Verificar primeiro se há sessão oficial no Supabase Auth ou operador autenticado local
       const { data: { session: sessaoAtual } } = await supabase.auth.getSession();
+      void hydratePublicAppUrl(Boolean(sessaoAtual?.user));
       setSession(sessaoAtual);
       const authUser = sessaoAtual?.user || null;
       sessionUserIdRef.current = authUser?.id || null;

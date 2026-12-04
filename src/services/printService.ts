@@ -16,6 +16,7 @@ import { resolverDadosReciboPedido } from '../utils/reciboServicoHelper';
 import { filtrarAgendamentosVigentesDoPedido } from './agendamentoService';
 import { formatarDataLocal, formatarHoraLocal, formatarDataHoraLocal } from '../utils/dateTime';
 import { obterDataPagamentoExplicitaPedidoISO } from '../utils/regimeCaixa';
+import { getPublicAppUrl } from '../utils/appUrl';
 
 const obterDadosReciboComAgendamentosVigentes = (pedido: Pedido, loja?: Loja | null) => {
   const itensPedido = pedido.itens || pedido.itens_pedido || [];
@@ -1653,7 +1654,7 @@ export class PrintService {
    * Formata uma mensagem completa para envio direto ao WhatsApp do cliente
    */
   static generateWhatsAppMessage(pedido: Pedido, loja: Loja): string {
-    const baseUrl = typeof window !== 'undefined' && window.location.origin ? window.location.origin : '';
+    const baseUrl = getPublicAppUrl();
     const idRecibo = pedido.id || pedido.numero_pedido;
     const urlReciboOficial = idRecibo ? `${baseUrl}/recibo/${idRecibo}` : '';
     const nomeLoja = loja.nome_fantasia || 'Rubi';

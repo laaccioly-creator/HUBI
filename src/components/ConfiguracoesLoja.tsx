@@ -96,6 +96,7 @@ import { CardParametrosHubiAdmin } from './configuracoes/CardParametrosHubiAdmin
 import { ModalComoObterGeminiApiKey } from './configuracoes/ModalComoObterGeminiApiKey';
 import { comprimirLogoComTransparencia } from '../utils/imageCompressor';
 import { useLojaProntidao } from '../hooks/useLojaProntidao';
+import { getPublicAppUrl } from '../utils/appUrl';
 import {
   notificarConfiguracaoSalvaParaOnboarding,
   salvarRespostasOnboarding,
@@ -3631,7 +3632,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
               <button
                 type="button"
                 onClick={() => {
-                  navigator.clipboard.writeText(`${window.location.origin}/c/${loja?.slug_catalogo || ''}`);
+                  navigator.clipboard.writeText(`${getPublicAppUrl()}/catalog/${loja?.slug_catalogo || loja?.id || ''}`);
                   setMensagemToast('Link do catálogo copiado!');
                   setTimeout(() => setMensagemToast(''), 3000);
                 }}

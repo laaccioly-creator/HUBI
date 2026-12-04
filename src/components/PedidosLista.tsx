@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Search,
@@ -99,6 +99,8 @@ import { ReciboPedidoModal } from './pedidos/ReciboPedidoModal';
 import { ShippingFulfillmentSelector } from './shipping/ShippingFulfillmentSelector';
 import { ShippingSelectionResult } from '../types/shipping';
 import { PedidosListaMobile } from './PedidosListaMobile';
+import { ModalGerenciarAgendaCombo } from './agendamento/ModalGerenciarAgendaCombo';
+import { getPublicAppUrl } from '../utils/appUrl';
 import {
   ROTULOS_STATUS_PEDIDO,
   ROTULOS_STATUS_PAGAMENTO,
@@ -489,6 +491,12 @@ export const PedidosLista: React.FC = () => {
   const { loja, usuario } = useAuth();
   const { isDark } = useTheme();
   const permissions = usePermissions();
+  const podeGerenciarAgendaCombo =
+    permissions.ehOwner ||
+    permissions.ehAdmin ||
+    permissions.ehGerente ||
+    permissions.podeGerenciarAgenda ||
+    permissions.podeGerenciarAgendaEquipe;
   const { carregarPedidoParaEdicao } = useCart();
   const navigate = useNavigate();
   const { mostrarSucesso, mostrarAviso, mostrarErro, mostrarToast } = useFeedbackModal();
@@ -569,6 +577,98 @@ export const PedidosLista: React.FC = () => {
   const [imprimindoEtiquetaMlId, setImprimindoEtiquetaMlId] = useState<string | null>(null);
   const [imprimindoEtiquetaMeId, setImprimindoEtiquetaMeId] = useState<string | null>(null);
   const [concluirAposReceber, setConcluirAposReceber] = useState<boolean>(false);
+  const [agendamentosComboPorPedido, setAgendamentosComboPorPedido] = useState<
+    Record<string, AgendamentoServico>
+  >({});
+  const [agendamentoParaGerenciarCombo, setAgendamentoParaGerenciarCombo] =
+    useState<AgendamentoServico | null>(null);
+
+  const colaboradoresPrestadores = useMemo(
+    () =>
+      usuarios
+        .filter((u) => u.ativo !== false && u.presta_servicos === true)
+        .sort((a, b) => (a.nome_completo || '').localeCompare(b.nome_completo || '', 'pt-BR')),
+    [usuarios]
+  );
+
+  const carregarAgendamentosComboPendentes = useCallback(
+    async (pedidoIds: string[]) => {
+      if (!loja?.id || !podeGerenciarAgendaCombo || pedidoIds.length === 0) {
+        setAgendamentosComboPorPedido({});
+        return;
+      }
+
+      try {
+        const { data, error } = await supabase
+          .from('agendamentos_servicos')
+          .select('*')
+          .eq('loja_id', loja.id)
+          .in('pedido_id', pedidoIds)
+          .not('status_agendamento', 'in', '("cancelado","concluido","nao_compareceu")');
+
+        if (error) {
+          console.warn('Aviso ao consultar agendamentos_servicos para os pedidos:', error.message);
+          setAgendamentosComboPorPedido({});
+          return;
+        }
+
+        if (!Array.isArray(data) || data.length === 0) {
+          setAgendamentosComboPorPedido({});
+          return;
+        }
+
+        const hidratados = await agendamentoService.hidratarAgendamentosEmMemoria(
+          data as Array<Record<string, unknown>>,
+          loja.id
+        );
+
+        const mapa: Record<string, AgendamentoServico> = {};
+        for (const ag of hidratados) {
+          if (!ag.pedido_id || mapa[ag.pedido_id]) continue;
+          const ehComboOuEquipe =
+            ag.modo_atendimento === 'equipe' ||
+            Boolean(ag.combo_multi_dias) ||
+            (ag.alocacoes_equipe?.length || 0) > 0 ||
+            Boolean(ag.produto?.eh_combo);
+          const statusAg = String(ag.status_agendamento || '');
+          const elegivelAgendaCombo =
+            ag.requer_acao_gerencia === true ||
+            statusAg === 'aguardando_alocacao_gerencia' ||
+            (ehComboOuEquipe &&
+              statusAg !== 'confirmado' &&
+              (Boolean(ag.combo_multi_dias) || statusAg === 'pendente' || statusAg === 'agendado'));
+          if (elegivelAgendaCombo) {
+            mapa[ag.pedido_id] = ag;
+          }
+        }
+        setAgendamentosComboPorPedido(mapa);
+      } catch (err) {
+        console.warn('Aviso ao carregar agendamentos pendentes de organização nos pedidos:', err);
+      }
+    },
+    [loja?.id, podeGerenciarAgendaCombo]
+  );
+
+  const pedidoIdsAtivosChave = useMemo(
+    () =>
+      Array.from(
+        new Set(
+          pedidos
+            .filter((p) => p.status !== 'cancelado' && p.status !== 'concluido')
+            .map((p) => p.id)
+            .filter(Boolean)
+        )
+      ).join(','),
+    [pedidos]
+  );
+
+  useEffect(() => {
+    if (!pedidoIdsAtivosChave) {
+      setAgendamentosComboPorPedido({});
+      return;
+    }
+    carregarAgendamentosComboPendentes(pedidoIdsAtivosChave.split(','));
+  }, [pedidoIdsAtivosChave, carregarAgendamentosComboPendentes]);
 
   const handleImprimirEtiquetaMl = async (pedido: Pedido) => {
     try {
@@ -2855,7 +2955,7 @@ export const PedidosLista: React.FC = () => {
   };
 
   const handleCopiarLinkAndamento = (pedido: Pedido) => {
-    const origin = window.location.origin;
+    const origin = getPublicAppUrl();
     const link = `${origin}/order-tracking/${pedido.numero_pedido || pedido.id}`;
     navigator.clipboard.writeText(link);
     setCopiado(true);
@@ -2863,7 +2963,7 @@ export const PedidosLista: React.FC = () => {
   };
 
   const handleCompartilharWhatsApp = (pedido: Pedido) => {
-    const origin = window.location.origin;
+    const origin = getPublicAppUrl();
     const link = `${origin}/order-tracking/${pedido.numero_pedido || pedido.id}`;
     const texto = `Olá! Acompanhe o andamento do seu pedido #${pedido.numero_pedido} na ${loja?.nome_fantasia || 'nossa loja'} em tempo real pelo link:\n${link}`;
     const tel = pedido.cliente?.whatsapp || pedido.cliente?.telefone || '';
@@ -3300,6 +3400,9 @@ export const PedidosLista: React.FC = () => {
             setClienteParaEditar(null);
             setModalNovoClienteAberto(true);
           }}
+          agendamentosComboPorPedido={agendamentosComboPorPedido}
+          podeGerenciarAgendaCombo={podeGerenciarAgendaCombo}
+          onAbrirGerenciarAgendaCombo={(ag) => setAgendamentoParaGerenciarCombo(ag)}
         />
       </div>
 
@@ -5026,6 +5129,22 @@ export const PedidosLista: React.FC = () => {
                                   </button>
                                 )}
 
+                                {podeGerenciarAgendaCombo &&
+                                  Boolean(agendamentosComboPorPedido[pedido.id]) && (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setAgendamentoParaGerenciarCombo(agendamentosComboPorPedido[pedido.id]);
+                                      }}
+                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold whitespace-nowrap bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 shadow-xs transition cursor-pointer active:scale-95"
+                                      title="Organizar Agenda do Combo"
+                                    >
+                                      <Calendar className="w-3.5 h-3.5" />
+                                      <span>Agenda</span>
+                                    </button>
+                                  )}
+
                                 {podeEditarPedido(pedido) && (
                                   <button
                                     type="button"
@@ -5752,6 +5871,32 @@ export const PedidosLista: React.FC = () => {
           carregarPedidos();
         }}
       />
+
+      {/* MODAL EDITOR COMPLETO DE AGENDA DO COMBO (MULTI-DIAS / HORÁRIOS / EQUIPE) */}
+      {agendamentoParaGerenciarCombo && loja && (
+        <ModalGerenciarAgendaCombo
+          isOpen={Boolean(agendamentoParaGerenciarCombo)}
+          onClose={() => setAgendamentoParaGerenciarCombo(null)}
+          agendamento={agendamentoParaGerenciarCombo}
+          loja={loja}
+          usuarioResponsavelId={usuario?.id}
+          colaboradoresPrestadores={colaboradoresPrestadores}
+          onAgendaConfirmada={(agAtualizado) => {
+            setAgendamentoParaGerenciarCombo(null);
+            setAgendamentosComboPorPedido((prev) => {
+              const next = { ...prev };
+              if (agAtualizado.pedido_id) {
+                delete next[agAtualizado.pedido_id];
+              }
+              return next;
+            });
+            if (pedidoIdsAtivosChave) {
+              carregarAgendamentosComboPendentes(pedidoIdsAtivosChave.split(','));
+            }
+            carregarPedidos(false, true);
+          }}
+        />
+      )}
 
       {/* MODAL DE RECEBER PAGAMENTO DO FIADO (COM DEVOLUÇÃO DE CRÉDITO) */}
       <ModalReceberFiado

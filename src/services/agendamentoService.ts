@@ -4,6 +4,7 @@
 // =============================================================================
 
 import { supabase } from '../lib/supabase';
+import { getPublicAppUrl } from '../utils/appUrl';
 import { SELECT_PROFISSIONAL_PUBLICO } from '../lib/publicSelects';
 import { whatsappWalletService } from './whatsappWalletService';
 import { logger } from './loggerService';
@@ -189,22 +190,11 @@ export function formatarDataPtBr(dataStr: string): string {
 }
 
 /**
- * Resolve a URL base pública do sistema para links compartilhados em WhatsApp.
- * Nunca utiliza localhost/127.0.0.1 para garantir links clicáveis em dispositivos externos.
+ * Resolve a URL base pública do sistema para links compartilhados em WhatsApp
+ * a partir do parâmetro global `configuracoes_plataforma.url_publica_sistema`.
  */
 export function obterUrlBasePublica(): string {
-  const envUrl = import.meta.env?.VITE_PUBLIC_APP_URL || import.meta.env?.VITE_APP_URL;
-  if (typeof envUrl === 'string' && envUrl.trim()) {
-    return envUrl.trim().replace(/\/+$/, '');
-  }
-  if (typeof window !== 'undefined') {
-    const hostname = window.location.hostname;
-    if (hostname === 'localhost' || hostname === '127.0.0.1') {
-      return 'https://rubi.ia.br';
-    }
-    return window.location.origin.replace(/\/+$/, '');
-  }
-  return 'https://rubi.ia.br';
+  return getPublicAppUrl();
 }
 
 export interface RegraExpedienteDiaEquipe {

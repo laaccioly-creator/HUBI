@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import { hydratePublicAppUrl } from './utils/appUrl';
 import { AuthProvider, useAuth } from './contexts/AuthContext';
 import { CartProvider } from './contexts/CartContext';
 import { ThemeProvider } from './contexts/ThemeContext';
@@ -325,6 +326,10 @@ import { MenuProvider } from './contexts/MenuContext';
 import { ReloadPrompt } from './components/pwa/ReloadPrompt';
 
 export const App: React.FC = () => {
+  useEffect(() => {
+    void hydratePublicAppUrl();
+  }, []);
+
   return (
     <ThemeProvider>
       <AuthProvider>

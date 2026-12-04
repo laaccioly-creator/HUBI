@@ -93,6 +93,7 @@ import { ModalEntradaEstoque } from './ModalEntradaEstoque';
 import { ModalGerenciarCategorias } from './ModalGerenciarCategorias';
 import { ModalEditorDescricaoComercial } from './ModalEditorDescricaoComercial';
 import { ModalVincularAnuncioMl } from './mercadolivre/ModalVincularAnuncioMl';
+import { getPublicAppUrl } from '../utils/appUrl';
 import { ModalConectarMercadoLivre } from './mercadolivre/ModalConectarMercadoLivre';
 import { ModalVincularAnuncioShopee } from './shopee/ModalVincularAnuncioShopee';
 import { ModalConectarShopee } from './shopee/ModalConectarShopee';
@@ -2794,7 +2795,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     }
   };
 
-  const catalogUrl = `${window.location.origin}/catalog/${loja?.slug_catalogo || ''}`;
+  const catalogUrl = `${getPublicAppUrl()}/catalog/${loja?.slug_catalogo || ''}`;
 
   // =========================================================================
   // RENDERIZAÇÃO DE TOAST

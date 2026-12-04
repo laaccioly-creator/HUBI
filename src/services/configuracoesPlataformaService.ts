@@ -9,12 +9,17 @@ import {
 } from '../lib/validations';
 import { ConfiguracoesPlataformaHubi } from '../types';
 import { DomainError, Result, err } from '../types/domain-contracts';
+import {
+  DEFAULT_PUBLIC_APP_URL,
+  normalizePublicAppUrl,
+  setPublicAppUrlCache,
+} from '../utils/appUrl';
 
 const COLUNAS_COBRANCA_PUBLICAS =
   'dias_trial, valor_mensal_anual, valor_anual_total, valor_plano_mensal_avulso, desconto_pix_percentual, aceita_cartao_debito, max_parcelas_cartao, parcelas_sem_juros';
 
 const COLUNAS_OPERACIONAIS_LOJISTA =
-  'id, dias_trial, valor_mensal_anual, valor_anual_total, valor_plano_mensal_avulso, desconto_pix_percentual, aceita_cartao_debito, max_parcelas_cartao, parcelas_sem_juros, email_super_admin, custo_disparo_whatsapp, valor_minimo_recarga_whatsapp, credito_bonus_trial_whatsapp, meta_phone_number_id, meta_waba_id, meta_access_token, meta_verify_token, mp_ambiente, mp_public_key, meta_hubi_faturamento, meta_hubi_vendas, meta_hubi_conversao_percentual, meta_hubi_max_nao_renovados, meta_hubi_lojas_ativas, meta_hubi_receita_whatsapp, atualizado_em, atualizado_por';
+  'id, dias_trial, valor_mensal_anual, valor_anual_total, valor_plano_mensal_avulso, desconto_pix_percentual, aceita_cartao_debito, max_parcelas_cartao, parcelas_sem_juros, email_super_admin, custo_disparo_whatsapp, valor_minimo_recarga_whatsapp, credito_bonus_trial_whatsapp, meta_phone_number_id, meta_waba_id, meta_access_token, meta_verify_token, url_publica_sistema, mp_ambiente, mp_public_key, meta_hubi_faturamento, meta_hubi_vendas, meta_hubi_conversao_percentual, meta_hubi_max_nao_renovados, meta_hubi_lojas_ativas, meta_hubi_receita_whatsapp, atualizado_em, atualizado_por';
 
 const COLUNAS_SUPER_ADMIN_COMPLETAS =
   `${COLUNAS_OPERACIONAIS_LOJISTA}, mp_access_token, mp_webhook_secret`;
@@ -86,6 +91,7 @@ const mapearLinhaPlataforma = (
   meta_waba_id: data.meta_waba_id || null,
   meta_access_token: data.meta_access_token || null,
   meta_verify_token: data.meta_verify_token || 'hubi_whatsapp_webhook_token',
+  url_publica_sistema: normalizePublicAppUrl(data.url_publica_sistema),
   mp_ambiente: data.mp_ambiente === 'producao' ? 'producao' : 'sandbox',
   mp_public_key: data.mp_public_key || null,
   mp_access_token: incluirSegredosMp ? (data.mp_access_token || null) : null,
@@ -118,6 +124,7 @@ export const CONFIG_PLATAFORMA_PADRAO: ConfiguracoesPlataformaHubi = {
   meta_waba_id: null,
   meta_access_token: null,
   meta_verify_token: 'hubi_whatsapp_webhook_token',
+  url_publica_sistema: DEFAULT_PUBLIC_APP_URL,
   mp_ambiente: 'sandbox',
   mp_public_key: null,
   mp_access_token: null,
@@ -162,7 +169,9 @@ export const configuracoesPlataformaService = {
         return CONFIG_PLATAFORMA_PADRAO;
       }
 
-      return mapearLinhaPlataforma(data, false);
+      const mapeado = mapearLinhaPlataforma(data, false);
+      setPublicAppUrlCache(mapeado.url_publica_sistema);
+      return mapeado;
     } catch (err) {
       console.error('[configuracoesPlataformaService] Erro inesperado ao obter parâmetros:', err);
       return CONFIG_PLATAFORMA_PADRAO;
@@ -291,8 +300,11 @@ export const configuracoesPlataformaService = {
         };
       }
 
+      const mapeado = mapearLinhaPlataforma(data, true);
+      setPublicAppUrlCache(mapeado.url_publica_sistema);
+
       return {
-        dados: mapearLinhaPlataforma(data, true),
+        dados: mapeado,
         origem: 'banco',
         emailMestre: verificacao.emailMestre,
         emailUsuario: verificacao.emailUsuario,
@@ -536,6 +548,8 @@ export const configuracoesPlataformaService = {
       return await this.obterParametrosSuperAdmin();
     }
 
-    return mapearLinhaPlataforma(data, true);
+    const mapeado = mapearLinhaPlataforma(data, true);
+    setPublicAppUrlCache(mapeado.url_publica_sistema);
+    return mapeado;
   },
 };

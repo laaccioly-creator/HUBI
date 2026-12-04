@@ -818,6 +818,7 @@ Tabela singleton de governança do ecossistema HUBI (`id = 1`), permitindo ao Su
 | `meta_waba_id` | TEXT | NULL | WhatsApp Business Account ID (WABA) global da plataforma |
 | `meta_access_token` | TEXT | NULL | Token permanente de usuário do sistema da Meta Cloud API |
 | `meta_verify_token` | TEXT | DEFAULT 'hubi_whatsapp_webhook_token' | Token de validação de webhooks da Meta Cloud API |
+| `url_publica_sistema` | TEXT | DEFAULT 'https://hubi-studio.ai.studio' | URL base pública do sistema usada em links compartilhados via WhatsApp (confirmação de agendamento, cronograma de combos, recibos e catálogo online) |
 | `serpapi_key` | TEXT | NULL | Chave SerpApi global da plataforma HUBI utilizada como fallback automático de fotos |
 | `mp_ambiente` | VARCHAR(20) | NOT NULL DEFAULT 'sandbox' | Ambiente ativo de cobranças da plataforma Mercado Pago ('sandbox' ou 'production') |
 | `mp_public_key` | TEXT | NULL | Public Key global do Mercado Pago gerenciada pelo Super Admin |

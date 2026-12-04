@@ -1101,7 +1101,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                 </div>
               ) : (
                 <div className="space-y-3">
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-52 overflow-y-auto p-1">
+                  <div className={`grid ${resumoMultiDias.ehMultiDias ? 'grid-cols-3 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3'} gap-2 max-h-52 overflow-y-auto p-1`}>
                     {slotsEquipe.map((slot) => {
                       const isSel = slotEquipeSelecionado?.hora_inicio === slot.hora_inicio;
                       const ehSlotMultiDias = Boolean(slot.comboMultiDias || resumoMultiDias.ehMultiDias);
@@ -1125,7 +1125,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                           onClick={() => {
                             if (!bloqueado) setSlotEquipeSelecionado(slot);
                           }}
-                          className={`py-2.5 px-2.5 rounded-xl border text-xs font-bold transition flex flex-col items-center justify-center ${
+                          className={`${ehSlotMultiDias ? 'py-2.5 px-3 text-sm font-bold' : 'py-2.5 px-2.5 text-xs font-bold'} rounded-xl border transition flex flex-col items-center justify-center ${
                             bloqueado
                               ? 'opacity-35 cursor-not-allowed bg-slate-100 dark:bg-slate-900/30 border-slate-300 dark:border-slate-800 text-slate-500 line-through'
                               : isSel
@@ -1139,23 +1139,23 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                               : 'bg-amber-50 hover:bg-amber-100 border-amber-300 text-black cursor-pointer'
                           }`}
                         >
-                          <span className="text-sm font-extrabold tabular-nums">{slot.hora_inicio}</span>
-                          <span className="text-xs opacity-85">
-                            {ehSlotMultiDias ? 'Início preferencial' : `às ${slot.hora_fim}`}
+                          <span className={ehSlotMultiDias ? 'text-sm font-bold tabular-nums' : 'text-sm font-extrabold tabular-nums'}>
+                            {slot.hora_inicio}
                           </span>
-                          <span className={`mt-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase ${
-                            ehSlotMultiDias
-                              ? 'bg-slate-100 text-black border border-slate-300'
-                              : slot.disponivelCompleto
-                              ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
-                              : 'bg-amber-200 text-black border border-amber-400'
-                          }`}>
-                            {ehSlotMultiDias
-                              ? 'Pré-Agenda'
-                              : slot.disponivelCompleto
-                              ? 'Disponível'
-                              : 'Sob consulta / Escala'}
-                          </span>
+                          {!ehSlotMultiDias && (
+                            <>
+                              <span className="text-xs opacity-85">às {slot.hora_fim}</span>
+                              <span className={`mt-1 px-2 py-0.5 rounded-md text-[10px] font-extrabold uppercase ${
+                                slot.disponivelCompleto
+                                  ? 'bg-emerald-100 text-emerald-900 border border-emerald-300'
+                                  : 'bg-amber-200 text-black border border-amber-400'
+                              }`}>
+                                {slot.disponivelCompleto
+                                  ? 'Disponível'
+                                  : 'Sob consulta / Escala'}
+                              </span>
+                            </>
+                          )}
                         </button>
                       );
                     })}

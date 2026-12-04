@@ -40,6 +40,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import { notificarConfiguracaoSalvaParaOnboarding } from '../services/onboardingSetupService';
+import { getPublicAppUrl } from '../utils/appUrl';
 
 const CORES_PALETA = [
   { hex: '#F59E0B', nome: 'Amarelo Ouro' },
@@ -183,9 +184,9 @@ export const ConfiguracaoCatalogo: React.FC = () => {
   }, [loja]);
 
   // URL pública do catálogo
-  const catalogoUrl = typeof window !== 'undefined'
-    ? `${window.location.origin}/catalog/${slugCatalogo || loja?.id || ''}`
-    : `https://rubi.ia.br/catalog/${slugCatalogo || ''}`;
+  const catalogoUrl = `${getPublicAppUrl()}/catalog/${slugCatalogo || loja?.id || ''}`;
+
+
 
   const handleCopiarLink = async () => {
     try {

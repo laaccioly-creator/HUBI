@@ -65,6 +65,7 @@ import { PedidoEntrega, Transportadora } from '../types/shipping';
 import { AgendamentoServico } from '../types/agendamento';
 import { agendamentoService, filtrarAgendamentosVigentesDoPedido } from '../services/agendamentoService';
 import { extrairObservacaoLimpa, formatarMoeda, normalizarTelefoneComDDI } from '../utils/formatters';
+import { getPublicAppUrl } from '../utils/appUrl';
 import {
   formatarDataLocal,
   formatarDataHoraLocal,
@@ -152,6 +153,9 @@ interface PedidosListaMobileProps {
   onImprimirEtiquetaMl?: (pedido: Pedido) => void;
   imprimindoEtiquetaMlId?: string | null;
   onAbrirNovoCliente?: () => void;
+  agendamentosComboPorPedido?: Record<string, AgendamentoServico>;
+  podeGerenciarAgendaCombo?: boolean;
+  onAbrirGerenciarAgendaCombo?: (agendamento: AgendamentoServico) => void;
 }
 
 export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
@@ -170,7 +174,10 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
   onDespacharPedido,
   onImprimirEtiquetaMl,
   imprimindoEtiquetaMlId,
-  onAbrirNovoCliente
+  onAbrirNovoCliente,
+  agendamentosComboPorPedido,
+  podeGerenciarAgendaCombo,
+  onAbrirGerenciarAgendaCombo
 }) => {
   const navigate = useNavigate();
   const { loja, usuario } = useAuth();
@@ -342,7 +349,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
   };
 
   const handleAvisarWhatsApp = (ped: Pedido) => {
-    const origin = window.location.origin;
+    const origin = getPublicAppUrl();
     const link = `${origin}/order-tracking/${ped.numero_pedido || ped.id}`;
     const rotuloStatus = ROTULOS_STATUS_PEDIDO[ped.status] || ped.status;
     const texto = `Olá! O seu pedido #${ped.numero_pedido} na ${loja?.nome_fantasia || 'nossa loja'} está com o status: *${rotuloStatus}*.\n\nAcompanhe o andamento em tempo real pelo link:\n${link}\n\nQualquer dúvida, estamos à disposição!`;
@@ -355,7 +362,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
   };
 
   const handleCopiarLinkPedido = (ped: Pedido) => {
-    const origin = window.location.origin;
+    const origin = getPublicAppUrl();
     const link = `${origin}/order-tracking/${ped.numero_pedido || ped.id}`;
     try {
       navigator.clipboard.writeText(link);
@@ -2351,6 +2358,22 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
               <span>Opções</span>
             </button>
 
+            {podeGerenciarAgendaCombo &&
+              pedidoSelecionado.status !== 'cancelado' &&
+              agendamentosComboPorPedido &&
+              agendamentosComboPorPedido[pedidoSelecionado.id] &&
+              onAbrirGerenciarAgendaCombo && (
+                <button
+                  type="button"
+                  onClick={() => onAbrirGerenciarAgendaCombo(agendamentosComboPorPedido[pedidoSelecionado.id])}
+                  className="h-12 px-4 rounded-2xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-semibold text-xs whitespace-nowrap flex items-center gap-1.5 shadow-xs transition cursor-pointer shrink-0 active:scale-95"
+                  title="Organizar Agenda do Combo"
+                >
+                  <Calendar className="w-4 h-4" />
+                  <span>Agenda</span>
+                </button>
+              )}
+
             {pedidoSelecionado.status === 'cancelado' ? (
               <div
                 className={`flex-1 h-12 rounded-2xl border font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 ${
@@ -3602,6 +3625,24 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
+                          {podeGerenciarAgendaCombo &&
+                            ped.status !== 'cancelado' &&
+                            agendamentosComboPorPedido &&
+                            agendamentosComboPorPedido[ped.id] &&
+                            onAbrirGerenciarAgendaCombo && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onAbrirGerenciarAgendaCombo(agendamentosComboPorPedido[ped.id]);
+                                }}
+                                className="px-2 py-0.5 rounded-lg text-[10px] font-semibold whitespace-nowrap bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 flex items-center gap-1 shadow-xs transition cursor-pointer active:scale-95"
+                                title="Organizar Agenda do Combo"
+                              >
+                                <Calendar className="w-3 h-3" />
+                                <span>Agenda</span>
+                              </button>
+                            )}
                           {Boolean((ped.comprovante_pagamento_url || '').trim()) && (
                             <button
                               type="button"

@@ -7,6 +7,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { EstoquePedidoService } from '../../services/estoquePedidoService';
 import { whatsappWalletService, ResultadoDisparoHibrido } from '../../services/whatsappWalletService';
+import { getPublicAppUrl } from '../../utils/appUrl';
 
 interface ModalConferenciaPesagemPedidoProps {
   isOpen: boolean;
@@ -263,9 +264,7 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
         'Cliente'
       ).trim();
 
-      const protocolo = typeof window !== 'undefined' && window.location.protocol ? window.location.protocol : 'https:';
-      const host = typeof window !== 'undefined' && window.location.host ? window.location.host : 'rubi.ia.br';
-      const urlBase = `${protocolo}//${host}`;
+      const urlBase = getPublicAppUrl();
       const slugLoja = loja.slug_catalogo || loja.id;
       const linkRecibo = `${urlBase}/recibo/${pedido.id}`;
       const deepLinkPagamento = `${urlBase}/catalog/${slugLoja}?pagar_pedido=${pedido.id}`;

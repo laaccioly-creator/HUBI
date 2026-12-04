@@ -48,6 +48,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import { notificarConfiguracaoSalvaParaOnboarding } from '../services/onboardingSetupService';
 import { comprimirLogoComTransparencia } from '../utils/imageCompressor';
+import { getPublicAppUrl } from '../utils/appUrl';
 
 type SubTelaCatalogoMobile =
   | 'hub'                  // TELA001
@@ -308,10 +309,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
   };
 
   const catalogoUrl = useMemo(() => {
-    if (typeof window !== 'undefined') {
-      return `${window.location.origin}/catalog/${slugCatalogo || loja?.id || ''}`;
-    }
-    return `https://rubi.ia.br/catalog/${slugCatalogo || ''}`;
+    return `${getPublicAppUrl()}/catalog/${slugCatalogo || loja?.id || ''}`;
   }, [slugCatalogo, loja?.id]);
 
   const feedInstagramUrl = `${catalogoUrl}/feed/instagram`;

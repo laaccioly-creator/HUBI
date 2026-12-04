@@ -361,7 +361,7 @@ async function processarEventoWhatsApp(payload: any) {
   const supabaseAdmin = createClient(supabaseUrl, supabaseKey);
 
   // 1. Buscar TODAS as lojas vinculadas ao phone_number_id com atendimento receptivo ativo
-  const [{ data: lojasVinculadas, error: erroLojas }, { data: configPlat }] = await Promise.all([
+  const [lojasRes, configPlatRes] = await Promise.all([
     supabaseAdmin
       .from("lojas")
       .select("*")
@@ -371,10 +371,21 @@ async function processarEventoWhatsApp(payload: any) {
       .order("id", { ascending: true }),
     supabaseAdmin
       .from("configuracoes_plataforma")
-      .select("meta_phone_number_id, meta_access_token, meta_verify_token")
+      .select("meta_phone_number_id, meta_access_token, meta_verify_token, url_publica_sistema")
       .eq("id", 1)
       .maybeSingle(),
   ]);
+
+  const { data: lojasVinculadas, error: erroLojas } = lojasRes;
+  let configPlat: any = configPlatRes.data;
+  if (configPlatRes.error && (configPlatRes.error.message || "").toLowerCase().includes("column")) {
+    const fallbackPlat = await supabaseAdmin
+      .from("configuracoes_plataforma")
+      .select("meta_phone_number_id, meta_access_token, meta_verify_token")
+      .eq("id", 1)
+      .maybeSingle();
+    configPlat = fallbackPlat.data;
+  }
 
   if (erroLojas || !lojasVinculadas || lojasVinculadas.length === 0) {
     console.info("[WhatsAppWebhook] Nenhuma loja com atendimento receptivo ativo vinculada ao phone_number_id:", {
@@ -873,7 +884,8 @@ async function processarEventoWhatsApp(payload: any) {
     catalogoInfo.catalogoFormatado,
     catalogoInfo.dadosOperacionais,
     dadosExpediente,
-    Boolean(audioBase64)
+    Boolean(audioBase64),
+    configPlat?.url_publica_sistema
   );
 
   // 13. Invocar a Google Gemini API com suporte a Function Calling (Tools), Áudio, Histórico e BYOK do Lojista
@@ -1913,7 +1925,8 @@ function montarPromptAtendimento(
   catalogoFormatado: string,
   dadosOperacionais: any,
   dadosExpediente: any,
-  temAudio: boolean
+  temAudio: boolean,
+  urlPublicaSistema?: string | null
 ): string {
   // Identificar Persona do Nicho
   const configExtras = loja.configuracoes_extras || {};
@@ -1923,7 +1936,12 @@ function montarPromptAtendimento(
   const personaInfo = PERSONAS_SEGMENTO[segmento] || PERSONAS_SEGMENTO.geral;
 
   const nomeLoja = loja.nome_fantasia || "HOTAMAZON";
-  const appBaseUrl = (Deno.env.get("APP_URL") || Deno.env.get("VITE_APP_URL") || "https://rubi.ia.br").trim().replace(/\/+$/, "");
+  const appBaseUrl = (
+    (urlPublicaSistema || "").trim() ||
+    Deno.env.get("APP_URL") ||
+    Deno.env.get("VITE_APP_URL") ||
+    "https://hubi-studio.ai.studio"
+  ).trim().replace(/\/+$/, "");
   const catalogoLink = loja.slug_catalogo
     ? `${appBaseUrl}/catalogo/${loja.slug_catalogo}`
     : "";
