@@ -244,18 +244,77 @@ export function somarDiasYmd(dataYmd: string, deltaDias: number): string {
   return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}-${String(dt.getDate()).padStart(2, '0')}`;
 }
 
-export function obterDataHojeBrasilYmd(): string {
+export function obterDataHojeBrasilYmd(dataRef: Date = new Date()): string {
   try {
     return new Intl.DateTimeFormat('en-CA', {
       timeZone: 'America/Sao_Paulo',
       year: 'numeric',
       month: '2-digit',
       day: '2-digit'
-    }).format(new Date());
+    }).format(dataRef);
   } catch {
-    const agora = new Date();
-    return `${agora.getFullYear()}-${String(agora.getMonth() + 1).padStart(2, '0')}-${String(agora.getDate()).padStart(2, '0')}`;
+    return `${dataRef.getFullYear()}-${String(dataRef.getMonth() + 1).padStart(2, '0')}-${String(dataRef.getDate()).padStart(2, '0')}`;
   }
+}
+
+export const STATUS_AGENDAMENTO_EM_ABERTO_ATRASO: readonly StatusAgendamento[] = [
+  'agendado',
+  'confirmado',
+  'em_atendimento'
+];
+
+/**
+ * Deriva em runtime se um agendamento em aberto ('agendado', 'confirmado', 'em_atendimento')
+ * já ultrapassou a data/horário previsto de atendimento e requer atenção da recepção.
+ */
+export function isAgendamentoAtrasado(
+  agendamento: Pick<AgendamentoServico, 'status_agendamento' | 'data_agendamento'> & {
+    data_hora_fim?: string | null;
+  },
+  agora: Date = new Date()
+): boolean {
+  if (!STATUS_AGENDAMENTO_EM_ABERTO_ATRASO.includes(agendamento.status_agendamento)) {
+    return false;
+  }
+
+  const hojeDataStr = obterDataHojeBrasilYmd(agora);
+  if (agendamento.data_agendamento && agendamento.data_agendamento < hojeDataStr) {
+    return true;
+  }
+
+  if (agendamento.data_hora_fim) {
+    const fimMs = Date.parse(agendamento.data_hora_fim);
+    if (!Number.isNaN(fimMs) && fimMs < agora.getTime()) {
+      return true;
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Ordenação cronológica inteligente para a visão "Todas as datas":
+ * posiciona primeiro os agendamentos atrasados em aberto (do mais antigo ao mais recente),
+ * seguidos pelos atendimentos de hoje e futuros em ordem crescente.
+ */
+export function compararAgendamentosPorPrioridadeCronologica(
+  a: Pick<AgendamentoServico, 'status_agendamento' | 'data_agendamento' | 'hora_inicio'> & {
+    data_hora_fim?: string | null;
+  },
+  b: Pick<AgendamentoServico, 'status_agendamento' | 'data_agendamento' | 'hora_inicio'> & {
+    data_hora_fim?: string | null;
+  },
+  agora: Date = new Date()
+): number {
+  const atrasadoA = isAgendamentoAtrasado(a, agora);
+  const atrasadoB = isAgendamentoAtrasado(b, agora);
+  if (atrasadoA !== atrasadoB) {
+    return atrasadoA ? -1 : 1;
+  }
+
+  const cmpData = (a.data_agendamento || '').localeCompare(b.data_agendamento || '');
+  if (cmpData !== 0) return cmpData;
+  return (a.hora_inicio || '').localeCompare(b.hora_inicio || '');
 }
 
 export function extrairDataExecucaoDeAlocacao(
@@ -1664,6 +1723,7 @@ export const agendamentoService = {
     profissionalId?: string;
     status?: StatusAgendamento;
     incluirConcluidos?: boolean;
+    incluirAtrasadosEmAberto?: boolean;
     limite?: number;
   }): Promise<AgendamentoServico[]> {
     if (!params.lojaId) return [];
@@ -1767,10 +1827,48 @@ export const agendamentoService = {
     }
 
     const rawRows: Array<Record<string, unknown>> = [...((rawData || []) as Array<Record<string, unknown>>)];
+    const idsJaCarregados = new Set(rawRows.map((r) => String(r.id || '')).filter(Boolean));
+
+    // Visão "Todas as datas" (!dataFim): inclui agendamentos anteriores em aberto para ação da recepção
+    const deveIncluirAtrasados =
+      !params.dataFim &&
+      params.incluirAtrasadosEmAberto !== false &&
+      Boolean(params.dataInicio) &&
+      (!params.status || STATUS_AGENDAMENTO_EM_ABERTO_ATRASO.includes(params.status));
+
+    if (deveIncluirAtrasados && params.dataInicio) {
+      let queryAtrasados = supabase
+        .from('agendamentos_servicos')
+        .select('*')
+        .eq('loja_id', params.lojaId)
+        .lt('data_agendamento', params.dataInicio)
+        .in('status_agendamento', [...STATUS_AGENDAMENTO_EM_ABERTO_ATRASO]);
+
+      queryAtrasados = aplicarFiltrosComuns(queryAtrasados);
+      if (params.limite) queryAtrasados = queryAtrasados.limit(params.limite);
+
+      const { data: atrasadosData, error: atrasadosErr } = await queryAtrasados
+        .order('data_agendamento', { ascending: true })
+        .order('hora_inicio', { ascending: true });
+
+      if (atrasadosErr) {
+        const detalhe = [atrasadosErr.message, atrasadosErr.details, atrasadosErr.hint]
+          .filter(Boolean)
+          .join(' — ');
+        console.error('[AgendamentoService] Erro ao consultar agendamentos atrasados em aberto:', atrasadosErr);
+        throw new Error(`Falha ao consultar agendamentos atrasados no banco: ${detalhe}`);
+      }
+
+      for (const row of (atrasadosData || []) as Array<Record<string, unknown>>) {
+        const idRow = String(row.id || '');
+        if (!idRow || idsJaCarregados.has(idRow)) continue;
+        idsJaCarregados.add(idRow);
+        rawRows.push(row);
+      }
+    }
 
     if (idsPorDataExecucao.length > 0) {
-      const idsPrincipais = new Set(rawRows.map((r) => String(r.id || '')).filter(Boolean));
-      const idsExtras = idsPorDataExecucao.filter((id) => !idsPrincipais.has(id));
+      const idsExtras = idsPorDataExecucao.filter((id) => !idsJaCarregados.has(id));
       if (idsExtras.length > 0) {
         let qExtras = supabase
           .from('agendamentos_servicos')
@@ -1781,7 +1879,12 @@ export const agendamentoService = {
 
         const { data: extrasData, error: extrasErr } = await qExtras;
         if (!extrasErr && extrasData && extrasData.length > 0) {
-          rawRows.push(...(extrasData as Array<Record<string, unknown>>));
+          for (const row of extrasData as Array<Record<string, unknown>>) {
+            const idRow = String(row.id || '');
+            if (!idRow || idsJaCarregados.has(idRow)) continue;
+            idsJaCarregados.add(idRow);
+            rawRows.push(row);
+          }
         }
       }
     }
@@ -1802,9 +1905,16 @@ export const agendamentoService = {
     );
     const filtrarPedidosCancelados =
       params.status !== 'cancelado' && params.status !== 'nao_compareceu';
-    return await this.anexarPedidosHibridosEmAgendamentos(hidratados, params.lojaId, {
+    const comPedidos = await this.anexarPedidosHibridosEmAgendamentos(hidratados, params.lojaId, {
       filtrarPedidosCancelados
     });
+
+    if (!params.dataFim) {
+      const agora = new Date();
+      return [...comPedidos].sort((a, b) => compararAgendamentosPorPrioridadeCronologica(a, b, agora));
+    }
+
+    return comPedidos;
   },
 
   async anexarPedidosHibridosEmAgendamentos(

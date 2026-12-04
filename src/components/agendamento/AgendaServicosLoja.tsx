@@ -48,8 +48,10 @@ import { useFeedbackModal } from '../../contexts/FeedbackContext';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import {
   agendamentoService,
+  compararAgendamentosPorPrioridadeCronologica,
   extrairDataExecucaoDeAlocacao,
   formatarDataPtBr,
+  isAgendamentoAtrasado,
   obterDataHojeBrasilYmd,
   timeStringToMinutes
 } from '../../services/agendamentoService';
@@ -224,8 +226,12 @@ export const AgendaServicosLoja: React.FC = () => {
         dataInicio: dataSelecionada || hoje,
         dataFim: dataSelecionada || undefined,
         profissionalId: profissionalFiltro !== 'todos' ? profissionalFiltro : undefined,
-        status: statusFiltro !== 'todos' ? (statusFiltro as StatusAgendamento) : undefined,
-        incluirConcluidos: statusFiltro === 'concluido'
+        status:
+          statusFiltro !== 'todos' && statusFiltro !== 'atrasado'
+            ? (statusFiltro as StatusAgendamento)
+            : undefined,
+        incluirConcluidos: statusFiltro === 'concluido',
+        incluirAtrasadosEmAberto: !dataSelecionada
       });
       setAgendamentos(dados || []);
     } catch (err: unknown) {
@@ -323,28 +329,42 @@ export const AgendaServicosLoja: React.FC = () => {
 
   // Métricas da Visão Atual (agendamentos carregados + combos pendentes deduplicados)
   const metricas = useMemo(() => {
+    const agora = new Date();
     const ehPendenteGerencia = (a: AgendamentoServico): boolean =>
       Boolean(a.requer_acao_gerencia || a.status_agendamento === 'aguardando_alocacao_gerencia');
 
     const idsVistos = new Set<string>();
-    const combinados: AgendamentoServico[] = [];
+    const combinadosRaw: AgendamentoServico[] = [];
     if (statusFiltro === 'todos' || statusFiltro === 'aguardando_alocacao_gerencia') {
       for (const esc of escalonamentosVisaoAtual) {
         if (!idsVistos.has(esc.id)) {
           idsVistos.add(esc.id);
-          combinados.push(esc);
+          combinadosRaw.push(esc);
         }
       }
     }
     for (const ag of agendamentos) {
       if (!idsVistos.has(ag.id)) {
         idsVistos.add(ag.id);
-        combinados.push(ag);
+        combinadosRaw.push(ag);
       }
     }
 
+    const combinados =
+      statusFiltro === 'atrasado'
+        ? combinadosRaw.filter((a) => isAgendamentoAtrasado(a, agora))
+        : combinadosRaw;
+
     const total = combinados.length;
-    const pendentes = combinados.filter(ehPendenteGerencia).length;
+    const pendentesGerencia = combinados.filter(ehPendenteGerencia).length;
+    const atrasados = combinados.filter((a) => isAgendamentoAtrasado(a, agora)).length;
+    const atrasadosNaoIniciados = combinados.filter(
+      (a) =>
+        !ehPendenteGerencia(a) &&
+        isAgendamentoAtrasado(a, agora) &&
+        (a.status_agendamento === 'agendado' || a.status_agendamento === 'confirmado')
+    ).length;
+    const pendentes = pendentesGerencia + atrasadosNaoIniciados;
     const confirmados = combinados.filter(
       (a) => !ehPendenteGerencia(a) && a.status_agendamento === 'confirmado'
     ).length;
@@ -354,14 +374,27 @@ export const AgendaServicosLoja: React.FC = () => {
     const concluidos = combinados.filter((a) => a.status_agendamento === 'concluido').length;
     const emAtendimento = combinados.filter((a) => a.status_agendamento === 'em_atendimento').length;
     const cancelados = combinados.filter((a) => a.status_agendamento === 'cancelado').length;
-    return { total, pendentes, confirmados, agendados, concluidos, emAtendimento, cancelados };
+    return {
+      total,
+      pendentes,
+      pendentesGerencia,
+      atrasados,
+      confirmados,
+      agendados,
+      concluidos,
+      emAtendimento,
+      cancelados
+    };
   }, [agendamentos, escalonamentosVisaoAtual, statusFiltro]);
 
-  // Agendamentos Filtrados por Busca de Texto e ordenados cronologicamente (data + hora ASC)
+  // Agendamentos Filtrados por Busca de Texto e ordenados cronologicamente (atrasados em aberto no topo quando "Todas as datas")
   const agendamentosFiltrados = useMemo(() => {
+    const agora = new Date();
     let baseLista: AgendamentoServico[];
     if (somenteEscalonamentos || statusFiltro === 'aguardando_alocacao_gerencia') {
       baseLista = escalonamentosVisaoAtual;
+    } else if (statusFiltro === 'atrasado') {
+      baseLista = agendamentos.filter((a) => isAgendamentoAtrasado(a, agora));
     } else if (statusFiltro === 'todos') {
       const vistos = new Set<string>();
       const combinados: AgendamentoServico[] = [];
@@ -402,6 +435,9 @@ export const AgendaServicosLoja: React.FC = () => {
         })();
 
     return [...filtrados].sort((a, b) => {
+      if (!dataSelecionada) {
+        return compararAgendamentosPorPrioridadeCronologica(a, b, agora);
+      }
       const cmpData = (a.data_agendamento || '').localeCompare(b.data_agendamento || '');
       if (cmpData !== 0) return cmpData;
       return (a.hora_inicio || '').localeCompare(b.hora_inicio || '');
@@ -411,7 +447,8 @@ export const AgendaServicosLoja: React.FC = () => {
     escalonamentosVisaoAtual,
     somenteEscalonamentos,
     statusFiltro,
-    buscaTexto
+    buscaTexto,
+    dataSelecionada
   ]);
 
   // Transição de Status
@@ -573,7 +610,8 @@ export const AgendaServicosLoja: React.FC = () => {
   const renderBadgeStatus = (
     status: StatusAgendamento,
     requerAcaoGerencia?: boolean,
-    aguardandoPagamento?: boolean
+    aguardandoPagamento?: boolean,
+    atrasado?: boolean
   ) => {
     if (requerAcaoGerencia || status === 'aguardando_alocacao_gerencia') {
       return (
@@ -586,6 +624,38 @@ export const AgendaServicosLoja: React.FC = () => {
         >
           <Clock className="w-3.5 h-3.5 shrink-0" />
           Pendente
+        </span>
+      );
+    }
+
+    if (atrasado) {
+      if (status === 'em_atendimento') {
+        return (
+          <span
+            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+              isDark
+                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                : 'bg-amber-100 text-amber-950 border-amber-300'
+            }`}
+            title="Atendimento iniciado em data/horário anterior e ainda não concluído"
+          >
+            <AlertTriangle className="w-3 h-3 shrink-0" />
+            Atrasado • Em andamento
+          </span>
+        );
+      }
+
+      return (
+        <span
+          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+            isDark
+              ? 'bg-rose-500/15 text-rose-300 border-rose-500/40'
+              : 'bg-amber-100 text-rose-900 border-amber-400'
+          }`}
+          title="Agendamento de data/horário anterior ainda não iniciado"
+        >
+          <AlertTriangle className="w-3 h-3 shrink-0" />
+          Atrasado • Não iniciado
         </span>
       );
     }
@@ -854,6 +924,11 @@ export const AgendaServicosLoja: React.FC = () => {
             disabled={metricas.pendentes === 0}
             onClick={() => {
               if (metricas.pendentes > 0) {
+                if (metricas.atrasados > 0) {
+                  setSomenteEscalonamentos(false);
+                  setStatusFiltro((prev) => (prev === 'atrasado' ? 'todos' : 'atrasado'));
+                  return;
+                }
                 setSomenteEscalonamentos((prev) => {
                   const proximo = !prev;
                   if (proximo && statusFiltro !== 'todos') {
@@ -866,7 +941,7 @@ export const AgendaServicosLoja: React.FC = () => {
             className={`rounded-2xl shadow-sm p-5 text-center border transition ${
               metricas.pendentes > 0 ? 'cursor-pointer' : 'cursor-default'
             } ${
-              somenteEscalonamentos
+              somenteEscalonamentos || statusFiltro === 'atrasado'
                 ? isDark
                   ? 'bg-[#05080f] border-amber-400 ring-2 ring-amber-400/30'
                   : 'bg-white border-amber-500 ring-2 ring-amber-500/20'
@@ -875,9 +950,11 @@ export const AgendaServicosLoja: React.FC = () => {
                 : 'bg-white border-slate-200/80 hover:border-slate-300'
             }`}
             title={
-              metricas.pendentes > 0
+              metricas.atrasados > 0
+                ? 'Filtrar agendamentos atrasados / não realizados'
+                : metricas.pendentes > 0
                 ? 'Filtrar combos aguardando organização de agenda'
-                : 'Nenhum combo aguardando organização de agenda'
+                : 'Nenhuma pendência ou atraso em aberto'
             }
           >
             <span className={`text-xs font-bold uppercase tracking-wider block ${
@@ -896,6 +973,15 @@ export const AgendaServicosLoja: React.FC = () => {
             }`}>
               {metricas.pendentes}
             </span>
+            {metricas.atrasados > 0 && (
+              <span
+                className={`text-[11px] font-bold mt-1 block ${
+                  isDark ? 'text-amber-300' : 'text-amber-800'
+                }`}
+              >
+                {metricas.atrasados} {metricas.atrasados === 1 ? 'atrasado' : 'atrasados'}
+              </span>
+            )}
           </button>
 
           <div className={`rounded-2xl shadow-sm p-5 text-center border ${
@@ -1033,6 +1119,7 @@ export const AgendaServicosLoja: React.FC = () => {
             }`}
           >
             <option value="todos">Todos os Status</option>
+            <option value="atrasado">Atrasados / Não realizados</option>
             <option value="aguardando_alocacao_gerencia">Pendentes</option>
             <option value="agendado">Aguardando Confirmação</option>
             <option value="confirmado">Confirmados</option>
@@ -1056,12 +1143,18 @@ export const AgendaServicosLoja: React.FC = () => {
           }`}>
             <CalendarDays className="w-12 h-12 text-slate-500 mb-3 opacity-40" />
             <h3 className={`font-bold text-sm sm:text-base ${isDark ? 'text-white' : 'text-slate-900'}`}>
-              {dataSelecionada ? 'Nenhum agendamento para esta data' : 'Nenhum agendamento encontrado'}
+              {statusFiltro === 'atrasado'
+                ? 'Nenhum agendamento atrasado'
+                : dataSelecionada
+                ? 'Nenhum agendamento para esta data'
+                : 'Nenhum agendamento encontrado'}
             </h3>
             <p className={`text-xs mt-1 max-w-sm ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-              {dataSelecionada
+              {statusFiltro === 'atrasado'
+                ? 'Não há atendimentos atrasados em aberto com os filtros atuais.'
+                : dataSelecionada
                 ? `Não há clientes agendados para ${formatarDataPtBr(dataSelecionada)} com os filtros atuais.`
-                : 'Não há atendimentos futuros ou de hoje com os filtros atuais.'}
+                : 'Não há atendimentos futuros, de hoje ou pendentes com os filtros atuais.'}
             </p>
             <button
               type="button"
@@ -1099,6 +1192,10 @@ export const AgendaServicosLoja: React.FC = () => {
                 const isExterno = modalidade === 'externo' || modalidade === 'domicilio';
                 const duracaoMinutos = calcularDuracaoMinutos(item);
                 const escalonado = precisaAcaoGerencia(item);
+                const atrasado = isAgendamentoAtrasado(item);
+                const statusPagamentoPedido = String(item.pedido?.status_pagamento || '').toLowerCase();
+                const pedidoPago = Boolean(item.pedido_id && statusPagamentoPedido === 'pago');
+                const pedidoAguardandoPgto = Boolean(atrasado && !pedidoPago && pagamentoPendenteNoPedido(item));
                 const dataHojeStr = obterDataHojeBrasilYmd();
                 const alocsCombo = item.alocacoes_equipe || [];
                 const ehEquipeCombo = item.modo_atendimento === 'equipe' && alocsCombo.length > 0;
@@ -1161,7 +1258,11 @@ export const AgendaServicosLoja: React.FC = () => {
                   <div
                     key={item.id}
                     className={`grid grid-cols-1 md:grid-cols-[105px_minmax(200px,1.5fr)_minmax(140px,1fr)_minmax(115px,0.8fr)_minmax(125px,0.85fr)_minmax(265px,1.35fr)] gap-3 md:gap-4 items-start px-5 py-4 transition-colors ${
-                      escalonado
+                      atrasado
+                        ? isDark
+                          ? 'bg-amber-950/15 hover:bg-amber-950/25 border-l-4 border-l-amber-500'
+                          : 'bg-amber-50/40 hover:bg-amber-50/70 border-l-4 border-l-amber-500'
+                        : escalonado
                         ? isDark
                           ? 'bg-[#05080f] hover:bg-slate-900/40 border-l-4 border-l-amber-400'
                           : 'bg-white hover:bg-slate-50/70 border-l-4 border-l-amber-400'
@@ -1174,20 +1275,36 @@ export const AgendaServicosLoja: React.FC = () => {
                     <div>
                       <div
                         className={`w-24 rounded-xl p-2 text-center border ${
-                          isDark
+                          atrasado
+                            ? isDark
+                              ? 'bg-amber-500/10 border-amber-500/40'
+                              : 'bg-amber-50 border-amber-300'
+                            : isDark
                             ? 'bg-slate-800/80 border-slate-700/60'
                             : 'bg-slate-100 border-slate-200/80'
                         }`}
                       >
                         <span
-                          className={`text-[10px] font-bold block mb-0.5 ${
-                            isDark ? 'text-slate-200' : 'text-slate-900'
+                          className={`text-[10px] font-bold mb-0.5 inline-block ${
+                            atrasado
+                              ? isDark
+                                ? 'bg-amber-500/20 text-amber-300 px-1.5 py-0.5 rounded-md'
+                                : 'bg-amber-200/80 text-black px-1.5 py-0.5 rounded-md'
+                              : isDark
+                              ? 'text-slate-200 block'
+                              : 'text-slate-900 block'
                           }`}
                         >
                           {formatarDataPtBr(item.data_agendamento)}
                         </span>
                         <span className={`text-sm font-extrabold block leading-tight ${
-                          isDark ? 'text-emerald-400' : 'text-emerald-700'
+                          atrasado
+                            ? isDark
+                              ? 'text-amber-300'
+                              : 'text-amber-900'
+                            : isDark
+                            ? 'text-emerald-400'
+                            : 'text-emerald-700'
                         }`}>
                           {(item.hora_inicio || '').slice(0, 5)}
                         </span>
@@ -1364,11 +1481,38 @@ export const AgendaServicosLoja: React.FC = () => {
                     </div>
 
                     {/* 5. STATUS */}
-                    <div>
+                    <div className="flex flex-col items-start gap-1">
                       {renderBadgeStatus(
                         item.status_agendamento,
                         item.requer_acao_gerencia,
-                        pagamentoPendenteNoPedido(item)
+                        pagamentoPendenteNoPedido(item),
+                        atrasado
+                      )}
+                      {atrasado && pedidoPago && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            isDark
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                              : 'bg-emerald-50 text-emerald-800 border-emerald-300'
+                          }`}
+                          title="Pedido vinculado já está pago — remarcar ou concluir retroativamente"
+                        >
+                          <CheckCircle2 className="w-2.5 h-2.5 shrink-0" />
+                          Pago
+                        </span>
+                      )}
+                      {atrasado && pedidoAguardandoPgto && (
+                        <span
+                          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                            isDark
+                              ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
+                              : 'bg-amber-50 text-amber-900 border-amber-300'
+                          }`}
+                          title="Pedido vinculado ainda aguarda pagamento"
+                        >
+                          <DollarSign className="w-2.5 h-2.5 shrink-0" />
+                          Aguardando pgto
+                        </span>
                       )}
                     </div>
 
@@ -1376,7 +1520,9 @@ export const AgendaServicosLoja: React.FC = () => {
                     <div className="flex items-center justify-start md:justify-end gap-1.5 flex-nowrap">
                       {(() => {
                         const finalizadoOuCancelado =
-                          item.status_agendamento === 'cancelado' || item.status_agendamento === 'concluido';
+                          item.status_agendamento === 'cancelado' ||
+                          item.status_agendamento === 'concluido' ||
+                          item.status_agendamento === 'nao_compareceu';
                         const isComboOuEquipe = Boolean(
                           ehEquipeCombo ||
                             item.combo_multi_dias ||
@@ -1464,24 +1610,46 @@ export const AgendaServicosLoja: React.FC = () => {
                                   <span>Receber</span>
                                 </button>
                               ) : (
-                                <button
-                                  type="button"
-                                  disabled={processandoAcaoId === item.id}
-                                  onClick={() => handleAlterarStatus(item.id, 'em_atendimento')}
-                                  className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 ${
-                                    isDark
-                                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-500'
-                                      : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
-                                  }`}
-                                  title="Iniciar atendimento"
-                                >
-                                  {processandoAcaoId === item.id ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  ) : (
-                                    <PlayCircle className="w-3.5 h-3.5" />
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={processandoAcaoId === item.id}
+                                    onClick={() => handleAlterarStatus(item.id, 'em_atendimento')}
+                                    className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 ${
+                                      isDark
+                                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-500'
+                                        : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
+                                    }`}
+                                    title="Iniciar atendimento"
+                                  >
+                                    {processandoAcaoId === item.id ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <PlayCircle className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>Iniciar</span>
+                                  </button>
+                                  {atrasado && (
+                                    <button
+                                      type="button"
+                                      disabled={processandoAcaoId === item.id}
+                                      onClick={() => handleAlterarStatus(item.id, 'concluido')}
+                                      className={`font-semibold rounded-xl px-3 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 border ${
+                                        isDark
+                                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
+                                          : 'bg-slate-200 hover:bg-slate-300 text-black border-slate-300'
+                                      }`}
+                                      title="Concluir atendimento retroativamente"
+                                    >
+                                      {processandoAcaoId === item.id ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      ) : (
+                                        <CheckCheck className="w-3.5 h-3.5" />
+                                      )}
+                                      <span>Concluir</span>
+                                    </button>
                                   )}
-                                  <span>Iniciar</span>
-                                </button>
+                                </>
                               )
                             )}
 
@@ -1490,7 +1658,11 @@ export const AgendaServicosLoja: React.FC = () => {
                                 type="button"
                                 disabled={processandoAcaoId === item.id}
                                 onClick={() => handleAlterarStatus(item.id, 'concluido')}
-                                className="hubi-btn-cta bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl px-3.5 py-1.5 text-xs shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
+                                className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 border ${
+                                  isDark
+                                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                                    : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
+                                }`}
                                 title="Concluir atendimento"
                               >
                                 {processandoAcaoId === item.id ? (
@@ -1586,8 +1758,10 @@ export const AgendaServicosLoja: React.FC = () => {
                         );
                       })()}
 
-                      {/* Cancelar */}
-                      {item.status_agendamento !== 'cancelado' && item.status_agendamento !== 'concluido' && (
+                      {/* Cancelar / Não compareceu */}
+                      {item.status_agendamento !== 'cancelado' &&
+                        item.status_agendamento !== 'concluido' &&
+                        item.status_agendamento !== 'nao_compareceu' && (
                         <button
                           type="button"
                           onClick={() => setAgendamentoParaCancelar(item)}
@@ -1596,7 +1770,7 @@ export const AgendaServicosLoja: React.FC = () => {
                               ? 'text-rose-400 hover:text-rose-300 hover:bg-rose-500/10'
                               : 'text-rose-500 hover:text-rose-600 hover:bg-rose-50'
                           }`}
-                          title="Cancelar agendamento"
+                          title="Cancelar ou marcar não comparecimento"
                         >
                           <Ban className="w-4 h-4" />
                         </button>
@@ -1690,7 +1864,7 @@ export const AgendaServicosLoja: React.FC = () => {
               />
             </div>
 
-            <div className="flex items-center justify-end gap-2 pt-2">
+            <div className="flex items-center justify-end gap-2 pt-2 flex-wrap">
               <button
                 type="button"
                 onClick={() => setAgendamentoParaCancelar(null)}
@@ -1701,8 +1875,25 @@ export const AgendaServicosLoja: React.FC = () => {
               <button
                 type="button"
                 disabled={processandoAcaoId === agendamentoParaCancelar.id}
+                onClick={() => handleAlterarStatus(agendamentoParaCancelar.id, 'nao_compareceu', motivoCancelamento)}
+                className={`px-4 py-2 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+                  isDark
+                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
+                    : 'bg-slate-200 hover:bg-slate-300 text-slate-900 border-slate-300'
+                }`}
+              >
+                {processandoAcaoId === agendamentoParaCancelar.id ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <AlertCircle className="w-3.5 h-3.5" />
+                )}
+                <span>Não compareceu</span>
+              </button>
+              <button
+                type="button"
+                disabled={processandoAcaoId === agendamentoParaCancelar.id}
                 onClick={() => handleAlterarStatus(agendamentoParaCancelar.id, 'cancelado', motivoCancelamento)}
-                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
               >
                 {processandoAcaoId === agendamentoParaCancelar.id ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />

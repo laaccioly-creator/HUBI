@@ -2071,6 +2071,9 @@ O `agendamentoService.ts` opera como motor unificado e centralizado de inteligê
 6. **Régua de Lembretes Pendentes (`obterLembretesPendentesLoja`, `marcarLembreteComoEnviado` e `processarLembretesPendentesLoja`):**
    - Localiza clientes com agendamentos ativos na janela configurada de antecedência da loja (`lojas.antecedencia_lembrete_horas`) que ainda não foram notificados.
    - Executa disparo híbrido automático com a Meta Cloud API (se ativo e com saldo) ou devolve links manuais formatados (`wa.me`) para envio gratuito sem custos.
+7. **Visibilidade e Tratamento Runtime de Atrasados (`isAgendamentoAtrasado`, `compararAgendamentosPorPrioridadeCronologica`, `listarAgendamentosLoja`):**
+   - Sem alteração de schema no PostgreSQL, deriva em runtime quando agendamentos em aberto (`agendado`, `confirmado`, `em_atendimento`) ultrapassam a data/hora prevista.
+   - Na visão padrão `"Todas as datas"` (`AgendaServicosLoja.tsx`), inclui os atrasados em aberto (ocultando pedidos cancelados), ordena-os no topo do mais antigo ao mais recente, exibe badges **`Atrasado • Não iniciado`** / **`Atrasado • Em andamento`** com situação financeira (`Pago` / `Aguardando pgto`), filtro dedicado `atrasado` e ações de conclusão retroativa, remarcação e não comparecimento.
 
 ### 5.26 Serviços de Marketplaces Unificados (Shopee, Publicação em Massa e Espelhamento de Imagens)
 - **`shopeeService.ts`:** Orquestra conexão OAuth 2.0 com a Shopee (`shopee-oauth`), status da conta, listagem e vínculo de anúncios em `marketplace_anuncios` (`plataforma = 'shopee'`), além de disparo manual/automático de sincronização de estoque (`shopee-estoque-sync`).
