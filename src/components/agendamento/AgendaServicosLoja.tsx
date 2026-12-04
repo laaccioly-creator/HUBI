@@ -4,7 +4,7 @@
 // =============================================================================
 
 import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   ArrowLeft,
   Calendar as CalendarIcon,
@@ -94,6 +94,7 @@ export const AgendaServicosLoja: React.FC = () => {
     ehAdmin || ehGerente || podeGerenciarAgenda || podeGerenciarAgendaEquipe;
   const { mostrarSucesso, mostrarAviso, mostrarErro, mostrarToast } = useFeedbackModal();
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   // 1. Estados de Filtros e Seleção
   const [modoPeriodo, setModoPeriodo] = useState<ModoPeriodoAgenda>('hoje_para_frente');
@@ -103,7 +104,9 @@ export const AgendaServicosLoja: React.FC = () => {
   const [rascunhoDataFim, setRascunhoDataFim] = useState<string>(() => obterDataLocalYYYYMMDD());
   const [popoverPeriodoAberto, setPopoverPeriodoAberto] = useState<boolean>(false);
   const [expandirPersonalizado, setExpandirPersonalizado] = useState<boolean>(false);
-  const [profissionalFiltro, setProfissionalFiltro] = useState<string>('todos');
+  const [profissionalFiltro, setProfissionalFiltro] = useState<string>(
+    () => searchParams.get('profissional') || 'todos'
+  );
   const [statusFiltro, setStatusFiltro] = useState<string>('todos');
   const [buscaTexto, setBuscaTexto] = useState<string>('');
   const [somenteEscalonamentos, setSomenteEscalonamentos] = useState<boolean>(false);

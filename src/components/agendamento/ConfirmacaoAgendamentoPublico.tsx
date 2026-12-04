@@ -90,7 +90,8 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
           agendamento.profissional_id,
           novaData,
           agendamento.duracao_minutos || 30,
-          agendamento.id
+          agendamento.id,
+          0
         );
         if (!cancelado) {
           setSlotsDisponiveis(slots);
@@ -138,6 +139,33 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
   const handleConfirmarRemarcacao = async () => {
     if (!token || !novaData || !novaHora) {
       setErro('Por favor, selecione uma data e um horário livre para remarcar.');
+      return;
+    }
+
+    const agoraMs = Date.now();
+    const inicioOriginalMs = agendamento ? Date.parse(agendamento.data_hora_inicio) : NaN;
+    const antHoras = Math.max(0, Number(agendamento?.antecedencia_minima_remarcacao_horas ?? 2));
+    if (Number.isFinite(inicioOriginalMs) && inicioOriginalMs <= agoraMs) {
+      setErro(
+        'O horário deste atendimento já passou. Entre em contato com o estabelecimento pelo WhatsApp para solicitar o reagendamento.'
+      );
+      return;
+    }
+
+    if (
+      antHoras > 0 &&
+      Number.isFinite(inicioOriginalMs) &&
+      inicioOriginalMs - agoraMs < antHoras * 60 * 60 * 1000
+    ) {
+      setErro(
+        `A remarcação online só é permitida com no mínimo ${antHoras} hora(s) de antecedência antes do horário marcado. Entre em contato com o estabelecimento pelo WhatsApp.`
+      );
+      return;
+    }
+
+    const novoInicioMs = new Date(`${novaData}T${novaHora.slice(0, 5)}:00-03:00`).getTime();
+    if (Number.isNaN(novoInicioMs) || novoInicioMs <= agoraMs) {
+      setErro('A nova data e horário devem ser no futuro.');
       return;
     }
 
@@ -273,8 +301,17 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
     if (!agendamento || !agendamento.loja_whatsapp) return '#';
     const numLimpo = agendamento.loja_whatsapp.replace(/\D/g, '');
     const numFinal = numLimpo.startsWith('55') ? numLimpo : `55${numLimpo}`;
+    const inicioOrigMs = Date.parse(agendamento.data_hora_inicio);
+    const emAberto =
+      agendamento.status_agendamento === 'agendado' ||
+      agendamento.status_agendamento === 'confirmado';
+    const vencido = emAberto && Number.isFinite(inicioOrigMs) && inicioOrigMs <= Date.now();
+    const dataFormatada = formatarDataPtBr(agendamento.data_agendamento);
+    const horaFormatada = (agendamento.hora_inicio || '').slice(0, 5);
     const txt = encodeURIComponent(
-      `Olá, ${agendamento.loja_nome}! Gostaria de tirar uma dúvida sobre o meu agendamento de *${agendamento.produto_nome}* marcado para o dia *${formatarDataPtBr(agendamento.data_agendamento)} às ${agendamento.hora_inicio}*.`
+      vencido
+        ? `Olá, ${agendamento.loja_nome}! Meu agendamento de *${agendamento.produto_nome}* do dia *${dataFormatada} às ${horaFormatada}* já passou e gostaria de solicitar um novo horário.`
+        : `Olá, ${agendamento.loja_nome}! Gostaria de tirar uma dúvida sobre o meu agendamento de *${agendamento.produto_nome}* marcado para o dia *${dataFormatada} às ${horaFormatada}*.`
     );
     return `https://wa.me/${numFinal}?text=${txt}`;
   }, [agendamento]);
@@ -336,6 +373,19 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
   if (!agendamento) return null;
 
   const status = agendamento.status_agendamento;
+  const emAberto = status === 'agendado' || status === 'confirmado';
+  const inicioOriginalMs = Date.parse(agendamento.data_hora_inicio);
+  const agoraMs = Date.now();
+  const agendamentoVencido =
+    emAberto && Number.isFinite(inicioOriginalMs) && inicioOriginalMs <= agoraMs;
+  const antHoras = Math.max(0, Number(agendamento.antecedencia_minima_remarcacao_horas ?? 2));
+  const foraDoPrazoAntecedencia =
+    emAberto &&
+    !agendamentoVencido &&
+    antHoras > 0 &&
+    Number.isFinite(inicioOriginalMs) &&
+    inicioOriginalMs - agoraMs < antHoras * 60 * 60 * 1000;
+
   const ehComboOuEquipe = Boolean(
     agendamento.combo_multi_dias ||
       agendamento.modo_atendimento === 'equipe' ||
@@ -343,15 +393,12 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
   );
   const podeRemarcar =
     !ehComboOuEquipe &&
-    status !== 'concluido' &&
-    status !== 'cancelado' &&
-    status !== 'nao_compareceu' &&
+    emAberto &&
+    !agendamentoVencido &&
+    !foraDoPrazoAntecedencia &&
     agendamento.qtd_remarcacoes < (agendamento.limite_remarcacoes_cliente || 2);
 
-  const podeCancelar =
-    status !== 'concluido' &&
-    status !== 'cancelado' &&
-    status !== 'nao_compareceu';
+  const podeCancelar = emAberto && !agendamentoVencido;
 
   return (
     <div className="min-h-screen bg-slate-950 text-slate-100 antialiased py-6 px-4 sm:px-6">
@@ -371,7 +418,9 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
           {/* Badge de Status */}
           <span
             className={`text-xs font-bold px-3 py-1 rounded-full border ${
-              status === 'confirmado'
+              agendamentoVencido
+                ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+                : status === 'confirmado'
                 ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
                 : status === 'concluido'
                 ? 'bg-blue-500/20 text-blue-400 border-blue-500/30'
@@ -380,7 +429,9 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
                 : 'bg-amber-500/20 text-amber-400 border-amber-500/30'
             }`}
           >
-            {status === 'confirmado'
+            {agendamentoVencido
+              ? 'Horário Vencido • Não realizado'
+              : status === 'confirmado'
               ? '✓ Presença Confirmada'
               : status === 'concluido'
               ? 'Concluído'
@@ -490,23 +541,60 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
           )}
         </div>
 
-        {/* Ações Primárias: Confirmar Presença */}
-        {status === 'agendado' && (
-          <button
-            type="button"
-            disabled={processandoAcao}
-            onClick={handleConfirmarPresenca}
-            className="w-full py-3.5 px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-black text-sm shadow-lg shadow-emerald-500/20 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-          >
-            {processandoAcao ? (
-              <Loader2 className="w-5 h-5 animate-spin" />
-            ) : (
-              <>
-                <CalendarCheck className="w-5 h-5" />
-                <span>Confirmar Minha Presença</span>
-              </>
+        {/* Aviso para Agendamento Vencido */}
+        {agendamentoVencido ? (
+          <div className="bg-amber-500/10 border border-amber-500/30 rounded-3xl p-4 space-y-3">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-5 h-5 text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h3 className="text-sm font-bold text-white">Este horário já passou</h3>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  Como o horário previsto ({formatarDataPtBr(agendamento.data_agendamento)} às {(agendamento.hora_inicio || '').slice(0, 5)}) já venceu, a confirmação, o cancelamento e a remarcação automática não estão mais disponíveis por este link. Fale diretamente com o salão no WhatsApp para solicitar um novo horário.
+                </p>
+              </div>
+            </div>
+            {agendamento.loja_whatsapp && (
+              <a
+                href={linkWhatsAppLoja}
+                target="_blank"
+                rel="noreferrer"
+                className="w-full py-3 px-4 rounded-2xl bg-emerald-400 hover:bg-emerald-300 text-slate-950 font-black text-xs transition flex items-center justify-center gap-2"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>Falar com {agendamento.loja_nome} no WhatsApp</span>
+              </a>
             )}
-          </button>
+          </div>
+        ) : (
+          <>
+            {/* Ações Primárias: Confirmar Presença */}
+            {status === 'agendado' && (
+              <button
+                type="button"
+                disabled={processandoAcao}
+                onClick={handleConfirmarPresenca}
+                className="w-full py-3.5 px-4 rounded-2xl bg-emerald-500 hover:bg-emerald-400 active:scale-[0.99] text-slate-950 font-black text-sm shadow-lg shadow-emerald-500/20 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              >
+                {processandoAcao ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <>
+                    <CalendarCheck className="w-5 h-5" />
+                    <span>Confirmar Minha Presença</span>
+                  </>
+                )}
+              </button>
+            )}
+
+            {foraDoPrazoAntecedencia && (
+              <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs text-amber-200 space-y-1">
+                <p className="font-bold">Prazo de remarcação automática encerrado</p>
+                <p className="leading-relaxed">
+                  A remarcação online é permitida até {antHoras}h antes do horário marcado. Entre em contato pelo WhatsApp abaixo.
+                </p>
+              </div>
+            )}
+          </>
         )}
 
         {/* Integração com Calendário (Google Calendar & ICS) */}
@@ -552,7 +640,7 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
         )}
 
         {/* Painel de Remarcação de Horário */}
-        {remarcando && (
+        {podeRemarcar && remarcando && (
           <div className="bg-slate-900 border border-amber-500/30 rounded-3xl p-5 space-y-4 animate-in fade-in">
             <div className="flex items-center justify-between pb-2 border-b border-slate-800">
               <h3 className="font-bold text-sm text-white flex items-center gap-2">
@@ -651,7 +739,7 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
         )}
 
         {/* Falar no WhatsApp da Loja */}
-        {agendamento.loja_whatsapp && (
+        {!agendamentoVencido && agendamento.loja_whatsapp && (
           <a
             href={linkWhatsAppLoja}
             target="_blank"
@@ -677,7 +765,7 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
         )}
 
         {/* Painel de Confirmação de Cancelamento */}
-        {cancelando && (
+        {podeCancelar && cancelando && (
           <div className="bg-slate-900 border border-rose-500/30 rounded-3xl p-5 space-y-3 animate-in fade-in">
             <h3 className="font-bold text-sm text-rose-400 flex items-center gap-2">
               <CalendarX className="w-4 h-4" />

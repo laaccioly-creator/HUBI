@@ -1107,6 +1107,9 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
   const [taxaPadraoDomicilio, setTaxaPadraoDomicilio] = useState<number | string>(0);
   const [abaterTaxaDomicilioAoFechar, setAbaterTaxaDomicilioAoFechar] = useState<boolean>(false);
   const [limiteHorasComboDia, setLimiteHorasComboDia] = useState<number>(6);
+  const [antecedenciaMinimaRemarcacaoHoras, setAntecedenciaMinimaRemarcacaoHoras] = useState<number>(2);
+  const [limiteRemarcacoesCliente, setLimiteRemarcacoesCliente] = useState<number>(2);
+  const [antecedenciaLembreteHoras, setAntecedenciaLembreteHoras] = useState<number>(24);
 
   // 7. EXPORTAÇÃO DE RELATÓRIOS
   const [dataInicioExport, setDataInicioExport] = useState<string>(() => {
@@ -1330,6 +1333,15 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
       setTaxaPadraoDomicilio(taxaDomicilioIni);
       setAbaterTaxaDomicilioAoFechar(abaterTaxaIni);
       setLimiteHorasComboDia(Math.max(1, Math.min(24, Number(loja.limite_horas_combo_dia ?? 6) || 6)));
+      setAntecedenciaMinimaRemarcacaoHoras(
+        Math.max(0, Math.round(Number(loja.antecedencia_minima_remarcacao_horas ?? 2)))
+      );
+      setLimiteRemarcacoesCliente(
+        Math.max(0, Math.round(Number(loja.limite_remarcacoes_cliente ?? 2)))
+      );
+      setAntecedenciaLembreteHoras(
+        Math.max(1, Math.round(Number(loja.antecedencia_lembrete_horas ?? 24) || 24))
+      );
 
       let retBalcaoFinal = retiradaAtivaIni;
       let freteGratisFinal = freteGratisAtivoIni;
@@ -1766,6 +1778,9 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
             : (parseFloat(String(taxaPadraoDomicilio).replace(',', '.')) || 0.00),
           abater_taxa_domicilio_ao_fechar: Boolean(abaterTaxaDomicilioAoFechar),
           limite_horas_combo_dia: Math.max(1, Math.min(24, Math.round(Number(limiteHorasComboDia) || 6))),
+          antecedencia_minima_remarcacao_horas: Math.max(0, Math.round(Number(antecedenciaMinimaRemarcacaoHoras) || 0)),
+          limite_remarcacoes_cliente: Math.max(0, Math.round(Number(limiteRemarcacoesCliente) || 0)),
+          antecedencia_lembrete_horas: Math.max(1, Math.round(Number(antecedenciaLembreteHoras) || 24)),
           status_em_separacao: statusEmSeparacao,
           status_em_expedicao: statusEmExpedicao,
           status_aguardando_envio: statusAguardandoEnvio,
@@ -1969,6 +1984,9 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
         taxa_padrao_domicilio: taxaDomicilioFinal,
         abater_taxa_domicilio_ao_fechar: Boolean(abaterTaxaDomicilioAoFechar),
         limite_horas_combo_dia: Math.max(1, Math.min(24, Math.round(Number(limiteHorasComboDia) || 6))),
+        antecedencia_minima_remarcacao_horas: Math.max(0, Math.round(Number(antecedenciaMinimaRemarcacaoHoras) || 0)),
+        limite_remarcacoes_cliente: Math.max(0, Math.round(Number(limiteRemarcacoesCliente) || 0)),
+        antecedencia_lembrete_horas: Math.max(1, Math.round(Number(antecedenciaLembreteHoras) || 24)),
         configuracoes_extras: novasExtras
       });
       salvouRecenteRef.current = true;
@@ -2353,14 +2371,33 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
       : (parseFloat(String(taxaPadraoDomicilio).replace(',', '.')) || 0);
     const limiteHorasOriginal = Math.max(1, Math.min(24, Number(loja?.limite_horas_combo_dia ?? 6) || 6));
     const limiteHorasAtual = Math.max(1, Math.min(24, Math.round(Number(limiteHorasComboDia) || 6)));
+    const antRemarcacaoOriginal = Math.max(0, Math.round(Number(loja?.antecedencia_minima_remarcacao_horas ?? 2)));
+    const antRemarcacaoAtual = Math.max(0, Math.round(Number(antecedenciaMinimaRemarcacaoHoras) || 0));
+    const limiteRemarcOriginal = Math.max(0, Math.round(Number(loja?.limite_remarcacoes_cliente ?? 2)));
+    const limiteRemarcAtual = Math.max(0, Math.round(Number(limiteRemarcacoesCliente) || 0));
+    const antLembreteOriginal = Math.max(1, Math.round(Number(loja?.antecedencia_lembrete_horas ?? 24) || 24));
+    const antLembreteAtual = Math.max(1, Math.round(Number(antecedenciaLembreteHoras) || 24));
     return (
       Boolean(trabalhaComAgenda) !== agendaOriginal ||
       Boolean(trabalhaComAgenda && atendimentoDomicilioAtivo) !== domicilioOriginal ||
       Math.abs(taxaAtual - taxaOriginal) > 0.001 ||
       Boolean(abaterTaxaDomicilioAoFechar) !== abaterOriginal ||
-      limiteHorasAtual !== limiteHorasOriginal
+      limiteHorasAtual !== limiteHorasOriginal ||
+      antRemarcacaoAtual !== antRemarcacaoOriginal ||
+      limiteRemarcAtual !== limiteRemarcOriginal ||
+      antLembreteAtual !== antLembreteOriginal
     );
-  }, [trabalhaComAgenda, atendimentoDomicilioAtivo, taxaPadraoDomicilio, abaterTaxaDomicilioAoFechar, limiteHorasComboDia, loja]);
+  }, [
+    trabalhaComAgenda,
+    atendimentoDomicilioAtivo,
+    taxaPadraoDomicilio,
+    abaterTaxaDomicilioAoFechar,
+    limiteHorasComboDia,
+    antecedenciaMinimaRemarcacaoHoras,
+    limiteRemarcacoesCliente,
+    antecedenciaLembreteHoras,
+    loja
+  ]);
 
   const isSegmentoAlterado = useMemo(() => {
     const segOriginal =
@@ -2731,6 +2768,73 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                       <span className="text-xs text-slate-700 font-medium block leading-relaxed">
                         Acima deste limite contínuo (ou quando o combo tiver serviços em dias anteriores), o sistema gera pré-agenda multi-dias para revisão da equipe.
                       </span>
+                    </div>
+
+                    {/* Regras de Agenda, Lembretes e Remarcação pelo Cliente (Mobile) */}
+                    <div className="pt-3 border-t border-slate-100 space-y-3">
+                      <span className="text-sm font-black text-black block">
+                        Regras de Agenda, Lembretes e Remarcação pelo Cliente
+                      </span>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-bold text-black">
+                          Antecedência mínima para o cliente remarcar (horas antes do horário marcado)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min="0"
+                            value={antecedenciaMinimaRemarcacaoHoras}
+                            onChange={(e) => {
+                              setAntecedenciaMinimaRemarcacaoHoras(Math.max(0, Math.round(Number(e.target.value) || 0)));
+                              marcarInteracaoFisica();
+                            }}
+                            className="w-24 px-3 py-2 rounded-xl text-sm font-bold border border-slate-300 bg-white text-black focus:ring-2 focus:ring-emerald-500 outline-none text-center"
+                          />
+                          <span className="text-xs font-bold text-black">horas</span>
+                        </div>
+                        <span className="text-xs text-slate-700 font-medium block leading-relaxed">
+                          Ex.: Com 2h, um atendimento às 14:00 só pode ser remarcado pelo cliente até 12:00. Após o horário vencido, apenas a loja pode remarcar.
+                        </span>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-bold text-black">
+                          Limite máximo de remarcações pelo cliente
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min="0"
+                            value={limiteRemarcacoesCliente}
+                            onChange={(e) => {
+                              setLimiteRemarcacoesCliente(Math.max(0, Math.round(Number(e.target.value) || 0)));
+                              marcarInteracaoFisica();
+                            }}
+                            className="w-24 px-3 py-2 rounded-xl text-sm font-bold border border-slate-300 bg-white text-black focus:ring-2 focus:ring-emerald-500 outline-none text-center"
+                          />
+                          <span className="text-xs font-bold text-black">remarcação(ões)</span>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-bold text-black">
+                          Antecedência para disparo de lembrete (horas antes)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min="1"
+                            value={antecedenciaLembreteHoras}
+                            onChange={(e) => {
+                              setAntecedenciaLembreteHoras(Math.max(1, Math.round(Number(e.target.value) || 1)));
+                              marcarInteracaoFisica();
+                            }}
+                            className="w-24 px-3 py-2 rounded-xl text-sm font-bold border border-slate-300 bg-white text-black focus:ring-2 focus:ring-emerald-500 outline-none text-center"
+                          />
+                          <span className="text-xs font-bold text-black">horas antes</span>
+                        </div>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -4882,6 +4986,82 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                     </div>
                     <p className={`text-sm leading-relaxed font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
                       Usado como teto automático na pré-montagem de pacotes/combos (padrão 6h). Na edição manual da Agenda, a equipe autorizada pode ajustar ou ultrapassar com aviso informativo.
+                    </p>
+                  </div>
+
+                  {/* Regras de Agenda, Lembretes e Remarcação pelo Cliente (Desktop) */}
+                  <div className="pt-4 border-t border-slate-200 dark:border-slate-800 space-y-4">
+                    <h4 className={`text-sm font-black ${isDark ? 'text-white' : 'text-black'}`}>
+                      Regras de Agenda, Lembretes e Remarcação pelo Cliente
+                    </h4>
+
+                    <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                      <div className="space-y-1.5">
+                        <label className={`block text-xs font-bold ${isDark ? 'text-slate-200' : 'text-black'}`}>
+                          Antecedência mínima para remarcar (horas antes)
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min="0"
+                            value={antecedenciaMinimaRemarcacaoHoras}
+                            onChange={(e) => {
+                              setAntecedenciaMinimaRemarcacaoHoras(Math.max(0, Math.round(Number(e.target.value) || 0)));
+                              marcarInteracaoFisica();
+                            }}
+                            className={`w-24 px-3 py-2 rounded-xl text-sm font-bold border outline-none focus:ring-2 focus:ring-emerald-500 text-center ${
+                              isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-black'
+                            }`}
+                          />
+                          <span className={`text-xs font-bold ${isDark ? 'text-slate-300' : 'text-black'}`}>horas</span>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className={`block text-xs font-bold ${isDark ? 'text-slate-200' : 'text-black'}`}>
+                          Limite máximo de remarcações pelo cliente
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min="0"
+                            value={limiteRemarcacoesCliente}
+                            onChange={(e) => {
+                              setLimiteRemarcacoesCliente(Math.max(0, Math.round(Number(e.target.value) || 0)));
+                              marcarInteracaoFisica();
+                            }}
+                            className={`w-24 px-3 py-2 rounded-xl text-sm font-bold border outline-none focus:ring-2 focus:ring-emerald-500 text-center ${
+                              isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-black'
+                            }`}
+                          />
+                          <span className={`text-xs font-bold ${isDark ? 'text-slate-300' : 'text-black'}`}>vezes</span>
+                        </div>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className={`block text-xs font-bold ${isDark ? 'text-slate-200' : 'text-black'}`}>
+                          Antecedência para disparo de lembrete
+                        </label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            type="number"
+                            min="1"
+                            value={antecedenciaLembreteHoras}
+                            onChange={(e) => {
+                              setAntecedenciaLembreteHoras(Math.max(1, Math.round(Number(e.target.value) || 1)));
+                              marcarInteracaoFisica();
+                            }}
+                            className={`w-24 px-3 py-2 rounded-xl text-sm font-bold border outline-none focus:ring-2 focus:ring-emerald-500 text-center ${
+                              isDark ? 'bg-slate-900 border-slate-700 text-white' : 'bg-white border-slate-300 text-black'
+                            }`}
+                          />
+                          <span className={`text-xs font-bold ${isDark ? 'text-slate-300' : 'text-black'}`}>horas antes</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className={`text-xs leading-relaxed font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                      Ex.: Com 2h, um atendimento às 14:00 só pode ser remarcado pelo cliente até 12:00. Após o horário vencido, apenas a loja pode remarcar.
                     </p>
                   </div>
                 </div>

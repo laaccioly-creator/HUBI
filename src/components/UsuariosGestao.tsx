@@ -9,6 +9,7 @@ import {
   Crown,
   ArrowLeft,
   Calendar,
+  CalendarDays,
   CalendarOff,
   ListChecks,
   Camera,
@@ -25,6 +26,7 @@ import { ModalUsuarioDrawer } from './ModalUsuarioDrawer';
 import { ModalExpedienteProfissional } from './agendamento/ModalExpedienteProfissional';
 import { ModalServicosProfissional } from './agendamento/ModalServicosProfissional';
 import { ModalBloqueioERemanejamentoAgenda } from './agendamento/ModalBloqueioERemanejamentoAgenda';
+import { ModalAgendaColaborador } from './agendamento/ModalAgendaColaborador';
 import { ModalCameraCapturaMobile } from './ui/ModalCameraCapturaMobile';
 import { agendamentoService } from '../services/agendamentoService';
 import { usuarioService } from '../services/usuarioService';
@@ -118,6 +120,7 @@ export const UsuariosGestao: React.FC = () => {
   const [usuarioExpediente, setUsuarioExpediente] = useState<UsuarioLoja | null>(null);
   const [usuarioServicos, setUsuarioServicos] = useState<UsuarioLoja | null>(null);
   const [usuarioBloqueioAgenda, setUsuarioBloqueioAgenda] = useState<UsuarioLoja | null>(null);
+  const [usuarioAgendaModal, setUsuarioAgendaModal] = useState<UsuarioLoja | null>(null);
   const [excluindoId, setExcluindoId] = useState<string | null>(null);
   const [contagemServicos, setContagemServicos] = useState<Record<string, number>>({});
   const [hoveredUserId, setHoveredUserId] = useState<string | null>(null);
@@ -664,6 +667,23 @@ export const UsuariosGestao: React.FC = () => {
                             type="button"
                             onClick={(e) => {
                               e.stopPropagation();
+                              setUsuarioAgendaModal(u);
+                            }}
+                            className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium active:scale-95 cursor-pointer ${
+                              isDark
+                                ? 'bg-emerald-500/10 text-emerald-300 border border-emerald-500/20 hover:bg-emerald-500/20 transition-colors'
+                                : 'bg-transparent border border-slate-200 text-slate-700 hover:bg-emerald-300 hover:border-emerald-400 hover:text-black transition-colors'
+                            }`}
+                            title="Consultar Agenda e Horários Livres deste Colaborador"
+                          >
+                            <CalendarDays className="w-3 h-3" />
+                            <span>Agenda</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
                               setUsuarioExpediente(u);
                             }}
                             className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-medium active:scale-95 cursor-pointer ${
@@ -910,6 +930,19 @@ export const UsuariosGestao: React.FC = () => {
                                   type="button"
                                   onClick={(e) => {
                                     e.stopPropagation();
+                                    setUsuarioAgendaModal(user);
+                                  }}
+                                  className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${classeBotaoSecundario}`}
+                                  title="Consultar Agenda e Horários Livres deste Colaborador"
+                                >
+                                  <CalendarDays className="w-3.5 h-3.5" />
+                                  <span>Agenda</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
                                     setUsuarioExpediente(user);
                                   }}
                                   className={`h-8 px-2.5 rounded-lg text-xs font-medium inline-flex items-center gap-1.5 whitespace-nowrap cursor-pointer ${classeBotaoSecundario}`}
@@ -1075,6 +1108,21 @@ export const UsuariosGestao: React.FC = () => {
           profissionais={usuarios.filter((u) => u.presta_servicos && u.ativo !== false)}
           profissionalInicialId={usuarioBloqueioAgenda.id}
           onConcluido={carregarUsuariosEMetricas}
+        />
+      )}
+
+      {/* MODAL DE CONSULTA RÁPIDA DA AGENDA DO COLABORADOR */}
+      {usuarioAgendaModal && loja?.id && (
+        <ModalAgendaColaborador
+          aberto={Boolean(usuarioAgendaModal)}
+          onClose={() => setUsuarioAgendaModal(null)}
+          lojaId={loja.id}
+          colaborador={{
+            id: usuarioAgendaModal.id,
+            nome_completo: usuarioAgendaModal.nome_completo,
+            especialidade_cargo: usuarioAgendaModal.especialidade_cargo,
+            url_foto: usuarioAgendaModal.url_foto
+          }}
         />
       )}
 

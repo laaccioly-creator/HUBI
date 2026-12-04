@@ -239,7 +239,7 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
           novaData,
           duracaoServico,
           agendamento.id,
-          antecedenciaMinimaHoras
+          0
         );
         if (!cancelado) {
           setSlotsDisponiveis(slots);
@@ -290,20 +290,29 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
       return;
     }
 
-    // Validação local no fuso -03:00 contra o NOVO horário escolhido em relação a agora
-    const novoInicioMs = new Date(`${novaData}T${novaHora.slice(0, 5)}:00-03:00`).getTime();
     const agoraMs = Date.now();
-    const limiteAntecedenciaMs = agoraMs + antecedenciaMinimaHoras * 60 * 60 * 1000;
-
-    if (Number.isNaN(novoInicioMs) || novoInicioMs <= agoraMs) {
-      setErro('A nova data e horário devem ser no futuro.');
+    const inicioOriginalMs = agendamento ? Date.parse(agendamento.data_hora_inicio) : NaN;
+    if (Number.isFinite(inicioOriginalMs) && inicioOriginalMs <= agoraMs) {
+      setErro(
+        'O horário deste atendimento já passou. Entre em contato com o estabelecimento pelo WhatsApp para solicitar o reagendamento.'
+      );
       return;
     }
 
-    if (antecedenciaMinimaHoras > 0 && novoInicioMs < limiteAntecedenciaMs) {
+    if (
+      antecedenciaMinimaHoras > 0 &&
+      Number.isFinite(inicioOriginalMs) &&
+      inicioOriginalMs - agoraMs < antecedenciaMinimaHoras * 60 * 60 * 1000
+    ) {
       setErro(
-        `O novo horário escolhido deve ter no mínimo ${antecedenciaMinimaHoras} hora(s) de antecedência em relação ao horário atual.`
+        `A remarcação online só é permitida com no mínimo ${antecedenciaMinimaHoras} hora(s) de antecedência antes do horário marcado. Entre em contato com o estabelecimento pelo WhatsApp.`
       );
+      return;
+    }
+
+    const novoInicioMs = new Date(`${novaData}T${novaHora.slice(0, 5)}:00-03:00`).getTime();
+    if (Number.isNaN(novoInicioMs) || novoInicioMs <= agoraMs) {
+      setErro('A nova data e horário devem ser no futuro.');
       return;
     }
 
@@ -475,8 +484,17 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
     if (!agendamento || !agendamento.loja_whatsapp) return '#';
     const numLimpo = agendamento.loja_whatsapp.replace(/\D/g, '');
     const numFinal = numLimpo.startsWith('55') ? numLimpo : `55${numLimpo}`;
+    const inicioOrigMs = Date.parse(agendamento.data_hora_inicio);
+    const emAberto =
+      agendamento.status_agendamento === 'agendado' ||
+      agendamento.status_agendamento === 'confirmado';
+    const vencido = emAberto && Number.isFinite(inicioOrigMs) && inicioOrigMs <= Date.now();
+    const dataFormatada = formatarDataPtBr(agendamento.data_agendamento);
+    const horaFormatada = (agendamento.hora_inicio || '').slice(0, 5);
     const txt = encodeURIComponent(
-      `Olá, ${agendamento.loja_nome}! Gostaria de tirar uma dúvida sobre o meu agendamento de *${nomeServico}* no dia *${formatarDataPtBr(agendamento.data_agendamento)} às ${(agendamento.hora_inicio || '').slice(0, 5)}*.`
+      vencido
+        ? `Olá, ${agendamento.loja_nome}! Meu agendamento de *${nomeServico}* do dia *${dataFormatada} às ${horaFormatada}* já passou e gostaria de solicitar um novo horário.`
+        : `Olá, ${agendamento.loja_nome}! Gostaria de tirar uma dúvida sobre o meu agendamento de *${nomeServico}* no dia *${dataFormatada} às ${horaFormatada}*.`
     );
     return `https://wa.me/${numFinal}?text=${txt}`;
   }, [agendamento, nomeServico]);
@@ -544,11 +562,25 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
   if (!agendamento) return null;
 
   const status = agendamento.status_agendamento;
+  const emAberto = status === 'agendado' || status === 'confirmado';
+  const inicioOriginalMs = Date.parse(agendamento.data_hora_inicio);
+  const agoraMs = Date.now();
+  const agendamentoVencido =
+    emAberto && Number.isFinite(inicioOriginalMs) && inicioOriginalMs <= agoraMs;
+  const foraDoPrazoAntecedencia =
+    emAberto &&
+    !agendamentoVencido &&
+    antecedenciaMinimaHoras > 0 &&
+    Number.isFinite(inicioOriginalMs) &&
+    inicioOriginalMs - agoraMs < antecedenciaMinimaHoras * 60 * 60 * 1000;
+
   const podeRemarcar =
-    (status === 'agendado' || status === 'confirmado') &&
+    emAberto &&
+    !agendamentoVencido &&
+    !foraDoPrazoAntecedencia &&
     agendamento.qtd_remarcacoes < (agendamento.limite_remarcacoes_cliente || 2);
 
-  const podeCancelar = status === 'agendado' || status === 'confirmado';
+  const podeCancelar = emAberto && !agendamentoVencido;
 
   const enderecoLojaCompleto =
     [
@@ -597,7 +629,9 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
           {/* Badge de Status */}
           <span
             className={`shrink-0 text-xs font-bold px-3 py-1.5 rounded-full border ${
-              status === 'confirmado'
+              agendamentoVencido
+                ? 'bg-amber-100 text-rose-900 border-amber-400'
+                : status === 'confirmado'
                 ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
                 : status === 'concluido'
                 ? 'bg-blue-50 text-blue-700 border-blue-200'
@@ -608,7 +642,9 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
                 : 'bg-amber-50 text-amber-700 border-amber-200'
             }`}
           >
-            {status === 'confirmado'
+            {agendamentoVencido
+              ? 'Horário Vencido • Não realizado'
+              : status === 'confirmado'
               ? '✓ Presença Confirmada'
               : status === 'concluido'
               ? 'Concluído'
@@ -818,70 +854,112 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
           )}
         </div>
 
-        {/* 3 BOTÕES DE AÇÃO PRINCIPAIS */}
-        <div className="space-y-2.5">
-          {/* BOTÃO 1: Confirmar Presença (Apenas se pendente de confirmação) */}
-          {status === 'agendado' && (
-            <button
-              type="button"
-              disabled={processandoAcao}
-              onClick={handleConfirmarPresenca}
-              className="w-full h-12 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white font-bold text-sm shadow-sm transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-            >
-              {processandoAcao ? (
-                <Loader2 className="w-5 h-5 animate-spin" />
-              ) : (
-                <>
-                  <CalendarCheck className="w-5 h-5" />
-                  <span>Confirmar Presença</span>
-                </>
-              )}
-            </button>
-          )}
-
-          {/* BOTÃO 2: Remarcar Horário */}
-          {podeRemarcar && !remarcando && (
-            <button
-              type="button"
-              onClick={() => {
-                const hojeStr = diasDisponiveisRemarcacao[0]?.data || '';
-                const dataAgendamentoNaJanela = diasDisponiveisRemarcacao.some(
-                  (d) => d.data === agendamento.data_agendamento
-                );
-                const dataInicial =
-                  agendamento.data_agendamento &&
-                  agendamento.data_agendamento > hojeStr &&
-                  dataAgendamentoNaJanela
-                    ? agendamento.data_agendamento
-                    : hojeStr;
-                setErro(null);
-                setMensagemSucesso(null);
-                setRemarcando(true);
-                setNovaData(dataInicial);
-              }}
-              className="w-full h-11 px-4 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 font-semibold text-sm shadow-sm transition flex items-center justify-center gap-2 cursor-pointer"
-            >
-              <Clock className="w-4 h-4 text-amber-600" />
-              <span>Remarcar Horário</span>
-            </button>
-          )}
-
-          {/* BOTÃO 3: Cancelar Atendimento */}
-          {podeCancelar && !cancelando && (
-            <div className="pt-1 text-center">
-              <button
-                type="button"
-                onClick={() => setCancelando(true)}
-                className="text-sm font-semibold text-rose-600 hover:text-rose-700 hover:underline transition cursor-pointer"
-              >
-                Não poderei comparecer? Cancelar agendamento
-              </button>
+        {/* Aviso para Agendamento Vencido / Fora do Prazo de Antecedência */}
+        {agendamentoVencido ? (
+          <div className="bg-amber-50 border border-amber-300 rounded-2xl p-4 space-y-3 shadow-xs">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h3 className="text-sm font-extrabold text-slate-900">
+                  Este horário já passou
+                </h3>
+                <p className="text-xs text-slate-700 leading-relaxed">
+                  Como o horário previsto ({formatarDataPtBr(agendamento.data_agendamento)} às {horaInicioFormatada}) já venceu, a confirmação, o cancelamento e a remarcação automática não estão mais disponíveis por este link. Fale diretamente com o estabelecimento pelo WhatsApp para solicitar um novo horário.
+                </p>
+              </div>
             </div>
-          )}
-        </div>
+            {agendamento.loja_whatsapp && (
+              <a
+                href={linkWhatsAppLoja}
+                target="_blank"
+                rel="noreferrer"
+                className="w-full h-11 px-4 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black font-bold text-sm border border-emerald-400 transition flex items-center justify-center gap-2 shadow-xs"
+              >
+                <MessageCircle className="w-4 h-4" />
+                <span>Falar com {agendamento.loja_nome} no WhatsApp</span>
+              </a>
+            )}
+          </div>
+        ) : (
+          <>
+            {/* 3 BOTÕES DE AÇÃO PRINCIPAIS */}
+            <div className="space-y-2.5">
+              {/* BOTÃO 1: Confirmar Presença (Apenas se pendente de confirmação) */}
+              {status === 'agendado' && (
+                <button
+                  type="button"
+                  disabled={processandoAcao}
+                  onClick={handleConfirmarPresenca}
+                  className="w-full h-12 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.99] text-white font-bold text-sm shadow-sm transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                >
+                  {processandoAcao ? (
+                    <Loader2 className="w-5 h-5 animate-spin" />
+                  ) : (
+                    <>
+                      <CalendarCheck className="w-5 h-5" />
+                      <span>Confirmar Presença</span>
+                    </>
+                  )}
+                </button>
+              )}
+
+              {/* Aviso de prazo de antecedência encerrado para auto-remarcação */}
+              {foraDoPrazoAntecedencia && (
+                <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 space-y-1">
+                  <p className="font-bold">
+                    Prazo de remarcação automática encerrado
+                  </p>
+                  <p className="leading-relaxed">
+                    A remarcação online é permitida até {antecedenciaMinimaHoras}h antes do horário marcado ({horaInicioFormatada}). Para alterar seu horário, entre em contato pelo WhatsApp abaixo.
+                  </p>
+                </div>
+              )}
+
+              {/* BOTÃO 2: Remarcar Horário */}
+              {podeRemarcar && !remarcando && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const hojeStr = diasDisponiveisRemarcacao[0]?.data || '';
+                    const dataAgendamentoNaJanela = diasDisponiveisRemarcacao.some(
+                      (d) => d.data === agendamento.data_agendamento
+                    );
+                    const dataInicial =
+                      agendamento.data_agendamento &&
+                      agendamento.data_agendamento > hojeStr &&
+                      dataAgendamentoNaJanela
+                        ? agendamento.data_agendamento
+                        : hojeStr;
+                    setErro(null);
+                    setMensagemSucesso(null);
+                    setRemarcando(true);
+                    setNovaData(dataInicial);
+                  }}
+                  className="w-full h-11 px-4 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 font-semibold text-sm shadow-sm transition flex items-center justify-center gap-2 cursor-pointer"
+                >
+                  <Clock className="w-4 h-4 text-amber-600" />
+                  <span>Remarcar Horário</span>
+                </button>
+              )}
+
+              {/* BOTÃO 3: Cancelar Atendimento */}
+              {podeCancelar && !cancelando && (
+                <div className="pt-1 text-center">
+                  <button
+                    type="button"
+                    onClick={() => setCancelando(true)}
+                    className="text-sm font-semibold text-rose-600 hover:text-rose-700 hover:underline transition cursor-pointer"
+                  >
+                    Não poderei comparecer? Cancelar agendamento
+                  </button>
+                </div>
+              )}
+            </div>
+          </>
+        )}
 
         {/* SELETOR INTERATIVO DE REMARCAÇÃO */}
-        {remarcando && (
+        {podeRemarcar && remarcando && (
           <div className="bg-white border border-amber-200 rounded-2xl p-5 space-y-4 shadow-sm">
             <div className="flex items-center justify-between pb-2.5 border-b border-slate-200">
               <h3 className="font-bold text-sm text-slate-900 flex items-center gap-2">
@@ -963,11 +1041,6 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
                 <label className="text-xs font-bold text-slate-600">
                   {profissionaisHabilitados.length > 1 ? '3. Selecione o Novo Horário' : '2. Selecione o Novo Horário'}
                 </label>
-                {antecedenciaMinimaHoras > 0 && (
-                  <span className="text-[11px] font-medium text-slate-500">
-                    Antecedência mínima: {antecedenciaMinimaHoras}h a partir de agora
-                  </span>
-                )}
               </div>
               {carregandoSlots ? (
                 <div className="py-6 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
@@ -976,9 +1049,7 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
                 </div>
               ) : slotsDisponiveis.filter((s) => s.disponivel).length === 0 ? (
                 <p className="py-4 text-center text-xs text-slate-500">
-                  {antecedenciaMinimaHoras > 0
-                    ? `Nenhum horário livre com antecedência mínima de ${antecedenciaMinimaHoras}h encontrado para esta data. Selecione outro dia acima.`
-                    : 'Nenhum horário livre encontrado para esta data. Selecione outro dia acima.'}
+                  Nenhum horário livre encontrado para esta data. Selecione outro dia acima.
                 </p>
               ) : (
                 <div className="grid grid-cols-4 sm:grid-cols-5 gap-2 max-h-44 overflow-y-auto pr-1">
@@ -1028,7 +1099,7 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
         )}
 
         {/* DIÁLOGO DE CANCELAMENTO */}
-        {cancelando && (
+        {podeCancelar && cancelando && (
           <div className="bg-white border border-rose-200 rounded-2xl p-5 space-y-3 shadow-sm">
             <h3 className="font-bold text-sm text-rose-700 flex items-center gap-2">
               <CalendarX className="w-4 h-4 text-rose-600" />
@@ -1092,7 +1163,7 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
         </div>
 
         {/* Falar no WhatsApp com a Loja */}
-        {agendamento.loja_whatsapp && (
+        {!agendamentoVencido && agendamento.loja_whatsapp && (
           <a
             href={linkWhatsAppLoja}
             target="_blank"
