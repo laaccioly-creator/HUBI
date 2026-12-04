@@ -347,6 +347,11 @@ export const ModalAgendaColaborador: React.FC<ModalAgendaColaboradorProps> = ({
     return livres;
   }, [expedienteDia, diaInteiroBloqueado, bloqueiosDia, compromissosDoDia, dataSelecionada]);
 
+  const slotsDisponiveisAtivos = useMemo(
+    () => slotsLivresDoDia.filter((s) => !s.jaPassou),
+    [slotsLivresDoDia]
+  );
+
   const badgeStatusCompromisso = (comp: CompromissoDiaItem) => {
     if (comp.atrasado) {
       return (
@@ -737,10 +742,10 @@ export const ModalAgendaColaborador: React.FC<ModalAgendaColaboradorProps> = ({
               {expedienteDia?.ativo && !diaInteiroBloqueado && (
                 <div className="space-y-2.5">
                   <h4 className={`text-xs font-black uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                    Horários Livres no Expediente ({slotsLivresDoDia.filter((s) => !s.jaPassou).length} disponíveis agora)
+                    Horários Livres no Expediente ({slotsDisponiveisAtivos.length} disponíveis agora)
                   </h4>
 
-                  {slotsLivresDoDia.length === 0 ? (
+                  {slotsDisponiveisAtivos.length === 0 ? (
                     <div
                       className={`p-4 rounded-2xl border text-center text-xs font-medium ${
                         isDark
@@ -748,35 +753,28 @@ export const ModalAgendaColaborador: React.FC<ModalAgendaColaboradorProps> = ({
                           : 'bg-slate-50 border-slate-200 text-slate-600'
                       }`}
                     >
-                      Agenda lotada neste dia. Não há janelas livres disponíveis.
+                      {dataSelecionada === obterDataHojeBrasilYmd() && slotsLivresDoDia.length > 0
+                        ? 'Não há mais horários livres disponíveis para hoje.'
+                        : dataSelecionada < obterDataHojeBrasilYmd()
+                        ? 'Nenhum horário livre restante no expediente deste dia.'
+                        : 'Agenda lotada neste dia. Não há janelas livres disponíveis.'}
                     </div>
                   ) : (
                     <div className="grid grid-cols-3 sm:grid-cols-5 gap-2">
-                      {slotsLivresDoDia.map((slot) => (
+                      {slotsDisponiveisAtivos.map((slot) => (
                         <div
                           key={slot.horaInicio}
                           className={`px-2 py-1.5 rounded-xl border text-center text-xs font-bold ${
-                            slot.jaPassou
-                              ? isDark
-                                ? 'bg-slate-900/40 border-slate-800 text-slate-500 opacity-60'
-                                : 'bg-slate-100 border-slate-200 text-slate-400 opacity-75'
-                              : isDark
+                            isDark
                               ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-300'
                               : 'bg-emerald-50 border-emerald-300 text-slate-900'
                           }`}
-                          title={
-                            slot.jaPassou
-                              ? `${slot.horaInicio} (horário já passou)`
-                              : `Livre: ${slot.horaInicio} às ${slot.horaFim}`
-                          }
+                          title={`Livre: ${slot.horaInicio} às ${slot.horaFim}`}
                         >
                           <span className="inline-flex items-center gap-1">
-                            {!slot.jaPassou && <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />}
+                            <CheckCircle2 className="w-3 h-3 text-emerald-500 shrink-0" />
                             {slot.horaInicio}
                           </span>
-                          {slot.jaPassou && (
-                            <span className="block text-[9px] font-semibold uppercase">Passou</span>
-                          )}
                         </div>
                       ))}
                     </div>

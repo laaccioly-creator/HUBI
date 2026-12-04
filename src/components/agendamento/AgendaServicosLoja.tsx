@@ -2777,6 +2777,29 @@ const ModalRemarcarAgendamentoRetaguarda: React.FC<ModalRemarcarAgendamentoRetag
   const [carregandoSlots, setCarregandoSlots] = useState<boolean>(false);
   const [salvando, setSalvando] = useState<boolean>(false);
   const [profissionalCurriculo, setProfissionalCurriculo] = useState<UsuarioLoja | null>(null);
+  const [buscaProfissionalRemarcar, setBuscaProfissionalRemarcar] = useState<string>('');
+
+  useEffect(() => {
+    setBuscaProfissionalRemarcar('');
+  }, [isOpen, agendamento.id]);
+
+  const profissionaisFiltrados = useMemo(() => {
+    const normalizar = (texto: string) =>
+      texto
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+
+    const termo = normalizar(buscaProfissionalRemarcar);
+    if (!termo) return profissionais;
+
+    return profissionais.filter((p) => {
+      const nome = normalizar(p.nome_completo || '');
+      const especialidade = normalizar(p.especialidade_cargo || '');
+      return nome.includes(termo) || especialidade.includes(termo);
+    });
+  }, [profissionais, buscaProfissionalRemarcar]);
 
   useEffect(() => {
     if (!agendamento.loja_id || !agendamento.produto_id || !profissionalId || !novaData) return;
@@ -2866,9 +2889,57 @@ const ModalRemarcarAgendamentoRetaguarda: React.FC<ModalRemarcarAgendamentoRetag
           </div>
 
           <div>
-            <label className="text-xs font-bold block mb-1.5">2. Com qual profissional?</label>
+            <div className="flex items-center justify-between gap-2 mb-2">
+              <label htmlFor="busca-profissional-remarcar" className="text-xs font-bold whitespace-nowrap">
+                2. Com qual profissional?
+              </label>
+              <div className="relative w-44 sm:w-56">
+                <Search
+                  className={`w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none ${
+                    isDark ? 'text-slate-400' : 'text-slate-500'
+                  }`}
+                />
+                <input
+                  id="busca-profissional-remarcar"
+                  type="text"
+                  value={buscaProfissionalRemarcar}
+                  onChange={(e) => setBuscaProfissionalRemarcar(e.target.value)}
+                  placeholder="Buscar nome..."
+                  className={`w-full pl-7 pr-7 py-1 text-xs rounded-lg border focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition ${
+                    isDark
+                      ? 'bg-slate-900 border-slate-700 text-white placeholder:text-slate-500'
+                      : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-400'
+                  }`}
+                />
+                {buscaProfissionalRemarcar && (
+                  <button
+                    type="button"
+                    onClick={() => setBuscaProfissionalRemarcar('')}
+                    aria-label="Limpar busca de profissional"
+                    className={`absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded transition cursor-pointer ${
+                      isDark
+                        ? 'text-slate-400 hover:text-white'
+                        : 'text-slate-500 hover:text-slate-900'
+                    }`}
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+            </div>
             <div className="grid grid-cols-1 gap-2 max-h-40 overflow-y-auto pr-0.5">
-              {profissionais.map((p) => {
+              {profissionaisFiltrados.length === 0 && buscaProfissionalRemarcar.trim() ? (
+                <div
+                  className={`py-4 px-3 text-center text-xs rounded-2xl border ${
+                    isDark
+                      ? 'border-slate-800 bg-slate-900/50 text-slate-400'
+                      : 'border-slate-200 bg-slate-50 text-slate-600'
+                  }`}
+                >
+                  Nenhum profissional encontrado para &ldquo;{buscaProfissionalRemarcar.trim()}&rdquo;
+                </div>
+              ) : (
+                profissionaisFiltrados.map((p) => {
                 const isSel = p.id === profissionalId;
                 const iniciais = (p.nome_completo || 'PR')
                   .split(' ')
@@ -2936,7 +3007,8 @@ const ModalRemarcarAgendamentoRetaguarda: React.FC<ModalRemarcarAgendamentoRetag
                     {isSel && <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />}
                   </div>
                 );
-              })}
+              })
+              )}
             </div>
           </div>
 
