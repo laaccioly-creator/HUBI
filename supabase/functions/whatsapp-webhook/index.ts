@@ -1804,7 +1804,9 @@ async function consultarHorariosServicoNoBanco(
           .order("nome_completo", { ascending: true });
         profsRaw = usuarios || [];
       }
-    } else {
+    }
+
+    if (profsRaw.length === 0) {
       const { data: usuariosFallback } = await supabaseAdmin
         .from("usuarios_loja")
         .select("id, nome_completo, especialidade_cargo")
@@ -1813,6 +1815,16 @@ async function consultarHorariosServicoNoBanco(
         .eq("presta_servicos", true)
         .order("nome_completo", { ascending: true });
       profsRaw = usuariosFallback || [];
+    }
+
+    if (profsRaw.length === 0) {
+      const { data: usuariosAtivosLoja } = await supabaseAdmin
+        .from("usuarios_loja")
+        .select("id, nome_completo, especialidade_cargo")
+        .eq("loja_id", loja.id)
+        .eq("ativo", true)
+        .order("nome_completo", { ascending: true });
+      profsRaw = usuariosAtivosLoja || [];
     }
 
     if (args?.profissional_nome) {
@@ -1853,9 +1865,7 @@ async function consultarHorariosServicoNoBanco(
         .from("profissional_horarios")
         .select("usuario_id, dia_semana, ativo, hora_inicio, hora_fim, tem_intervalo, intervalo_inicio, intervalo_fim")
         .eq("loja_id", loja.id)
-        .in("usuario_id", profIds)
-        .eq("dia_semana", diaSemana)
-        .eq("ativo", true),
+        .in("usuario_id", profIds),
       supabaseAdmin
         .from("profissional_bloqueios_agenda")
         .select("usuario_id, data_inicio, data_fim, dia_inteiro, hora_inicio, hora_fim, motivo")
@@ -1879,7 +1889,23 @@ async function consultarHorariosServicoNoBanco(
 
     const resultadoProfs = profsRaw.map((prof: any) => {
       const duracaoProf = duracaoPorProf.get(prof.id) || duracaoPadrao;
-      const grade = horariosList.find((h: any) => h.usuario_id === prof.id);
+      const horariosDoProf = horariosList.filter((h: any) => h.usuario_id === prof.id);
+      let grade = horariosDoProf.find((h: any) => h.dia_semana === diaSemana && h.ativo === true);
+
+      // Fallback de expediente padrão (Seg-Sáb 08:00 às 18:00) caso o profissional não possua horários configurados
+      if (horariosDoProf.length === 0 && diaSemana >= 1 && diaSemana <= 6) {
+        grade = {
+          usuario_id: prof.id,
+          dia_semana: diaSemana,
+          ativo: true,
+          hora_inicio: "08:00",
+          hora_fim: "18:00",
+          tem_intervalo: false,
+          intervalo_inicio: null,
+          intervalo_fim: null
+        };
+      }
+
       if (!grade) {
         return {
           profissional_id: prof.id,
@@ -2521,9 +2547,13 @@ async function getCatalogoLoja(
 
     const usuariosMapa = new Map<string, any>();
     const prestadoresPadrao: string[] = [];
+    const todosColaboradoresAtivos: string[] = [];
     for (const u of (usuariosLojaRes.data || [])) {
       usuariosMapa.set(u.id, u);
-      if (u.presta_servicos) {
+      if (u.nome_completo) {
+        todosColaboradoresAtivos.push(u.nome_completo);
+      }
+      if (u.presta_servicos && u.nome_completo) {
         prestadoresPadrao.push(u.nome_completo);
       }
     }
@@ -2574,7 +2604,7 @@ async function getCatalogoLoja(
           const profsVinculados = profsPorServico.get(p.id);
           const listaProfs = (profsVinculados && profsVinculados.length > 0)
             ? profsVinculados
-            : prestadoresPadrao;
+            : (prestadoresPadrao.length > 0 ? prestadoresPadrao : todosColaboradoresAtivos);
           const profsTxt = listaProfs.length > 0 ? listaProfs.join(", ") : "Equipe disponível na agenda";
           statusDisp = " [SERVIÇO | Agendável]";
           infoServico = ` | Duração estimada: ${duracaoMin} min | Profissionais: ${profsTxt}`;
