@@ -4,7 +4,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
-import lamejs from "https://esm.sh/lamejs@1.2.1";
+import * as lamejs from "https://esm.sh/@breezystack/lamejs@1.2.7";
 import { resolverTokenMetaReceptivo } from "../_shared/whatsappMetaConfig.ts";
 
 // Declaração global para suporte a background tasks no Supabase Deno EdgeRuntime
@@ -1487,7 +1487,7 @@ async function sintetizarAudioGeminiTts(
   apiKey: string,
   textoLimpo: string
 ): Promise<{ bytes: Uint8Array; mimeType: string; filename: string } | null> {
-  const modelosTts = ["gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"];
+  const modelosTts = ["gemini-2.5-flash-preview-tts", "gemini-3.8-flash-tts"];
   const promptTts = `Leia exatamente o texto abaixo em voz alta em português do Brasil, sem adicionar nada:\n\n${textoLimpo}`;
 
   for (const modelo of modelosTts) {
@@ -1516,7 +1516,7 @@ async function sintetizarAudioGeminiTts(
 
       if (!resp.ok) {
         const errBody = await resp.text().catch(() => "");
-        console.warn(`[WhatsAppWebhook] TTS ${modelo} HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
+        console.error("[RUBI TTS ERROR]", `Erro HTTP Gemini TTS (${modelo}) status=${resp.status}:`, errBody.slice(0, 220));
         continue;
       }
 
@@ -1524,7 +1524,10 @@ async function sintetizarAudioGeminiTts(
       const parts = data?.candidates?.[0]?.content?.parts || [];
       const audioPart = parts.find((p: any) => p?.inlineData?.data);
       const inlineData = audioPart?.inlineData;
-      if (!inlineData?.data) continue;
+      if (!inlineData?.data) {
+        console.error("[RUBI TTS ERROR]", `Resposta Gemini TTS (${modelo}) sem inlineData.data.`);
+        continue;
+      }
 
       const binary = atob(String(inlineData.data).replace(/\s+/g, ""));
       const rawBytes = new Uint8Array(binary.length);
@@ -1534,6 +1537,16 @@ async function sintetizarAudioGeminiTts(
 
       const mimeRaw = String(inlineData.mimeType || "audio/L16;rate=24000");
       const mimeLower = mimeRaw.toLowerCase();
+      const mimeLimpo = mimeRaw.split(";")[0].trim().toLowerCase() || "audio/mpeg";
+
+      if (mimeLimpo === "audio/mp3" || mimeLimpo === "audio/mpeg") {
+        if (!validarAssinaturaMp3(rawBytes)) {
+          const headerHex = Array.from(rawBytes.slice(0, 4)).map((b) => b.toString(16).padStart(2, "0")).join(" ");
+          console.error("[RUBI TTS ERROR]", `MP3 direto falhou na validação de cabeçalho/tamanho (${rawBytes.length} bytes, header=${headerHex}).`);
+          continue;
+        }
+        return { bytes: rawBytes, mimeType: "audio/mpeg", filename: "rubi-resposta.mp3" };
+      }
 
       if (mimeLower.includes("pcm") || mimeLower.includes("l16") || (mimeLower.includes("wav") && rawBytes.length > 44)) {
         const ehWav = mimeLower.includes("wav") && rawBytes.length > 44;
@@ -1541,75 +1554,79 @@ async function sintetizarAudioGeminiTts(
         const rateMatch = mimeRaw.match(/rate=(\d+)/i);
         const sampleRate = !ehWav && rateMatch?.[1] ? parseInt(rateMatch[1], 10) : 24000;
 
-        const Mp3Encoder = (lamejs as any)?.Mp3Encoder || (lamejs as any)?.default?.Mp3Encoder;
-        if (!Mp3Encoder) {
-          console.warn("[WhatsAppWebhook] Mp3Encoder indisponível em lamejs.");
+        let mp3Bytes: Uint8Array;
+        try {
+          const Mp3Encoder = (lamejs as any)?.Mp3Encoder || (lamejs as any)?.default?.Mp3Encoder;
+          if (!Mp3Encoder) {
+            console.error("[RUBI TTS ERROR]", "Mp3Encoder indisponível em @breezystack/lamejs.");
+            continue;
+          }
+
+          const numSamples = Math.floor(pcmBytes.byteLength / 2);
+          if (numSamples <= 0) {
+            console.error("[RUBI TTS ERROR]", `PCM vazio ou inválido (${pcmBytes.byteLength} bytes).`);
+            continue;
+          }
+
+          const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, pcmBytes.byteLength);
+          const samples = new Int16Array(numSamples);
+          for (let i = 0; i < numSamples; i++) {
+            samples[i] = view.getInt16(i * 2, true);
+          }
+
+          const mp3enc = new Mp3Encoder(1, sampleRate, 128);
+          const blockSize = 1152;
+          const mp3Chunks: Uint8Array[] = [];
+
+          for (let i = 0; i < samples.length; i += blockSize) {
+            const slice = samples.subarray(i, i + blockSize);
+            const buf = mp3enc.encodeBuffer(slice);
+            if (buf && buf.length > 0) {
+              const chunk = ArrayBuffer.isView(buf)
+                ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+                : new Uint8Array(buf);
+              mp3Chunks.push(chunk);
+            }
+          }
+
+          const endBuf = mp3enc.flush();
+          if (endBuf && endBuf.length > 0) {
+            const endChunk = ArrayBuffer.isView(endBuf)
+              ? new Uint8Array(endBuf.buffer, endBuf.byteOffset, endBuf.byteLength)
+              : new Uint8Array(endBuf);
+            mp3Chunks.push(endChunk);
+          }
+
+          const totalLen = mp3Chunks.reduce((acc, c) => acc + c.length, 0);
+          mp3Bytes = new Uint8Array(totalLen);
+          let offset = 0;
+          for (const chunk of mp3Chunks) {
+            mp3Bytes.set(chunk, offset);
+            offset += chunk.length;
+          }
+        } catch (encodeErr: any) {
+          console.error("[RUBI TTS ERROR]", "Falha no encode MP3 (@breezystack/lamejs):", encodeErr?.message || encodeErr);
           continue;
         }
 
-        const numSamples = Math.floor(pcmBytes.byteLength / 2);
-        if (numSamples <= 0) continue;
-
-        const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, pcmBytes.byteLength);
-        const samples = new Int16Array(numSamples);
-        for (let i = 0; i < numSamples; i++) {
-          samples[i] = view.getInt16(i * 2, true);
-        }
-
-        const mp3enc = new Mp3Encoder(1, sampleRate, 128);
-        const blockSize = 1152;
-        const mp3Chunks: Uint8Array[] = [];
-
-        for (let i = 0; i < samples.length; i += blockSize) {
-          const slice = samples.subarray(i, i + blockSize);
-          const buf = mp3enc.encodeBuffer(slice);
-          if (buf && buf.length > 0) {
-            const chunk = ArrayBuffer.isView(buf)
-              ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
-              : new Uint8Array(buf);
-            mp3Chunks.push(chunk);
-          }
-        }
-
-        const endBuf = mp3enc.flush();
-        if (endBuf && endBuf.length > 0) {
-          const endChunk = ArrayBuffer.isView(endBuf)
-            ? new Uint8Array(endBuf.buffer, endBuf.byteOffset, endBuf.byteLength)
-            : new Uint8Array(endBuf);
-          mp3Chunks.push(endChunk);
-        }
-
-        const totalLen = mp3Chunks.reduce((acc, c) => acc + c.length, 0);
-        const mp3Bytes = new Uint8Array(totalLen);
-        let offset = 0;
-        for (const chunk of mp3Chunks) {
-          mp3Bytes.set(chunk, offset);
-          offset += chunk.length;
-        }
-
         if (!validarAssinaturaMp3(mp3Bytes)) {
-          console.warn(`[WhatsAppWebhook] MP3 gerado inválido ou curto demais (${mp3Bytes.length} bytes). Abortando envio de áudio.`);
+          const headerHex = Array.from(mp3Bytes.slice(0, 4)).map((b) => b.toString(16).padStart(2, "0")).join(" ");
+          console.error("[RUBI TTS ERROR]", `Validação de cabeçalho MP3 falhou (${mp3Bytes.length} bytes, header=${headerHex}).`);
           continue;
         }
 
         return { bytes: mp3Bytes, mimeType: "audio/mpeg", filename: "rubi-resposta.mp3" };
       }
 
-      const mimeLimpo = mimeRaw.split(";")[0].trim() || "audio/mpeg";
-      if ((mimeLimpo === "audio/mpeg" || mimeLimpo === "audio/mp3") && !validarAssinaturaMp3(rawBytes)) {
-        console.warn(`[WhatsAppWebhook] MP3 direto inválido (${rawBytes.length} bytes). Abortando envio de áudio.`);
-        continue;
-      }
-
       if (rawBytes.length <= 1000) {
-        console.warn(`[WhatsAppWebhook] Áudio gerado curto demais (${rawBytes.length} bytes). Abortando envio de áudio.`);
+        console.error("[RUBI TTS ERROR]", `Áudio gerado curto demais (${rawBytes.length} bytes, mime=${mimeLimpo}).`);
         continue;
       }
 
       const ext = mimeLimpo.includes("ogg") ? "ogg" : mimeLimpo.includes("aac") ? "aac" : mimeLimpo.includes("mp4") ? "m4a" : "mp3";
       return { bytes: rawBytes, mimeType: mimeLimpo, filename: `rubi-resposta.${ext}` };
     } catch (err: any) {
-      console.warn(`[WhatsAppWebhook] Erro ao chamar TTS ${modelo}:`, err?.message || err);
+      console.error("[RUBI TTS ERROR]", `Exceção ao chamar Gemini TTS (${modelo}):`, err?.message || err);
     } finally {
       clearTimeout(timer);
     }
@@ -1639,14 +1656,14 @@ async function uploadAudioMeta(
 
     if (!resp.ok) {
       const errTxt = await resp.text().catch(() => "");
-      console.warn("[WhatsAppWebhook] Falha no upload de mídia Meta:", errTxt.slice(0, 200));
+      console.error("[RUBI TTS ERROR]", "Falha no upload de mídia Meta:", errTxt.slice(0, 200));
       return null;
     }
 
     const data = await resp.json();
     return data?.id || null;
   } catch (err: any) {
-    console.warn("[WhatsAppWebhook] Exceção no upload de mídia Meta:", err?.message);
+    console.error("[RUBI TTS ERROR]", "Exceção no upload de mídia Meta:", err?.message || err);
     return null;
   }
 }
@@ -1678,10 +1695,10 @@ async function enviarAudioMeta(
 
     if (resp.ok) return true;
     const errTxt = await resp.text().catch(() => "");
-    console.warn(`[WhatsAppWebhook] Erro ao enviar áudio Meta (${mimeType}):`, errTxt.slice(0, 200));
+    console.error("[RUBI TTS ERROR]", `Erro ao enviar áudio Meta (${mimeType}):`, errTxt.slice(0, 200));
     return false;
   } catch (err: any) {
-    console.warn("[WhatsAppWebhook] Falha de rede ao enviar áudio Meta:", err?.message);
+    console.error("[RUBI TTS ERROR]", "Falha de rede ao enviar áudio Meta:", err?.message || err);
     return false;
   }
 }
