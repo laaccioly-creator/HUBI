@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback } from 'react';
+import React, { useEffect, useState, useCallback, useRef } from 'react';
 import {
   Bot,
   ArrowLeft,
@@ -56,9 +56,11 @@ export const ConfiguracoesWhatsAppIA: React.FC<ConfiguracoesWhatsAppIAProps> = (
     sucesso: boolean;
     mensagem: string;
   } | null>(null);
+  const desligadoManualmenteRef = useRef<boolean>(false);
 
   useEffect(() => {
     if (!lojaIdEfetivo) return;
+    desligadoManualmenteRef.current = false;
 
     let ativo = true;
     const carregarDadosMeta = async () => {
@@ -91,12 +93,38 @@ export const ConfiguracoesWhatsAppIA: React.FC<ConfiguracoesWhatsAppIAProps> = (
     };
   }, [lojaIdEfetivo]);
 
+  const sincronizarSwitchComCredenciaisMeta = (
+    proximoPhone: string,
+    proximoWaba: string,
+    proximoToken: string
+  ) => {
+    const antesTodasPreenchidas = Boolean(
+      metaPhoneNumberId.trim() && metaWabaId.trim() && metaAccessToken.trim()
+    );
+    const agoraTodasPreenchidas = Boolean(
+      proximoPhone.trim() && proximoWaba.trim() && proximoToken.trim()
+    );
+
+    if (!agoraTodasPreenchidas) {
+      setWhatsappIaReceptivaAtiva(false);
+      return;
+    }
+
+    if (!antesTodasPreenchidas && !desligadoManualmenteRef.current) {
+      setWhatsappIaReceptivaAtiva(true);
+    }
+  };
+
   const handleTestarConexaoMeta = async () => {
     try {
       setTestandoMeta(true);
       setResultadoTesteMeta(null);
       const res = await testarConexaoMetaComFallbackGlobal(metaPhoneNumberId, metaAccessToken);
       setResultadoTesteMeta(res);
+      if (res.sucesso) {
+        desligadoManualmenteRef.current = false;
+        setWhatsappIaReceptivaAtiva(true);
+      }
     } catch (err: any) {
       setResultadoTesteMeta({
         sucesso: false,
@@ -289,7 +317,11 @@ export const ConfiguracoesWhatsAppIA: React.FC<ConfiguracoesWhatsAppIAProps> = (
                       <input
                         type="checkbox"
                         checked={whatsappIaReceptivaAtiva}
-                        onChange={(e) => setWhatsappIaReceptivaAtiva(e.target.checked)}
+                        onChange={(e) => {
+                          const ativo = e.target.checked;
+                          setWhatsappIaReceptivaAtiva(ativo);
+                          desligadoManualmenteRef.current = !ativo;
+                        }}
                         className="sr-only peer"
                       />
                       <div className="w-11 h-6 bg-slate-300 dark:bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
@@ -306,7 +338,9 @@ export const ConfiguracoesWhatsAppIA: React.FC<ConfiguracoesWhatsAppIAProps> = (
                         type="text"
                         value={metaPhoneNumberId}
                         onChange={(e) => {
-                          setMetaPhoneNumberId(e.target.value);
+                          const valor = e.target.value;
+                          setMetaPhoneNumberId(valor);
+                          sincronizarSwitchComCredenciaisMeta(valor, metaWabaId, metaAccessToken);
                           if (resultadoTesteMeta) setResultadoTesteMeta(null);
                         }}
                         placeholder="Ex: 109283746510293"
@@ -321,7 +355,11 @@ export const ConfiguracoesWhatsAppIA: React.FC<ConfiguracoesWhatsAppIAProps> = (
                       <input
                         type="text"
                         value={metaWabaId}
-                        onChange={(e) => setMetaWabaId(e.target.value)}
+                        onChange={(e) => {
+                          const valor = e.target.value;
+                          setMetaWabaId(valor);
+                          sincronizarSwitchComCredenciaisMeta(metaPhoneNumberId, valor, metaAccessToken);
+                        }}
                         placeholder="Ex: 405968712345678"
                         className="w-full bg-slate-50 dark:bg-zinc-950 border-2 border-slate-300 dark:border-slate-700 rounded-xl px-3.5 py-2.5 text-sm font-mono font-bold text-black dark:text-white placeholder:text-slate-500 dark:placeholder:text-slate-400 outline-hidden focus:border-emerald-500"
                       />
@@ -339,7 +377,9 @@ export const ConfiguracoesWhatsAppIA: React.FC<ConfiguracoesWhatsAppIAProps> = (
                           type={mostrarTokenMeta ? 'text' : 'password'}
                           value={metaAccessToken}
                           onChange={(e) => {
-                            setMetaAccessToken(e.target.value);
+                            const valor = e.target.value;
+                            setMetaAccessToken(valor);
+                            sincronizarSwitchComCredenciaisMeta(metaPhoneNumberId, metaWabaId, valor);
                             if (resultadoTesteMeta) setResultadoTesteMeta(null);
                           }}
                           placeholder="EAA..."

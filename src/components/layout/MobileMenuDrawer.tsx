@@ -548,7 +548,7 @@ export const MobileMenuDrawer: React.FC<MobileMenuDrawerProps> = ({
             className="flex items-center gap-2 w-full px-3 py-2.5 rounded-xl text-rose-600 hover:bg-rose-50 border border-transparent hover:border-rose-100 text-xs font-bold transition text-left cursor-pointer"
           >
             <LogOut className="w-4 h-4" />
-            <span>Trocar Estabelecimento / Sair</span>
+            <span>Sair</span>
           </button>
         </div>
       </div>

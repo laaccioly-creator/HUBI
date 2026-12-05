@@ -251,3 +251,198 @@ export const salvarConexaoMetaLoja = async (
     return { sucesso: false, erro: err?.message || 'Falha ao salvar conexão Meta da loja.' };
   }
 };
+
+export interface ClienteReconhecidoWhatsApp {
+  id: string;
+  nomeCompleto: string;
+  primeiroNome: string;
+  enderecoPrincipal: string | null;
+  possuiFiadoAtivo: boolean;
+  possuiCadernetaAtiva: boolean;
+  saldoDevedorFiado: number;
+  saldoDevedorCaderneta: number;
+  limiteCredito: number;
+  limiteCaderneta: number;
+}
+
+/**
+ * Espelha `public.normalizar_telefone_com_ddi` no frontend para normalização canônica brasileira.
+ */
+export const normalizarTelefoneComDdi = (numero: string): string => {
+  const digitos = (numero || '').replace(/\D/g, '');
+  if (!digitos) return '';
+  if ((digitos.length === 12 || digitos.length === 13) && digitos.startsWith('55')) {
+    return digitos;
+  }
+  if (digitos.length === 10 || digitos.length === 11) {
+    return `55${digitos}`;
+  }
+  return digitos;
+};
+
+/**
+ * Gera variações de busca no padrão brasileiro (com/sem DDI 55 e com/sem 9º dígito após o DDD).
+ */
+export const gerarVariacoesTelefoneBr = (numero: string): string[] => {
+  const canonico = normalizarTelefoneComDdi(numero);
+  if (!canonico) return [];
+
+  const local = canonico.startsWith('55') && canonico.length >= 12 ? canonico.slice(2) : canonico;
+  const ddd = local.length >= 10 ? local.slice(0, 2) : '';
+  const corpo = ddd ? local.slice(2) : local;
+  const ultimos8 = corpo.slice(-8);
+
+  const candidatos = new Set<string>([canonico, local]);
+  if (ddd && ultimos8.length === 8) {
+    const sem9 = `${ddd}${ultimos8}`;
+    const com9 = `${ddd}9${ultimos8}`;
+    candidatos.add(sem9);
+    candidatos.add(com9);
+    candidatos.add(`55${sem9}`);
+    candidatos.add(`55${com9}`);
+  }
+  return Array.from(candidatos);
+};
+
+const telefonesEquivalentesBr = (foneA?: string | null, foneB?: string | null): boolean => {
+  const a = normalizarTelefoneComDdi(foneA || '');
+  const b = normalizarTelefoneComDdi(foneB || '');
+  if (!a || !b) return false;
+  const localA = a.startsWith('55') && a.length >= 12 ? a.slice(2) : a;
+  const localB = b.startsWith('55') && b.length >= 12 ? b.slice(2) : b;
+  const ult8A = localA.slice(-8);
+  const ult8B = localB.slice(-8);
+  if (ult8A.length < 8 || ult8B.length < 8 || ult8A !== ult8B) return false;
+  const dddA = localA.length >= 10 ? localA.slice(0, 2) : '';
+  const dddB = localB.length >= 10 ? localB.slice(0, 2) : '';
+  if (dddA && dddB && dddA !== dddB) return false;
+  return true;
+};
+
+/**
+ * Extrai e capitaliza o primeiro nome de um cliente (ex: "luiz carlos" -> "Luiz").
+ */
+export const extrairPrimeiroNomeCapitalizado = (nomeCompleto?: string | null): string => {
+  const limpo = (nomeCompleto || '').trim().replace(/\s+/g, ' ');
+  if (!limpo) return '';
+  const primeiro = limpo.split(' ')[0];
+  if (!primeiro) return '';
+  return primeiro.charAt(0).toUpperCase() + primeiro.slice(1).toLowerCase();
+};
+
+/**
+ * Monta a saudação inicial acolhedora e neutra da Rubi IA (sem presumir produto ou serviço).
+ */
+export const montarSaudacaoInicialRubi = (
+  nomeFantasia: string,
+  primeiroNome?: string | null
+): string => {
+  const nomeLoja = (nomeFantasia || '').trim() || 'nossa loja';
+  const nomeCli = extrairPrimeiroNomeCapitalizado(primeiroNome);
+  if (nomeCli) {
+    return `Olá, ${nomeCli}! Que bom falar com você. Eu sou a Rubi, assistente virtual da ${nomeLoja}. Como posso te ajudar hoje?`;
+  }
+  return `Olá! Eu sou a Rubi, assistente virtual da ${nomeLoja}. Como posso te ajudar hoje?`;
+};
+
+/**
+ * Diferencia estritamente itens de serviço (agendáveis, sem controle de estoque) de produtos físicos.
+ */
+export const ehItemServicoWhatsApp = (item: {
+  tipo_item?: string | null;
+  requer_agendamento?: boolean | null;
+}): boolean => {
+  return item?.tipo_item === 'servico' || item?.requer_agendamento === true;
+};
+
+const montarEnderecoPrincipalCliente = (cli: any): string | null => {
+  if (typeof cli?.endereco_principal === 'string' && cli.endereco_principal.trim()) {
+    return cli.endereco_principal.trim();
+  }
+  const logradouro = (cli?.endereco_logradouro || cli?.endereco || '').trim();
+  const numero = (cli?.endereco_numero || cli?.numero || '').trim();
+  const complemento = (cli?.endereco_complemento || cli?.complemento || '').trim();
+  const bairro = (cli?.endereco_bairro || cli?.bairro || '').trim();
+  const cidade = (cli?.endereco_cidade || cli?.cidade || '').trim();
+  const estado = (cli?.endereco_estado || cli?.estado || '').trim();
+  const cep = (cli?.endereco_cep || cli?.cep || '').trim();
+
+  const partes = [
+    logradouro && numero ? `${logradouro}, ${numero}` : logradouro,
+    complemento,
+    bairro,
+    cidade && estado ? `${cidade}/${estado}` : cidade || estado,
+    cep ? `CEP ${cep}` : ''
+  ].filter(Boolean);
+
+  return partes.length > 0 ? partes.join(' - ') : null;
+};
+
+/**
+ * Identifica um cliente ativo cadastrado na loja pelo número do WhatsApp (com variações BR).
+ */
+export const buscarClienteCadastradoPorWhatsapp = async (
+  lojaId: string,
+  telefoneRemetente: string
+): Promise<ClienteReconhecidoWhatsApp | null> => {
+  if (!lojaId || !telefoneRemetente) return null;
+
+  const canonico = normalizarTelefoneComDdi(telefoneRemetente);
+  const ultimos8 = canonico.slice(-8);
+  if (ultimos8.length < 8) return null;
+
+  try {
+    const { data, error } = await supabase
+      .from('clientes')
+      .select(
+        'id, nome, whatsapp, telefone, telefone2, endereco_principal, endereco_logradouro, endereco_numero, endereco_complemento, endereco_bairro, endereco_cidade, endereco_estado, endereco_cep, permite_fiado, saldo_devedor_fiado, limite_credito, permite_caderneta, saldo_devedor_caderneta, limite_caderneta, ativo'
+      )
+      .eq('loja_id', lojaId)
+      .eq('ativo', true)
+      .or(`whatsapp.ilike.%${ultimos8}%,telefone.ilike.%${ultimos8}%,telefone2.ilike.%${ultimos8}%`)
+      .limit(10);
+
+    let lista: any[] = Array.isArray(data) ? data : [];
+
+    if (error) {
+      const fallback = await supabase
+        .from('clientes')
+        .select(
+          'id, nome, whatsapp, telefone, endereco_principal, endereco_logradouro, endereco_numero, endereco_complemento, endereco_bairro, endereco_cidade, endereco_estado, endereco_cep, permite_fiado, saldo_devedor_fiado, limite_credito, permite_caderneta, saldo_devedor_caderneta, limite_caderneta'
+        )
+        .eq('loja_id', lojaId)
+        .or(`whatsapp.ilike.%${ultimos8}%,telefone.ilike.%${ultimos8}%`)
+        .limit(10);
+      if (fallback.error) {
+        return null;
+      }
+      lista = Array.isArray(fallback.data) ? fallback.data : [];
+    }
+
+    const encontrado = lista.find((cli: any) =>
+      cli?.ativo !== false && (
+        telefonesEquivalentesBr(telefoneRemetente, cli?.whatsapp) ||
+        telefonesEquivalentesBr(telefoneRemetente, cli?.telefone) ||
+        telefonesEquivalentesBr(telefoneRemetente, cli?.telefone2)
+      )
+    );
+
+    if (!encontrado) return null;
+
+    const nomeCompleto = (encontrado.nome || '').trim();
+    return {
+      id: encontrado.id,
+      nomeCompleto,
+      primeiroNome: extrairPrimeiroNomeCapitalizado(nomeCompleto),
+      enderecoPrincipal: montarEnderecoPrincipalCliente(encontrado),
+      possuiFiadoAtivo: Boolean(encontrado.permite_fiado),
+      possuiCadernetaAtiva: Boolean(encontrado.permite_caderneta),
+      saldoDevedorFiado: Number(encontrado.saldo_devedor_fiado || 0),
+      saldoDevedorCaderneta: Number(encontrado.saldo_devedor_caderneta || 0),
+      limiteCredito: Number(encontrado.limite_credito || 0),
+      limiteCaderneta: Number(encontrado.limite_caderneta || 0)
+    };
+  } catch {
+    return null;
+  }
+};

@@ -1204,7 +1204,7 @@ export const AppLayout: React.FC = () => {
                     className="flex items-center gap-2.5 w-full px-3 py-2 rounded-xl text-xs text-rose-400 hover:bg-rose-500/10 font-semibold transition text-left mt-1 cursor-pointer"
                   >
                     <LogOut className="w-3.5 h-3.5" />
-                    <span>Trocar PDV / Sair</span>
+                    <span>Sair</span>
                   </button>
                 </div>
               )}
