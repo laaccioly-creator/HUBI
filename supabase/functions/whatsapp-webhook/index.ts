@@ -1212,7 +1212,7 @@ async function processarEventoWhatsApp(payload: any) {
   );
 
   // 13. Invocar a Google Gemini API com suporte a Function Calling (Tools), Áudio, Histórico e BYOK do Lojista
-  const respostaGemini = await gerarRespostaGemini(
+  const respostaGeminiBruta = await gerarRespostaGemini(
     loja.gemini_api_key,
     systemInstructionText,
     contents,
@@ -1226,6 +1226,8 @@ async function processarEventoWhatsApp(payload: any) {
       urlPublicaSistema: configPlat?.url_publica_sistema
     }
   );
+
+  const respostaGemini = respostaGeminiBruta ? normalizarDatasIsoNoTexto(respostaGeminiBruta) : null;
 
   if (!respostaGemini) {
     return;
@@ -1415,17 +1417,131 @@ async function enviarMensagemInterativaBotaoMeta(
   }
 }
 
+const DIAS_SEMANA_PT = [
+  "domingo",
+  "segunda-feira",
+  "terça-feira",
+  "quarta-feira",
+  "quinta-feira",
+  "sexta-feira",
+  "sábado"
+];
+
+const MESES_PT = [
+  "janeiro",
+  "fevereiro",
+  "março",
+  "abril",
+  "maio",
+  "junho",
+  "julho",
+  "agosto",
+  "setembro",
+  "outubro",
+  "novembro",
+  "dezembro"
+];
+
+function formatarDataBrNatural(dataStr: string, incluirDiaSemana = true): string {
+  const limpa = (dataStr || "").trim();
+  let ano = 0;
+  let mes = 0;
+  let dia = 0;
+
+  const matchIso = limpa.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  const matchBr = limpa.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+
+  if (matchIso) {
+    ano = parseInt(matchIso[1], 10);
+    mes = parseInt(matchIso[2], 10);
+    dia = parseInt(matchIso[3], 10);
+  } else if (matchBr) {
+    dia = parseInt(matchBr[1], 10);
+    mes = parseInt(matchBr[2], 10);
+    ano = parseInt(matchBr[3], 10);
+  } else {
+    return limpa;
+  }
+
+  if (mes < 1 || mes > 12 || dia < 1 || dia > 31) {
+    return limpa;
+  }
+
+  const dt = new Date(Date.UTC(ano, mes - 1, dia, 12, 0, 0));
+  const mesNome = MESES_PT[mes - 1];
+  if (!incluirDiaSemana) {
+    return `dia ${dia} de ${mesNome}`;
+  }
+  const diaSemana = DIAS_SEMANA_PT[dt.getUTCDay()];
+  return `${diaSemana}, dia ${dia} de ${mesNome}`;
+}
+
+function formatarHoraBrTexto(horaStr: string): string {
+  const match = (horaStr || "").trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!match) return horaStr;
+  const h = parseInt(match[1], 10);
+  const min = parseInt(match[2], 10);
+  return min === 0 ? `${h}h` : `${h}h${String(min).padStart(2, "0")}`;
+}
+
+function formatarHoraBrVoz(horaStr: string): string {
+  const match = (horaStr || "").trim().match(/^(\d{1,2})(?::|h)(\d{2})?$/i);
+  if (!match) return horaStr;
+  const h = parseInt(match[1], 10);
+  const min = match[2] ? parseInt(match[2], 10) : 0;
+
+  if (min === 0) {
+    if (h === 12) return "meio-dia";
+    if (h === 0) return "meia-noite";
+    if (h === 1) return "1 hora";
+    return `${h} horas`;
+  }
+
+  if (min === 30) {
+    if (h === 12) return "meio-dia e meia";
+    if (h === 0) return "meia-noite e meia";
+    return `${h} e meia`;
+  }
+
+  if (h === 12) return `meio-dia e ${min}`;
+  if (h === 0) return `meia-noite e ${min}`;
+  return `${h} e ${min}`;
+}
+
+function formatarListaNomesBr(nomes: string[]): string {
+  const validos = (nomes || []).map((n) => String(n || "").trim()).filter(Boolean);
+  if (validos.length === 0) return "";
+  if (validos.length === 1) return validos[0];
+  if (validos.length === 2) return `${validos[0]} e ${validos[1]}`;
+  return `${validos.slice(0, -1).join(", ")} e ${validos[validos.length - 1]}`;
+}
+
+function normalizarDatasIsoNoTexto(texto: string): string {
+  if (!texto) return texto;
+  return texto.replace(/(https?:\/\/\S+)|\b(\d{4}-\d{2}-\d{2})\b/g, (full, urlMatch, isoDate) => {
+    if (urlMatch) return urlMatch;
+    if (isoDate) return formatarDataBrNatural(isoDate, true);
+    return full;
+  });
+}
+
 /**
- * Função pura (zero tokens de LLM) que higieniza o texto para leitura curta em TTS (máx. 280 chars).
+ * Função pura (zero tokens de LLM) que higieniza o texto para leitura curta em TTS (máx. 280 chars),
+ * convertendo datas, horários e valores monetários para o padrão brasileiro natural falado.
  */
 function prepararTextoLeituraCurta(texto: string, maxChars = 280): string {
   if (!texto) return "";
 
   let limpo = texto
     .replace(/\[PRODUTOS(?:_RECOMENDADOS)?:\s*[^\]]+\]/gi, "")
+    .replace(/(?:🔗\s*)?(?:Consultar,\s*remarcar\s*ou\s*cancelar|Se preferir ver a grade completa|Veja os detalhes|Acesse aqui|Link[^:]*)\s*:\s*https?:\/\/\S+/gi, "")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/https?:\/\/\S+/gi, "")
     .replace(/\bwww\.\S+/gi, "")
+    .replace(/\b(\d{4}-\d{2}-\d{2})\b/g, (m) => formatarDataBrNatural(m, true))
+    .replace(/\b(\d{2}\/\d{2}\/\d{4})\b/g, (m) => formatarDataBrNatural(m, true))
+    .replace(/\b(\d{1,2}):(\d{2})\b/g, (m) => formatarHoraBrVoz(m))
+    .replace(/\b(\d{1,2})h(\d{2})?\b/gi, (m) => formatarHoraBrVoz(m))
     .replace(/R\$\s*(\d+(?:\.\d{3})*),(\d{2})/g, (_m, reais, centavos) => {
       const reaisLimpo = String(reais).replace(/\./g, "");
       const cent = parseInt(centavos, 10);
@@ -1468,7 +1584,7 @@ function prepararTextoLeituraCurta(texto: string, maxChars = 280): string {
 function respostaPrecisaComplementoTexto(textoOriginal: string, textoCurto: string): boolean {
   if (!textoOriginal) return false;
   if (/https?:\/\/|www\./i.test(textoOriginal)) return true;
-  const qtdHorarios = (textoOriginal.match(/\b\d{2}:\d{2}\b/g) || []).length;
+  const qtdHorarios = (textoOriginal.match(/\b\d{1,2}(?::\d{2}|h\d{0,2})\b/gi) || []).length;
   const qtdBullets = (textoOriginal.match(/(^|\n)\s*[•*-]\s+/g) || []).length;
   if (qtdHorarios >= 3 || qtdBullets >= 3) return true;
   return textoOriginal.trim().length > textoCurto.length + 60;
@@ -2557,6 +2673,10 @@ async function consultarHorariosServicoNoBanco(
       };
     });
 
+    const profissionaisDisponiveis = resultadoProfs
+      .filter((p: any) => Array.isArray(p.horarios_livres) && p.horarios_livres.length > 0)
+      .map((p: any) => p.nome);
+
     return {
       success: true,
       servico_id: servico.id,
@@ -2564,7 +2684,11 @@ async function consultarHorariosServicoNoBanco(
       valor: precoEfetivo,
       duracao_minutos: duracaoPadrao,
       data_agendamento: dataAlvo,
+      data_agendamento_extenso: formatarDataBrNatural(dataAlvo, true),
+      profissionais_disponiveis: profissionaisDisponiveis,
       profissionais: resultadoProfs,
+      regra_apresentacao:
+        "Por padrão, cite apenas os nomes das profissionais disponíveis nesta data e pergunte qual horário o cliente prefere. Liste horários individuais apenas se o cliente pedir explicitamente.",
       link_agendamento_online: obterLinkCatalogoLoja(loja, urlPublicaSistema)
     };
   } catch (err: any) {
@@ -2801,7 +2925,9 @@ async function criarAgendamentoServicoNoBanco(
       servico_nome: servico.nome,
       profissional_nome: profSelecionado.nome_completo,
       data_agendamento: dataAg,
+      data_agendamento_extenso: formatarDataBrNatural(dataAg, true),
       hora_inicio: horaInicioStr,
+      hora_inicio_br: formatarHoraBrTexto(horaInicioStr),
       hora_fim: horaFimStr,
       duracao_minutos: duracaoMin,
       valor_servico: valorServico,
@@ -3015,14 +3141,14 @@ async function gerarRespostaGemini(
               const data2 = await respTurno2.json();
               const textoFinal = data2?.candidates?.[0]?.content?.parts?.[0]?.text;
               if (textoFinal && textoFinal.trim()) {
-                let respostaFinal = textoFinal.trim();
+                let respostaFinal = normalizarDatasIsoNoTexto(textoFinal.trim());
                 if (
                   name === "criar_agendamento_servico" &&
                   resultado.success &&
                   resultado.link_confirmacao &&
                   !respostaFinal.includes(resultado.link_confirmacao)
                 ) {
-                  respostaFinal += `\n\n🔗 *Consultar, remarcar ou cancelar:*\n${resultado.link_confirmacao}`;
+                  respostaFinal += `\n\n🔗 Consultar, remarcar ou cancelar: ${resultado.link_confirmacao}`;
                 }
                 return respostaFinal;
               }
@@ -3033,22 +3159,25 @@ async function gerarRespostaGemini(
 
           if (name === "criar_agendamento_servico") {
             if (resultado.success) {
+              const dataBr = resultado.data_agendamento_extenso || formatarDataBrNatural(resultado.data_agendamento, true);
+              const horaBr = resultado.hora_inicio_br || formatarHoraBrTexto(resultado.hora_inicio);
               const blocoLink = resultado.link_confirmacao
-                ? `\n\n🔗 *Consultar, remarcar ou cancelar:*\n${resultado.link_confirmacao}`
+                ? `\n\n🔗 Consultar, remarcar ou cancelar: ${resultado.link_confirmacao}`
                 : "";
-              return `✅ *Agendamento Confirmado!*\n\n• *Serviço:* ${resultado.servico_nome}\n• *Profissional:* ${resultado.profissional_nome}\n• *Data:* ${resultado.data_agendamento}\n• *Horário:* ${resultado.hora_inicio} às ${resultado.hora_fim}${blocoLink}\n\nQualquer dúvida ou ajuste, é só chamar por aqui!`;
+              return `✅ Tudo certo! Agendei seu *${resultado.servico_nome}* com *${resultado.profissional_nome}* para *${dataBr}, às ${horaBr}*.${blocoLink}\n\nQualquer dúvida ou ajuste, é só chamar por aqui!`;
             }
             return `Não consegui finalizar esse horário agora: ${resultado.erro || "verifique os horários disponíveis e tente novamente."}`;
           }
 
           if (resultado.success) {
-            const listaProfs = (resultado.profissionais || [])
-              .map((p: any) => {
-                const horarios = (p.horarios_livres || []).slice(0, 8).join(", ") || "Sem horários livres nesta data";
-                return `• *${p.nome}*: ${horarios}`;
-              })
-              .join("\n");
-            return `Para *${resultado.servico_nome}* (R$ ${Number(resultado.valor || 0).toFixed(2)}, cerca de ${resultado.duracao_minutos} min) em *${resultado.data_agendamento}*:\n\n${listaProfs}\n\nSe preferir, posso agendar por aqui ou você pode escolher direto no link: ${resultado.link_agendamento_online}`;
+            const dataBr = resultado.data_agendamento_extenso || formatarDataBrNatural(resultado.data_agendamento, true);
+            const valorBr = Number(resultado.valor || 0).toFixed(2).replace(".", ",");
+            const nomesDisponiveis = (resultado.profissionais_disponiveis || []) as string[];
+            if (nomesDisponiveis.length > 0) {
+              const listaNomes = formatarListaNomesBr(nomesDisponiveis);
+              return `Para *${resultado.servico_nome}* (R$ ${valorBr}, cerca de ${resultado.duracao_minutos} min) em *${dataBr}*, temos disponíveis *${listaNomes}*. Qual horário você gostaria? É só me falar que eu agendo para você!\n\nSe preferir ver a grade completa: ${resultado.link_agendamento_online}`;
+            }
+            return `Para *${resultado.servico_nome}* (R$ ${valorBr}) em *${dataBr}*, não encontrei horários livres no momento. Se quiser, me diga outro dia ou confira direto no link: ${resultado.link_agendamento_online}`;
           }
           return resultado.erro || "Não consegui consultar os horários no momento.";
         }
@@ -3571,16 +3700,18 @@ ${catalogoFormatado}
 3. DIFERENCIAÇÃO ESTRITA ENTRE SERVIÇOS E PRODUTOS:
    - **SERVIÇOS ([SERVIÇO | Agendável]):** Serviços NÃO têm controle de estoque. NUNCA diga que um serviço está "esgotado" ou "sem estoque"!
    - Quando o cliente pedir ou perguntar sobre um **serviço** (ex: "Corte Masculino"):
-     1) Informe o valor, a duração estimada e os profissionais habilitados listados no catálogo.
-     2) Acione imediatamente a ferramenta \`consultar_horarios_servico\` para consultar horários livres reais na agenda para a data desejada (ou para hoje ${hojeFortaleza.dataIso} se não especificada).
-     3) Apresente os horários livres encontrados e ofereça **tanto** a marcação direta por aqui no WhatsApp (confirmando profissional, data e horário via \`criar_agendamento_servico\`) **quanto** o link do Catálogo/Agendamento Online (${catalogoLink}).
+     1) Informe o valor, a duração estimada e acione imediatamente a ferramenta \`consultar_horarios_servico\` para consultar a agenda real para a data desejada (ou para hoje ${formatarDataBrNatural(hojeFortaleza.dataIso, true)} se não especificada).
+     2) **REGRA DE OURO DA DISPONIBILIDADE:** Por padrão, cite **APENAS os nomes das profissionais disponíveis** naquele dia de forma natural e acolhedora (ex: *"Para corte masculino (R$ 78,00, cerca de 45 min) na segunda-feira, dia 7 de dezembro, temos disponíveis a Martinha, a Netinha e a Nira. Qual horário você gostaria? É só me falar que eu agendo para você!"*), junto com o link do Catálogo/Agendamento Online (${catalogoLink}) para quem quiser ver a grade completa.
+     3) **SOMENTE** liste os horários individuais de cada profissional se o cliente pedir explicitamente (ex: *"quais horários a Netinha tem?"*, *"me passa os horários livres"*).
    - **PRODUTOS FÍSICOS ([PRODUTO | ...]):** Apenas produtos físicos validam estoque. Se um produto estiver marcado com [ESGOTADO NO MOMENTO], informe educadamente a indisponibilidade e sugira alternativas similares ativas no catálogo.
 
-4. COMUNICAÇÃO NATURAL PARA WHATSAPP:
-   - Mensagens curtas, agradáveis e fáceis de ler no celular.
+4. COMUNICAÇÃO NATURAL PARA WHATSAPP (PADRÃO BRASILEIRO):
+   - Mensagens curtas, acolhedoras, naturais e fáceis de ler no celular.
+   - **PROIBIÇÃO DE DATA ISO:** NUNCA escreva datas no formato \`AAAA-MM-DD\` (como \`2026-12-07\`) para o cliente! Escreva sempre no formato brasileiro natural por extenso com dia da semana (ex: *"segunda-feira, dia 7 de dezembro"*).
+   - Formate horários de forma natural brasileira (ex: *"9h"*, *"9h30"*, *"14h"*).
+   - Na confirmação de agendamento, use frase fluida e humana (ex: *"✅ Tudo certo! Agendei seu *Corte Masculino* com a *Netinha* para *segunda-feira, dia 7 de dezembro, às 9h*."*), seguida do \`link_confirmacao\` e encerramento cordial.
    - Use negrito com moderação para destacar nomes de itens, horários e valores (ex: *Corte Masculino*, *R$ 40,00*).
-   - Use listas com bullets simples quando listar opções ou horários.
-   - Evite blocos cansativos de texto. Mantenha parágrafos objetivos (2 a 3 parágrafos curtos no máximo).
+   - Evite blocos cansativos de texto ou listas desnecessárias. Mantenha parágrafos objetivos (2 a 3 parágrafos curtos no máximo).
 
 5. CONDUÇÃO DO ATENDIMENTO:
    - **Para Produtos:** Confirme itens/variações/quantidades -> confirme entrega ou retirada (se já houver endereço cadastrado, apenas confirme se deseja usar o endereço cadastrado) -> confirme forma de pagamento -> apresente resumo e acione \`registrar_pedido\`.
