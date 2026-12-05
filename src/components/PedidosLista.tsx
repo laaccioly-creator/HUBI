@@ -159,39 +159,113 @@ export const ehUrlEtiquetaValida = (url?: string | null): boolean => {
   return true;
 };
 
-// Componente de Badge de Restrição Operacional Crítica (TypeSafe Jev)
-export const BadgeRestricaoPedido: React.FC<{ observacao: string | null | undefined; compacto?: boolean }> = ({ observacao, compacto }) => {
+const pedidoElegivelAlertaEntrega = (
+  pedido?: Pedido | null,
+  entregaExtra?: PedidoEntrega | null
+): boolean => {
+  if (!pedido) return false;
+
+  const itens = pedido.itens || pedido.itens_pedido;
+  if (ehPedidoExclusivoServico(itens)) return false;
+
+  const agendamentos = (pedido as { agendamentos?: unknown[]; agendamentos_servicos?: unknown[] }).agendamentos ||
+    (pedido as { agendamentos_servicos?: unknown[] }).agendamentos_servicos;
+  if (Array.isArray(itens) && itens.length > 0) {
+    const temFisico = itens.some((it) => it?.tipo_item !== 'servico');
+    if (!temFisico) return false;
+  } else if (Array.isArray(agendamentos) && agendamentos.length > 0) {
+    return false;
+  }
+
+  const rawPe =
+    entregaExtra ||
+    (pedido as { pedido_entregas?: PedidoEntrega[] | PedidoEntrega | null }).pedido_entregas ||
+    pedido.pedido_entrega;
+  const pe = Array.isArray(rawPe) ? rawPe[0] || null : rawPe || null;
+  const meta = (pedido.metadados || {}) as {
+    tipo_atendimento?: string;
+    provedor_frete?: string;
+    tipo_entrega?: string;
+  };
+  const tipoAtendimentoPed = (pedido as { tipo_atendimento?: string }).tipo_atendimento;
+  const tipoEntregaPed = (pedido as { tipo_entrega?: string }).tipo_entrega;
+  const tipoOperacaoPed = (pedido as { tipo_operacao?: string }).tipo_operacao;
+  const endLower = String(pedido.endereco_entrega || '').toLowerCase();
+
+  const ehRetirada =
+    pe?.tipo_atendimento === 'retirada' ||
+    pe?.provedor === 'retirada_loja' ||
+    meta.tipo_atendimento === 'retirada' ||
+    meta.tipo_entrega === 'retirada' ||
+    meta.provedor_frete === 'retirada_loja' ||
+    tipoAtendimentoPed === 'retirada' ||
+    tipoEntregaPed === 'retirada' ||
+    tipoOperacaoPed === 'retirada' ||
+    pedido.forma_entrega?.tipo === 'retirada' ||
+    endLower.includes('retirada');
+
+  if (ehRetirada) return false;
+
+  return Boolean(
+    pe ||
+      (pedido.endereco_entrega && pedido.endereco_entrega.trim().length > 0) ||
+      pedido.entregador_nome ||
+      Number(pedido.valor_frete || 0) > 0 ||
+      tipoOperacaoPed === 'entrega' ||
+      tipoEntregaPed === 'entrega' ||
+      (pedido.forma_entrega && pedido.forma_entrega.tipo !== 'retirada')
+  );
+};
+
+// Componente de Alerta de Restrição Operacional em Entregas Físicas
+export const BadgeRestricaoPedido: React.FC<{
+  observacao: string | null | undefined;
+  pedido?: Pedido | null;
+  entregaPedido?: PedidoEntrega | null;
+  compacto?: boolean;
+}> = ({ observacao, pedido, entregaPedido, compacto }) => {
   const [restricao, setRestricao] = useState<RestricaoOperacionalPedido | null>(null);
+  const elegivel = pedido ? pedidoElegivelAlertaEntrega(pedido, entregaPedido) : false;
 
   useEffect(() => {
-    if (!observacao) {
+    if (!observacao || !elegivel) {
       setRestricao(null);
       return;
     }
     let ativo = true;
-    orderGuardJevService.analisarObservacao(observacao).then((res) => {
-      if (ativo) setRestricao(res);
-    });
+    orderGuardJevService
+      .analisarObservacao(observacao, { possuiItemFisico: true, ehEntrega: true })
+      .then((res) => {
+        if (ativo) setRestricao(res);
+      });
     return () => {
       ativo = false;
     };
-  }, [observacao]);
+  }, [observacao, elegivel]);
 
-  if (!restricao || !restricao.temRestricao) return null;
+  if (!elegivel || !restricao || !restricao.temRestricao) return null;
 
   if (compacto) {
     return (
       <span
         title={restricao.detalhe}
-        className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-bold border animate-pulse ${
+        className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-bold border ${
           restricao.cor === 'rose'
-            ? 'bg-rose-500/20 text-rose-300 border-rose-500/40'
+            ? 'bg-rose-50 border-rose-300 text-zinc-950 dark:bg-rose-950/40 dark:border-rose-700/60 dark:text-white'
             : restricao.cor === 'amber'
-            ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
-            : 'bg-sky-500/20 text-sky-300 border-sky-500/40'
+            ? 'bg-amber-50 border-amber-300 text-zinc-950 dark:bg-amber-950/40 dark:border-amber-700/60 dark:text-white'
+            : 'bg-sky-50 border-sky-300 text-zinc-950 dark:bg-sky-950/40 dark:border-sky-700/60 dark:text-white'
         }`}
       >
-        <AlertTriangle className="w-2.5 h-2.5" />
+        <AlertTriangle
+          className={`w-3 h-3 shrink-0 ${
+            restricao.cor === 'rose'
+              ? 'text-rose-700 dark:text-rose-400'
+              : restricao.cor === 'amber'
+              ? 'text-amber-700 dark:text-amber-400'
+              : 'text-sky-700 dark:text-sky-400'
+          }`}
+        />
         <span>{restricao.rotulo}</span>
       </span>
     );
@@ -199,25 +273,30 @@ export const BadgeRestricaoPedido: React.FC<{ observacao: string | null | undefi
 
   return (
     <div
-      className={`p-2.5 rounded-2xl border text-xs flex items-start gap-2.5 transition animate-in fade-in ${
+      className={`p-3 rounded-2xl border text-xs flex items-start gap-2.5 transition animate-in fade-in ${
         restricao.cor === 'rose'
-          ? 'bg-rose-950/30 border-rose-500/40 text-rose-200'
+          ? 'bg-rose-50 border-rose-300 text-zinc-950 dark:bg-rose-950/40 dark:border-rose-700/60 dark:text-white'
           : restricao.cor === 'amber'
-          ? 'bg-amber-950/30 border-amber-500/40 text-amber-200'
-          : 'bg-sky-950/30 border-sky-500/40 text-sky-200'
+          ? 'bg-amber-50 border-amber-300 text-zinc-950 dark:bg-amber-950/40 dark:border-amber-700/60 dark:text-white'
+          : 'bg-sky-50 border-sky-300 text-zinc-950 dark:bg-sky-950/40 dark:border-sky-700/60 dark:text-white'
       }`}
     >
-      <AlertTriangle className={`w-4 h-4 shrink-0 mt-0.5 ${
-        restricao.cor === 'rose' ? 'text-rose-400' : restricao.cor === 'amber' ? 'text-amber-400' : 'text-sky-400'
-      }`} />
+      <AlertTriangle
+        className={`w-4 h-4 shrink-0 mt-0.5 ${
+          restricao.cor === 'rose'
+            ? 'text-rose-700 dark:text-rose-400'
+            : restricao.cor === 'amber'
+            ? 'text-amber-700 dark:text-amber-400'
+            : 'text-sky-700 dark:text-sky-400'
+        }`}
+      />
       <div className="space-y-0.5">
         <div className="flex items-center gap-1.5">
-          <span className="font-black text-[11px] uppercase tracking-wide">{restricao.rotulo}</span>
-          <span className="text-[9px] px-1 py-0.2 rounded bg-black/40 text-slate-300 font-bold">
-            Jev Guard
+          <span className="font-bold text-xs uppercase tracking-wide text-zinc-950 dark:text-white">
+            {restricao.rotulo}
           </span>
         </div>
-        <p className="text-[11px] text-slate-300 leading-tight">
+        <p className="text-xs text-zinc-950 dark:text-white leading-snug">
           &ldquo;{restricao.detalhe}&rdquo;
         </p>
       </div>
@@ -3653,8 +3732,12 @@ export const PedidosLista: React.FC = () => {
                     <span>Exibir no recibo</span>
                   </label>
 
-                  {/* Alerta de Restrição Operacional Jev TypeSafe */}
-                  <BadgeRestricaoPedido observacao={observacaoTexto} />
+                  {/* Alerta de Restrição Operacional em Entrega Física */}
+                  <BadgeRestricaoPedido
+                    observacao={observacaoTexto}
+                    pedido={pedidoSelecionado}
+                    entregaPedido={entregaPedido}
+                  />
                 </div>
               </div>
 
@@ -5004,7 +5087,11 @@ export const PedidosLista: React.FC = () => {
                               {pedido.cliente?.nome || 'Cliente Avulso (Balcão)'}
                             </span>
                             {pedido.observacoes && (
-                              <BadgeRestricaoPedido observacao={pedido.observacoes} compacto={true} />
+                              <BadgeRestricaoPedido
+                                observacao={pedido.observacoes}
+                                pedido={pedido}
+                                compacto={true}
+                              />
                             )}
                           </div>
                         </td>

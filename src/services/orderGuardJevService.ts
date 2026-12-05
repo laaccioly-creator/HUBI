@@ -16,6 +16,11 @@ export interface RestricaoOperacionalPedido {
   avaliadoPorJev: boolean;
 }
 
+export interface ContextoPedidoGuard {
+  possuiItemFisico?: boolean;
+  ehEntrega?: boolean;
+}
+
 const cacheRestricoes = new Map<string, RestricaoOperacionalPedido | null>();
 
 export const orderGuardJevService = {
@@ -23,12 +28,23 @@ export const orderGuardJevService = {
    * Avalia as observações do pedido com Jev (TypeSafe) para detectar
    * restrições operacionais críticas (alergias, prazos de entrega, fragilidade).
    */
-  async analisarObservacao(observacao: string | null | undefined): Promise<RestricaoOperacionalPedido | null> {
+  async analisarObservacao(
+    observacao: string | null | undefined,
+    contexto?: ContextoPedidoGuard
+  ): Promise<RestricaoOperacionalPedido | null> {
     if (!observacao || observacao.trim().length < 3) {
       return null;
     }
 
     const textoLimpo = observacao.trim();
+    if (/^agendado\s+via\s+(whatsapp|cat[aá]logo)/i.test(textoLimpo)) {
+      return null;
+    }
+
+    if (contexto && (contexto.possuiItemFisico === false || contexto.ehEntrega === false)) {
+      return null;
+    }
+
     if (cacheRestricoes.has(textoLimpo)) {
       return cacheRestricoes.get(textoLimpo)!;
     }

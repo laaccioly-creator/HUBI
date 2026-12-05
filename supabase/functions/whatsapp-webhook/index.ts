@@ -2844,7 +2844,7 @@ async function criarAgendamentoServicoNoBanco(
         valor_pago: 0,
         saldo_devedor: valorTotal,
         estoque_baixado: false,
-        observacoes: `Agendado via WhatsApp (Rubi IA) — ${dataAg} às ${horaInicioStr}`,
+        observacoes: "Agendado via WhatsApp (Rubi IA)",
         data_venda: new Date().toISOString()
       })
       .select("id, numero_pedido")
