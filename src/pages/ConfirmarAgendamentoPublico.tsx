@@ -873,11 +873,20 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
                 href={linkWhatsAppLoja}
                 target="_blank"
                 rel="noreferrer"
-                className="w-full h-11 px-4 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black font-bold text-sm border border-emerald-400 transition flex items-center justify-center gap-2 shadow-xs"
+                className="w-full h-11 px-4 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-700 font-semibold text-sm border border-emerald-200 transition flex items-center justify-center gap-2"
               >
                 <MessageCircle className="w-4 h-4" />
                 <span>Falar com {agendamento.loja_nome} no WhatsApp</span>
               </a>
+            )}
+            {agendamento.loja_slug && (
+              <Link
+                to={`/catalog/${agendamento.loja_slug}`}
+                className="w-full h-11 px-4 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-sm shadow-sm transition-all flex items-center justify-center gap-2"
+              >
+                <Store className="w-4 h-4" />
+                <span>Catálogo Online</span>
+              </Link>
             )}
           </div>
         ) : (
@@ -915,31 +924,51 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
                 </div>
               )}
 
-              {/* BOTÃO 2: Remarcar Horário */}
-              {podeRemarcar && !remarcando && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    const hojeStr = diasDisponiveisRemarcacao[0]?.data || '';
-                    const dataAgendamentoNaJanela = diasDisponiveisRemarcacao.some(
-                      (d) => d.data === agendamento.data_agendamento
-                    );
-                    const dataInicial =
-                      agendamento.data_agendamento &&
-                      agendamento.data_agendamento > hojeStr &&
-                      dataAgendamentoNaJanela
-                        ? agendamento.data_agendamento
-                        : hojeStr;
-                    setErro(null);
-                    setMensagemSucesso(null);
-                    setRemarcando(true);
-                    setNovaData(dataInicial);
-                  }}
-                  className="w-full h-11 px-4 rounded-xl bg-white hover:bg-slate-50 text-slate-800 border border-slate-300 font-semibold text-sm shadow-sm transition flex items-center justify-center gap-2 cursor-pointer"
+              {/* BOTÃO 2 & CTA CATÁLOGO ONLINE */}
+              {((podeRemarcar && !remarcando) || agendamento.loja_slug) && (
+                <div
+                  className={`grid gap-3 ${
+                    podeRemarcar && !remarcando && agendamento.loja_slug
+                      ? 'grid-cols-1 sm:grid-cols-2'
+                      : 'grid-cols-1'
+                  }`}
                 >
-                  <Clock className="w-4 h-4 text-amber-600" />
-                  <span>Remarcar Horário</span>
-                </button>
+                  {podeRemarcar && !remarcando && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const hojeStr = diasDisponiveisRemarcacao[0]?.data || '';
+                        const dataAgendamentoNaJanela = diasDisponiveisRemarcacao.some(
+                          (d) => d.data === agendamento.data_agendamento
+                        );
+                        const dataInicial =
+                          agendamento.data_agendamento &&
+                          agendamento.data_agendamento > hojeStr &&
+                          dataAgendamentoNaJanela
+                            ? agendamento.data_agendamento
+                            : hojeStr;
+                        setErro(null);
+                        setMensagemSucesso(null);
+                        setRemarcando(true);
+                        setNovaData(dataInicial);
+                      }}
+                      className="w-full h-11 px-4 rounded-xl bg-white hover:bg-slate-50 text-slate-900 border border-slate-300 font-semibold text-sm shadow-sm transition flex items-center justify-center gap-2 cursor-pointer"
+                    >
+                      <Clock className="w-4 h-4 text-amber-600" />
+                      <span>Remarcar Horário</span>
+                    </button>
+                  )}
+
+                  {agendamento.loja_slug && (
+                    <Link
+                      to={`/catalog/${agendamento.loja_slug}`}
+                      className="w-full h-11 px-4 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-sm shadow-sm transition-all flex items-center justify-center gap-2"
+                    >
+                      <Store className="w-4 h-4" />
+                      <span>Catálogo Online</span>
+                    </Link>
+                  )}
+                </div>
               )}
 
               {/* BOTÃO 3: Cancelar Atendimento */}
@@ -1173,18 +1202,6 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
             <MessageCircle className="w-4 h-4" />
             <span>Falar com {agendamento.loja_nome} no WhatsApp</span>
           </a>
-        )}
-
-        {/* Link para o catálogo da loja */}
-        {agendamento.loja_slug && (
-          <div className="pt-2 text-center">
-            <Link
-              to={`/catalog/${agendamento.loja_slug}`}
-              className="text-sm font-medium text-slate-600 hover:text-emerald-600 transition"
-            >
-              ← Ver mais produtos e serviços em <strong className="font-semibold text-slate-900">{agendamento.loja_nome}</strong>
-            </Link>
-          </div>
         )}
       </div>
     </div>

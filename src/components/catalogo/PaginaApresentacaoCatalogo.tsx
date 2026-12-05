@@ -287,9 +287,9 @@ export const PaginaApresentacaoCatalogo: React.FC<PaginaApresentacaoCatalogoProp
             <div className="absolute inset-0 bg-gradient-to-t from-black/70 via-black/25 to-black/40 z-10 pointer-events-none" />
 
             {/* Conteúdo Central Discreto e Elegante com Tipografia Branca */}
-            <div className="relative z-20 max-w-4xl mx-auto px-12 sm:px-16 pt-36 sm:pt-44 pb-16 flex flex-col items-center text-center space-y-5 text-white">
-              <div className="space-y-3 max-w-2xl">
-                <h1 className="text-3xl sm:text-4xl md:text-5xl font-semibold tracking-tight leading-tight text-white drop-shadow-md">
+            <div className="relative z-20 w-full max-w-4xl mx-auto px-16 sm:px-20 md:px-24 pt-36 sm:pt-44 pb-16 flex flex-col items-center text-center space-y-5 text-white">
+              <div className="space-y-3 w-full max-w-2xl mx-auto">
+                <h1 className="text-2xl sm:text-4xl md:text-5xl font-bold tracking-tight leading-[1.15] text-balance text-white drop-shadow-md">
                   {formatarTituloEspecialidade(slideAtual.nome)}
                 </h1>
                 <div className="w-10 h-0.5 bg-white/75 rounded-full mx-auto" />
