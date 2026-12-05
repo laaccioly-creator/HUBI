@@ -2322,53 +2322,22 @@ export const agendamentoService = {
     loja: Loja,
     tipo: 'confirmacao_criacao' | 'lembrete'
   ): string {
+    const temEtapasCombo =
+      Boolean(agendamento.combo_multi_dias) ||
+      (agendamento.alocacoes_equipe?.length || 0) > 0;
+
+    if (temEtapasCombo) {
+      return this.gerarMensagemWhatsappAgendaComboConfirmada(
+        agendamento,
+        loja,
+        tipo === 'lembrete' ? 'lembrete' : 'confirmacao'
+      );
+    }
+
     const nomeLoja = loja.nome_fantasia || 'Nossa Loja';
     const dataFormatada = formatarDataPtBr(agendamento.data_agendamento);
     const nomeServico = agendamento.produto?.nome || 'Serviço Agendado';
-    const alocsOrdenadas = [...(agendamento.alocacoes_equipe || [])].sort(
-      (a, b) =>
-        (a.data_execucao || agendamento.data_agendamento).localeCompare(
-          b.data_execucao || agendamento.data_agendamento
-        ) ||
-        a.data_hora_inicio.localeCompare(b.data_hora_inicio)
-    );
-    const datasDistintasAloc = new Set(
-      alocsOrdenadas.map((al) => al.data_execucao || extrairDataExecucaoDeAlocacao(al.data_hora_inicio, agendamento.data_agendamento))
-    );
-    const ehMultiDias = Boolean(agendamento.combo_multi_dias) || datasDistintasAloc.size > 1;
-    const blocoCronogramaMultiDias =
-      ehMultiDias && alocsOrdenadas.length > 0
-        ? alocsOrdenadas
-            .map((al) => {
-              const dtExec = formatarDataPtBr(
-                al.data_execucao || extrairDataExecucaoDeAlocacao(al.data_hora_inicio, agendamento.data_agendamento)
-              );
-              const hi = new Date(al.data_hora_inicio);
-              const hf = new Date(al.data_hora_fim);
-              const hIniFmt = Number.isNaN(hi.getTime())
-                ? '--:--'
-                : `${String(hi.getHours()).padStart(2, '0')}:${String(hi.getMinutes()).padStart(2, '0')}`;
-              const hFimFmt = Number.isNaN(hf.getTime())
-                ? '--:--'
-                : `${String(hf.getHours()).padStart(2, '0')}:${String(hf.getMinutes()).padStart(2, '0')}`;
-              const etNome = al.etapa?.nome_etapa || 'Etapa';
-              const profNome = al.profissional?.nome_completo || 'A confirmar';
-              return `• ${dtExec} (${hIniFmt}–${hFimFmt}) — ${etNome} (${profNome})`;
-            })
-            .join('\n')
-        : null;
-    const resumoEquipe =
-      agendamento.modo_atendimento === 'equipe' && agendamento.alocacoes_equipe && agendamento.alocacoes_equipe.length > 0
-        ? agendamento.alocacoes_equipe
-            .map((al) => {
-              const etNome = al.etapa?.nome_etapa || 'Etapa';
-              const profNome = al.profissional?.nome_completo || 'A definir pela coordenação';
-              return `${etNome}: ${profNome}`;
-            })
-            .join(' | ')
-        : null;
     const nomeProfissional =
-      resumoEquipe ||
       agendamento.profissional?.nome_completo ||
       (agendamento.modo_atendimento === 'equipe' ? 'Equipe Especializada' : 'Profissional Designado');
     const horaInicioFmt = (agendamento.hora_inicio || '').slice(0, 5);
@@ -2388,11 +2357,11 @@ export const agendamentoService = {
 
 Olá, *${agendamento.cliente_nome}*! Seu horário foi reservado com sucesso:${blocoDataEvento}
 
-📅 *Data Principal:* ${dataFormatada}
+📅 *Data:* ${dataFormatada}
 ⏰ *Horário:* ${horaInicioFmt} às ${horaFimFmt}
 ✂️ *Serviço:* ${nomeServico}
-👤 *Profissional / Equipe:* ${nomeProfissional}
-📍 *Local:* ${localTexto}${blocoCronogramaMultiDias ? `\n\n🗓️ *Cronograma das Etapas:*\n${blocoCronogramaMultiDias}` : ''}
+👤 *Profissional:* ${nomeProfissional}
+📍 *Local:* ${localTexto}
 
 📲 *Gerencie seu agendamento (Confirmar / Remarcar / Cancelar):*
 ${linkPublico}
@@ -5083,7 +5052,8 @@ Acesse a *Agenda de Serviços* no sistema e clique em *"Montar / Resolver Equipe
    */
   gerarMensagemWhatsappAgendaComboConfirmada(
     agendamento: AgendamentoServico,
-    loja: Partial<Loja>
+    loja: Partial<Loja>,
+    modo: 'confirmacao' | 'lembrete' = 'confirmacao'
   ): string {
     const nomeLoja = loja.nome_fantasia || 'Nossa Loja';
     const nomeCliente = agendamento.cliente_nome || 'Cliente';
@@ -5142,9 +5112,18 @@ Acesse a *Agenda de Serviços* no sistema e clique em *"Montar / Resolver Equipe
         }\n`
       : '\n';
 
-    return `✨ *Cronograma do Combo Confirmado - ${nomeLoja}*
+    const tituloMensagem =
+      modo === 'lembrete'
+        ? `⏰ *Lembrete de Cronograma - ${nomeLoja}*`
+        : `✨ *Cronograma do Combo Confirmado - ${nomeLoja}*`;
+    const saudacaoMensagem =
+      modo === 'lembrete'
+        ? `Olá, *${nomeCliente}*! Lembrando os horários do seu pacote *${nomeServico}*:`
+        : `Olá, *${nomeCliente}*! Organizamos e confirmamos todos os horários do seu pacote *${nomeServico}*:`;
 
-Olá, *${nomeCliente}*! Organizamos e confirmamos todos os horários do seu pacote *${nomeServico}*:
+    return `${tituloMensagem}
+
+${saudacaoMensagem}
 ${blocoDataEvento}
 ${blocosDias || `📅 *${formatarDataPtBr(agendamento.data_agendamento)}* às ${(agendamento.hora_inicio || '').slice(0, 5)}`}
 

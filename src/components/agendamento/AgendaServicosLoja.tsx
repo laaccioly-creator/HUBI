@@ -550,7 +550,22 @@ export const AgendaServicosLoja: React.FC = () => {
     }
 
     setEnviandoWppId(agendamento.id);
-    const mensagem = agendamentoService.gerarMensagemWhatsappAgendamento(agendamento, loja, tipo);
+    let agendamentoParaMensagem = agendamento;
+    if (
+      (agendamento.combo_multi_dias || agendamento.modo_atendimento === 'equipe') &&
+      (!agendamento.alocacoes_equipe || agendamento.alocacoes_equipe.length === 0)
+    ) {
+      try {
+        const [hidratado] = await agendamentoService.hidratarAgendamentosEmMemoria(
+          [agendamento as unknown as Record<string, unknown>],
+          loja.id
+        );
+        if (hidratado) agendamentoParaMensagem = hidratado;
+      } catch {
+        // Segue com o objeto em memória
+      }
+    }
+    const mensagem = agendamentoService.gerarMensagemWhatsappAgendamento(agendamentoParaMensagem, loja, tipo);
 
     try {
       const resp = await whatsappWalletService.dispararNotificacaoHibrida({
