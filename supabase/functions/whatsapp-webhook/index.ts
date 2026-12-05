@@ -4,6 +4,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import lamejs from "https://esm.sh/lamejs@1.2.1";
 import { resolverTokenMetaReceptivo } from "../_shared/whatsappMetaConfig.ts";
 
 // Declaração global para suporte a background tasks no Supabase Deno EdgeRuntime
@@ -503,6 +504,7 @@ async function processarEventoWhatsApp(payload: any) {
   const audioMimeTypeRaw = message.audio?.mime_type || "audio/ogg";
 
   // Extrair texto da mensagem (suporte a texto simples, botões ou cliques interativos)
+  const interactiveButtonReplyId = String(message.interactive?.button_reply?.id || "").trim();
   const textoMensagem = (
     message.text?.body ||
     message.button?.text ||
@@ -784,11 +786,13 @@ async function processarEventoWhatsApp(payload: any) {
 
   // 3.1. Gestão de Sessões Contextuais (whatsapp_sessoes) com Timeout de Inatividade (40 minutos)
   let sessaoId: string | null = null;
+  let isNovaSessao = false;
+  let respostaVozAtiva = false;
 
   try {
     const { data: sessaoAtiva } = await supabaseAdmin
       .from("whatsapp_sessoes")
-      .select("id, status, atualizado_em, criado_em")
+      .select("id, status, atualizado_em, criado_em, resposta_voz_ativa")
       .eq("loja_id", loja.id)
       .eq("numero_cliente", fromCliente)
       .eq("status", "ativo")
@@ -814,6 +818,7 @@ async function processarEventoWhatsApp(payload: any) {
             loja_id: loja.id,
             numero_cliente: fromCliente,
             status: "ativo",
+            resposta_voz_ativa: false,
             criado_em: dataAtualIso,
             atualizado_em: dataAtualIso
           })
@@ -821,9 +826,12 @@ async function processarEventoWhatsApp(payload: any) {
           .single();
 
         sessaoId = novaSessao?.id || null;
+        isNovaSessao = true;
+        respostaVozAtiva = false;
       } else {
         // Sessão ativa e dentro da janela: revalida e atualiza timestamp
         sessaoId = sessaoAtiva.id;
+        respostaVozAtiva = Boolean(sessaoAtiva.resposta_voz_ativa);
         await supabaseAdmin
           .from("whatsapp_sessoes")
           .update({ atualizado_em: dataAtualIso })
@@ -837,6 +845,7 @@ async function processarEventoWhatsApp(payload: any) {
           loja_id: loja.id,
           numero_cliente: fromCliente,
           status: "ativo",
+          resposta_voz_ativa: false,
           criado_em: dataAtualIso,
           atualizado_em: dataAtualIso
         })
@@ -844,6 +853,8 @@ async function processarEventoWhatsApp(payload: any) {
         .single();
 
       sessaoId = novaSessao?.id || null;
+      isNovaSessao = true;
+      respostaVozAtiva = false;
     }
 
     // Gravar mensagem do cliente no histórico contextual da sessão
@@ -965,6 +976,130 @@ async function processarEventoWhatsApp(payload: any) {
           conteudo: msgHandoff,
           metadata: { tipo: "handoff_humano" }
         });
+    }
+    return;
+  }
+
+  // 7.1. Controle opt-in de Leitura em Voz Alta (TTS Puro) sem gastar tokens de LLM
+  const textoNormVoz = textoMensagemEfetivo
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+
+  const querAtivarVoz =
+    interactiveButtonReplyId === "rubi_ativar_voz" ||
+    (!escolhaExplicitaUnidade && /\b(ativar voz|quero audio|resposta por voz|responder por voz|modo voz|ativar audio)\b/i.test(textoNormVoz));
+
+  const querDesativarVoz =
+    interactiveButtonReplyId === "rubi_desativar_voz" ||
+    /\b(desativar voz|so texto|somente texto|sem audio|desligar voz|desativar audio|modo texto)\b/i.test(textoNormVoz);
+
+  const pediuAudioNaMensagem =
+    /\b(manda audio|mande audio|responde em audio|responda em audio|em audio|por audio|por voz|quero ouvir)\b/i.test(textoNormVoz);
+
+  if (querAtivarVoz && !querDesativarVoz) {
+    if (sessaoId) {
+      await supabaseAdmin
+        .from("whatsapp_sessoes")
+        .update({ resposta_voz_ativa: true, atualizado_em: dataAtualIso })
+        .eq("id", sessaoId)
+        .eq("loja_id", loja.id);
+    }
+
+    const msgVozAtivada =
+      "Voz ativada! Pode falar ou digitar como posso te ajudar.";
+
+    let envioOk = false;
+    if (tokenMetaEfetivo) {
+      const audioConfirmacaoEnviado = loja.gemini_api_key
+        ? await enviarApenasAudioTtsMeta(
+            rawPhoneId,
+            tokenMetaEfetivo,
+            fromCliente,
+            msgVozAtivada,
+            loja.gemini_api_key
+          )
+        : false;
+
+      if (audioConfirmacaoEnviado) {
+        await enviarMensagemInterativaBotaoMeta(
+          rawPhoneId,
+          tokenMetaEfetivo,
+          fromCliente,
+          "Modo de voz ativo. Se quiser voltar para texto, toque no botão abaixo:",
+          [{ id: "rubi_desativar_voz", title: "🔇 Voltar para texto" }],
+          ""
+        );
+        envioOk = true;
+      } else {
+        envioOk = await enviarMensagemInterativaBotaoMeta(
+          rawPhoneId,
+          tokenMetaEfetivo,
+          fromCliente,
+          msgVozAtivada,
+          [{ id: "rubi_desativar_voz", title: "🔇 Voltar para texto" }],
+          ""
+        );
+      }
+    }
+
+    if (envioOk) {
+      if (sessaoId) {
+        await supabaseAdmin
+          .from("whatsapp_mensagens")
+          .insert({
+            sessao_id: sessaoId,
+            loja_id: loja.id,
+            origem: "model",
+            conteudo: msgVozAtivada,
+            metadata: { tipo: "ativar_voz", modo_voz: true }
+          });
+      }
+      await salvarMensagemIa(supabaseAdmin, conversa.id, loja.id, msgVozAtivada);
+      await supabaseAdmin.rpc("incrementar_consumo_whatsapp", {
+        p_loja_id: loja.id,
+        p_mes: mesAtual,
+        p_nova_conversa: isNovaConversa
+      });
+    }
+    return;
+  }
+
+  if (querDesativarVoz) {
+    if (sessaoId) {
+      await supabaseAdmin
+        .from("whatsapp_sessoes")
+        .update({ resposta_voz_ativa: false, atualizado_em: dataAtualIso })
+        .eq("id", sessaoId)
+        .eq("loja_id", loja.id);
+    }
+
+    const msgVozDesativada =
+      "Tudo certo! Modo de voz desativado. Voltarei a responder apenas por texto.";
+
+    const envioOk = tokenMetaEfetivo
+      ? await enviarMensagemMeta(rawPhoneId, tokenMetaEfetivo, fromCliente, msgVozDesativada)
+      : false;
+
+    if (envioOk) {
+      if (sessaoId) {
+        await supabaseAdmin
+          .from("whatsapp_mensagens")
+          .insert({
+            sessao_id: sessaoId,
+            loja_id: loja.id,
+            origem: "model",
+            conteudo: msgVozDesativada,
+            metadata: { tipo: "desativar_voz", modo_voz: false }
+          });
+      }
+      await salvarMensagemIa(supabaseAdmin, conversa.id, loja.id, msgVozDesativada);
+      await supabaseAdmin.rpc("incrementar_consumo_whatsapp", {
+        p_loja_id: loja.id,
+        p_mes: mesAtual,
+        p_nova_conversa: isNovaConversa
+      });
     }
     return;
   }
@@ -1096,13 +1231,35 @@ async function processarEventoWhatsApp(payload: any) {
     return;
   }
 
-  // 14. Enviar Resposta via Meta Cloud API
-  const envioSucesso = await enviarMensagemMeta(
-    rawPhoneId,
-    tokenMetaEfetivo,
-    fromCliente,
-    respostaGemini
-  );
+  // 14. Enviar Resposta via Meta Cloud API (TTS puro opt-in, botão interativo na saudação inicial ou texto padrão)
+  const usarVoz = respostaVozAtiva || pediuAudioNaMensagem;
+  let envioSucesso = false;
+
+  if (usarVoz) {
+    envioSucesso = await enviarRespostaComTtsMeta(
+      rawPhoneId,
+      tokenMetaEfetivo,
+      fromCliente,
+      respostaGemini,
+      loja.gemini_api_key
+    );
+  } else if (isNovaSessao) {
+    envioSucesso = await enviarMensagemInterativaBotaoMeta(
+      rawPhoneId,
+      tokenMetaEfetivo,
+      fromCliente,
+      respostaGemini,
+      [{ id: "rubi_ativar_voz", title: "🔊 Ativar voz" }],
+      "\n\nSe preferir ouvir minhas respostas em áudio, toque no botão abaixo:"
+    );
+  } else {
+    envioSucesso = await enviarMensagemMeta(
+      rawPhoneId,
+      tokenMetaEfetivo,
+      fromCliente,
+      respostaGemini
+    );
+  }
 
   if (envioSucesso) {
     // 15. Gravar resposta da IA no histórico da sessão (whatsapp_mensagens) e na conversa do painel
@@ -1193,6 +1350,414 @@ async function enviarMensagemMeta(
   } catch (err: any) {
     console.error("[WhatsAppWebhook] Falha de rede ao enviar Meta:", err?.message);
     return false;
+  }
+}
+
+/**
+ * Envia mensagem com botão interativo oficial da Meta Cloud API (type: "interactive").
+ * Faz fallback automático para texto simples caso o corpo ultrapasse 1024 caracteres ou a API recuse.
+ */
+async function enviarMensagemInterativaBotaoMeta(
+  metaPhoneNumberId: string,
+  metaAccessToken: string,
+  destinatario: string,
+  textoCorpo: string,
+  botoes: Array<{ id: string; title: string }>,
+  sufixoTexto = "\n\nSe preferir ouvir minhas respostas em áudio, toque no botão abaixo:"
+): Promise<boolean> {
+  try {
+    const corpoBase = (textoCorpo || "").trim();
+    if (!corpoBase) return false;
+
+    const corpoComConvite = sufixoTexto ? `${corpoBase}${sufixoTexto}` : corpoBase;
+    if (corpoComConvite.length > 1024 || botoes.length === 0) {
+      return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, corpoBase);
+    }
+
+    const url = `https://graph.facebook.com/v21.0/${metaPhoneNumberId}/messages`;
+    const response = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${metaAccessToken}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: destinatario,
+        type: "interactive",
+        interactive: {
+          type: "button",
+          body: { text: corpoComConvite },
+          action: {
+            buttons: botoes.slice(0, 3).map((b) => ({
+              type: "reply",
+              reply: {
+                id: b.id.slice(0, 256),
+                title: b.title.slice(0, 20)
+              }
+            }))
+          }
+        }
+      })
+    });
+
+    if (!response.ok) {
+      const errData = await response.json().catch(() => ({}));
+      console.warn("[WhatsAppWebhook] Falha ao enviar botão interativo Meta, usando texto:", JSON.stringify(errData));
+      return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, corpoBase);
+    }
+
+    return true;
+  } catch (err: any) {
+    console.warn("[WhatsAppWebhook] Erro em enviarMensagemInterativaBotaoMeta, usando texto:", err?.message);
+    return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, textoCorpo);
+  }
+}
+
+/**
+ * Função pura (zero tokens de LLM) que higieniza o texto para leitura curta em TTS (máx. 280 chars).
+ */
+function prepararTextoLeituraCurta(texto: string, maxChars = 280): string {
+  if (!texto) return "";
+
+  let limpo = texto
+    .replace(/\[PRODUTOS(?:_RECOMENDADOS)?:\s*[^\]]+\]/gi, "")
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/\bwww\.\S+/gi, "")
+    .replace(/R\$\s*(\d+(?:\.\d{3})*),(\d{2})/g, (_m, reais, centavos) => {
+      const reaisLimpo = String(reais).replace(/\./g, "");
+      const cent = parseInt(centavos, 10);
+      if (cent === 0) return `${reaisLimpo} reais`;
+      return `${reaisLimpo} reais e ${cent} centavos`;
+    })
+    .replace(/R\$\s*(\d+)/g, "$1 reais")
+    .replace(/[*_~`#>]/g, "")
+    .replace(/[•▪◦]/g, ", ")
+    .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, "")
+    .replace(/\r?\n+/g, ". ")
+    .replace(/\s*\.\s*\./g, ".")
+    .replace(/,\s*\./g, ".")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+
+  if (!limpo) return "";
+  if (limpo.length <= maxChars) return limpo;
+
+  const trecho = limpo.slice(0, maxChars);
+  const minCorte = Math.floor(maxChars * 0.4);
+  const ultimoPonto = Math.max(
+    trecho.lastIndexOf("."),
+    trecho.lastIndexOf("!"),
+    trecho.lastIndexOf("?")
+  );
+
+  if (ultimoPonto >= minCorte) {
+    return trecho.slice(0, ultimoPonto + 1).trim();
+  }
+
+  const ultimoEspaco = trecho.lastIndexOf(" ");
+  if (ultimoEspaco > 0) {
+    return `${trecho.slice(0, ultimoEspaco).trim()}.`;
+  }
+
+  return trecho.trim();
+}
+
+function respostaPrecisaComplementoTexto(textoOriginal: string, textoCurto: string): boolean {
+  if (!textoOriginal) return false;
+  if (/https?:\/\/|www\./i.test(textoOriginal)) return true;
+  const qtdHorarios = (textoOriginal.match(/\b\d{2}:\d{2}\b/g) || []).length;
+  const qtdBullets = (textoOriginal.match(/(^|\n)\s*[•*-]\s+/g) || []).length;
+  if (qtdHorarios >= 3 || qtdBullets >= 3) return true;
+  return textoOriginal.trim().length > textoCurto.length + 60;
+}
+
+function validarAssinaturaMp3(bytes: Uint8Array): boolean {
+  if (!bytes || bytes.length <= 1000) return false;
+  const ehId3 = bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33;
+  const ehMpegSync =
+    bytes[0] === 0xff &&
+    (bytes[1] === 0xfb || bytes[1] === 0xf3 || bytes[1] === 0xf2 || bytes[1] === 0xfa);
+  return ehId3 || ehMpegSync;
+}
+
+async function sintetizarAudioGeminiTts(
+  apiKey: string,
+  textoLimpo: string
+): Promise<{ bytes: Uint8Array; mimeType: string; filename: string } | null> {
+  const modelosTts = ["gemini-3.8-flash-tts", "gemini-2.5-flash-preview-tts"];
+  const promptTts = `Leia exatamente o texto abaixo em voz alta em português do Brasil, sem adicionar nada:\n\n${textoLimpo}`;
+
+  for (const modelo of modelosTts) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15000);
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(apiKey)}`;
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: promptTts }] }],
+          generationConfig: {
+            responseModalities: ["AUDIO"],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName: "Aoede"
+                }
+              }
+            }
+          }
+        })
+      });
+
+      if (!resp.ok) {
+        const errBody = await resp.text().catch(() => "");
+        console.warn(`[WhatsAppWebhook] TTS ${modelo} HTTP ${resp.status}: ${errBody.slice(0, 180)}`);
+        continue;
+      }
+
+      const data = await resp.json();
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const audioPart = parts.find((p: any) => p?.inlineData?.data);
+      const inlineData = audioPart?.inlineData;
+      if (!inlineData?.data) continue;
+
+      const binary = atob(String(inlineData.data).replace(/\s+/g, ""));
+      const rawBytes = new Uint8Array(binary.length);
+      for (let i = 0; i < binary.length; i++) {
+        rawBytes[i] = binary.charCodeAt(i);
+      }
+
+      const mimeRaw = String(inlineData.mimeType || "audio/L16;rate=24000");
+      const mimeLower = mimeRaw.toLowerCase();
+
+      if (mimeLower.includes("pcm") || mimeLower.includes("l16") || (mimeLower.includes("wav") && rawBytes.length > 44)) {
+        const ehWav = mimeLower.includes("wav") && rawBytes.length > 44;
+        const pcmBytes = ehWav ? rawBytes.subarray(44) : rawBytes;
+        const rateMatch = mimeRaw.match(/rate=(\d+)/i);
+        const sampleRate = !ehWav && rateMatch?.[1] ? parseInt(rateMatch[1], 10) : 24000;
+
+        const Mp3Encoder = (lamejs as any)?.Mp3Encoder || (lamejs as any)?.default?.Mp3Encoder;
+        if (!Mp3Encoder) {
+          console.warn("[WhatsAppWebhook] Mp3Encoder indisponível em lamejs.");
+          continue;
+        }
+
+        const numSamples = Math.floor(pcmBytes.byteLength / 2);
+        if (numSamples <= 0) continue;
+
+        const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, pcmBytes.byteLength);
+        const samples = new Int16Array(numSamples);
+        for (let i = 0; i < numSamples; i++) {
+          samples[i] = view.getInt16(i * 2, true);
+        }
+
+        const mp3enc = new Mp3Encoder(1, sampleRate, 128);
+        const blockSize = 1152;
+        const mp3Chunks: Uint8Array[] = [];
+
+        for (let i = 0; i < samples.length; i += blockSize) {
+          const slice = samples.subarray(i, i + blockSize);
+          const buf = mp3enc.encodeBuffer(slice);
+          if (buf && buf.length > 0) {
+            const chunk = ArrayBuffer.isView(buf)
+              ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+              : new Uint8Array(buf);
+            mp3Chunks.push(chunk);
+          }
+        }
+
+        const endBuf = mp3enc.flush();
+        if (endBuf && endBuf.length > 0) {
+          const endChunk = ArrayBuffer.isView(endBuf)
+            ? new Uint8Array(endBuf.buffer, endBuf.byteOffset, endBuf.byteLength)
+            : new Uint8Array(endBuf);
+          mp3Chunks.push(endChunk);
+        }
+
+        const totalLen = mp3Chunks.reduce((acc, c) => acc + c.length, 0);
+        const mp3Bytes = new Uint8Array(totalLen);
+        let offset = 0;
+        for (const chunk of mp3Chunks) {
+          mp3Bytes.set(chunk, offset);
+          offset += chunk.length;
+        }
+
+        if (!validarAssinaturaMp3(mp3Bytes)) {
+          console.warn(`[WhatsAppWebhook] MP3 gerado inválido ou curto demais (${mp3Bytes.length} bytes). Abortando envio de áudio.`);
+          continue;
+        }
+
+        return { bytes: mp3Bytes, mimeType: "audio/mpeg", filename: "rubi-resposta.mp3" };
+      }
+
+      const mimeLimpo = mimeRaw.split(";")[0].trim() || "audio/mpeg";
+      if ((mimeLimpo === "audio/mpeg" || mimeLimpo === "audio/mp3") && !validarAssinaturaMp3(rawBytes)) {
+        console.warn(`[WhatsAppWebhook] MP3 direto inválido (${rawBytes.length} bytes). Abortando envio de áudio.`);
+        continue;
+      }
+
+      if (rawBytes.length <= 1000) {
+        console.warn(`[WhatsAppWebhook] Áudio gerado curto demais (${rawBytes.length} bytes). Abortando envio de áudio.`);
+        continue;
+      }
+
+      const ext = mimeLimpo.includes("ogg") ? "ogg" : mimeLimpo.includes("aac") ? "aac" : mimeLimpo.includes("mp4") ? "m4a" : "mp3";
+      return { bytes: rawBytes, mimeType: mimeLimpo, filename: `rubi-resposta.${ext}` };
+    } catch (err: any) {
+      console.warn(`[WhatsAppWebhook] Erro ao chamar TTS ${modelo}:`, err?.message || err);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return null;
+}
+
+async function uploadAudioMeta(
+  metaPhoneNumberId: string,
+  metaAccessToken: string,
+  bytes: Uint8Array,
+  mimeType: string,
+  filename: string
+): Promise<string | null> {
+  try {
+    const formData = new FormData();
+    formData.append("messaging_product", "whatsapp");
+    formData.append("type", mimeType);
+    formData.append("file", new Blob([bytes], { type: mimeType }), filename);
+
+    const resp = await fetch(`https://graph.facebook.com/v21.0/${metaPhoneNumberId}/media`, {
+      method: "POST",
+      headers: { Authorization: `Bearer ${metaAccessToken}` },
+      body: formData
+    });
+
+    if (!resp.ok) {
+      const errTxt = await resp.text().catch(() => "");
+      console.warn("[WhatsAppWebhook] Falha no upload de mídia Meta:", errTxt.slice(0, 200));
+      return null;
+    }
+
+    const data = await resp.json();
+    return data?.id || null;
+  } catch (err: any) {
+    console.warn("[WhatsAppWebhook] Exceção no upload de mídia Meta:", err?.message);
+    return null;
+  }
+}
+
+async function enviarAudioMeta(
+  metaPhoneNumberId: string,
+  metaAccessToken: string,
+  destinatario: string,
+  mediaId: string,
+  mimeType: string
+): Promise<boolean> {
+  try {
+    const url = `https://graph.facebook.com/v21.0/${metaPhoneNumberId}/messages`;
+    const audioPayload = mimeType === "audio/ogg" ? { id: mediaId, voice: true } : { id: mediaId };
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${metaAccessToken}`,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({
+        messaging_product: "whatsapp",
+        recipient_type: "individual",
+        to: destinatario,
+        type: "audio",
+        audio: audioPayload
+      })
+    });
+
+    if (resp.ok) return true;
+    const errTxt = await resp.text().catch(() => "");
+    console.warn(`[WhatsAppWebhook] Erro ao enviar áudio Meta (${mimeType}):`, errTxt.slice(0, 200));
+    return false;
+  } catch (err: any) {
+    console.warn("[WhatsAppWebhook] Falha de rede ao enviar áudio Meta:", err?.message);
+    return false;
+  }
+}
+
+async function enviarApenasAudioTtsMeta(
+  metaPhoneNumberId: string,
+  metaAccessToken: string,
+  destinatario: string,
+  textoParaLer: string,
+  geminiApiKey: string
+): Promise<boolean> {
+  try {
+    const textoCurto = prepararTextoLeituraCurta(textoParaLer, 280);
+    if (!textoCurto || !geminiApiKey) return false;
+
+    const audioGerado = await sintetizarAudioGeminiTts(geminiApiKey, textoCurto);
+    if (!audioGerado) return false;
+
+    const mediaId = await uploadAudioMeta(
+      metaPhoneNumberId,
+      metaAccessToken,
+      audioGerado.bytes,
+      audioGerado.mimeType,
+      audioGerado.filename
+    );
+    if (!mediaId) return false;
+
+    return await enviarAudioMeta(
+      metaPhoneNumberId,
+      metaAccessToken,
+      destinatario,
+      mediaId,
+      audioGerado.mimeType
+    );
+  } catch (err: any) {
+    console.warn("[WhatsAppWebhook] Erro em enviarApenasAudioTtsMeta:", err?.message);
+    return false;
+  }
+}
+
+/**
+ * Envia resposta em áudio via TTS puro (sem LLM extra) e complementa com texto quando há links/listas.
+ * Em qualquer falha de síntese/validação/upload, faz fallback silencioso para texto.
+ */
+async function enviarRespostaComTtsMeta(
+  metaPhoneNumberId: string,
+  metaAccessToken: string,
+  destinatario: string,
+  textoOriginal: string,
+  geminiApiKey: string
+): Promise<boolean> {
+  try {
+    const textoCurto = prepararTextoLeituraCurta(textoOriginal, 280);
+    if (!textoCurto || !geminiApiKey) {
+      return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, textoOriginal);
+    }
+
+    const audioEnviado = await enviarApenasAudioTtsMeta(
+      metaPhoneNumberId,
+      metaAccessToken,
+      destinatario,
+      textoCurto,
+      geminiApiKey
+    );
+    if (!audioEnviado) {
+      return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, textoOriginal);
+    }
+
+    if (respostaPrecisaComplementoTexto(textoOriginal, textoCurto)) {
+      await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, textoOriginal);
+    }
+
+    return true;
+  } catch (err: any) {
+    console.warn("[WhatsAppWebhook] Fallback silencioso em enviarRespostaComTtsMeta:", err?.message);
+    return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, textoOriginal);
   }
 }
 
@@ -1696,13 +2261,17 @@ function converterMinutosParaHora(min: number): string {
   return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
-function obterLinkCatalogoLoja(loja: any, urlPublicaSistema?: string | null): string {
-  const appBaseUrl = (
+function obterAppBaseUrl(urlPublicaSistema?: string | null): string {
+  return (
     (urlPublicaSistema || "").trim() ||
     Deno.env.get("APP_URL") ||
     Deno.env.get("VITE_APP_URL") ||
     "https://hubi-studio.ai.studio"
   ).trim().replace(/\/+$/, "");
+}
+
+function obterLinkCatalogoLoja(loja: any, urlPublicaSistema?: string | null): string {
+  const appBaseUrl = obterAppBaseUrl(urlPublicaSistema);
   return loja?.slug_catalogo ? `${appBaseUrl}/catalog/${loja.slug_catalogo}` : `${appBaseUrl}/catalog`;
 }
 
@@ -1988,21 +2557,22 @@ async function consultarHorariosServicoNoBanco(
 }
 
 /**
- * Grava um agendamento de serviço em public.agendamentos_servicos validando conflitos.
+ * Grava pedido financeiro (public.pedidos + public.itens_pedido) e agendamento em public.agendamentos_servicos validando conflitos.
  */
 async function criarAgendamentoServicoNoBanco(
   supabaseAdmin: any,
   loja: any,
   telefoneCliente: string,
   clienteIdentificado: ClienteIdentificadoContexto | null,
-  args: any
+  args: any,
+  urlPublicaSistema?: string | null
 ): Promise<Record<string, any>> {
   try {
     let servico: any = null;
     if (args?.produto_id) {
       const { data } = await supabaseAdmin
         .from("produtos")
-        .select("id, nome, preco_venda_varejo, preco_promocional, promocao_ativa, duracao_estimada_minutos, tipo_item, requer_agendamento, ativo")
+        .select("id, nome, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, duracao_estimada_minutos, tipo_item, requer_agendamento, ativo, taxa_deslocamento_domicilio, local_prestacao_servico")
         .eq("loja_id", loja.id)
         .eq("id", args.produto_id)
         .eq("ativo", true)
@@ -2013,7 +2583,7 @@ async function criarAgendamentoServicoNoBanco(
     if (!servico && args?.nome_servico) {
       const { data } = await supabaseAdmin
         .from("produtos")
-        .select("id, nome, preco_venda_varejo, preco_promocional, promocao_ativa, duracao_estimada_minutos, tipo_item, requer_agendamento, ativo")
+        .select("id, nome, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, duracao_estimada_minutos, tipo_item, requer_agendamento, ativo, taxa_deslocamento_domicilio, local_prestacao_servico")
         .eq("loja_id", loja.id)
         .eq("ativo", true)
         .ilike("nome", `%${String(args.nome_servico).trim()}%`)
@@ -2095,45 +2665,133 @@ async function criarAgendamentoServicoNoBanco(
       return { success: false, erro: `O horário ${horaInicioStr} acabou de ser ocupado. Escolha outro horário livre.` };
     }
 
+    const precoPromo = Number(servico.preco_promocional || 0);
+    const valorServico = servico.promocao_ativa === true && precoPromo > 0
+      ? precoPromo
+      : Number(servico.preco_venda_varejo || 0);
+    const modalidadeLocal = args?.modalidade_local === "externo" || servico.local_prestacao_servico === "externo"
+      ? "externo"
+      : "loja";
+    const valorTaxaDomicilio = modalidadeLocal === "externo"
+      ? Number(servico.taxa_deslocamento_domicilio ?? loja?.taxa_padrao_domicilio ?? 0)
+      : 0;
+    const valorTotal = Number((valorServico + valorTaxaDomicilio).toFixed(2));
+    const clienteId = clienteIdentificado?.id || null;
+    const telefoneNormalizado = normalizarTelefoneComDdi(telefoneCliente);
     const nomeFinal = clienteIdentificado?.nomeCompleto || String(args?.nome_cliente || "").trim() || "Cliente WhatsApp";
     const dataHoraInicioIso = `${dataAg}T${horaInicioStr}:00-03:00`;
     const dataHoraFimIso = `${dataAg}T${horaFimStr}:00-03:00`;
 
+    // 1. Criar Pedido financeiro correspondente em public.pedidos
+    const { data: novoPedido, error: errPedido } = await supabaseAdmin
+      .from("pedidos")
+      .insert({
+        loja_id: loja.id,
+        cliente_id: clienteId,
+        cliente_nome_avulso: clienteId ? null : nomeFinal,
+        cliente_telefone_avulso: clienteId ? null : telefoneNormalizado,
+        origem: "catalogo_online",
+        tabela_preco_aplicada: "varejo",
+        status: "pendente",
+        status_pagamento: "aguardando_pagamento",
+        subtotal: valorServico,
+        subtotal_produtos: valorServico,
+        valor_desconto: 0,
+        valor_frete: 0,
+        valor_taxa_domicilio: valorTaxaDomicilio,
+        valor_total: valorTotal,
+        valor_pago: 0,
+        saldo_devedor: valorTotal,
+        estoque_baixado: false,
+        observacoes: `Agendado via WhatsApp (Rubi IA) — ${dataAg} às ${horaInicioStr}`,
+        data_venda: new Date().toISOString()
+      })
+      .select("id, numero_pedido")
+      .single();
+
+    if (errPedido || !novoPedido) {
+      console.error("[WhatsAppWebhook] Erro ao criar pedido do agendamento:", errPedido?.message);
+      return { success: false, erro: "Não foi possível registrar o pedido financeiro do agendamento." };
+    }
+
+    // 2. Criar Item do Pedido em public.itens_pedido
+    const { data: itemCriado, error: errItem } = await supabaseAdmin
+      .from("itens_pedido")
+      .insert({
+        pedido_id: novoPedido.id,
+        loja_id: loja.id,
+        produto_id: servico.id,
+        nome_produto: servico.nome,
+        preco_custo_unitario: Number(servico.preco_custo || 0),
+        preco_venda_unitario: valorServico,
+        quantidade: 1,
+        subtotal: valorServico,
+        tipo_item: "servico",
+        tipo_unidade: "un",
+        unidade_medida: "UN",
+        tabela_preco_utilizada: "varejo"
+      })
+      .select("id")
+      .single();
+
+    if (errItem || !itemCriado) {
+      console.error("[WhatsAppWebhook] Erro ao criar item do pedido do agendamento, executando rollback:", errItem?.message);
+      await supabaseAdmin.from("pedidos").delete().eq("id", novoPedido.id).eq("loja_id", loja.id);
+      return { success: false, erro: "Não foi possível registrar o item de serviço no pedido." };
+    }
+
+    // 3. Criar Agendamento vinculado em public.agendamentos_servicos
     const { data: agendamentoCriado, error: errAg } = await supabaseAdmin
       .from("agendamentos_servicos")
       .insert({
         loja_id: loja.id,
+        pedido_id: novoPedido.id,
+        item_pedido_id: itemCriado.id,
         produto_id: servico.id,
         profissional_id: profSelecionado.id,
-        cliente_id: clienteIdentificado?.id || null,
+        cliente_id: clienteId,
         cliente_nome: nomeFinal,
-        cliente_whatsapp: normalizarTelefoneComDdi(telefoneCliente),
+        cliente_whatsapp: telefoneNormalizado,
         data_agendamento: dataAg,
         hora_inicio: `${horaInicioStr}:00`,
         hora_fim: `${horaFimStr}:00`,
         data_hora_inicio: dataHoraInicioIso,
         data_hora_fim: dataHoraFimIso,
-        modalidade_local: "loja",
-        status_agendamento: "agendado",
+        modalidade_local: modalidadeLocal,
+        status_agendamento: "confirmado",
         observacoes: args?.observacoes ? String(args.observacoes).slice(0, 300) : "Agendado via Rubi IA (WhatsApp)"
       })
-      .select("id, data_agendamento, hora_inicio, hora_fim")
+      .select("id, data_agendamento, hora_inicio, hora_fim, token_confirmacao")
       .single();
 
     if (errAg || !agendamentoCriado) {
-      console.error("[WhatsAppWebhook] Erro ao criar agendamento_servico:", errAg?.message);
+      console.error("[WhatsAppWebhook] Erro ao criar agendamento_servico, executando rollback do pedido:", errAg?.message);
+      await supabaseAdmin.from("itens_pedido").delete().eq("pedido_id", novoPedido.id).eq("loja_id", loja.id);
+      await supabaseAdmin.from("pedidos").delete().eq("id", novoPedido.id).eq("loja_id", loja.id);
       return { success: false, erro: "Não foi possível gravar o agendamento na agenda." };
     }
+
+    const linkConfirmacao = agendamentoCriado.token_confirmacao
+      ? `${obterAppBaseUrl(urlPublicaSistema)}/confirmar-agendamento/${agendamentoCriado.token_confirmacao}`
+      : null;
 
     return {
       success: true,
       agendamento_id: agendamentoCriado.id,
+      pedido_id: novoPedido.id,
+      numero_pedido: novoPedido.numero_pedido,
+      item_pedido_id: itemCriado.id,
       servico_nome: servico.nome,
       profissional_nome: profSelecionado.nome_completo,
       data_agendamento: dataAg,
       hora_inicio: horaInicioStr,
       hora_fim: horaFimStr,
-      duracao_minutos: duracaoMin
+      duracao_minutos: duracaoMin,
+      valor_servico: valorServico,
+      valor_taxa_domicilio: valorTaxaDomicilio,
+      valor_total: valorTotal,
+      token_confirmacao: agendamentoCriado.token_confirmacao,
+      link_confirmacao: linkConfirmacao
     };
   } catch (err: any) {
     console.error("[WhatsAppWebhook] Exceção em criarAgendamentoServicoNoBanco:", err?.message || err);
@@ -2297,7 +2955,8 @@ async function gerarRespostaGemini(
                 contextoTool.loja,
                 contextoTool.fromCliente,
                 contextoTool.clienteIdentificado || null,
-                args
+                args,
+                contextoTool.urlPublicaSistema
               );
 
           try {
@@ -2339,7 +2998,16 @@ async function gerarRespostaGemini(
               const data2 = await respTurno2.json();
               const textoFinal = data2?.candidates?.[0]?.content?.parts?.[0]?.text;
               if (textoFinal && textoFinal.trim()) {
-                return textoFinal.trim();
+                let respostaFinal = textoFinal.trim();
+                if (
+                  name === "criar_agendamento_servico" &&
+                  resultado.success &&
+                  resultado.link_confirmacao &&
+                  !respostaFinal.includes(resultado.link_confirmacao)
+                ) {
+                  respostaFinal += `\n\n🔗 *Consultar, remarcar ou cancelar:*\n${resultado.link_confirmacao}`;
+                }
+                return respostaFinal;
               }
             }
           } catch (errTurno2: any) {
@@ -2348,7 +3016,10 @@ async function gerarRespostaGemini(
 
           if (name === "criar_agendamento_servico") {
             if (resultado.success) {
-              return `✅ *Agendamento Confirmado!*\n\n• *Serviço:* ${resultado.servico_nome}\n• *Profissional:* ${resultado.profissional_nome}\n• *Data:* ${resultado.data_agendamento}\n• *Horário:* ${resultado.hora_inicio} às ${resultado.hora_fim}\n\nQualquer dúvida ou ajuste, é só chamar por aqui!`;
+              const blocoLink = resultado.link_confirmacao
+                ? `\n\n🔗 *Consultar, remarcar ou cancelar:*\n${resultado.link_confirmacao}`
+                : "";
+              return `✅ *Agendamento Confirmado!*\n\n• *Serviço:* ${resultado.servico_nome}\n• *Profissional:* ${resultado.profissional_nome}\n• *Data:* ${resultado.data_agendamento}\n• *Horário:* ${resultado.hora_inicio} às ${resultado.hora_fim}${blocoLink}\n\nQualquer dúvida ou ajuste, é só chamar por aqui!`;
             }
             return `Não consegui finalizar esse horário agora: ${resultado.erro || "verifique os horários disponíveis e tente novamente."}`;
           }
@@ -2896,7 +3567,7 @@ ${catalogoFormatado}
 
 5. CONDUÇÃO DO ATENDIMENTO:
    - **Para Produtos:** Confirme itens/variações/quantidades -> confirme entrega ou retirada (se já houver endereço cadastrado, apenas confirme se deseja usar o endereço cadastrado) -> confirme forma de pagamento -> apresente resumo e acione \`registrar_pedido\`.
-   - **Para Serviços:** Informe valor, duração e profissionais -> consulte horários reais com \`consultar_horarios_servico\` -> confirme profissional, data e horário -> acione \`criar_agendamento_servico\` (sem pedir novamente o nome completo se o cliente já for cadastrado) e sempre disponibilize também o link ${catalogoLink}.
+   - **Para Serviços:** Informe valor, duração e profissionais -> consulte horários reais com \`consultar_horarios_servico\` -> confirme profissional, data e horário -> acione \`criar_agendamento_servico\` (sem pedir novamente o nome completo se o cliente já for cadastrado) e sempre envie também o \`link_confirmacao\` retornado pela ferramenta para o cliente consultar, remarcar ou cancelar (além do link do catálogo ${catalogoLink} quando útil).
    - **Transbordo Humano:** Se o cliente pedir para falar com um atendente humano ou demonstrar insatisfação recorrente, acione \`solicitar_atendente_humano\`.
 
 6. USO DE FERRAMENTAS / FUNCTION CALLING:
