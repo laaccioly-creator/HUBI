@@ -121,7 +121,12 @@ export const AppLayout: React.FC = () => {
   const verificouPrimeiroAcessoRef = useRef<string | null>(null);
   const timerRetornoAutomaticoRef = useRef<number | null>(null);
 
-  const podeTrocarLoja = permissions.ehOwner || Boolean(usuario?.pode_trocar_loja || usuarioLogado?.pode_trocar_loja);
+  const podeTrocarLojaExplicito = Boolean(
+    usuario?.pode_trocar_loja || usuarioLogado?.pode_trocar_loja
+  );
+  const podeAlternarOuCriarLoja =
+    lojasDisponiveis.length > 1 || podeTrocarLojaExplicito || permissions.ehSuperAdmin;
+  const podeCriarNovaFilial = permissions.ehOwner && podeAlternarOuCriarLoja;
 
   const nomeExibicaoUsuario = useMemo(() => {
     const nomeOperador = (usuarioLogado?.nome || usuario?.nome_completo || '').trim();
@@ -676,7 +681,7 @@ export const AppLayout: React.FC = () => {
         }`}
       >
         <div className="relative min-w-0 flex-1" ref={mobileStoreDropdownRef}>
-          {podeTrocarLoja && lojasDisponiveis.length > 1 ? (
+          {podeAlternarOuCriarLoja && lojasDisponiveis.length > 1 ? (
             <button
               type="button"
               onClick={() => setMobileStoreDropdownOpen(prev => !prev)}
@@ -704,7 +709,7 @@ export const AppLayout: React.FC = () => {
             </div>
           )}
 
-          {podeTrocarLoja && lojasDisponiveis.length > 1 && mobileStoreDropdownOpen && (
+          {podeAlternarOuCriarLoja && lojasDisponiveis.length > 1 && mobileStoreDropdownOpen && (
             <div
               className={`absolute top-full left-0 mt-1.5 w-64 rounded-2xl p-1.5 z-50 space-y-0.5 border shadow-2xl animate-in fade-in zoom-in-95 duration-150 ${
                 isDark
@@ -785,11 +790,11 @@ export const AppLayout: React.FC = () => {
           {/* IDENTIFICAÇÃO DA LOJA E INFORMATIVO DE TRIAL FIXO COM DROPDOWN DE TROCA RÁPIDA */}
           <div className="relative shrink-0 min-w-52 lg:min-w-64 max-w-[310px]" ref={storeDropdownRef}>
             <div
-              role={podeTrocarLoja ? 'button' : undefined}
-              tabIndex={podeTrocarLoja ? 0 : undefined}
-              onClick={podeTrocarLoja ? () => setStoreDropdownOpen(prev => !prev) : undefined}
+              role={podeAlternarOuCriarLoja ? 'button' : undefined}
+              tabIndex={podeAlternarOuCriarLoja ? 0 : undefined}
+              onClick={podeAlternarOuCriarLoja ? () => setStoreDropdownOpen(prev => !prev) : undefined}
               onKeyDown={
-                podeTrocarLoja
+                podeAlternarOuCriarLoja
                   ? (e) => {
                       if (e.key === 'Enter' || e.key === ' ') {
                         e.preventDefault();
@@ -799,13 +804,13 @@ export const AppLayout: React.FC = () => {
                   : undefined
               }
               className={`flex items-center gap-2.5 group text-left min-w-0 w-full p-1 -m-1 rounded-xl transition ${
-                podeTrocarLoja ? 'cursor-pointer hover:bg-slate-500/5' : 'cursor-default'
+                podeAlternarOuCriarLoja ? 'cursor-pointer hover:bg-slate-500/5' : 'cursor-default'
               }`}
-              title={podeTrocarLoja ? "Clique para alternar de filial / loja" : (loja?.nome_fantasia || "Rubi PDV")}
+              title={podeAlternarOuCriarLoja ? "Clique para alternar de filial / loja" : (loja?.nome_fantasia || "Rubi PDV")}
             >
               {loja?.nome_fantasia ? (
                 <div className={`w-9 h-9 rounded-xl bg-gradient-to-tr from-emerald-600 to-emerald-400 flex items-center justify-center font-black text-white shadow-lg shadow-emerald-500/20 text-sm shrink-0 transition ${
-                  podeTrocarLoja ? 'group-hover:scale-105' : ''
+                  podeAlternarOuCriarLoja ? 'group-hover:scale-105' : ''
                 }`}>
                   {loja.nome_fantasia.slice(0, 2).toUpperCase()}
                 </div>
@@ -814,7 +819,7 @@ export const AppLayout: React.FC = () => {
                   src="/logo.png?v=2"
                   alt="Rubi"
                   className={`w-9 h-9 rounded-xl object-contain shrink-0 transition ${
-                    podeTrocarLoja ? 'group-hover:scale-105' : ''
+                    podeAlternarOuCriarLoja ? 'group-hover:scale-105' : ''
                   }`}
                 />
               )}
@@ -822,10 +827,10 @@ export const AppLayout: React.FC = () => {
                 <div className="flex items-center gap-1.5">
                   <h1 className={`font-bold text-xs lg:text-sm truncate max-w-[130px] lg:max-w-[160px] leading-tight transition ${
                     isDark ? 'text-slate-100' : 'text-[#0F172A]'
-                  } ${podeTrocarLoja ? 'group-hover:text-emerald-500' : ''}`}>
+                  } ${podeAlternarOuCriarLoja ? 'group-hover:text-emerald-500' : ''}`}>
                     {loja?.nome_fantasia || 'Rubi PDV'}
                   </h1>
-                  {podeTrocarLoja && (
+                  {podeAlternarOuCriarLoja && (
                     <ChevronDown className={`w-3.5 h-3.5 text-slate-400 group-hover:text-emerald-500 transition shrink-0 ${storeDropdownOpen ? 'rotate-180' : ''}`} />
                   )}
                 </div>
@@ -865,7 +870,7 @@ export const AppLayout: React.FC = () => {
             </div>
 
             {/* Menu Suspenso de Troca Rápida de Loja */}
-            {podeTrocarLoja && storeDropdownOpen && (
+            {podeAlternarOuCriarLoja && storeDropdownOpen && (
               <div className={`absolute top-full left-0 mt-2 w-72 rounded-2xl p-2 z-50 space-y-1 animate-in fade-in zoom-in-95 duration-150 border shadow-2xl ${
                 isDark ? 'bg-slate-900 border-slate-800 text-white' : 'bg-white border-[#E2E8F0] text-slate-900'
               }`}>
@@ -873,7 +878,7 @@ export const AppLayout: React.FC = () => {
                   <span className={`text-[10px] font-bold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
                     Lojas da Organização
                   </span>
-                  {permissions.ehOwner && (
+                  {podeCriarNovaFilial && (
                     <button
                       type="button"
                       onClick={() => {
@@ -1138,13 +1143,13 @@ export const AppLayout: React.FC = () => {
                     <ExternalLink className={`w-3 h-3 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
                   </Link>
 
-                  {permissions.podeTrocarLoja && (
+                  {podeAlternarOuCriarLoja && (
                     <div className="pt-2 pb-1 border-t border-slate-700/50">
                       <div className="flex items-center justify-between px-3 mb-1">
                         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
                           Minhas Lojas
                         </span>
-                        {permissions.ehOwner && (
+                        {podeCriarNovaFilial && (
                           <button
                             type="button"
                             onClick={() => {
@@ -1213,7 +1218,7 @@ export const AppLayout: React.FC = () => {
         aberto={mobileMenuOpen}
         onFechar={() => setMobileMenuOpen(false)}
         pedidosConfirmadosCount={pedidosConfirmadosCount}
-        onAbrirNovaFilial={permissions.ehOwner ? () => setModalAdicionarLojaAberto(true) : undefined}
+        onAbrirNovaFilial={podeCriarNovaFilial ? () => setModalAdicionarLojaAberto(true) : undefined}
         ehTrial={ehTrial}
         diasRestantesTrial={diasRestantesTrial}
         onAbrirAssinatura={() => setModalAssinaturaManualAberto(true)}

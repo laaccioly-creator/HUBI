@@ -70,7 +70,14 @@ export const MobileMenuDrawer: React.FC<MobileMenuDrawerProps> = ({
   const [seletorLojasAberto, setSeletorLojasAberto] = useState<boolean>(false);
   const [trocandoLoja, setTrocandoLoja] = useState<boolean>(false);
 
-  const podeTrocarLoja = permissions.ehOwner || Boolean(usuario?.pode_trocar_loja || usuarioLogado?.pode_trocar_loja);
+  const podeTrocarLojaExplicito = Boolean(
+    usuario?.pode_trocar_loja || usuarioLogado?.pode_trocar_loja
+  );
+  const podeAlternarOuCriarLoja =
+    (lojasDisponiveis && lojasDisponiveis.length > 1) ||
+    podeTrocarLojaExplicito ||
+    permissions.ehSuperAdmin;
+  const podeTrocarLoja = podeAlternarOuCriarLoja;
 
   // Registro automático no overlayStackService (garante ESC e Voltar unificados)
   useRegisterOverlay(aberto, onFechar, 'mobile-menu-drawer', 'drawer');
@@ -253,7 +260,7 @@ export const MobileMenuDrawer: React.FC<MobileMenuDrawerProps> = ({
               {podeTrocarLoja && lojasDisponiveis && lojasDisponiveis.length > 1 ? 'Loja Ativa (Toque p/ Trocar)' : 'Loja Ativa'}
             </span>
             <div className="flex items-center gap-1.5 shrink-0">
-              {permissions.ehOwner && onAbrirNovaFilial && (
+              {permissions.ehOwner && podeAlternarOuCriarLoja && onAbrirNovaFilial && (
                 <button
                   type="button"
                   onClick={() => {

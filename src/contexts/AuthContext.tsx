@@ -306,27 +306,52 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       }
 
       if (todasLojas && todasLojas.length > 0) {
+        const emailAtualCarga = (
+          authUser?.email ||
+          operadorLocalValidado?.email ||
+          ''
+        )
+          .toLowerCase()
+          .trim();
+        const ehSuperAdminCarga = emailAtualCarga === '5585997374372@hubi.app';
         let lojasPermitidas = todasLojas;
-        if (!authUser && operadorLocalValidado) {
+
+        if (ehSuperAdminCarga) {
+          const orgsHolding = new Set(
+            todasLojas
+              .filter(
+                (l) =>
+                  (l.email || '').toLowerCase().trim() === '5585997374372@hubi.app' ||
+                  (operadorLocalValidado?.loja_id && l.id === operadorLocalValidado.loja_id)
+              )
+              .map((l) => l.organizacao_id)
+              .filter(Boolean)
+          );
+          const lojasHolding = todasLojas.filter(
+            (l) =>
+              (l.email || '').toLowerCase().trim() === '5585997374372@hubi.app' ||
+              (operadorLocalValidado?.loja_id && l.id === operadorLocalValidado.loja_id) ||
+              (l.organizacao_id && orgsHolding.has(l.organizacao_id))
+          );
+          if (lojasHolding.length > 0) {
+            lojasPermitidas = lojasHolding;
+          }
+        } else if (!authUser && operadorLocalValidado) {
           const emailOperador = (operadorLocalValidado.email || '').toLowerCase().trim();
-          const ehSuperAdminLocal = emailOperador === '5585997374372@hubi.app';
           const podeTrocarLocal =
-            ehSuperAdminLocal ||
             operadorLocalValidado.perfil === 'owner' ||
             Boolean(operadorLocalValidado.pode_trocar_loja);
           const lojaDoOperador = todasLojas.find(l => l.id === operadorLocalValidado!.loja_id);
           const orgIdOperador = lojaDoOperador?.organizacao_id;
 
-          if (!ehSuperAdminLocal) {
-            lojasPermitidas = podeTrocarLocal
-              ? todasLojas.filter(
-                  l =>
-                    l.id === operadorLocalValidado!.loja_id ||
-                    (orgIdOperador && l.organizacao_id === orgIdOperador) ||
-                    (emailOperador && (l.email || '').toLowerCase().trim() === emailOperador)
-                )
-              : todasLojas.filter(l => l.id === operadorLocalValidado!.loja_id);
-          }
+          lojasPermitidas = podeTrocarLocal
+            ? todasLojas.filter(
+                l =>
+                  l.id === operadorLocalValidado!.loja_id ||
+                  (orgIdOperador && l.organizacao_id === orgIdOperador) ||
+                  (emailOperador && (l.email || '').toLowerCase().trim() === emailOperador)
+              )
+            : todasLojas.filter(l => l.id === operadorLocalValidado!.loja_id);
         }
 
         setLojasDisponiveis(lojasPermitidas);
@@ -335,6 +360,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         let lojaParaAtivar: Loja | null = null;
         if (savedLojaId) {
           lojaParaAtivar = lojasPermitidas.find(l => l.id === savedLojaId) || null;
+          if (!lojaParaAtivar) {
+            localStorage.removeItem(STORAGE_KEY_LOJA_ID);
+          }
         }
 
         // Se a loja salva for válida e pertencer à lista carregada, OBRIGATORIAMENTE usamos ela.
@@ -686,6 +714,15 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         throw new Error('Por favor, digite sua senha de acesso.');
       }
 
+      // Isolamento absoluto de sessão: limpa qualquer cache/estado da conta anterior antes do novo login
+      sessionUserIdRef.current = null;
+      lojaRef.current = null;
+      limparCachesSessaoLocal();
+      setLojasDisponiveis([]);
+      setLoja(null);
+      setUsuario(null);
+      setOrganizacao(null);
+
       // Higienização canônica do identificador para 55 + DDD + número (@hubi.app)
       let telefoneNormalizado = '';
       let emailAuth = '';
@@ -764,6 +801,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       // Carregamento pós-autenticação (somente após validação confirmada)
       let usuarioEncontrado: UsuarioLoja | null = null;
       let lojaAssociada: Loja | null = null;
+      const mapaLojasLogin = new Map<string, Loja>();
 
       if (autenticadoViaGoTrue && authUserId) {
         const { data: porAuthId } = await supabase
@@ -813,6 +851,11 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
           usuarioEncontrado = uCand as UsuarioLoja;
           lojaAssociada = (uCand.loja || null) as Loja | null;
+          candidatos.forEach((cand) => {
+            if (cand.ativo !== false && cand.loja?.id) {
+              mapaLojasLogin.set(cand.loja.id, cand.loja as Loja);
+            }
+          });
 
           if (!lojaAssociada && uCand.loja_id) {
             const { data: lojaDb } = await supabase
@@ -837,6 +880,9 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (lojasEncontradas && lojasEncontradas.length > 0) {
             const primeiraLoja = lojasEncontradas[0] as Loja;
             lojaAssociada = primeiraLoja;
+            lojasEncontradas.forEach((l) => {
+              if (l?.id) mapaLojasLogin.set(l.id, l as Loja);
+            });
 
             const { data: usuarios } = await supabase
               .from('usuarios_loja')
@@ -914,8 +960,12 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.removeItem('hubi_user_real_name');
       localStorage.removeItem(STORAGE_KEY_USUARIO_ID);
 
-      setLoja(lojaAssociada);
-      setLojasDisponiveis((prev) => (prev.length > 0 ? prev : [lojaAssociada!]));
+      mapaLojasLogin.set(lojaAssociada.id, lojaAssociada);
+      const lojasDoLogin = Array.from(mapaLojasLogin.values());
+
+      atualizarLojaSeMudou(lojaAssociada);
+      lojaRef.current = lojaAssociada;
+      setLojasDisponiveis(lojasDoLogin);
       localStorage.setItem(STORAGE_KEY_LOJA_ID, lojaAssociada.id);
 
       (usuarioEncontrado as any).nome = usuarioEncontrado.nome_completo;
@@ -1297,6 +1347,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
   // Desconectar / Trocar de PDV (Limpeza completa de ambiente e encerramento de sessão)
   const desconectarPdv = async () => {
+    sessionUserIdRef.current = null;
+    lojaRef.current = null;
     try {
       await supabase.auth.signOut().catch(() => {});
     } catch {}
@@ -1445,14 +1497,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           if (savedLojaId) {
             lojaEscolhida = listaLojasUsuario.find(l => l.id === savedLojaId) || null;
             if (!lojaEscolhida) {
-              const { data: lojaSalvaDb } = await supabase
-                .from('lojas')
-                .select('*')
-                .eq('id', savedLojaId)
-                .maybeSingle();
-              if (lojaSalvaDb) {
-                lojaEscolhida = lojaSalvaDb;
-              }
+              localStorage.removeItem(STORAGE_KEY_LOJA_ID);
             }
           }
 
