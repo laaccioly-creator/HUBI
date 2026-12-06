@@ -443,11 +443,11 @@ export const ModalReciboPedido: React.FC<ModalReciboPedidoProps> = ({
                   Itens ({calcularTotalItens(pedAtual)} un)
                 </span>
                 {pedAtual.itens?.map((item: ItemPedido, idx: number) => (
-                  <div key={idx} className="flex justify-between py-0.5 text-slate-800">
-                    <div className="flex items-center gap-1.5">
-                      <span className="font-bold text-slate-900">{item.quantidade}x</span>
+                  <div key={idx} className="flex items-start justify-between py-0.5 text-slate-800 gap-2">
+                    <div className="flex items-start gap-1.5 min-w-0 flex-1">
+                      <span className="font-bold text-slate-900 shrink-0 leading-snug">{item.quantidade}x</span>
                       <div className="flex flex-col min-w-0">
-                        <span className="text-slate-800 truncate">{item.nome_produto}{item.rotulo_variacao ? ` / ${item.rotulo_variacao}` : ''}</span>
+                        <span className="text-slate-800 break-words leading-snug overflow-visible whitespace-normal">{item.nome_produto}{item.rotulo_variacao ? ` / ${item.rotulo_variacao}` : ''}</span>
                         {item.quantidade_solicitada != null && Math.abs(Number(item.quantidade_solicitada) - Number(item.quantidade)) > 0.001 && (item.unidade_medida || '').toLowerCase() === 'kg' && (
                           <span className="text-[10px] text-amber-700 font-mono font-medium">
                             (Pedido: {Number(item.quantidade_solicitada).toFixed(3)} kg | Pesado: {Number(item.quantidade).toFixed(3)} kg)
@@ -455,7 +455,7 @@ export const ModalReciboPedido: React.FC<ModalReciboPedidoProps> = ({
                         )}
                       </div>
                     </div>
-                    <span className="font-bold text-slate-900 whitespace-nowrap pl-2">
+                    <span className="font-bold text-slate-900 whitespace-nowrap pl-2 shrink-0 leading-snug">
                       R$ {Number(item.subtotal || item.preco_venda_unitario * item.quantidade || 0).toFixed(2)}
                     </span>
                   </div>
@@ -558,9 +558,12 @@ export const ModalReciboPedido: React.FC<ModalReciboPedidoProps> = ({
               )}
 
               <div className="mt-3 p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2 text-xs">
-                <div className="flex justify-between items-center pb-2 border-b border-dashed border-slate-200">
-                  <span className="font-bold text-[10px] text-slate-700 uppercase tracking-wider">Status Pagamento:</span>
-                  <span className={`font-black text-[10px] px-2 py-0.5 rounded border ${pedAtual.status_pagamento === 'aguardando_pesagem' ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : pagInfo.foiPago ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-amber-100 text-amber-900 border-amber-300'}`}>
+                <div className="flex justify-between items-center pb-2 border-b border-dashed border-slate-200 gap-2">
+                  <span className="font-bold text-[10px] text-slate-700 uppercase tracking-wider leading-none">Status Pagamento:</span>
+                  <span
+                    style={{ lineHeight: 1.15 }}
+                    className={`inline-flex items-center justify-center font-black text-[10px] px-2.5 py-1.5 rounded border ${pedAtual.status_pagamento === 'aguardando_pesagem' ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : pagInfo.foiPago ? 'bg-emerald-100 text-emerald-900 border-emerald-300' : 'bg-amber-100 text-amber-900 border-amber-300'}`}
+                  >
                     {pedAtual.status_pagamento === 'aguardando_pesagem' ? 'AGUARDANDO PESAGEM / SEPARAÇÃO' : pagInfo.foiPago ? '✓ PAGO' : 'AGUARDANDO PAGAMENTO'}
                   </span>
                 </div>

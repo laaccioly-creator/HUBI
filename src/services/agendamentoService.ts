@@ -213,6 +213,61 @@ export function normalizarTelefoneWhatsappBrasilValido(raw?: string | null): str
   return '';
 }
 
+export interface ResultadoValidacaoConflitoCliente {
+  conflito: boolean;
+  tipo?: 'horario_sobreposto' | 'servico_duplicado_dia';
+  mensagem?: string;
+}
+
+export interface ItemLoteConflitoClienteInput {
+  produtoId: string;
+  produtoNome?: string | null;
+  profissionalNome?: string | null;
+  dataAgendamento: string;
+  horaInicio: string;
+  horaFim: string;
+}
+
+export function validarConflitosAgendaLoteLocal(
+  itens: ItemLoteConflitoClienteInput[]
+): ResultadoValidacaoConflitoCliente {
+  for (let i = 0; i < itens.length; i++) {
+    const a = itens[i];
+    if (!a?.dataAgendamento || !a?.horaInicio || !a?.horaFim) continue;
+    const aIni = timeStringToMinutes(a.horaInicio.slice(0, 5));
+    const aFim = timeStringToMinutes(a.horaFim.slice(0, 5));
+
+    for (let j = 0; j < i; j++) {
+      const b = itens[j];
+      if (!b?.dataAgendamento || b.dataAgendamento !== a.dataAgendamento) continue;
+      const bIni = timeStringToMinutes(b.horaInicio.slice(0, 5));
+      const bFim = timeStringToMinutes(b.horaFim.slice(0, 5));
+      const servicoExistente = b.produtoNome || 'um serviço';
+      const profExistente = b.profissionalNome || 'um profissional';
+      const dataFmt = formatarDataPtBr(b.dataAgendamento);
+      const bIniFmt = b.horaInicio.slice(0, 5);
+      const bFimFmt = b.horaFim.slice(0, 5);
+
+      if (aIni < bFim && aFim > bIni) {
+        return {
+          conflito: true,
+          tipo: 'horario_sobreposto',
+          mensagem: `Você já possui ${servicoExistente} agendado com ${profExistente} no dia ${dataFmt} das ${bIniFmt} às ${bFimFmt}. Escolha outro horário.`
+        };
+      }
+
+      if (a.produtoId && b.produtoId && a.produtoId === b.produtoId) {
+        return {
+          conflito: true,
+          tipo: 'servico_duplicado_dia',
+          mensagem: `Você já tem ${servicoExistente} agendado com ${profExistente} no dia ${dataFmt} às ${bIniFmt}.`
+        };
+      }
+    }
+  }
+  return { conflito: false };
+}
+
 export interface RegraExpedienteDiaEquipe {
   ativo: boolean;
   hora_inicio: string;
@@ -2305,6 +2360,20 @@ export const agendamentoService = {
     const novaDataHoraFim = new Date(`${novaData}T${novaHoraFim}:00-03:00`).toISOString();
     const profissionalEfetivo = novoProfissionalId || atual.profissional_id;
     const agoraIso = new Date().toISOString();
+
+    const validacaoConflitoCliente = await this.validarConflitosAgendaCliente({
+      lojaId,
+      produtoId: atual.produto_id,
+      dataAgendamento: novaData,
+      horaInicio: horaInicioCurta,
+      horaFim: novaHoraFim,
+      clienteId: atual.cliente_id || null,
+      clienteWhatsapp: atual.cliente_whatsapp || null,
+      ignorarAgendamentoId: agendamentoId
+    });
+    if (validacaoConflitoCliente.conflito) {
+      throw new Error(validacaoConflitoCliente.mensagem || 'Conflito de horário na agenda do cliente.');
+    }
 
     const { error } = await supabase
       .from('agendamentos_servicos')
@@ -4771,6 +4840,109 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     }
 
     return { atualizados, disparosAcionados };
+  },
+
+  /**
+   * 9.3 Dupla crítica de conflitos na agenda do cliente (Regra A: sobreposição de horário;
+   * Regra B: mesmo serviço duplicado no mesmo dia). Considera `cliente_id` ou WhatsApp normalizado.
+   */
+  async validarConflitosAgendaCliente(params: {
+    lojaId: string;
+    produtoId: string;
+    dataAgendamento: string;
+    horaInicio: string;
+    horaFim: string;
+    clienteId?: string | null;
+    clienteWhatsapp?: string | null;
+    ignorarAgendamentoId?: string | null;
+    ignorarPedidoId?: string | null;
+  }): Promise<ResultadoValidacaoConflitoCliente> {
+    const {
+      lojaId,
+      produtoId,
+      dataAgendamento,
+      horaInicio,
+      horaFim,
+      clienteId,
+      clienteWhatsapp,
+      ignorarAgendamentoId,
+      ignorarPedidoId
+    } = params;
+
+    if (!lojaId || !dataAgendamento || !horaInicio || !horaFim) {
+      return { conflito: false };
+    }
+
+    const foneNorm = normalizarTelefoneWhatsappBrasilValido(clienteWhatsapp);
+    if (!clienteId && !foneNorm) {
+      return { conflito: false };
+    }
+
+    try {
+      const { data: rows, error } = await supabase
+        .from('agendamentos_servicos')
+        .select('*')
+        .eq('loja_id', lojaId)
+        .eq('data_agendamento', dataAgendamento)
+        .in('status_agendamento', ['agendado', 'confirmado', 'em_atendimento']);
+
+      if (error || !rows || rows.length === 0) {
+        return { conflito: false };
+      }
+
+      const candidatos = (rows as Array<Record<string, unknown>>).filter((r) => {
+        if (ignorarAgendamentoId && r.id === ignorarAgendamentoId) return false;
+        if (ignorarPedidoId && r.pedido_id === ignorarPedidoId) return false;
+        const mesmoClienteId = Boolean(clienteId && r.cliente_id && r.cliente_id === clienteId);
+        const foneRow = normalizarTelefoneWhatsappBrasilValido(
+          typeof r.cliente_whatsapp === 'string' ? r.cliente_whatsapp : ''
+        );
+        const mesmoWhatsapp = Boolean(foneNorm && foneRow && foneRow === foneNorm);
+        return mesmoClienteId || mesmoWhatsapp;
+      });
+
+      if (candidatos.length === 0) {
+        return { conflito: false };
+      }
+
+      const hidratados = await this.hidratarAgendamentosEmMemoria(candidatos, lojaId);
+      const novoIniMin = timeStringToMinutes(horaInicio.slice(0, 5));
+      const novoFimMin = timeStringToMinutes(horaFim.slice(0, 5));
+      const dataFmt = formatarDataPtBr(dataAgendamento);
+
+      for (const ag of hidratados) {
+        const exIniStr = (ag.hora_inicio || '').slice(0, 5);
+        const exFimStr = (ag.hora_fim || '').slice(0, 5);
+        const exIniMin = timeStringToMinutes(exIniStr);
+        const exFimMin = timeStringToMinutes(exFimStr);
+        const servicoExistente = ag.produto?.nome || 'um serviço';
+        const profExistente =
+          ag.profissional?.nome_completo ||
+          (ag.modo_atendimento === 'equipe' ? 'Equipe Especializada' : 'um profissional');
+
+        // Regra A: Sobreposição de horário (qualquer serviço)
+        if (novoIniMin < exFimMin && novoFimMin > exIniMin) {
+          return {
+            conflito: true,
+            tipo: 'horario_sobreposto',
+            mensagem: `Você já possui ${servicoExistente} agendado com ${profExistente} no dia ${dataFmt} das ${exIniStr} às ${exFimStr}. Escolha outro horário.`
+          };
+        }
+
+        // Regra B: Mesmo serviço duplicado no mesmo dia (mesmo com outro profissional/horário)
+        if (produtoId && ag.produto_id === produtoId) {
+          return {
+            conflito: true,
+            tipo: 'servico_duplicado_dia',
+            mensagem: `Você já tem ${servicoExistente} agendado com ${profExistente} no dia ${dataFmt} às ${exIniStr}.`
+          };
+        }
+      }
+
+      return { conflito: false };
+    } catch {
+      return { conflito: false };
+    }
   },
 
   /**

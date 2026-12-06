@@ -19,7 +19,12 @@ import {
   ChevronRight,
   Info
 } from 'lucide-react';
-import { agendamentoService, formatarDataPtBr } from '../../services/agendamentoService';
+import {
+  agendamentoService,
+  formatarDataPtBr,
+  minutesToTimeString,
+  timeStringToMinutes
+} from '../../services/agendamentoService';
 import type {
   AgendamentoPublicoDetalhes,
   SlotHorarioDisponivel
@@ -116,6 +121,7 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
     try {
       setProcessandoAcao(true);
       setErro(null);
+
       const res = await agendamentoService.processarAcaoCliente({
         p_token: token,
         p_acao: 'confirmar'
@@ -172,6 +178,27 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
     try {
       setProcessandoAcao(true);
       setErro(null);
+
+      if (agendamento) {
+        const durMin = Number(agendamento.duracao_minutos || 30);
+        const horaIniCurta = novaHora.slice(0, 5);
+        const horaFimCalc = minutesToTimeString(timeStringToMinutes(horaIniCurta) + durMin);
+        const resConflito = await agendamentoService.validarConflitosAgendaCliente({
+          lojaId: agendamento.loja_id,
+          produtoId: agendamento.produto_id,
+          dataAgendamento: novaData,
+          horaInicio: horaIniCurta,
+          horaFim: horaFimCalc,
+          clienteId: agendamento.cliente_id || null,
+          clienteWhatsapp: agendamento.cliente_whatsapp || null,
+          ignorarAgendamentoId: agendamento.id
+        });
+        if (resConflito.conflito) {
+          setErro(resConflito.mensagem || 'Conflito de horário na agenda do cliente.');
+          return;
+        }
+      }
+
       const res = await agendamentoService.processarAcaoCliente({
         p_token: token,
         p_acao: 'remarcar',
@@ -202,6 +229,7 @@ export const ConfirmacaoAgendamentoPublico: React.FC = () => {
     try {
       setProcessandoAcao(true);
       setErro(null);
+
       const res = await agendamentoService.processarAcaoCliente({
         p_token: token,
         p_acao: 'cancelar',

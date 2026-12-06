@@ -21,7 +21,13 @@ import {
   Info,
   Users
 } from 'lucide-react';
-import { agendamentoService, extrairDataExecucaoDeAlocacao, formatarDataPtBr } from '../services/agendamentoService';
+import {
+  agendamentoService,
+  extrairDataExecucaoDeAlocacao,
+  formatarDataPtBr,
+  minutesToTimeString,
+  timeStringToMinutes
+} from '../services/agendamentoService';
 import { supabase } from '../lib/supabase';
 import type {
   AgendamentoPublicoDetalhes,
@@ -319,6 +325,27 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
     try {
       setProcessandoAcao(true);
       setErro(null);
+
+      if (agendamento) {
+        const durMin = Number(agendamento.duracao_minutos || 30);
+        const horaIniCurta = novaHora.slice(0, 5);
+        const horaFimCalc = minutesToTimeString(timeStringToMinutes(horaIniCurta) + durMin);
+        const resConflito = await agendamentoService.validarConflitosAgendaCliente({
+          lojaId: agendamento.loja_id,
+          produtoId: agendamento.produto_id,
+          dataAgendamento: novaData,
+          horaInicio: horaIniCurta,
+          horaFim: horaFimCalc,
+          clienteId: agendamento.cliente_id || null,
+          clienteWhatsapp: agendamento.cliente_whatsapp || null,
+          ignorarAgendamentoId: agendamento.id
+        });
+        if (resConflito.conflito) {
+          setErro(resConflito.mensagem || 'Conflito de horário na agenda do cliente.');
+          return;
+        }
+      }
+
       const profId = profissionalRemarcacaoId || agendamento?.profissional_id;
       const res = await agendamentoService.processarAcaoCliente({
         p_token: token,

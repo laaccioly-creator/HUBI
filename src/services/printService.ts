@@ -642,17 +642,17 @@ export class PrintService {
 
         const qtdTexto = ehKg ? `${qtdReal.toFixed(3)}kg` : `${qtdReal}x`;
         return `
-        <tr style="border-bottom: 1px dashed #f1f5f9; font-size: 11px; line-height: 1.35;">
-          <td style="padding: 4px 2px 4px 0; text-align: left; font-weight: 800; color: #0f172a; white-space: nowrap; vertical-align: middle;">
+        <tr style="border-bottom: 1px dashed #f1f5f9; font-size: 11px; line-height: 1.4;">
+          <td style="padding: 4px 2px 4px 0; text-align: left; font-weight: 800; color: #0f172a; white-space: nowrap; vertical-align: top;">
             ${qtdTexto}
           </td>
-          <td style="padding: 4px 4px; text-align: left; color: #1e293b; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; vertical-align: middle;" title="${nomeCompleto}">
+          <td style="padding: 4px 4px; text-align: left; color: #1e293b; white-space: normal; word-break: break-word; overflow: visible; line-height: 1.4; vertical-align: top;" title="${nomeCompleto}">
             ${nomeCompleto}
           </td>
-          <td style="padding: 4px 2px; text-align: right; font-weight: 600; color: #475569; white-space: nowrap; vertical-align: middle;">
+          <td style="padding: 4px 2px; text-align: right; font-weight: 600; color: #475569; white-space: nowrap; vertical-align: top;">
             ${formatNumeroMoeda(vlUnitario)}
           </td>
-          <td style="padding: 4px 0 4px 2px; text-align: right; font-weight: 800; color: #0f172a; white-space: nowrap; vertical-align: middle;">
+          <td style="padding: 4px 0 4px 2px; text-align: right; font-weight: 800; color: #0f172a; white-space: nowrap; vertical-align: top;">
             ${formatNumeroMoeda(vlTotal)}
           </td>
         </tr>
@@ -977,7 +977,7 @@ export class PrintService {
               <span style="font-weight: 700; color: ${pagamentoInfo.ehCaderneta ? '#0f172a' : pagamentoInfo.ehAguardandoPesagem ? '#92400e' : pagamentoInfo.foiPago ? '#166534' : '#92400e'}; text-transform: uppercase; letter-spacing: 0.5px;">
                 Status Pagamento:
               </span>
-              <span style="font-weight: 800; color: ${pagamentoInfo.ehCaderneta ? '#065f46' : pagamentoInfo.ehAguardandoPesagem ? '#b45309' : pagamentoInfo.foiPago ? '#15803d' : '#b45309'}; background: ${pagamentoInfo.ehCaderneta ? '#ecfdf5' : pagamentoInfo.ehAguardandoPesagem ? '#fef3c7' : pagamentoInfo.foiPago ? '#dcfce7' : '#fef3c7'}; border: 1px solid ${pagamentoInfo.ehCaderneta ? '#a7f3d0' : 'transparent'}; padding: 1px 6px; border-radius: 4px; font-size: ${isA4 ? '11px' : '9px'};">
+              <span style="display: inline-flex; align-items: center; justify-content: center; line-height: 1.25; font-weight: 800; color: ${pagamentoInfo.ehCaderneta ? '#065f46' : pagamentoInfo.ehAguardandoPesagem ? '#b45309' : pagamentoInfo.foiPago ? '#15803d' : '#b45309'}; background: ${pagamentoInfo.ehCaderneta ? '#ecfdf5' : pagamentoInfo.ehAguardandoPesagem ? '#fef3c7' : pagamentoInfo.foiPago ? '#dcfce7' : '#fef3c7'}; border: 1px solid ${pagamentoInfo.ehCaderneta ? '#a7f3d0' : 'transparent'}; padding: 3px 8px; border-radius: 4px; font-size: ${isA4 ? '11px' : '9px'};">
                 ${pagamentoInfo.ehCaderneta ? 'CADERNETA' : pagamentoInfo.ehAguardandoPesagem ? '⚖️ AGUARDANDO PESAGEM' : pagamentoInfo.foiPago ? '✓ PAGO' : infoEntregaPresencial ? infoEntregaPresencial.badgeTexto.toUpperCase() : '⏳ AGUARDANDO PAGAMENTO'}
               </span>
             </div>

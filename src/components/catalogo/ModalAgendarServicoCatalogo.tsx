@@ -25,7 +25,7 @@ import {
 } from 'lucide-react';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { useTheme } from '../../contexts/ThemeContext';
-import { agendamentoService, formatarDataPtBr } from '../../services/agendamentoService';
+import { agendamentoService, formatarDataPtBr, validarConflitosAgendaLoteLocal } from '../../services/agendamentoService';
 import { ModalMiniCurriculoProfissional } from '../agendamento/ModalMiniCurriculoProfissional';
 import type {
   ItemAgendamentoInfo,
@@ -85,6 +85,13 @@ export interface ModalAgendarServicoCatalogoProps {
   lojaId: string;
   profissionalInicialId?: string | null;
   limiteHorasComboDia?: number;
+  clienteId?: string | null;
+  clienteWhatsapp?: string | null;
+  itensCarrinhoExistentes?: Array<{
+    produtoId: string;
+    produtoNome?: string | null;
+    agendamento?: ItemAgendamentoInfo | null;
+  }>;
   onConfirmarAgendamento: (dadosAgendamento: ItemAgendamentoInfo) => void;
 }
 
@@ -95,6 +102,9 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
   lojaId,
   profissionalInicialId,
   limiteHorasComboDia = 6,
+  clienteId,
+  clienteWhatsapp,
+  itensCarrinhoExistentes,
   onConfirmarAgendamento
 }) => {
   useRegisterOverlay(isOpen, onClose, 'modal-agendar-servico-catalogo');
@@ -560,7 +570,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
     limitePrincipalCatalogo.ultimoInicioPrincipal
   ]);
 
-  const handleConfirmar = () => {
+  const handleConfirmar = async () => {
     if (exigeDataEvento) {
       if (!dataEvento) {
         alert('Informe a data do evento para continuar.');
@@ -606,6 +616,50 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
         .filter(Boolean)
         .join(' | ');
 
+      const horarioIniEfetivo = slotEquipeSelecionado.hora_inicio;
+      const horarioFimEfetivo = slotEquipeSelecionado.hora_fim;
+      const itensLoteCheck = [
+        ...(itensCarrinhoExistentes || [])
+          .filter((it) => Boolean(it.agendamento?.data_agendamento && it.agendamento?.hora_inicio && it.agendamento?.hora_fim))
+          .map((it) => ({
+            produtoId: it.produtoId,
+            produtoNome: it.produtoNome,
+            profissionalNome: it.agendamento!.profissional_nome,
+            dataAgendamento: it.agendamento!.data_agendamento,
+            horaInicio: it.agendamento!.hora_inicio,
+            horaFim: it.agendamento!.hora_fim
+          })),
+        {
+          produtoId: produto.id,
+          produtoNome: produto.nome,
+          profissionalNome: 'Equipe Especializada',
+          dataAgendamento: dataSelecionada,
+          horaInicio: horarioIniEfetivo,
+          horaFim: horarioFimEfetivo
+        }
+      ];
+      const loteConflito = validarConflitosAgendaLoteLocal(itensLoteCheck);
+      if (loteConflito.conflito) {
+        alert(loteConflito.mensagem || 'Conflito com outro serviço já adicionado no carrinho.');
+        return;
+      }
+
+      if (lojaId && (clienteId || clienteWhatsapp)) {
+        const resConflitoDb = await agendamentoService.validarConflitosAgendaCliente({
+          lojaId,
+          produtoId: produto.id,
+          dataAgendamento: dataSelecionada,
+          horaInicio: horarioIniEfetivo,
+          horaFim: horarioFimEfetivo,
+          clienteId,
+          clienteWhatsapp
+        });
+        if (resConflitoDb.conflito) {
+          alert(resConflitoDb.mensagem || 'Conflito na agenda do cliente.');
+          return;
+        }
+      }
+
       onConfirmarAgendamento({
         profissional_id: primeiraAlocada?.profissional_id || null,
         profissional_nome: requerGerencia
@@ -639,6 +693,48 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
     if (!slotSelecionado) {
       alert('Selecione um horário disponível para o atendimento.');
       return;
+    }
+
+    const itensLoteInd = [
+      ...(itensCarrinhoExistentes || [])
+        .filter((it) => Boolean(it.agendamento?.data_agendamento && it.agendamento?.hora_inicio && it.agendamento?.hora_fim))
+        .map((it) => ({
+          produtoId: it.produtoId,
+          produtoNome: it.produtoNome,
+          profissionalNome: it.agendamento!.profissional_nome,
+          dataAgendamento: it.agendamento!.data_agendamento,
+          horaInicio: it.agendamento!.hora_inicio,
+          horaFim: it.agendamento!.hora_fim
+        })),
+      {
+        produtoId: produto.id,
+        produtoNome: produto.nome,
+        profissionalNome: profissionalSelecionado.nome_completo,
+        dataAgendamento: dataSelecionada,
+        horaInicio: slotSelecionado.hora_inicio,
+        horaFim: slotSelecionado.hora_fim
+      }
+    ];
+    const loteConflitoInd = validarConflitosAgendaLoteLocal(itensLoteInd);
+    if (loteConflitoInd.conflito) {
+      alert(loteConflitoInd.mensagem || 'Conflito com outro serviço já adicionado no carrinho.');
+      return;
+    }
+
+    if (lojaId && (clienteId || clienteWhatsapp)) {
+      const resConflitoInd = await agendamentoService.validarConflitosAgendaCliente({
+        lojaId,
+        produtoId: produto.id,
+        dataAgendamento: dataSelecionada,
+        horaInicio: slotSelecionado.hora_inicio,
+        horaFim: slotSelecionado.hora_fim,
+        clienteId,
+        clienteWhatsapp
+      });
+      if (resConflitoInd.conflito) {
+        alert(resConflitoInd.mensagem || 'Conflito na agenda do cliente.');
+        return;
+      }
     }
 
     onConfirmarAgendamento({

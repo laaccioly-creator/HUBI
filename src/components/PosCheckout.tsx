@@ -66,7 +66,7 @@ import { extrairObservacaoLimpa, formatarMoeda, formatarValorBRL, ehProdutoFraci
 import { ModalInputPesoFracionado } from './ui/ModalInputPesoFracionado';
 import { decodificarEtiquetaBalancaEan13 } from '../lib/validations/pesagemSchema';
 import { ModalSelecionarAgendamentoPdv } from './agendamento/ModalSelecionarAgendamentoPdv';
-import { agendamentoService, formatarDataPtBr } from '../services/agendamentoService';
+import { agendamentoService, formatarDataPtBr, validarConflitosAgendaLoteLocal } from '../services/agendamentoService';
 import type { ItemAgendamentoInfo } from '../types/agendamento';
 import { InputQuantidadeCarrinho } from './ui/InputQuantidadeCarrinho';
 import { caixaService } from '../services/caixaService';
@@ -1179,6 +1179,56 @@ export const PosCheckout: React.FC = () => {
     adicionarProdutoPorCodigo(buscaCodigoBarras);
   };
 
+  const validarConflitosAgendamentosCarrinhoPdv = async (): Promise<string | null> => {
+    if (!loja?.id) return null;
+    const itensAgendados = itens.filter(
+      (it) => Boolean(it.agendamento?.data_agendamento && it.agendamento?.hora_inicio && it.agendamento?.hora_fim)
+    );
+    if (itensAgendados.length === 0) return null;
+
+    const loteLocal = validarConflitosAgendaLoteLocal(
+      itensAgendados.map((it) => ({
+        produtoId: it.produto.id,
+        produtoNome: it.produto.nome,
+        profissionalNome: it.agendamento!.profissional_nome,
+        dataAgendamento: it.agendamento!.data_agendamento,
+        horaInicio: it.agendamento!.hora_inicio,
+        horaFim: it.agendamento!.hora_fim
+      }))
+    );
+    if (loteLocal.conflito) {
+      return loteLocal.mensagem || 'Conflito entre agendamentos no mesmo carrinho.';
+    }
+
+    const clienteIdVal = clienteSelecionado?.id || null;
+    const itemComFoneAvulso = itensAgendados.find((it) => it.agendamento?.cliente_whatsapp_avulso?.trim());
+    const foneVal =
+      clienteSelecionado?.whatsapp ||
+      clienteSelecionado?.telefone ||
+      itemComFoneAvulso?.agendamento?.cliente_whatsapp_avulso?.trim() ||
+      pedidoEmEdicao?.cliente_telefone_avulso ||
+      null;
+
+    if (!clienteIdVal && !foneVal) return null;
+
+    for (const it of itensAgendados) {
+      const resConflito = await agendamentoService.validarConflitosAgendaCliente({
+        lojaId: loja.id,
+        produtoId: it.produto.id,
+        dataAgendamento: it.agendamento!.data_agendamento,
+        horaInicio: it.agendamento!.hora_inicio,
+        horaFim: it.agendamento!.hora_fim,
+        clienteId: clienteIdVal,
+        clienteWhatsapp: foneVal,
+        ignorarPedidoId: pedidoEmEdicao?.id || null
+      });
+      if (resConflito.conflito) {
+        return resConflito.mensagem || 'Conflito na agenda do cliente.';
+      }
+    }
+    return null;
+  };
+
   const handleSalvarPedidoPendente = async () => {
     if (!loja?.id) {
       mostrarErro('Erro: Estabelecimento não selecionado. Por favor, recarregue a página.');
@@ -1202,6 +1252,11 @@ export const PosCheckout: React.FC = () => {
 
     try {
       setSalvandoPendente(true);
+      const erroConflitoCli = await validarConflitosAgendamentosCarrinhoPdv();
+      if (erroConflitoCli) {
+        mostrarErro(erroConflitoCli, 'Conflito na Agenda do Cliente');
+        return;
+      }
 
       let vendedorId: string = usuario?.id || '';
       if (!vendedorId) {
@@ -1582,6 +1637,11 @@ export const PosCheckout: React.FC = () => {
 
     try {
       setSalvandoPendente(true);
+      const erroConflitoCliPag = await validarConflitosAgendamentosCarrinhoPdv();
+      if (erroConflitoCliPag) {
+        mostrarErro(erroConflitoCliPag, 'Conflito na Agenda do Cliente');
+        return;
+      }
       const dataIso = obterDataOperacaoISO();
       let vendedorIdSanitizado: string | null = usuario?.id && SyncService.isUuidValido(usuario.id) ? usuario.id : null;
       const clienteIdSanitizado = clienteSelecionado && SyncService.isUuidValido(clienteSelecionado.id) ? clienteSelecionado.id : null;
@@ -2077,6 +2137,12 @@ export const PosCheckout: React.FC = () => {
     try {
       setFinalizandoVenda(true);
       setEhVendaOfflineSalva(false);
+
+      const erroConflitoCliVenda = await validarConflitosAgendamentosCarrinhoPdv();
+      if (erroConflitoCliVenda) {
+        mostrarErro(erroConflitoCliVenda, 'Conflito na Agenda do Cliente');
+        return;
+      }
 
       // Obter ou resolver ID de operador/vendedor
       let vendedorId: string = usuario?.id || '';

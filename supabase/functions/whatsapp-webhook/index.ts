@@ -3244,6 +3244,75 @@ async function criarAgendamentoServicoNoBanco(
         };
       }
 
+      // Crítica de conflitos na agenda do próprio cliente (lote atual + agendamentos ativos no banco)
+      const [anoAgC, mesAgC, diaAgC] = dataAg.split("-");
+      const dataBrC = anoAgC && mesAgC && diaAgC ? `${diaAgC}/${mesAgC}/${anoAgC}` : dataAg;
+
+      for (const prev of itensValidados) {
+        if (prev.dataAg !== dataAg) continue;
+        const servPrev = prev.servico?.nome || "um serviço";
+        const profPrev = prev.profSelecionado?.nome_completo || "um profissional";
+        if (minInicio < prev.minFim && minFim > prev.minInicio) {
+          return {
+            success: false,
+            erro: `Você já possui ${servPrev} agendado com ${profPrev} no dia ${dataBrC} das ${prev.horaInicioStr} às ${prev.horaFimStr}. Escolha outro horário.`
+          };
+        }
+        if (prev.servico?.id === servico.id) {
+          return {
+            success: false,
+            erro: `Você já tem ${servPrev} agendado com ${profPrev} no dia ${dataBrC} às ${prev.horaInicioStr}.`
+          };
+        }
+      }
+
+      const clienteIdCheck = clienteIdentificado?.id || null;
+      const foneNormCheck = normalizarTelefoneComDdi(telefoneCliente);
+      if (clienteIdCheck || foneNormCheck) {
+        const { data: agsClienteDia } = await supabaseAdmin
+          .from("agendamentos_servicos")
+          .select(`
+            id,
+            produto_id,
+            cliente_id,
+            cliente_whatsapp,
+            hora_inicio,
+            hora_fim,
+            produto:produtos(nome),
+            profissional:usuarios_loja!agendamentos_servicos_profissional_id_fkey(nome_completo)
+          `)
+          .eq("loja_id", loja.id)
+          .eq("data_agendamento", dataAg)
+          .in("status_agendamento", ["agendado", "confirmado", "em_atendimento"]);
+
+        for (const c of agsClienteDia || []) {
+          const mesmoCliId = Boolean(clienteIdCheck && c.cliente_id && c.cliente_id === clienteIdCheck);
+          const foneRow = normalizarTelefoneComDdi(String(c.cliente_whatsapp || ""));
+          const mesmoFone = Boolean(foneNormCheck && foneRow && foneRow === foneNormCheck);
+          if (!mesmoCliId && !mesmoFone) continue;
+
+          const exIniStr = String(c.hora_inicio || "").slice(0, 5);
+          const exFimStr = String(c.hora_fim || "").slice(0, 5);
+          const exIniMin = converterHoraParaMinutos(exIniStr);
+          const exFimMin = converterHoraParaMinutos(exFimStr);
+          const servEx = (c as any)?.produto?.nome || "um serviço";
+          const profEx = (c as any)?.profissional?.nome_completo || "um profissional";
+
+          if (minInicio < exFimMin && minFim > exIniMin) {
+            return {
+              success: false,
+              erro: `Você já possui ${servEx} agendado com ${profEx} no dia ${dataBrC} das ${exIniStr} às ${exFimStr}. Escolha outro horário.`
+            };
+          }
+          if (c.produto_id === servico.id) {
+            return {
+              success: false,
+              erro: `Você já tem ${servEx} agendado com ${profEx} no dia ${dataBrC} às ${exIniStr}.`
+            };
+          }
+        }
+      }
+
       const valorServico = calcularPrecoVigenteServico(servico);
       const modalidadeLocal =
         itemReq?.modalidade_local === "externo" ||

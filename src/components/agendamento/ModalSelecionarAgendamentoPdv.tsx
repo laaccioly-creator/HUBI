@@ -211,6 +211,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
   const ultimoPrimeiroDiasAntRef = useRef<number | null>(null);
   const [tetoExpedientePorDiaSemana, setTetoExpedientePorDiaSemana] = useState<Record<number, number>>({});
   const [observacoes, setObservacoes] = useState<string>(agendamentoExistente?.observacoes || '');
+  const [validandoConflito, setValidandoConflito] = useState<boolean>(false);
   const [erro, setErro] = useState<string | null>(null);
 
   useEffect(() => {
@@ -1002,7 +1003,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
           (modalidadeLocal !== 'externo' || (clienteSelecionadoModal && enderecoValido))
       );
 
-  const handleConfirmar = () => {
+  const handleConfirmar = async () => {
     setErro(null);
 
     if (exigeDataEvento) {
@@ -1138,6 +1139,34 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         observacoes: observacoes.trim() || null
       };
 
+      const clienteIdValidar = clienteSelecionadoModal?.id || null;
+      const clienteFoneValidar =
+        clienteSelecionadoModal?.whatsapp ||
+        clienteSelecionadoModal?.telefone ||
+        whatsappClienteAvulso.trim() ||
+        null;
+
+      if (lojaId && (clienteIdValidar || clienteFoneValidar)) {
+        setValidandoConflito(true);
+        try {
+          const resConflito = await agendamentoService.validarConflitosAgendaCliente({
+            lojaId,
+            produtoId: produto.id,
+            dataAgendamento: dataSelecionada,
+            horaInicio: horaInicioPrincipal,
+            horaFim: horaFimPrincipal,
+            clienteId: clienteIdValidar,
+            clienteWhatsapp: clienteFoneValidar
+          });
+          if (resConflito.conflito) {
+            setErro(resConflito.mensagem || 'Conflito de horário na agenda do cliente.');
+            return;
+          }
+        } finally {
+          setValidandoConflito(false);
+        }
+      }
+
       onConfirmar(dadosEquipe);
       onClose();
       return;
@@ -1158,6 +1187,34 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
           : `A duração (${erroBannerAtivo.duracaoFormatada}) ultrapassa ${erroBannerAtivo.motivoTeto}.`
       );
       return;
+    }
+
+    const clienteIdValidarInd = clienteSelecionadoModal?.id || null;
+    const clienteFoneValidarInd =
+      clienteSelecionadoModal?.whatsapp ||
+      clienteSelecionadoModal?.telefone ||
+      whatsappClienteAvulso.trim() ||
+      null;
+
+    if (lojaId && (clienteIdValidarInd || clienteFoneValidarInd)) {
+      setValidandoConflito(true);
+      try {
+        const resConflito = await agendamentoService.validarConflitosAgendaCliente({
+          lojaId,
+          produtoId: produto.id,
+          dataAgendamento: dataSelecionada,
+          horaInicio: slotSelecionado.hora_inicio,
+          horaFim: slotSelecionado.hora_fim,
+          clienteId: clienteIdValidarInd,
+          clienteWhatsapp: clienteFoneValidarInd
+        });
+        if (resConflito.conflito) {
+          setErro(resConflito.mensagem || 'Conflito de horário na agenda do cliente.');
+          return;
+        }
+      } finally {
+        setValidandoConflito(false);
+      }
     }
 
     if (clienteSelecionadoModal && onSincronizarClienteCarrinho) {

@@ -538,17 +538,17 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
 
                 return (
                 <div key={idx} className="text-xs text-slate-800">
-                  <div className="flex items-center justify-between gap-1 py-0.5">
-                    <div className="flex items-center gap-1.5 min-w-0 flex-1 mr-1">
-                      <span className="font-bold text-slate-900 shrink-0">{item.quantidade}x</span>
-                      <span className="text-slate-800 truncate" title={`${nomeItem}${rotuloVar}`}>
+                  <div className="flex items-start justify-between gap-1 py-0.5">
+                    <div className="flex items-start gap-1.5 min-w-0 flex-1 mr-1">
+                      <span className="font-bold text-slate-900 shrink-0 leading-snug">{item.quantidade}x</span>
+                      <span className="text-slate-800 break-words leading-snug overflow-visible whitespace-normal" title={`${nomeItem}${rotuloVar}`}>
                         {nomeItem}{rotuloVar}
                       </span>
                     </div>
-                    <span className="font-medium text-slate-800 w-14 text-right shrink-0">
+                    <span className="font-medium text-slate-800 w-14 text-right shrink-0 leading-snug">
                       {vlUnitario.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
-                    <span className="font-bold text-slate-900 w-16 text-right shrink-0">
+                    <span className="font-bold text-slate-900 w-16 text-right shrink-0 leading-snug">
                       {vlTotal.toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                     </span>
                   </div>
@@ -710,9 +710,11 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
             )}
 
             <div className={`mt-3 p-3 rounded-xl border space-y-2 text-xs ${pagInfo.ehCaderneta ? 'border-emerald-200 bg-emerald-50' : 'border-slate-200 bg-slate-50'}`}>
-              <div className="flex justify-between items-center pb-2 border-b border-dashed border-slate-200">
-                <span className="font-bold text-[10px] text-slate-700 uppercase tracking-wider">Status Pagamento:</span>
-                <span className={`font-black text-[10px] px-2 py-0.5 rounded border ${
+              <div className="flex justify-between items-center pb-2 border-b border-dashed border-slate-200 gap-2">
+                <span className="font-bold text-[10px] text-slate-700 uppercase tracking-wider leading-none">Status Pagamento:</span>
+                <span
+                  style={{ lineHeight: 1.15 }}
+                  className={`inline-flex items-center justify-center font-black text-[10px] px-2.5 py-1.5 rounded border ${
                   pedido.status_pagamento === 'aguardando_pesagem'
                     ? 'bg-emerald-100 text-emerald-900 border-emerald-300'
                     : pagInfo.ehCaderneta

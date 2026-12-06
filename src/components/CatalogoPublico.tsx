@@ -53,7 +53,7 @@ import { ModalAgendarServicoCatalogo } from './catalogo/ModalAgendarServicoCatal
 import { ModalAgendaClienteCatalogo } from './catalogo/ModalAgendaClienteCatalogo';
 import { PaginaApresentacaoCatalogo } from './catalogo/PaginaApresentacaoCatalogo';
 import { BarraNavegacaoApresentacao } from './catalogo/BarraNavegacaoApresentacao';
-import { agendamentoService, formatarDataPtBr } from '../services/agendamentoService';
+import { agendamentoService, formatarDataPtBr, validarConflitosAgendaLoteLocal } from '../services/agendamentoService';
 import { whatsappWalletService } from '../services/whatsappWalletService';
 import type { ItemAgendamentoInfo } from '../types/agendamento';
 import { calcularDistanciaKm } from '../utils/geoUtils';
@@ -2110,6 +2110,54 @@ export const CatalogoPublico: React.FC = () => {
 
     try {
       setEnviandoPedido(true);
+
+      // Dupla crítica na agenda do cliente (lote local + agendamentos ativos no banco)
+      const itensAgendadosCat = carrinho.filter(
+        (it) => Boolean(it.agendamento?.data_agendamento && it.agendamento?.hora_inicio && it.agendamento?.hora_fim)
+      );
+      if (itensAgendadosCat.length > 0) {
+        const loteCat = validarConflitosAgendaLoteLocal(
+          itensAgendadosCat.map((it) => ({
+            produtoId: it.produto.id,
+            produtoNome: it.produto.nome,
+            profissionalNome: it.agendamento!.profissional_nome,
+            dataAgendamento: it.agendamento!.data_agendamento,
+            horaInicio: it.agendamento!.hora_inicio,
+            horaFim: it.agendamento!.hora_fim
+          }))
+        );
+        if (loteCat.conflito) {
+          alert(loteCat.mensagem || 'Conflito entre agendamentos no mesmo carrinho.');
+          setEnviandoPedido(false);
+          return;
+        }
+
+        const foneValidacaoCat =
+          whatsappCliente.trim() ||
+          clienteSelecionado?.whatsapp ||
+          clienteSelecionado?.telefone ||
+          null;
+        const clienteIdValidacaoCat = clienteSelecionado?.id || null;
+
+        if (clienteIdValidacaoCat || foneValidacaoCat) {
+          for (const itAg of itensAgendadosCat) {
+            const resConflitoCat = await agendamentoService.validarConflitosAgendaCliente({
+              lojaId: loja.id,
+              produtoId: itAg.produto.id,
+              dataAgendamento: itAg.agendamento!.data_agendamento,
+              horaInicio: itAg.agendamento!.hora_inicio,
+              horaFim: itAg.agendamento!.hora_fim,
+              clienteId: clienteIdValidacaoCat,
+              clienteWhatsapp: foneValidacaoCat
+            });
+            if (resConflitoCat.conflito) {
+              alert(resConflitoCat.mensagem || 'Conflito na agenda do cliente.');
+              setEnviandoPedido(false);
+              return;
+            }
+          }
+        }
+      }
 
       // Validação de concorrência dos agendamentos no carrinho
       for (const it of carrinho) {
@@ -5412,6 +5460,13 @@ Fico no aguardo da confirmação! ✨`;
           lojaId={loja.id}
           profissionalInicialId={profissionalPreSelecionado?.id || null}
           limiteHorasComboDia={Number(loja?.limite_horas_combo_dia || 6)}
+          clienteId={clienteSelecionado?.id || null}
+          clienteWhatsapp={whatsappCliente.trim() || clienteSelecionado?.whatsapp || clienteSelecionado?.telefone || null}
+          itensCarrinhoExistentes={carrinho.map((c) => ({
+            produtoId: c.produto.id,
+            produtoNome: c.produto.nome,
+            agendamento: c.agendamento || null
+          }))}
           onConfirmarAgendamento={(dadosAgendamento) => {
             adicionarAoCarrinho(servicoParaAgendamento, null, 1, false, dadosAgendamento);
             setServicoParaAgendamento(null);
