@@ -2127,10 +2127,15 @@ export const agendamentoService = {
       return ignorarTravaDataFutura ? -hrCmp : hrCmp;
     });
 
-    const hidratados = await this.hidratarAgendamentosEmMemoria(
+    const hidratadosBrutos = await this.hidratarAgendamentosEmMemoria(
       rawRows,
       params.lojaId
     );
+    const agoraMs = Date.now();
+    const hidratados = hidratadosBrutos.filter((ag) => {
+      if (ag.status_agendamento !== 'pre_agendado') return true;
+      return Boolean(ag.expira_em && new Date(ag.expira_em).getTime() > agoraMs);
+    });
     const filtrarPedidosCancelados =
       params.status !== 'cancelado' && params.status !== 'nao_compareceu';
     const comPedidos = await this.anexarPedidosHibridosEmAgendamentos(hidratados, params.lojaId, {
@@ -4884,13 +4889,18 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
         .select('*')
         .eq('loja_id', lojaId)
         .eq('data_agendamento', dataAgendamento)
-        .in('status_agendamento', ['agendado', 'confirmado', 'em_atendimento']);
+        .in('status_agendamento', ['agendado', 'confirmado', 'em_atendimento', 'pre_agendado']);
 
       if (error || !rows || rows.length === 0) {
         return { conflito: false };
       }
 
+      const agoraMs = Date.now();
       const candidatos = (rows as Array<Record<string, unknown>>).filter((r) => {
+        if (r.status_agendamento === 'pre_agendado') {
+          const expStr = typeof r.expira_em === 'string' ? r.expira_em : '';
+          if (!expStr || new Date(expStr).getTime() <= agoraMs) return false;
+        }
         if (ignorarAgendamentoId && r.id === ignorarAgendamentoId) return false;
         if (ignorarPedidoId && r.pedido_id === ignorarPedidoId) return false;
         const mesmoClienteId = Boolean(clienteId && r.cliente_id && r.cliente_id === clienteId);

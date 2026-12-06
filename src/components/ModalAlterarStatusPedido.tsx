@@ -77,6 +77,23 @@ export const getStatusBadgeElement = (
       icone = <XCircle className="w-3.5 h-3.5 shrink-0" />;
       rotulo = 'Cancelado';
       break;
+    case 'pre_venda': {
+      let ateHora = '';
+      if (pedido?.expira_em) {
+        try {
+          ateHora = ` até ${new Date(pedido.expira_em).toLocaleTimeString('pt-BR', {
+            hour: '2-digit',
+            minute: '2-digit'
+          })}`;
+        } catch {
+          ateHora = '';
+        }
+      }
+      classes = 'bg-amber-50 text-amber-800 border-amber-200 hover:bg-amber-100 dark:bg-amber-500/15 dark:text-amber-300 dark:border-amber-500/30 dark:hover:bg-amber-500/25';
+      icone = <Clock className="w-3.5 h-3.5 shrink-0" />;
+      rotulo = `Pré-venda (WhatsApp)${ateHora}`;
+      break;
+    }
     case 'pendente':
       classes = 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800/60 dark:hover:bg-amber-950/70';
       icone = <Clock className="w-3.5 h-3.5 shrink-0" />;

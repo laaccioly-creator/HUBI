@@ -18,6 +18,7 @@ export type ModalidadeLocalPrestacao = 'loja' | 'externo';
  * Ciclo de vida operacional do agendamento
  */
 export type StatusAgendamento =
+  | 'pre_agendado'
   | 'agendado'
   | 'aguardando_alocacao_gerencia'
   | 'confirmado'
@@ -199,6 +200,8 @@ export interface AgendamentoServico {
   data_hora_anterior?: string | null;
   remarcado_em?: string | null;
   observacoes?: string | null;
+  expira_em?: string | null;
+  whatsapp_sessao_id?: string | null;
   criado_por_usuario_id?: string | null;
   criado_em?: string;
   atualizado_em?: string;

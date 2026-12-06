@@ -920,8 +920,13 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
   // Base de pedidos da listagem mobile (respeitando busca de texto e excluindo concluídos)
   const pedidosBaseMobile = useMemo(() => {
     const t = busca.toLowerCase().trim();
+    const agoraMs = Date.now();
     return pedidos.filter((p) => {
       if (p.status === 'concluido') return false;
+      if (p.status === 'pre_venda') {
+        const expMs = p.expira_em ? new Date(p.expira_em).getTime() : 0;
+        if (!Number.isFinite(expMs) || expMs <= agoraMs) return false;
+      }
       if (t) {
         const numStr = String(p.numero_pedido || '');
         const numCatalogo = p.origem === 'catalogo_online' ? `c-${numStr}` : numStr;
@@ -953,6 +958,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
     });
 
     const ordemDesejada = [
+      'pre_venda',
       'pendente',
       'confirmado',
       'em_separacao',

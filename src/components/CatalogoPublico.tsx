@@ -157,6 +157,7 @@ export const CatalogoPublico: React.FC = () => {
   // Controle do modal de detalhes do produto e assistente Rubi IA
   const [produtoDetalhesModal, setProdutoDetalhesModal] = useState<Produto | null>(null);
   const [itensComboPorProduto, setItensComboPorProduto] = useState<Map<string, ItemCombo[]>>(() => new Map());
+  const [estoqueReservadoPreVenda, setEstoqueReservadoPreVenda] = useState<Map<string, number>>(() => new Map());
   const [mensagemRubiExterna, setMensagemRubiExterna] = useState<{ id: number; texto: string; produto?: Produto } | null>(null);
   const [rubiAbertaExterna, setRubiAbertaExterna] = useState<boolean>(false);
 
@@ -1073,6 +1074,23 @@ export const CatalogoPublico: React.FC = () => {
           l.frete_gratis_valor_minimo = Number(l.frete_gratis_valor_minimo || 0);
           l.retirada_loja_ativa = Boolean(l.retirada_loja_ativa);
           setLoja(l as unknown as Loja);
+
+          try {
+            const { data: resEstoque } = await supabase.rpc('obter_estoque_reservado_pre_venda', {
+              p_loja_id: l.id
+            });
+            if (Array.isArray(resEstoque)) {
+              const mapaRes = new Map<string, number>();
+              for (const row of resEstoque as Array<{ produto_id?: string; quantidade_reservada?: number }>) {
+                if (row?.produto_id) {
+                  mapaRes.set(row.produto_id, Number(row.quantidade_reservada || 0));
+                }
+              }
+              setEstoqueReservadoPreVenda(mapaRes);
+            }
+          } catch {
+            // Não bloqueia carregamento do catálogo
+          }
 
           // Hidrata imediatamente as configurações consolidadas de frete
           try {
@@ -2945,23 +2963,28 @@ Fico no aguardo da confirmação! ✨`;
   };
 
   const getEstoqueTotal = (p: Produto) => {
+    const reservadoPre = estoqueReservadoPreVenda.get(p.id) || 0;
     if (p.tipo_item !== 'servico' && p.eh_combo) {
       const composicao = itensComboPorProduto.get(p.id);
       if (composicao && composicao.length > 0) {
-        return calcularEstoqueVirtualCombo(
-          composicao.map((ic) => ({
-            quantidade: Number(ic.quantidade || 1),
-            estoqueDisponivel: ic.variacao_filho
-              ? Number(ic.variacao_filho.quantidade_estoque || 0)
-              : Number(ic.produto_filho?.quantidade_estoque || 0)
-          }))
+        return Math.max(
+          0,
+          calcularEstoqueVirtualCombo(
+            composicao.map((ic) => ({
+              quantidade: Number(ic.quantidade || 1),
+              estoqueDisponivel: ic.variacao_filho
+                ? Number(ic.variacao_filho.quantidade_estoque || 0)
+                : Number(ic.produto_filho?.quantidade_estoque || 0)
+            }))
+          ) - reservadoPre
         );
       }
     }
     if (p.tem_variacoes && Array.isArray(p.variacoes) && p.variacoes.length > 0) {
-      return p.variacoes.reduce((acc, v) => acc + Number(v.quantidade_estoque || 0), 0);
+      const somaVar = p.variacoes.reduce((acc, v) => acc + Number(v.quantidade_estoque || 0), 0);
+      return Math.max(0, somaVar - reservadoPre);
     }
-    return Number(p.quantidade_estoque || 0);
+    return Math.max(0, Number(p.quantidade_estoque || 0) - reservadoPre);
   };
 
   const isProdutoEsgotado = (p: Produto): boolean => {

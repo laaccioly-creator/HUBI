@@ -20,6 +20,7 @@ export type TipoEntrega =
   | 'manual';
 export type OrigemVenda = 'pdv_mobile' | 'pdv_desktop' | 'catalogo_online' | 'mercadolivre' | 'shopee';
 export type StatusPedido =
+  | 'pre_venda'
   | 'pendente'
   | 'confirmado'
   | 'em_separacao'
@@ -850,6 +851,8 @@ export interface Pedido {
   cliente_email_avulso?: string | null;
   data_entrega_agendada?: string | null;
   motivo_cancelamento?: string | null;
+  expira_em?: string | null;
+  whatsapp_sessao_id?: string | null;
   criado_em?: string;
   atualizado_em?: string;
   ml_order_id?: number | null;

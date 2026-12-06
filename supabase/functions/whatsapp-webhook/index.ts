@@ -872,6 +872,8 @@ async function processarEventoWhatsApp(payload: any) {
             audio_id: audioId || null
           }
         });
+
+      await renovarTtlPreReservaSessao(supabaseAdmin, loja.id, sessaoId);
     }
   } catch (errSessao: any) {
     console.error("[WhatsAppWebhook] Aviso ao processar whatsapp_sessoes:", errSessao?.message);
@@ -1199,7 +1201,11 @@ async function processarEventoWhatsApp(payload: any) {
     });
   }
 
-  // 12. Construir Prompt Especializado (System Instruction com RAG Dinâmico)
+  // 12. Consultar pré-reserva ativa (TTL 5 min) e construir Prompt Especializado
+  const preReservaAtiva = sessaoId
+    ? await buscarPreReservaAtivaSessao(supabaseAdmin, loja.id, sessaoId)
+    : null;
+
   const systemInstructionText = montarPromptAtendimento(
     loja,
     nomeClienteEfetivo,
@@ -1208,7 +1214,8 @@ async function processarEventoWhatsApp(payload: any) {
     dadosExpediente,
     Boolean(audioBase64),
     configPlat?.url_publica_sistema,
-    clienteIdentificado
+    clienteIdentificado,
+    preReservaAtiva
   );
 
   // 13. Invocar a Google Gemini API com suporte a Function Calling (Tools), Áudio, Histórico e BYOK do Lojista
@@ -1574,11 +1581,16 @@ function prepararTextoLeituraCurta(texto: string, maxChars = 420): string {
     })
     .replace(/R\$\s*(\d+)/g, "$1 reais")
     .replace(/[*_~`#>]/g, "")
+    .replace(/(?:^|\r?\n)\s*[-–—]\s+/g, ", ")
+    .replace(/\s+[-–—]\s+/g, ", ")
     .replace(/[•▪◦]/g, ", ")
     .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, "")
     .replace(/\r?\n+/g, ". ")
+    .replace(/(?<=[^\s,.\!\?:;])\s+(com(?:\s+[ao])?\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+)/g, ", $1")
+    .replace(/,\s*,+/g, ",")
     .replace(/\s*\.\s*\./g, ".")
     .replace(/,\s*\./g, ".")
+    .replace(/^\s*,\s*/, "")
     .replace(/\s{2,}/g, " ")
     .trim();
 
@@ -1627,31 +1639,50 @@ async function sintetizarAudioGeminiTts(
   textoLimpo: string
 ): Promise<{ bytes: Uint8Array; mimeType: string; filename: string } | null> {
   const modelosTts = ["gemini-2.5-flash-preview-tts", "gemini-3.8-flash-tts"];
-  const promptTts = `Leia exatamente o texto abaixo em voz alta em português do Brasil, sem adicionar nada:\n\n${textoLimpo}`;
+  const textoFalado = (textoLimpo || "").trim();
+  if (!textoFalado) return null;
+
+  const instrucaoSistemaTts =
+    "Vocalize em português do Brasil com tom natural, dicção clara e pausas suaves exclusivamente o texto enviado pelo usuário, sem adicionar palavras.";
 
   for (const modelo of modelosTts) {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 15000);
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const resp = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: promptTts }] }],
-          generationConfig: {
-            responseModalities: ["AUDIO"],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: {
-                  voiceName: "Aoede"
+      const chamarGeminiTts = (incluirSystemInstruction: boolean) =>
+        fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            ...(incluirSystemInstruction
+              ? { systemInstruction: { parts: [{ text: instrucaoSistemaTts }] } }
+              : {}),
+            contents: [{ role: "user", parts: [{ text: textoFalado }] }],
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName: "Aoede"
+                  }
                 }
               }
             }
-          }
-        })
-      });
+          })
+        });
+
+      let resp = await chamarGeminiTts(true);
+      if (resp.status === 400) {
+        const errBody400 = await resp.text().catch(() => "");
+        if (/systemInstruction|system_instruction|unsupported|invalid/i.test(errBody400)) {
+          resp = await chamarGeminiTts(false);
+        } else {
+          console.error("[RUBI TTS ERROR]", `Erro HTTP Gemini TTS (${modelo}) status=400:`, errBody400.slice(0, 220));
+          continue;
+        }
+      }
 
       if (!resp.ok) {
         const errBody = await resp.text().catch(() => "");
@@ -2019,7 +2050,7 @@ const GEMINI_TOOLS_DECLARATIONS = [
     functionDeclarations: [
       {
         name: "registrar_pedido",
-        description: "Grava formalmente um novo pedido de compra no sistema Rubi após o cliente confirmar os itens, endereço de entrega e forma de pagamento.",
+        description: "Cria ou atualiza a pré-reserva de produtos (TTL 5 min, status 'pre_venda') sem finalizar ainda. Após acionar, apresente o resumo e pergunte se deseja acrescentar mais algum produto ou fechar o pedido.",
         parameters: {
           type: "OBJECT",
           properties: {
@@ -2119,7 +2150,7 @@ const GEMINI_TOOLS_DECLARATIONS = [
       },
       {
         name: "criar_agendamento_servico",
-        description: "Agenda formalmente um ou mais serviços confirmados pelo cliente no mesmo pedido financeiro.",
+        description: "Pré-reserva temporariamente (TTL 5 min, status 'pre_agendado') um ou mais serviços escolhidos pelo cliente sem confirmar definitivamente ainda. Após acionar, apresente o resumo e pergunte se deseja acrescentar mais algum procedimento ou confirmar na agenda.",
         parameters: {
           type: "OBJECT",
           properties: {
@@ -2175,6 +2206,20 @@ const GEMINI_TOOLS_DECLARATIONS = [
         }
       },
       {
+        name: "confirmar_fechamento_whatsapp",
+        description: "Efetiva definitivamente a pré-marcação de agenda ('pre_agendado' -> 'confirmado') e/ou pré-venda de produtos ('pre_venda' -> 'confirmado'/'pendente'), realizando baixa de estoque e disparando o comprovante automático. Chame APENAS depois que o cliente confirmar o encerramento (ex: 'pode marcar', 'pode fechar', 'só isso', 'confirma').",
+        parameters: {
+          type: "OBJECT",
+          properties: {
+            tipo: {
+              type: "STRING",
+              enum: ["agendamento", "pedido", "ambos"],
+              description: "Tipo de pré-reserva a efetivar."
+            }
+          }
+        }
+      },
+      {
         name: "solicitar_atendente_humano",
         description: "Pausa a assistência da IA e transfere a conversa para a equipe de atendimento humano no painel Rubi.",
         parameters: {
@@ -2192,8 +2237,162 @@ const GEMINI_TOOLS_DECLARATIONS = [
   }
 ];
 
+const TTL_PRE_RESERVA_MS = 5 * 60 * 1000;
+
+function calcularExpiraEm5MinIso(): string {
+  return new Date(Date.now() + TTL_PRE_RESERVA_MS).toISOString();
+}
+
+function preReservaEstaVigente(expiraEm?: string | null): boolean {
+  if (!expiraEm) return false;
+  const ts = new Date(expiraEm).getTime();
+  return Number.isFinite(ts) && ts > Date.now();
+}
+
+function agendamentoBloqueiaHorario(
+  agRow: any,
+  sessaoIdAtual?: string | null,
+  telefoneClienteNorm?: string | null
+): boolean {
+  if (!agRow) return false;
+  if (agRow.status_agendamento === "pre_agendado") {
+    if (!preReservaEstaVigente(agRow.expira_em)) return false;
+    if (sessaoIdAtual && agRow.whatsapp_sessao_id && agRow.whatsapp_sessao_id === sessaoIdAtual) {
+      return false;
+    }
+    const foneRow = normalizarTelefoneComDdi(String(agRow.cliente_whatsapp || ""));
+    if (telefoneClienteNorm && foneRow && foneRow === telefoneClienteNorm) {
+      return false;
+    }
+    return true;
+  }
+  return ["agendado", "aguardando_alocacao_gerencia", "confirmado", "em_atendimento"].includes(
+    String(agRow.status_agendamento || "")
+  );
+}
+
+async function renovarTtlPreReservaSessao(
+  supabaseAdmin: any,
+  lojaId: string,
+  sessaoId: string
+): Promise<void> {
+  if (!lojaId || !sessaoId) return;
+  const agoraIso = new Date().toISOString();
+  const novoExpiraIso = calcularExpiraEm5MinIso();
+  try {
+    await Promise.all([
+      supabaseAdmin
+        .from("pedidos")
+        .update({ expira_em: novoExpiraIso, atualizado_em: agoraIso })
+        .eq("loja_id", lojaId)
+        .eq("whatsapp_sessao_id", sessaoId)
+        .eq("status", "pre_venda")
+        .gt("expira_em", agoraIso),
+      supabaseAdmin
+        .from("agendamentos_servicos")
+        .update({ expira_em: novoExpiraIso })
+        .eq("loja_id", lojaId)
+        .eq("whatsapp_sessao_id", sessaoId)
+        .eq("status_agendamento", "pre_agendado")
+        .gt("expira_em", agoraIso)
+    ]);
+  } catch (errRenov: any) {
+    console.warn("[WhatsAppWebhook] Aviso ao renovar TTL de pré-reserva:", errRenov?.message);
+  }
+}
+
+async function buscarPreReservaAtivaSessao(
+  supabaseAdmin: any,
+  lojaId: string,
+  sessaoId: string
+): Promise<{
+  pedido: any;
+  itens: any[];
+  agendamentos: any[];
+} | null> {
+  if (!lojaId || !sessaoId) return null;
+  try {
+    const agoraIso = new Date().toISOString();
+    const { data: ped } = await supabaseAdmin
+      .from("pedidos")
+      .select("id, numero_pedido, subtotal, valor_frete, valor_taxa_domicilio, valor_total, forma_pagamento_catalogo, endereco_entrega, expira_em")
+      .eq("loja_id", lojaId)
+      .eq("whatsapp_sessao_id", sessaoId)
+      .eq("status", "pre_venda")
+      .gt("expira_em", agoraIso)
+      .order("criado_em", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (!ped) return null;
+
+    const [{ data: itens }, { data: ags }] = await Promise.all([
+      supabaseAdmin
+        .from("itens_pedido")
+        .select("id, produto_id, nome_produto, quantidade, preco_venda_unitario, subtotal, tipo_item, observacoes")
+        .eq("loja_id", lojaId)
+        .eq("pedido_id", ped.id),
+      supabaseAdmin
+        .from("agendamentos_servicos")
+        .select("id, produto_id, data_agendamento, hora_inicio, hora_fim, status_agendamento, expira_em, produto:produtos(nome), profissional:usuarios_loja!agendamentos_servicos_profissional_id_fkey(nome_completo)")
+        .eq("loja_id", lojaId)
+        .eq("pedido_id", ped.id)
+        .eq("status_agendamento", "pre_agendado")
+    ]);
+
+    return {
+      pedido: ped,
+      itens: itens || [],
+      agendamentos: ags || []
+    };
+  } catch {
+    return null;
+  }
+}
+
+async function obterMapaEstoqueReservadoOutrasSessoes(
+  supabaseAdmin: any,
+  lojaId: string,
+  sessaoIdExcluir?: string | null
+): Promise<Map<string, number>> {
+  const mapa = new Map<string, number>();
+  if (!lojaId) return mapa;
+  try {
+    const agoraIso = new Date().toISOString();
+    let qPed = supabaseAdmin
+      .from("pedidos")
+      .select("id, whatsapp_sessao_id")
+      .eq("loja_id", lojaId)
+      .eq("status", "pre_venda")
+      .gt("expira_em", agoraIso);
+
+    const { data: peds } = await qPed;
+    const pedIds = (peds || [])
+      .filter((p: any) => !sessaoIdExcluir || p.whatsapp_sessao_id !== sessaoIdExcluir)
+      .map((p: any) => p.id)
+      .filter(Boolean);
+
+    if (pedIds.length === 0) return mapa;
+
+    const { data: itensRes } = await supabaseAdmin
+      .from("itens_pedido")
+      .select("produto_id, quantidade, tipo_item")
+      .eq("loja_id", lojaId)
+      .in("pedido_id", pedIds);
+
+    for (const row of itensRes || []) {
+      if (!row?.produto_id || row?.tipo_item === "servico") continue;
+      const atual = mapa.get(row.produto_id) || 0;
+      mapa.set(row.produto_id, atual + Number(row.quantidade || 0));
+    }
+  } catch (errMap: any) {
+    console.warn("[WhatsAppWebhook] Aviso ao calcular estoque reservado em pré-vendas:", errMap?.message);
+  }
+  return mapa;
+}
+
 /**
- * Salva formalmente um pedido na tabela public.pedidos e seus itens em public.itens_pedido
+ * Cria ou atualiza a pré-venda (TTL 5 min, status 'pre_venda') na tabela public.pedidos e public.itens_pedido
  */
 async function salvarPedidoNoBanco(
   supabaseAdmin: any,
@@ -2205,6 +2404,7 @@ async function salvarPedidoNoBanco(
 ): Promise<{
   success: boolean;
   erro?: string;
+  modo?: string;
   pedido_id?: string;
   numero_pedido?: number;
   subtotal?: number;
@@ -2212,14 +2412,51 @@ async function salvarPedidoNoBanco(
   valor_total?: number;
   tipo_entrega?: string;
   forma_pagamento?: string;
-  tempo_estimado?: string;
+  expira_em?: string;
+  itens_resumo?: Array<{ nome_produto: string; quantidade: number; preco_unitario: number; subtotal: number }>;
+  pergunta_encerramento?: string;
 }> {
   try {
     if (!args.itens || !Array.isArray(args.itens) || args.itens.length === 0) {
       return { success: false, erro: "O pedido precisa conter pelo menos um item." };
     }
 
-    // 1. Validar produtos e calcular subtotal com preços reais do banco
+    const agoraIso = new Date().toISOString();
+    const expiraEm5Min = calcularExpiraEm5MinIso();
+
+    // Verificar se já existe pedido pre_venda vigente nesta sessão
+    let pedidoExistente: any = null;
+    let itensExistentesPedido: any[] = [];
+    if (sessaoId) {
+      const { data: pedPre } = await supabaseAdmin
+        .from("pedidos")
+        .select("*")
+        .eq("loja_id", loja.id)
+        .eq("whatsapp_sessao_id", sessaoId)
+        .eq("status", "pre_venda")
+        .gt("expira_em", agoraIso)
+        .order("criado_em", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (pedPre) {
+        pedidoExistente = pedPre;
+        const { data: itensDb } = await supabaseAdmin
+          .from("itens_pedido")
+          .select("*")
+          .eq("loja_id", loja.id)
+          .eq("pedido_id", pedPre.id);
+        itensExistentesPedido = itensDb || [];
+      }
+    }
+
+    const reservadoOutrasSessoes = await obterMapaEstoqueReservadoOutrasSessoes(
+      supabaseAdmin,
+      loja.id,
+      sessaoId
+    );
+
+    // 1. Validar produtos e calcular subtotal com preços reais do banco + saldo disponível real
     const produtoIds = args.itens.map((it: any) => it.produto_id).filter(Boolean);
     const { data: produtosBanco } = await supabaseAdmin
       .from("produtos")
@@ -2228,8 +2465,17 @@ async function salvarPedidoNoBanco(
       .eq("loja_id", loja.id);
 
     const mapaProdutos = new Map<string, any>((produtosBanco || []).map((p: any) => [p.id, p]));
+    const qtdNaSessaoPorProduto = new Map<string, number>();
+    for (const itEx of itensExistentesPedido) {
+      if (itEx.produto_id && itEx.tipo_item !== "servico") {
+        qtdNaSessaoPorProduto.set(
+          itEx.produto_id,
+          (qtdNaSessaoPorProduto.get(itEx.produto_id) || 0) + Number(itEx.quantidade || 0)
+        );
+      }
+    }
 
-    let subtotalCalculado = 0;
+    let subtotalNovos = 0;
     const itensValidados: any[] = [];
 
     for (const item of args.itens) {
@@ -2258,13 +2504,27 @@ async function salvarPedidoNoBanco(
         };
       }
 
-      // Checagem de estoque estritamente para produtos físicos (nunca para serviços)
+      const qtd = Math.max(1, parseInt(item.quantidade) || 1);
       const ehServico = prodDb.tipo_item === "servico" || prodDb.requer_agendamento === true;
-      if (!ehServico && prodDb.quantidade_estoque !== null && Number(prodDb.quantidade_estoque) <= 0) {
-        return {
-          success: false,
-          erro: `O produto "${prodDb.nome}" está esgotado no momento.`
-        };
+      if (!ehServico && prodDb.quantidade_estoque !== null) {
+        const estoqueFisico = Number(prodDb.quantidade_estoque || 0);
+        const reservadoOutros = reservadoOutrasSessoes.get(prodDb.id) || 0;
+        const jaNaSessao = qtdNaSessaoPorProduto.get(prodDb.id) || 0;
+        const saldoLivreParaAdicionar = Math.max(0, estoqueFisico - reservadoOutros - jaNaSessao);
+
+        if (saldoLivreParaAdicionar <= 0) {
+          return {
+            success: false,
+            erro: `O produto "${prodDb.nome}" está temporariamente sem unidades livres disponíveis no momento.`
+          };
+        }
+        if (qtd > saldoLivreParaAdicionar) {
+          return {
+            success: false,
+            erro: `Para o produto "${prodDb.nome}", temos apenas ${saldoLivreParaAdicionar} unidade(s) disponível(is) no momento.`
+          };
+        }
+        qtdNaSessaoPorProduto.set(prodDb.id, jaNaSessao + qtd);
       }
 
       // Preço de venda real (respeita promoção se ativa)
@@ -2273,9 +2533,8 @@ async function salvarPedidoNoBanco(
         ? precoPromo
         : Number(prodDb.preco_venda_varejo || item.preco_unitario || 0);
 
-      const qtd = Math.max(1, parseInt(item.quantidade) || 1);
-      const subItem = qtd * precoVenda;
-      subtotalCalculado += subItem;
+      const subItem = Number((qtd * precoVenda).toFixed(2));
+      subtotalNovos += subItem;
 
       itensValidados.push({
         loja_id: loja.id,
@@ -2284,14 +2543,22 @@ async function salvarPedidoNoBanco(
         preco_venda_unitario: precoVenda,
         quantidade: qtd,
         subtotal: subItem,
+        tipo_item: ehServico ? "servico" : "produto",
         tabela_preco_utilizada: "varejo",
         observacoes: item.observacoes ? String(item.observacoes).slice(0, 200) : null
       });
     }
 
+    const subtotalExistentes = itensExistentesPedido.reduce(
+      (acc: number, it: any) => acc + Number(it.subtotal || 0),
+      0
+    );
+    const subtotalConsolidado = Number((subtotalExistentes + subtotalNovos).toFixed(2));
+
     // 2. Calcular taxa de entrega / frete
+    const tipoEntregaEfetivo = args.tipo_entrega || pedidoExistente?.metadados?.tipo_entrega || "retirada";
     let valorFrete = 0;
-    if (args.tipo_entrega === "entrega") {
+    if (tipoEntregaEfetivo === "entrega") {
       const { data: shippingConfig } = await supabaseAdmin
         .from("loja_shipping_configs")
         .select("frete_proprio_ativo, frete_proprio_valor_padrao, frete_gratis_ativo, frete_gratis_valor_minimo")
@@ -2301,20 +2568,21 @@ async function salvarPedidoNoBanco(
       const freteGratisAtivo = Boolean(shippingConfig?.frete_gratis_ativo || loja.frete_gratis_ativo);
       const freteGratisMin = Number(shippingConfig?.frete_gratis_valor_minimo || loja.frete_gratis_valor_minimo || 0);
 
-      if (freteGratisAtivo && freteGratisMin > 0 && subtotalCalculado >= freteGratisMin) {
+      if (freteGratisAtivo && freteGratisMin > 0 && subtotalConsolidado >= freteGratisMin) {
         valorFrete = 0;
       } else if (shippingConfig?.frete_proprio_ativo) {
         valorFrete = Number(shippingConfig.frete_proprio_valor_padrao || 12.00);
       } else {
-        valorFrete = 12.00; // Padrão de Fortaleza
+        valorFrete = 12.00;
       }
     }
 
-    const valorTotal = subtotalCalculado + valorFrete;
+    const valorTaxaDomicilio = Number(pedidoExistente?.valor_taxa_domicilio || 0);
+    const valorTotal = Number((subtotalConsolidado + valorFrete + valorTaxaDomicilio).toFixed(2));
 
     // 3. Formatar endereço de entrega
-    let enderecoTexto = "Retirada no balcão da loja";
-    if (args.tipo_entrega === "entrega") {
+    let enderecoTexto = pedidoExistente?.endereco_entrega || "Retirada no balcão da loja";
+    if (tipoEntregaEfetivo === "entrega") {
       const end = args.endereco_entrega || {};
       const partes = [
         end.logradouro ? `${end.logradouro}, ${end.numero || "S/N"}` : null,
@@ -2322,48 +2590,92 @@ async function salvarPedidoNoBanco(
         end.complemento ? `Compl: ${end.complemento}` : null,
         end.ponto_referencia ? `Ponto de Ref: ${end.ponto_referencia}` : null
       ].filter(Boolean);
-      enderecoTexto = partes.join(" - ") || clienteIdentificado?.enderecoPrincipal || "Endereço informado no WhatsApp";
+      if (partes.length > 0) {
+        enderecoTexto = partes.join(" - ");
+      } else if (!pedidoExistente?.endereco_entrega) {
+        enderecoTexto = clienteIdentificado?.enderecoPrincipal || "Endereço informado no WhatsApp";
+      }
     }
 
-    // 4. Inserir Pedido na tabela public.pedidos
-    const { data: novoPedido, error: erroCriarPedido } = await supabaseAdmin
-      .from("pedidos")
-      .insert({
-        loja_id: loja.id,
-        cliente_id: clienteIdentificado?.id || null,
-        cliente_nome_avulso: args.nome_cliente || clienteIdentificado?.nomeCompleto || "Cliente WhatsApp",
-        cliente_telefone_avulso: telefoneCliente,
-        origem: "whatsapp_bot",
-        tabela_preco_aplicada: "varejo",
-        status: "pendente",
-        status_pagamento: "pendente",
-        forma_pagamento_catalogo: args.forma_pagamento || "pix",
-        troco_para: args.troco_para ? Number(args.troco_para) : null,
-        subtotal: subtotalCalculado,
-        subtotal_produtos: subtotalCalculado,
-        valor_frete: valorFrete,
-        valor_total: valorTotal,
-        endereco_entrega: enderecoTexto,
-        observacoes: args.observacoes_gerais ? String(args.observacoes_gerais).slice(0, 400) : null,
-        data_venda: new Date().toISOString(),
-        metadados: {
-          tipo_entrega: args.tipo_entrega,
-          sessao_id: sessaoId,
-          gerado_por: "rubi_ia_function_calling",
-          criado_em_fortaleza: new Date().toISOString()
-        }
-      })
-      .select("id, numero_pedido")
-      .single();
+    let pedidoAlvo: any = pedidoExistente;
+    const formaPgtoEfetiva = args.forma_pagamento || pedidoExistente?.forma_pagamento_catalogo || "pix";
 
-    if (erroCriarPedido || !novoPedido) {
-      console.error("[WhatsAppWebhook] Erro ao criar pedido:", erroCriarPedido?.message);
-      return { success: false, erro: "Erro ao registrar o pedido no banco de dados." };
+    if (pedidoAlvo) {
+      const { data: pedAtualizado, error: erroUpdPed } = await supabaseAdmin
+        .from("pedidos")
+        .update({
+          forma_pagamento_catalogo: formaPgtoEfetiva,
+          troco_para: args.troco_para ? Number(args.troco_para) : pedidoAlvo.troco_para,
+          subtotal: subtotalConsolidado,
+          subtotal_produtos: subtotalConsolidado,
+          valor_frete: valorFrete,
+          valor_total: valorTotal,
+          saldo_devedor: valorTotal,
+          endereco_entrega: enderecoTexto,
+          expira_em: expiraEm5Min,
+          atualizado_em: agoraIso,
+          metadados: {
+            ...(pedidoAlvo.metadados || {}),
+            tipo_entrega: tipoEntregaEfetivo,
+            sessao_id: sessaoId,
+            gerado_por: "rubi_ia_function_calling"
+          }
+        })
+        .eq("id", pedidoAlvo.id)
+        .eq("loja_id", loja.id)
+        .select("id, numero_pedido")
+        .single();
+
+      if (erroUpdPed || !pedAtualizado) {
+        return { success: false, erro: "Erro ao atualizar pré-venda no banco de dados." };
+      }
+      pedidoAlvo = pedAtualizado;
+    } else {
+      const { data: novoPedido, error: erroCriarPedido } = await supabaseAdmin
+        .from("pedidos")
+        .insert({
+          loja_id: loja.id,
+          cliente_id: clienteIdentificado?.id || null,
+          cliente_nome_avulso: args.nome_cliente || clienteIdentificado?.nomeCompleto || "Cliente WhatsApp",
+          cliente_telefone_avulso: telefoneCliente,
+          whatsapp_sessao_id: sessaoId,
+          expira_em: expiraEm5Min,
+          origem: "whatsapp_bot",
+          tabela_preco_aplicada: "varejo",
+          status: "pre_venda",
+          status_pagamento: "aguardando_pagamento",
+          forma_pagamento_catalogo: formaPgtoEfetiva,
+          troco_para: args.troco_para ? Number(args.troco_para) : null,
+          subtotal: subtotalConsolidado,
+          subtotal_produtos: subtotalConsolidado,
+          valor_frete: valorFrete,
+          valor_total: valorTotal,
+          valor_pago: 0,
+          saldo_devedor: valorTotal,
+          estoque_baixado: false,
+          endereco_entrega: enderecoTexto,
+          observacoes: args.observacoes_gerais ? String(args.observacoes_gerais).slice(0, 400) : null,
+          data_venda: agoraIso,
+          metadados: {
+            tipo_entrega: tipoEntregaEfetivo,
+            sessao_id: sessaoId,
+            gerado_por: "rubi_ia_function_calling",
+            criado_em_fortaleza: agoraIso
+          }
+        })
+        .select("id, numero_pedido")
+        .single();
+
+      if (erroCriarPedido || !novoPedido) {
+        console.error("[WhatsAppWebhook] Erro ao criar pré-venda:", erroCriarPedido?.message);
+        return { success: false, erro: "Erro ao registrar a pré-venda no banco de dados." };
+      }
+      pedidoAlvo = novoPedido;
     }
 
-    // 5. Inserir Itens do Pedido na tabela public.itens_pedido
+    // 5. Inserir novos itens no pedido pre_venda
     const itensComPedidoId = itensValidados.map((it: any) => ({
-      pedido_id: novoPedido.id,
+      pedido_id: pedidoAlvo.id,
       ...it
     }));
 
@@ -2372,25 +2684,37 @@ async function salvarPedidoNoBanco(
       .insert(itensComPedidoId);
 
     if (erroItens) {
-      console.error("[WhatsAppWebhook] Erro ao criar itens do pedido, cancelando:", erroItens.message);
-      await supabaseAdmin.from("pedidos").delete().eq("id", novoPedido.id);
-      return { success: false, erro: "Falha ao gravar os itens do pedido." };
+      console.error("[WhatsAppWebhook] Erro ao criar itens da pré-venda:", erroItens.message);
+      if (!pedidoExistente) {
+        await supabaseAdmin.from("pedidos").delete().eq("id", pedidoAlvo.id);
+      }
+      return { success: false, erro: "Falha ao gravar os itens da pré-venda." };
     }
+
+    const todosItensResumo = [...itensExistentesPedido, ...itensValidados].map((it: any) => ({
+      nome_produto: it.nome_produto,
+      quantidade: Number(it.quantidade || 1),
+      preco_unitario: Number(it.preco_venda_unitario || 0),
+      subtotal: Number(it.subtotal || 0)
+    }));
 
     return {
       success: true,
-      pedido_id: novoPedido.id,
-      numero_pedido: novoPedido.numero_pedido,
-      subtotal: subtotalCalculado,
+      modo: "pre_venda",
+      pedido_id: pedidoAlvo.id,
+      numero_pedido: pedidoAlvo.numero_pedido,
+      subtotal: subtotalConsolidado,
       valor_frete: valorFrete,
       valor_total: valorTotal,
-      tipo_entrega: args.tipo_entrega,
-      forma_pagamento: args.forma_pagamento,
-      tempo_estimado: "30 a 50 minutos"
+      tipo_entrega: tipoEntregaEfetivo,
+      forma_pagamento: formaPgtoEfetiva,
+      expira_em: expiraEm5Min,
+      itens_resumo: todosItensResumo,
+      pergunta_encerramento: "Deseja acrescentar mais algum produto ou já posso fechar o seu pedido?"
     };
   } catch (err: any) {
     console.error("[WhatsAppWebhook] Exceção em salvarPedidoNoBanco:", err?.message || err);
-    return { success: false, erro: "Erro inesperado ao salvar pedido." };
+    return { success: false, erro: "Erro inesperado ao salvar pré-venda." };
   }
 }
 
@@ -2636,7 +2960,9 @@ async function consultarDisponibilidadeServicoParaData(
   dataAlvo: string,
   profsRaw: any[],
   duracaoPorProf: Map<string, number>,
-  hojeFortaleza: { dataIso: string; minutosAtuais: number }
+  hojeFortaleza: { dataIso: string; minutosAtuais: number },
+  sessaoIdAtual?: string | null,
+  telefoneClienteNorm?: string | null
 ): Promise<{
   servico_id: string;
   servico_nome: string;
@@ -2682,16 +3008,18 @@ async function consultarDisponibilidadeServicoParaData(
       .gte("data_fim", dataAlvo),
     supabaseAdmin
       .from("agendamentos_servicos")
-      .select("profissional_id, hora_inicio, hora_fim, status_agendamento")
+      .select("profissional_id, hora_inicio, hora_fim, status_agendamento, expira_em, whatsapp_sessao_id, cliente_whatsapp")
       .eq("loja_id", lojaId)
       .in("profissional_id", profIds)
       .eq("data_agendamento", dataAlvo)
-      .in("status_agendamento", ["agendado", "confirmado", "em_atendimento"])
+      .in("status_agendamento", ["agendado", "aguardando_alocacao_gerencia", "confirmado", "em_atendimento", "pre_agendado"])
   ]);
 
   const horariosList = horariosRes.data || [];
   const bloqueiosList = bloqueiosRes.data || [];
-  const agendamentosList = agendamentosRes.data || [];
+  const agendamentosList = (agendamentosRes.data || []).filter((a: any) =>
+    agendamentoBloqueiaHorario(a, sessaoIdAtual, telefoneClienteNorm)
+  );
 
   const resultadoProfs = profsRaw.map((prof: any) => {
     const duracaoProf = duracaoPorProf.get(prof.id) || duracaoPadrao;
@@ -2800,7 +3128,9 @@ async function consultarHorariosServicoNoBanco(
   supabaseAdmin: any,
   loja: any,
   args: any,
-  urlPublicaSistema?: string | null
+  urlPublicaSistema?: string | null,
+  sessaoId?: string | null,
+  telefoneCliente?: string | null
 ): Promise<Record<string, any>> {
   try {
     const itensRequisitados: Array<{
@@ -2898,6 +3228,7 @@ async function consultarHorariosServicoNoBanco(
 
     const hojeFortaleza = obterDataAtualFortalezaIso();
     const dataAlvo = dataInformadaRaw;
+    const foneClienteNorm = telefoneCliente ? normalizarTelefoneComDdi(telefoneCliente) : null;
 
     const resultadosServicos = await Promise.all(
       servicosEncontrados.map(async ({ servico, profissional_nome }) => {
@@ -2917,7 +3248,9 @@ async function consultarHorariosServicoNoBanco(
           dataAlvo,
           profsRaw,
           duracaoPorProf,
-          hojeFortaleza
+          hojeFortaleza,
+          sessaoId,
+          foneClienteNorm
         );
 
         let proximaDataDisponivel: Record<string, any> | null = null;
@@ -2931,7 +3264,9 @@ async function consultarHorariosServicoNoBanco(
               dataCand,
               profsRaw,
               duracaoPorProf,
-              hojeFortaleza
+              hojeFortaleza,
+              sessaoId,
+              foneClienteNorm
             );
             if (dispCand.profissionais_disponiveis.length > 0) {
               proximaDataDisponivel = {
@@ -2991,7 +3326,8 @@ async function criarAgendamentoServicoNoBanco(
   telefoneCliente: string,
   clienteIdentificado: ClienteIdentificadoContexto | null,
   args: any,
-  urlPublicaSistema?: string | null
+  urlPublicaSistema?: string | null,
+  sessaoId?: string | null
 ): Promise<Record<string, any>> {
   try {
     const itensSolicitados: any[] =
@@ -3097,7 +3433,9 @@ async function criarAgendamentoServicoNoBanco(
           dataAg,
           todasProfs,
           duracaoPorProf,
-          hojeFortaleza
+          hojeFortaleza,
+          sessaoId,
+          normalizarTelefoneComDdi(telefoneCliente)
         );
 
         const minReq = converterHoraParaMinutos(horaInicioStr);
@@ -3214,16 +3552,18 @@ async function criarAgendamentoServicoNoBanco(
       const minFim = minInicio + duracaoMin;
       const horaFimStr = converterMinutosParaHora(minFim);
 
-      // Verificar conflito final na agenda do banco
+      // Verificar conflito final na agenda do banco (considera agendados e pré-agendados vigentes de outros)
+      const foneNormCheck = normalizarTelefoneComDdi(telefoneCliente);
       const { data: conflitos } = await supabaseAdmin
         .from("agendamentos_servicos")
-        .select("id, hora_inicio, hora_fim")
+        .select("id, hora_inicio, hora_fim, status_agendamento, expira_em, whatsapp_sessao_id, cliente_whatsapp")
         .eq("loja_id", loja.id)
         .eq("profissional_id", profSelecionado.id)
         .eq("data_agendamento", dataAg)
-        .in("status_agendamento", ["agendado", "confirmado", "em_atendimento"]);
+        .in("status_agendamento", ["agendado", "aguardando_alocacao_gerencia", "confirmado", "em_atendimento", "pre_agendado"]);
 
       const temConflitoDb = (conflitos || []).some((c: any) => {
+        if (!agendamentoBloqueiaHorario(c, sessaoId, foneNormCheck)) return false;
         const ci = converterHoraParaMinutos(c.hora_inicio);
         const cf = converterHoraParaMinutos(c.hora_fim);
         return minInicio < cf && minFim > ci;
@@ -3244,7 +3584,7 @@ async function criarAgendamentoServicoNoBanco(
         };
       }
 
-      // Crítica de conflitos na agenda do próprio cliente (lote atual + agendamentos ativos no banco)
+      // Crítica de conflitos na agenda do próprio cliente (lote atual + agendamentos ativos e pré-agendamentos vigentes no banco)
       const [anoAgC, mesAgC, diaAgC] = dataAg.split("-");
       const dataBrC = anoAgC && mesAgC && diaAgC ? `${diaAgC}/${mesAgC}/${anoAgC}` : dataAg;
 
@@ -3267,7 +3607,6 @@ async function criarAgendamentoServicoNoBanco(
       }
 
       const clienteIdCheck = clienteIdentificado?.id || null;
-      const foneNormCheck = normalizarTelefoneComDdi(telefoneCliente);
       if (clienteIdCheck || foneNormCheck) {
         const { data: agsClienteDia } = await supabaseAdmin
           .from("agendamentos_servicos")
@@ -3276,6 +3615,8 @@ async function criarAgendamentoServicoNoBanco(
             produto_id,
             cliente_id,
             cliente_whatsapp,
+            status_agendamento,
+            expira_em,
             hora_inicio,
             hora_fim,
             produto:produtos(nome),
@@ -3283,9 +3624,12 @@ async function criarAgendamentoServicoNoBanco(
           `)
           .eq("loja_id", loja.id)
           .eq("data_agendamento", dataAg)
-          .in("status_agendamento", ["agendado", "confirmado", "em_atendimento"]);
+          .in("status_agendamento", ["agendado", "confirmado", "em_atendimento", "pre_agendado"]);
 
         for (const c of agsClienteDia || []) {
+          if (c.status_agendamento === "pre_agendado" && !preReservaEstaVigente(c.expira_em)) {
+            continue;
+          }
           const mesmoCliId = Boolean(clienteIdCheck && c.cliente_id && c.cliente_id === clienteIdCheck);
           const foneRow = normalizarTelefoneComDdi(String(c.cliente_whatsapp || ""));
           const mesmoFone = Boolean(foneNormCheck && foneRow && foneRow === foneNormCheck);
@@ -3363,36 +3707,83 @@ async function criarAgendamentoServicoNoBanco(
     const nomeFinal =
       clienteIdentificado?.nomeCompleto || String(args?.nome_cliente || "").trim() || "Cliente WhatsApp";
 
-    // 1. Criar Pedido financeiro único correspondente em public.pedidos
-    const { data: novoPedido, error: errPedido } = await supabaseAdmin
-      .from("pedidos")
-      .insert({
-        loja_id: loja.id,
-        cliente_id: clienteId,
-        cliente_nome_avulso: clienteId ? null : nomeFinal,
-        cliente_telefone_avulso: clienteId ? null : telefoneNormalizado,
-        origem: "catalogo_online",
-        tabela_preco_aplicada: "varejo",
-        status: "pendente",
-        status_pagamento: "aguardando_pagamento",
-        subtotal: subtotalServicos,
-        subtotal_produtos: subtotalServicos,
-        valor_desconto: 0,
-        valor_frete: 0,
-        valor_taxa_domicilio: valorTaxaDomicilioTotal,
-        valor_total: valorTotal,
-        valor_pago: 0,
-        saldo_devedor: valorTotal,
-        estoque_baixado: false,
-        observacoes: "Agendado via WhatsApp (Rubi IA)",
-        data_venda: new Date().toISOString()
-      })
-      .select("id, numero_pedido")
-      .single();
+    const agoraIso = new Date().toISOString();
+    const expiraEm5Min = calcularExpiraEm5MinIso();
 
-    if (errPedido || !novoPedido) {
-      console.error("[WhatsAppWebhook] Erro ao criar pedido do agendamento:", errPedido?.message);
-      return { success: false, erro: "Não foi possível registrar o pedido financeiro do agendamento." };
+    // 1. Reutilizar pedido 'pre_venda' vigente da sessão ou criar novo
+    let pedidoPreExistente: any = null;
+    if (sessaoId) {
+      const { data: pedPre } = await supabaseAdmin
+        .from("pedidos")
+        .select("id, numero_pedido, subtotal, valor_frete, valor_taxa_domicilio, valor_total")
+        .eq("loja_id", loja.id)
+        .eq("whatsapp_sessao_id", sessaoId)
+        .eq("status", "pre_venda")
+        .gt("expira_em", agoraIso)
+        .order("criado_em", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (pedPre) pedidoPreExistente = pedPre;
+    }
+
+    let novoPedido: any = pedidoPreExistente;
+    if (novoPedido) {
+      const novoSub = Number((Number(novoPedido.subtotal || 0) + subtotalServicos).toFixed(2));
+      const novaTaxaDom = Math.max(Number(novoPedido.valor_taxa_domicilio || 0), valorTaxaDomicilioTotal);
+      const novoTotalPed = Number((novoSub + Number(novoPedido.valor_frete || 0) + novaTaxaDom).toFixed(2));
+      const { data: pedAtualizado, error: errUpdPed } = await supabaseAdmin
+        .from("pedidos")
+        .update({
+          subtotal: novoSub,
+          subtotal_produtos: novoSub,
+          valor_taxa_domicilio: novaTaxaDom,
+          valor_total: novoTotalPed,
+          saldo_devedor: novoTotalPed,
+          expira_em: expiraEm5Min,
+          atualizado_em: agoraIso
+        })
+        .eq("id", novoPedido.id)
+        .eq("loja_id", loja.id)
+        .select("id, numero_pedido, subtotal, valor_taxa_domicilio, valor_total")
+        .single();
+      if (errUpdPed || !pedAtualizado) {
+        return { success: false, erro: "Não foi possível atualizar a pré-reserva de agendamento." };
+      }
+      novoPedido = pedAtualizado;
+    } else {
+      const { data: pedCriado, error: errPedido } = await supabaseAdmin
+        .from("pedidos")
+        .insert({
+          loja_id: loja.id,
+          cliente_id: clienteId,
+          cliente_nome_avulso: clienteId ? null : nomeFinal,
+          cliente_telefone_avulso: clienteId ? null : telefoneNormalizado,
+          whatsapp_sessao_id: sessaoId || null,
+          expira_em: expiraEm5Min,
+          origem: "catalogo_online",
+          tabela_preco_aplicada: "varejo",
+          status: "pre_venda",
+          status_pagamento: "aguardando_pagamento",
+          subtotal: subtotalServicos,
+          subtotal_produtos: subtotalServicos,
+          valor_desconto: 0,
+          valor_frete: 0,
+          valor_taxa_domicilio: valorTaxaDomicilioTotal,
+          valor_total: valorTotal,
+          valor_pago: 0,
+          saldo_devedor: valorTotal,
+          estoque_baixado: false,
+          observacoes: "Pré-agendado via WhatsApp (Rubi IA)",
+          data_venda: agoraIso
+        })
+        .select("id, numero_pedido, subtotal, valor_taxa_domicilio, valor_total")
+        .single();
+
+      if (errPedido || !pedCriado) {
+        console.error("[WhatsAppWebhook] Erro ao criar pedido do pré-agendamento:", errPedido?.message);
+        return { success: false, erro: "Não foi possível registrar o pedido financeiro do pré-agendamento." };
+      }
+      novoPedido = pedCriado;
     }
 
     // 2. Criar Itens do Pedido em public.itens_pedido
@@ -3417,13 +3808,15 @@ async function criarAgendamentoServicoNoBanco(
       .select("id");
 
     if (errItem || !Array.isArray(itensCriados) || itensCriados.length !== itensValidados.length) {
-      console.error("[WhatsAppWebhook] Erro ao criar itens do pedido do agendamento, executando rollback:", errItem?.message);
-      await supabaseAdmin.from("itens_pedido").delete().eq("pedido_id", novoPedido.id).eq("loja_id", loja.id);
-      await supabaseAdmin.from("pedidos").delete().eq("id", novoPedido.id).eq("loja_id", loja.id);
-      return { success: false, erro: "Não foi possível registrar os itens de serviço no pedido." };
+      console.error("[WhatsAppWebhook] Erro ao criar itens do pedido do pré-agendamento:", errItem?.message);
+      if (!pedidoPreExistente) {
+        await supabaseAdmin.from("itens_pedido").delete().eq("pedido_id", novoPedido.id).eq("loja_id", loja.id);
+        await supabaseAdmin.from("pedidos").delete().eq("id", novoPedido.id).eq("loja_id", loja.id);
+      }
+      return { success: false, erro: "Não foi possível registrar os itens de serviço na pré-reserva." };
     }
 
-    // 3. Criar Agendamentos vinculados em public.agendamentos_servicos
+    // 3. Criar Pré-Agendamentos vinculados em public.agendamentos_servicos (status 'pre_agendado', TTL 5 min)
     const agendamentosPayload = itensValidados.map((it, idx) => ({
       loja_id: loja.id,
       pedido_id: novoPedido.id,
@@ -3433,13 +3826,15 @@ async function criarAgendamentoServicoNoBanco(
       cliente_id: clienteId,
       cliente_nome: nomeFinal,
       cliente_whatsapp: telefoneNormalizado,
+      whatsapp_sessao_id: sessaoId || null,
+      expira_em: expiraEm5Min,
       data_agendamento: it.dataAg,
       hora_inicio: `${it.horaInicioStr}:00`,
       hora_fim: `${it.horaFimStr}:00`,
       data_hora_inicio: it.dataHoraInicioIso,
       data_hora_fim: it.dataHoraFimIso,
       modalidade_local: it.modalidadeLocal,
-      status_agendamento: "confirmado",
+      status_agendamento: "pre_agendado",
       observacoes: it.observacoesItem
     }));
 
@@ -3449,30 +3844,354 @@ async function criarAgendamentoServicoNoBanco(
       .select("id, data_agendamento, hora_inicio, hora_fim, token_confirmacao");
 
     if (errAg || !Array.isArray(agendamentosCriados) || agendamentosCriados.length !== itensValidados.length) {
-      console.error("[WhatsAppWebhook] Erro ao criar agendamento_servico, executando rollback do pedido:", errAg?.message);
-      await supabaseAdmin.from("agendamentos_servicos").delete().eq("pedido_id", novoPedido.id).eq("loja_id", loja.id);
-      await supabaseAdmin.from("itens_pedido").delete().eq("pedido_id", novoPedido.id).eq("loja_id", loja.id);
-      await supabaseAdmin.from("pedidos").delete().eq("id", novoPedido.id).eq("loja_id", loja.id);
-      return { success: false, erro: "Não foi possível gravar o agendamento na agenda." };
+      console.error("[WhatsAppWebhook] Erro ao criar pre_agendado:", errAg?.message);
+      if (!pedidoPreExistente) {
+        await supabaseAdmin.from("agendamentos_servicos").delete().eq("pedido_id", novoPedido.id).eq("loja_id", loja.id);
+        await supabaseAdmin.from("itens_pedido").delete().eq("pedido_id", novoPedido.id).eq("loja_id", loja.id);
+        await supabaseAdmin.from("pedidos").delete().eq("id", novoPedido.id).eq("loja_id", loja.id);
+      }
+      return { success: false, erro: "Não foi possível gravar a pré-marcação na agenda." };
+    }
+
+    // Renovar expira_em de eventuais pré-agendamentos anteriores do mesmo pedido
+    if (pedidoPreExistente) {
+      await supabaseAdmin
+        .from("agendamentos_servicos")
+        .update({ expira_em: expiraEm5Min })
+        .eq("loja_id", loja.id)
+        .eq("pedido_id", novoPedido.id)
+        .eq("status_agendamento", "pre_agendado");
+    }
+
+    // Buscar lista consolidada de todos os pré-agendamentos vinculados a este pedido
+    const { data: todosPreAgs } = await supabaseAdmin
+      .from("agendamentos_servicos")
+      .select(`
+        id,
+        item_pedido_id,
+        produto_id,
+        modalidade_local,
+        data_agendamento,
+        hora_inicio,
+        hora_fim,
+        token_confirmacao,
+        produto:produtos(nome),
+        profissional:usuarios_loja!agendamentos_servicos_profissional_id_fkey(nome_completo)
+      `)
+      .eq("loja_id", loja.id)
+      .eq("pedido_id", novoPedido.id)
+      .eq("status_agendamento", "pre_agendado")
+      .order("data_agendamento", { ascending: true })
+      .order("hora_inicio", { ascending: true });
+
+    const appBaseUrl = obterAppBaseUrl(urlPublicaSistema);
+    const resumoAgendamentos = (todosPreAgs && todosPreAgs.length > 0 ? todosPreAgs : agendamentosCriados).map(
+      (ag: any, idx: number) => {
+        const itFallback = itensValidados[idx];
+        const horaIniCurta = String(ag.hora_inicio || itFallback?.horaInicioStr || "").slice(0, 5);
+        const horaFimCurta = String(ag.hora_fim || itFallback?.horaFimStr || "").slice(0, 5);
+        const dataAgRow = String(ag.data_agendamento || itFallback?.dataAg || "");
+        return {
+          agendamento_id: ag.id,
+          item_pedido_id: ag.item_pedido_id || itensCriados[idx]?.id || null,
+          produto_id: ag.produto_id || itFallback?.servico?.id || null,
+          modalidade_local: ag.modalidade_local || itFallback?.modalidadeLocal || "loja",
+          servico_nome: ag.produto?.nome || itFallback?.servico?.nome || "Serviço",
+          profissional_nome: ag.profissional?.nome_completo || itFallback?.profSelecionado?.nome_completo || "Profissional",
+          data_agendamento: dataAgRow,
+          data_agendamento_extenso: formatarDataBrNatural(dataAgRow, true),
+          hora_inicio: horaIniCurta,
+          hora_inicio_br: formatarHoraBrTexto(horaIniCurta),
+          hora_fim: horaFimCurta,
+          token_confirmacao: ag.token_confirmacao,
+          link_confirmacao: ag.token_confirmacao
+            ? `${appBaseUrl}/confirmar-agendamento/${ag.token_confirmacao}`
+            : null
+        };
+      }
+    );
+
+    const primeiro = resumoAgendamentos[0];
+    return {
+      success: true,
+      modo: "pre_agendamento",
+      multi_agendamentos: resumoAgendamentos.length > 1,
+      pedido_id: novoPedido.id,
+      numero_pedido: novoPedido.numero_pedido,
+      valor_servico: Number(novoPedido.subtotal ?? subtotalServicos),
+      valor_taxa_domicilio: Number(novoPedido.valor_taxa_domicilio ?? valorTaxaDomicilioTotal),
+      valor_total: Number(novoPedido.valor_total ?? valorTotal),
+      expira_em: expiraEm5Min,
+      agendamentos: resumoAgendamentos,
+      agendamento_id: primeiro?.agendamento_id,
+      servico_nome: primeiro?.servico_nome,
+      profissional_nome: primeiro?.profissional_nome,
+      data_agendamento: primeiro?.data_agendamento,
+      data_agendamento_extenso: primeiro?.data_agendamento_extenso,
+      hora_inicio: primeiro?.hora_inicio,
+      hora_inicio_br: primeiro?.hora_inicio_br,
+      hora_fim: primeiro?.hora_fim,
+      pergunta_encerramento: "Deseja acrescentar mais algum procedimento ou já posso confirmar na agenda?"
+    };
+  } catch (err: any) {
+    console.error("[WhatsAppWebhook] Exceção em criarAgendamentoServicoNoBanco:", err?.message || err);
+    return { success: false, erro: "Erro inesperado ao criar a pré-marcação de agendamento." };
+  }
+}
+
+/**
+ * Efetiva definitivamente uma pré-reserva ('pre_venda' / 'pre_agendado') após confirmação do cliente,
+ * revalidando expiração, baixando estoque de produtos de forma idempotente e disparando o comprovante único.
+ */
+async function confirmarFechamentoPreReservaNoBanco(
+  supabaseAdmin: any,
+  loja: any,
+  telefoneCliente: string,
+  clienteIdentificado: ClienteIdentificadoContexto | null,
+  sessaoId: string | null,
+  urlPublicaSistema?: string | null
+): Promise<Record<string, any>> {
+  try {
+    const agoraIso = new Date().toISOString();
+    const telefoneNormalizado = normalizarTelefoneComDdi(telefoneCliente);
+    const clienteId = clienteIdentificado?.id || null;
+
+    let pedidoPre: any = null;
+    if (sessaoId) {
+      const { data } = await supabaseAdmin
+        .from("pedidos")
+        .select("*")
+        .eq("loja_id", loja.id)
+        .eq("whatsapp_sessao_id", sessaoId)
+        .eq("status", "pre_venda")
+        .order("criado_em", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      pedidoPre = data;
+    }
+
+    if (!pedidoPre && clienteId) {
+      const { data } = await supabaseAdmin
+        .from("pedidos")
+        .select("*")
+        .eq("loja_id", loja.id)
+        .eq("cliente_id", clienteId)
+        .eq("status", "pre_venda")
+        .order("criado_em", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      pedidoPre = data;
+    }
+
+    if (!pedidoPre) {
+      return {
+        success: false,
+        erro: "Não encontrei nenhuma pré-reserva ou pedido em aberto para confirmar agora. Gostaria de escolher os itens ou horários novamente?"
+      };
+    }
+
+    const [{ data: itensPed }, { data: agsPre }] = await Promise.all([
+      supabaseAdmin
+        .from("itens_pedido")
+        .select("*")
+        .eq("loja_id", loja.id)
+        .eq("pedido_id", pedidoPre.id),
+      supabaseAdmin
+        .from("agendamentos_servicos")
+        .select(`
+          *,
+          produto:produtos(nome),
+          profissional:usuarios_loja!agendamentos_servicos_profissional_id_fkey(nome_completo)
+        `)
+        .eq("loja_id", loja.id)
+        .eq("pedido_id", pedidoPre.id)
+        .eq("status_agendamento", "pre_agendado")
+        .order("data_agendamento", { ascending: true })
+        .order("hora_inicio", { ascending: true })
+    ]);
+
+    const itensList = itensPed || [];
+    const agsList = agsPre || [];
+    const estavaExpirado = !preReservaEstaVigente(pedidoPre.expira_em);
+
+    // Se o TTL de 5 min já expirou, revalidar se horários e estoque ainda estão livres antes de promover
+    if (estavaExpirado) {
+      for (const ag of agsList) {
+        const minIni = converterHoraParaMinutos(String(ag.hora_inicio || "").slice(0, 5));
+        const minFim = converterHoraParaMinutos(String(ag.hora_fim || "").slice(0, 5));
+        const { data: conflitos } = await supabaseAdmin
+          .from("agendamentos_servicos")
+          .select("id, hora_inicio, hora_fim, status_agendamento, expira_em, whatsapp_sessao_id, cliente_whatsapp")
+          .eq("loja_id", loja.id)
+          .eq("profissional_id", ag.profissional_id)
+          .eq("data_agendamento", ag.data_agendamento)
+          .in("status_agendamento", ["agendado", "aguardando_alocacao_gerencia", "confirmado", "em_atendimento", "pre_agendado"]);
+
+        const colidiu = (conflitos || []).some((c: any) => {
+          if (c.id === ag.id) return false;
+          if (!agendamentoBloqueiaHorario(c, sessaoId, telefoneNormalizado)) return false;
+          const ci = converterHoraParaMinutos(c.hora_inicio);
+          const cf = converterHoraParaMinutos(c.hora_fim);
+          return minIni < cf && minFim > ci;
+        });
+
+        if (colidiu) {
+          const [aY, aM, aD] = String(ag.data_agendamento || "").split("-");
+          const dataBr = aY && aM && aD ? `${aD}/${aM}/${aY}` : ag.data_agendamento;
+          const servN = ag.produto?.nome || "o serviço";
+          const profN = ag.profissional?.nome_completo || "a profissional";
+          return {
+            success: false,
+            expirado_e_indisponivel: true,
+            erro: `Como passaram mais de 5 minutos, o horário das ${formatarHoraBrTexto(String(ag.hora_inicio || "").slice(0, 5))} em ${dataBr} para ${servN} com ${profN} acabou de ser reservado por outro cliente. Posso verificar o próximo horário disponível para você?`
+          };
+        }
+      }
+
+      const itensFisicosExp = itensList.filter((it: any) => it.tipo_item !== "servico" && it.produto_id);
+      if (itensFisicosExp.length > 0) {
+        const reservadoOutros = await obterMapaEstoqueReservadoOutrasSessoes(supabaseAdmin, loja.id, sessaoId);
+        const prodIdsFis = itensFisicosExp.map((it: any) => it.produto_id);
+        const { data: prodsDb } = await supabaseAdmin
+          .from("produtos")
+          .select("id, nome, quantidade_estoque")
+          .eq("loja_id", loja.id)
+          .in("id", prodIdsFis);
+        const mapaProds = new Map<string, any>((prodsDb || []).map((p: any) => [p.id, p]));
+
+        for (const it of itensFisicosExp) {
+          const p = mapaProds.get(it.produto_id);
+          if (!p || p.quantidade_estoque === null) continue;
+          const livre = Math.max(0, Number(p.quantidade_estoque || 0) - (reservadoOutros.get(p.id) || 0));
+          if (Number(it.quantidade || 1) > livre) {
+            return {
+              success: false,
+              expirado_e_indisponivel: true,
+              erro: `Como a pré-reserva expirou após 5 minutos, o estoque disponível de "${p.nome}" agora é de ${livre} unidade(s). Deseja ajustar a quantidade?`
+            };
+          }
+        }
+      }
+    }
+
+    const temAgendamentos = agsList.length > 0;
+    const statusFinalPedido = temAgendamentos ? "confirmado" : "pendente";
+
+    // 1. Promover pedido de 'pre_venda' para definitivo e limpar expira_em
+    const { error: errPromPed } = await supabaseAdmin
+      .from("pedidos")
+      .update({
+        status: statusFinalPedido,
+        expira_em: null,
+        observacoes: temAgendamentos
+          ? "Agendado via WhatsApp (Rubi IA)"
+          : (pedidoPre.observacoes || "Pedido confirmado via WhatsApp (Rubi IA)"),
+        atualizado_em: agoraIso
+      })
+      .eq("id", pedidoPre.id)
+      .eq("loja_id", loja.id);
+
+    if (errPromPed) {
+      return { success: false, erro: "Falha ao confirmar o pedido no banco de dados." };
+    }
+
+    // 2. Promover pré-agendamentos de 'pre_agendado' para 'confirmado' e limpar expira_em
+    if (temAgendamentos) {
+      const { error: errPromAg } = await supabaseAdmin
+        .from("agendamentos_servicos")
+        .update({
+          status_agendamento: "confirmado",
+          expira_em: null
+        })
+        .eq("loja_id", loja.id)
+        .eq("pedido_id", pedidoPre.id)
+        .eq("status_agendamento", "pre_agendado");
+
+      if (errPromAg) {
+        return { success: false, erro: "Falha ao confirmar os horários na agenda." };
+      }
+    }
+
+    // 3. Baixa idempotente de estoque para itens físicos
+    const itensFisicos = itensList.filter((it: any) => it.tipo_item !== "servico" && it.produto_id);
+    if (itensFisicos.length > 0 && !pedidoPre.estoque_baixado) {
+      const prodIds = Array.from(new Set(itensFisicos.map((it: any) => it.produto_id)));
+      const { data: prodsEstoque } = await supabaseAdmin
+        .from("produtos")
+        .select("id, quantidade_estoque")
+        .eq("loja_id", loja.id)
+        .in("id", prodIds);
+      const mapaEst = new Map<string, number>(
+        (prodsEstoque || []).map((p: any) => [p.id, Number(p.quantidade_estoque ?? 0)])
+      );
+
+      for (const it of itensFisicos) {
+        if (!mapaEst.has(it.produto_id)) continue;
+        const saldoAnt = mapaEst.get(it.produto_id) || 0;
+        const qtdBaixa = Number(it.quantidade || 1);
+        const saldoPost = Math.max(0, saldoAnt - qtdBaixa);
+        mapaEst.set(it.produto_id, saldoPost);
+
+        await supabaseAdmin
+          .from("produtos")
+          .update({ quantidade_estoque: saldoPost })
+          .eq("id", it.produto_id)
+          .eq("loja_id", loja.id);
+
+        try {
+          await supabaseAdmin.from("movimentacoes_estoque").insert({
+            loja_id: loja.id,
+            produto_id: it.produto_id,
+            pedido_id: pedidoPre.id,
+            tipo_movimentacao: "saida_venda",
+            quantidade: qtdBaixa,
+            saldo_anterior: saldoAnt,
+            saldo_posterior: saldoPost,
+            motivo: `Confirmação de pedido WhatsApp #${pedidoPre.numero_pedido}`
+          });
+        } catch (_) {
+          // Auditoria secundária não-bloqueante
+        }
+      }
+
+      await supabaseAdmin
+        .from("pedidos")
+        .update({ estoque_baixado: true })
+        .eq("id", pedidoPre.id)
+        .eq("loja_id", loja.id);
+    }
+
+    // 4. Atualizar janela gratuita de 24h em public.clientes
+    if (clienteId) {
+      try {
+        await supabaseAdmin
+          .from("clientes")
+          .update({ whatsapp_ultima_interacao_cliente_em: agoraIso })
+          .eq("id", clienteId)
+          .eq("loja_id", loja.id);
+      } catch (_) {}
     }
 
     const appBaseUrl = obterAppBaseUrl(urlPublicaSistema);
-    const resumoAgendamentos = agendamentosCriados.map((ag: any, idx: number) => {
-      const it = itensValidados[idx];
+    const nomeFinal =
+      clienteIdentificado?.nomeCompleto ||
+      pedidoPre.cliente_nome_avulso ||
+      "Cliente";
+
+    const resumoAgendamentos = agsList.map((ag: any) => {
+      const horaIni = String(ag.hora_inicio || "").slice(0, 5);
+      const horaFim = String(ag.hora_fim || "").slice(0, 5);
       return {
         agendamento_id: ag.id,
-        item_pedido_id: itensCriados[idx].id,
-        produto_id: it.servico.id,
-        modalidade_local: it.modalidadeLocal,
-        servico_nome: it.servico.nome,
-        profissional_nome: it.profSelecionado.nome_completo,
-        data_agendamento: it.dataAg,
-        data_agendamento_extenso: formatarDataBrNatural(it.dataAg, true),
-        hora_inicio: it.horaInicioStr,
-        hora_inicio_br: formatarHoraBrTexto(it.horaInicioStr),
-        hora_fim: it.horaFimStr,
-        duracao_minutos: it.duracaoMin,
-        valor_servico: it.valorServico,
+        produto_id: ag.produto_id,
+        modalidade_local: ag.modalidade_local || "loja",
+        servico_nome: ag.produto?.nome || "Serviço",
+        profissional_nome: ag.profissional?.nome_completo || "Profissional",
+        data_agendamento: ag.data_agendamento,
+        data_agendamento_extenso: formatarDataBrNatural(ag.data_agendamento, true),
+        hora_inicio: horaIni,
+        hora_inicio_br: formatarHoraBrTexto(horaIni),
+        hora_fim: horaFim,
         token_confirmacao: ag.token_confirmacao,
         link_confirmacao: ag.token_confirmacao
           ? `${appBaseUrl}/confirmar-agendamento/${ag.token_confirmacao}`
@@ -3480,24 +4199,12 @@ async function criarAgendamentoServicoNoBanco(
       };
     });
 
-    // 4. Atualizar janela gratuita de 24h em public.clientes e disparar Comprovante de Serviço Agendado
-    if (clienteId) {
-      try {
-        await supabaseAdmin
-          .from("clientes")
-          .update({ whatsapp_ultima_interacao_cliente_em: new Date().toISOString() })
-          .eq("id", clienteId)
-          .eq("loja_id", loja.id);
-      } catch (errJanelaCli: any) {
-        console.warn("[WhatsAppWebhook] Aviso ao atualizar janela 24h em clientes:", errJanelaCli?.message);
-      }
-    }
+    // 5. Disparo único do comprovante automático
+    const supabaseUrlEnv = Deno.env.get("SUPABASE_URL") || "";
+    const supabaseServiceKeyEnv = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    const nomeLojaWpp = loja.nome_fantasia || "Nossa Loja";
 
-    if (Boolean(loja?.whatsapp_auto_ativo) && loja?.wpp_auto_agendamento_criado === true && telefoneNormalizado) {
-      const supabaseUrlEnv = Deno.env.get("SUPABASE_URL") || "";
-      const supabaseServiceKeyEnv = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-      const nomeLojaWpp = loja.nome_fantasia || "Nossa Loja";
-
+    if (temAgendamentos && Boolean(loja?.whatsapp_auto_ativo) && loja?.wpp_auto_agendamento_criado === true && telefoneNormalizado) {
       for (const agItem of resumoAgendamentos) {
         try {
           const [anoAg, mesAg, diaAg] = String(agItem.data_agendamento || "").split("-");
@@ -3537,11 +4244,11 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
             body: JSON.stringify({
               loja_id: loja.id,
               cliente_id: clienteId,
-              pedido_id: novoPedido.id,
+              pedido_id: pedidoPre.id,
               telefone_destino: telefoneNormalizado,
               mensagem: msgComprovante,
               evento_gatilho: "agendamento_criado",
-              descricao_auditoria: `Comprovante automático de agendamento via Rubi IA (#${novoPedido.numero_pedido})`
+              descricao_auditoria: `Comprovante automático de agendamento via Rubi IA (#${pedidoPre.numero_pedido})`
             })
           });
 
@@ -3551,7 +4258,7 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
             try {
               await supabaseAdmin.from("historico_pedidos").insert({
                 loja_id: loja.id,
-                pedido_id: novoPedido.id,
+                pedido_id: pedidoPre.id,
                 usuario_id: null,
                 tipo_evento: "comprovante_agendamento_enviado",
                 status_anterior: null,
@@ -3559,9 +4266,7 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
                 descricao: `Comprovante de agendamento enviado automaticamente via WhatsApp (${jsonDispatch.modoEnvio}).`,
                 motivo: `${agItem.agendamento_id}|${assinaturaHist}`
               });
-            } catch (_) {
-              // Auditoria não-bloqueante
-            }
+            } catch (_) {}
           } else {
             const motivoLog = jsonDispatch?.detalheErro
               ? `${jsonDispatch?.motivo || "erro_meta_api"}: ${jsonDispatch.detalheErro}`
@@ -3576,7 +4281,6 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
           }
         } catch (errDisparoBot: any) {
           const msgSanitizada = String(errDisparoBot?.message || "Falha ao acionar whatsapp-outbound-dispatch").slice(0, 300);
-          console.warn("[WhatsAppWebhook] Aviso ao disparar comprovante de agendamento:", msgSanitizada);
           try {
             await supabaseAdmin.from("sistema_logs").insert({
               loja_id: loja.id,
@@ -3585,39 +4289,54 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
               contexto: "disparo_comprovante_agendamento",
               mensagem: msgSanitizada
             });
-          } catch (_) {
-            // Não interrompe a resposta conversacional da Rubi IA
-          }
+          } catch (_) {}
         }
       }
+    } else if (!temAgendamentos && Boolean(loja?.whatsapp_auto_ativo) && loja?.wpp_auto_pedido_confirmado !== false && telefoneNormalizado && supabaseUrlEnv && supabaseServiceKeyEnv) {
+      try {
+        const resumoItensTxt = itensList
+          .map((it: any) => `• ${Number(it.quantidade || 1)}x ${it.nome_produto} (R$ ${Number(it.subtotal || 0).toFixed(2)})`)
+          .join("\n");
+        const msgPedConf = `✅ *Pedido Confirmado - ${nomeLojaWpp}*\n\nOlá, *${nomeFinal}*! Recebemos seu pedido *#${pedidoPre.numero_pedido}*:\n\n${resumoItensTxt}\n\n💰 *Total:* R$ ${Number(pedidoPre.valor_total || 0).toFixed(2)}\n\nEm breve nossa equipe iniciará o preparo!`.trim();
+        await fetch(`${supabaseUrlEnv}/functions/v1/whatsapp-outbound-dispatch`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${supabaseServiceKeyEnv}`,
+            apikey: supabaseServiceKeyEnv,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            loja_id: loja.id,
+            cliente_id: clienteId,
+            pedido_id: pedidoPre.id,
+            telefone_destino: telefoneNormalizado,
+            mensagem: msgPedConf,
+            evento_gatilho: "pedido_confirmado",
+            descricao_auditoria: `Comprovante automático de pedido via Rubi IA (#${pedidoPre.numero_pedido})`
+          })
+        });
+      } catch (_) {}
     }
 
-    const primeiro = resumoAgendamentos[0];
+    const primeiro = resumoAgendamentos[0] || null;
     return {
       success: true,
+      confirmado: true,
+      pedido_id: pedidoPre.id,
+      numero_pedido: pedidoPre.numero_pedido,
+      valor_total: Number(pedidoPre.valor_total || 0),
       multi_agendamentos: resumoAgendamentos.length > 1,
-      pedido_id: novoPedido.id,
-      numero_pedido: novoPedido.numero_pedido,
-      valor_servico: subtotalServicos,
-      valor_taxa_domicilio: valorTaxaDomicilioTotal,
-      valor_total: valorTotal,
       agendamentos: resumoAgendamentos,
-      agendamento_id: primeiro.agendamento_id,
-      item_pedido_id: primeiro.item_pedido_id,
-      servico_nome: primeiro.servico_nome,
-      profissional_nome: primeiro.profissional_nome,
-      data_agendamento: primeiro.data_agendamento,
-      data_agendamento_extenso: primeiro.data_agendamento_extenso,
-      hora_inicio: primeiro.hora_inicio,
-      hora_inicio_br: primeiro.hora_inicio_br,
-      hora_fim: primeiro.hora_fim,
-      duracao_minutos: primeiro.duracao_minutos,
-      token_confirmacao: primeiro.token_confirmacao,
-      link_confirmacao: primeiro.link_confirmacao
+      link_confirmacao: primeiro?.link_confirmacao || null,
+      itens: itensList.map((it: any) => ({
+        nome_produto: it.nome_produto,
+        quantidade: Number(it.quantidade || 1),
+        subtotal: Number(it.subtotal || 0)
+      }))
     };
   } catch (err: any) {
-    console.error("[WhatsAppWebhook] Exceção em criarAgendamentoServicoNoBanco:", err?.message || err);
-    return { success: false, erro: "Erro inesperado ao criar o agendamento." };
+    console.error("[WhatsAppWebhook] Exceção em confirmarFechamentoPreReservaNoBanco:", err?.message || err);
+    return { success: false, erro: "Erro inesperado ao confirmar a pré-reserva." };
   }
 }
 
@@ -3795,7 +4514,8 @@ async function gerarRespostaGemini(
               ...primeiraArgs,
               agendamentos: itensConsolidados
             },
-            contextoTool.urlPublicaSistema
+            contextoTool.urlPublicaSistema,
+            contextoTool.sessaoId
           );
           for (const idx of indicesCriarAg) {
             resultadosPorIndice[idx] = resConsolidado;
@@ -3813,7 +4533,9 @@ async function gerarRespostaGemini(
                 contextoTool.supabaseAdmin,
                 contextoTool.loja,
                 args,
-                contextoTool.urlPublicaSistema
+                contextoTool.urlPublicaSistema,
+                contextoTool.sessaoId,
+                contextoTool.fromCliente
               );
               return;
             }
@@ -3825,7 +4547,8 @@ async function gerarRespostaGemini(
                 contextoTool.fromCliente,
                 contextoTool.clienteIdentificado || null,
                 args,
-                contextoTool.urlPublicaSistema
+                contextoTool.urlPublicaSistema,
+                contextoTool.sessaoId
               );
               return;
             }
@@ -3838,6 +4561,18 @@ async function gerarRespostaGemini(
                 args,
                 contextoTool.sessaoId,
                 contextoTool.clienteIdentificado
+              );
+              return;
+            }
+
+            if (name === "confirmar_fechamento_whatsapp") {
+              resultadosPorIndice[idx] = await confirmarFechamentoPreReservaNoBanco(
+                contextoTool.supabaseAdmin,
+                contextoTool.loja,
+                contextoTool.fromCliente,
+                contextoTool.clienteIdentificado || null,
+                contextoTool.sessaoId,
+                contextoTool.urlPublicaSistema
               );
               return;
             }
@@ -4366,7 +5101,8 @@ function montarPromptAtendimento(
   dadosExpediente: any,
   temAudio: boolean,
   urlPublicaSistema?: string | null,
-  clienteIdentificado?: ClienteIdentificadoContexto | null
+  clienteIdentificado?: ClienteIdentificadoContexto | null,
+  preReservaAtiva?: { pedido: any; itens: any[]; agendamentos: any[] } | null
 ): string {
   // Identificar Persona do Nicho
   const configExtras = loja.configuracoes_extras || {};
@@ -4427,6 +5163,16 @@ Ouça o áudio com atenção aos detalhes, compreenda cada dúvida, tom e inten�
 ✅ STATUS DE EXPEDIENTE DA LOJA: ABERTO E OPERANDO
 • Data atual em Fortaleza: ${hojeFortaleza.dataIso} | Horário: ${dadosExpediente.horaAtualFortaleza} (${dadosExpediente.diaSemanaFortaleza}). Atendimento e agenda operando normalmente!`;
 
+  const blocoPreReservaAtiva = preReservaAtiva
+    ? `
+⏳ PRÉ-RESERVA ATIVA NA SESSÃO (VÁLIDA POR 5 MINUTOS — RENOVADA A CADA MENSAGEM):
+- Pedido rascunho #${preReservaAtiva.pedido.numero_pedido} | Total atual: R$ ${Number(preReservaAtiva.pedido.valor_total || 0).toFixed(2)}
+${preReservaAtiva.agendamentos.length > 0 ? `- Procedimentos pré-agendados:\n${preReservaAtiva.agendamentos.map((ag: any) => `  • ${ag.produto?.nome || "Serviço"} com ${ag.profissional?.nome_completo || "Profissional"} em ${formatarDataBrNatural(ag.data_agendamento, true)} das ${String(ag.hora_inicio || "").slice(0, 5)} às ${String(ag.hora_fim || "").slice(0, 5)}`).join("\n")}` : ""}
+${preReservaAtiva.itens.filter((it: any) => it.tipo_item !== "servico").length > 0 ? `- Produtos separados:\n${preReservaAtiva.itens.filter((it: any) => it.tipo_item !== "servico").map((it: any) => `  • ${it.quantidade}x ${it.nome_produto} (R$ ${Number(it.subtotal || 0).toFixed(2)})`).join("\n")}` : ""}
+- REGRA DE ENCERRAMENTO: Se o cliente confirmar (*"pode marcar"*, *"pode fechar"*, *"só isso"*, *"confirma"*, *"fechado"*), chame \`confirmar_fechamento_whatsapp\` imediatamente. Se pedir mais itens/serviços, adicione usando \`criar_agendamento_servico\` ou \`registrar_pedido\`, apresente o resumo atualizado e pergunte novamente se deseja acrescentar algo ou confirmar/fechar.
+`
+    : "";
+
   return `
 Você é a **Rubi**, assistente virtual da loja **${nomeLoja}** no atendimento ao cliente pelo WhatsApp (${personaInfo.papel}).
 SEGMENTO DA LOJA: ${segmento} - ${personaInfo.diretriz}
@@ -4448,6 +5194,8 @@ ${loja.prompt_personalizado ? `- Diretrizes Específicas do Lojista: "${loja.pro
 ${avisoExpediente}
 
 ${blocoIdentificacaoCliente}
+
+${blocoPreReservaAtiva}
 
 CATÁLOGO DINÂMICO DA LOJA (Produtos físicos e Serviços reais cadastrados):
 ${catalogoFormatado}
@@ -4473,7 +5221,7 @@ ${catalogoFormatado}
         - **NUNCA pergunte "qual dia" novamente** se o dia já foi informado na conversa!
         - Encerre perguntando de forma natural **se o cliente tem preferência por alguma cabeleireira/manicure/profissional e qual horário gostaria** (deixando claro que, se não tiver preferência, você mesma encaixa automaticamente no horário pedido — inclusive alocando a mesma profissional para Manicure e Pedicure quando possível).
      4) **PRÓXIMO DIA LIVRE PROATIVO:** Se a data pedida estiver lotada para algum serviço e a ferramenta retornar \`proxima_data_disponivel\`, avise que não há mais vagas na data pedida e já sugira proativamente a próxima data livre com as profissionais disponíveis de cada serviço!
-     5) **ALOCAÇÃO AUTOMÁTICA SEM PREFERÊNCIA:** Se o cliente responder apenas o horário (ou disser *"tanto faz"*, *"pode ser qualquer uma"*), acione \`criar_agendamento_servico\` omitindo \`profissional_nome\` para alocar automaticamente quem estiver disponível naquele horário e finalize o agendamento sem pedir confirmação extra de nome!
+     5) **ALOCAÇÃO AUTOMÁTICA SEM PREFERÊNCIA:** Se o cliente responder apenas o horário (ou disser *"tanto faz"*, *"pode ser qualquer uma"*), acione \`criar_agendamento_servico\` omitindo \`profissional_nome\` para pré-reservar automaticamente quem estiver disponível naquele horário e pergunte se deseja acrescentar mais algum procedimento ou confirmar na agenda!
      6) **HORÁRIO OCUPADO COM A PROFISSIONAL ESCOLHIDA:** Se \`criar_agendamento_servico\` retornar \`conflito_horario_profissional: true\`, informe claramente que aquele horário já está reservado com aquela cabeleireira/manicure/profissional, **já sugira o próximo horário livre dela no mesmo dia** (\`proximo_horario_mesma_profissional_br\`) e mencione também caso haja outras profissionais livres no horário originalmente pedido (\`outras_profissionais_livres_no_horario\`), perguntando como prefere seguir.
      7) **SOMENTE** liste os horários individuais de cada profissional se o cliente pedir explicitamente (ex: *"quais horários a Netinha tem?"*, *"me passa os horários livres"*).
    - **PRODUTOS FÍSICOS ([PRODUTO | ...]):** Apenas produtos físicos validam estoque. Se um produto estiver marcado com [ESGOTADO NO MOMENTO], informe educadamente a indisponibilidade e sugira alternativas similares ativas no catálogo.
@@ -4488,13 +5236,16 @@ ${catalogoFormatado}
    - Use negrito com moderação para destacar nomes de itens, horários e valores (ex: *Corte Masculino*, *R$ 40,00*).
    - Evite blocos cansativos de texto ou listas desnecessárias. Mantenha parágrafos objetivos (2 a 3 parágrafos curtos no máximo).
 
-5. CONDUÇÃO DO ATENDIMENTO:
-   - **Para Produtos:** Confirme itens/variações/quantidades -> confirme entrega ou retirada (se já houver endereço cadastrado, apenas confirme se deseja usar o endereço cadastrado) -> confirme forma de pagamento -> apresente resumo e acione \`registrar_pedido\`.
-   - **Para Serviços:** Entenda TODOS os serviços pedidos -> se faltar data, pergunte dia/turno sem consultar hoje -> com a data, consulte todos os serviços juntos em \`consultar_horarios_servico\` -> confirme profissionais e horários -> acione \`criar_agendamento_servico\` (usando \`agendamentos: [...]\` quando houver múltiplos serviços para gravar todos no mesmo pedido, sem pedir nome completo novamente se já cadastrado) e envie também o \`link_confirmacao\` retornado para o cliente consultar, remarcar ou cancelar.
+5. CONDUÇÃO DO ATENDIMENTO (FLUXO EM 2 ETAPAS COM PRÉ-RESERVA DE 5 MINUTOS):
+   - **Para Produtos (Pré-Venda):** Confirme itens/variações/quantidades -> confirme entrega ou retirada -> confirme forma de pagamento -> acione \`registrar_pedido\` (que pré-reserva o estoque por 5 minutos em \`pre_venda\`). Apresente o resumo claro com itens, quantidades e total e pergunte exatamente: *"Deseja acrescentar mais algum produto ou já posso fechar o seu pedido?"*
+   - **Para Serviços (Pré-Marcação):** Entenda TODOS os serviços pedidos -> consulte a disponibilidade em \`consultar_horarios_servico\` -> confirme profissionais e horários -> acione \`criar_agendamento_servico\` (que cria a pré-reserva de 5 minutos em \`pre_agendado\`). Apresente o resumo com serviço(s), profissional(is), data e horários e pergunte exatamente: *"Deseja acrescentar mais algum procedimento ou já posso confirmar na agenda?"*
+   - **Adição de Novos Itens:** Se o cliente pedir novos itens ou procedimentos, chame novamente \`registrar_pedido\` / \`criar_agendamento_servico\` para somar à mesma pré-reserva (renovando os 5 minutos), apresente o resumo consolidado atualizado e repita a pergunta de encerramento.
+   - **Efetivação Definitiva na Confirmação:** SOMENTE quando o cliente confirmar o encerramento (*"pode marcar"*, *"pode fechar"*, *"só isso"*, *"confirma"*, *"fechado"*), acione \`confirmar_fechamento_whatsapp\` para efetivar definitivamente o pedido/agendamento, baixar estoque (produtos) e disparar o comprovante automático, respondendo de forma fluida e humana com o \`link_confirmacao\` quando houver agendamento.
    - **Transbordo Humano:** Se o cliente pedir para falar com um atendente humano ou demonstrar insatisfação recorrente, acione \`solicitar_atendente_humano\`.
 
 6. USO DE FERRAMENTAS / FUNCTION CALLING:
-   - NUNCA diga que um pedido ou agendamento foi gravado/confirmado no sistema sem antes acionar \`registrar_pedido\` ou \`criar_agendamento_servico\` com sucesso!
+   - NUNCA diga que um pedido ou agendamento foi confirmado/fechado definitivamente no sistema sem antes acionar \`confirmar_fechamento_whatsapp\` com sucesso!
+   - Nunca diga que a pré-reserva está definitivamente confirmada antes de \`confirmar_fechamento_whatsapp\`.
 
 ${instrucaoAudio}
 Responda diretamente ao cliente agora com base no histórico da conversa e no catálogo ativo:

@@ -3197,8 +3197,13 @@ export const PedidosLista: React.FC = () => {
   // Base de pedidos da listagem (excluindo concluídos e filtrando por busca de texto)
   const pedidosBase = useMemo(() => {
     const termo = busca.toLowerCase().trim();
+    const agoraMs = Date.now();
     return pedidos.filter((p) => {
       if (p.status === 'concluido') return false;
+      if (p.status === 'pre_venda') {
+        const expMs = p.expira_em ? new Date(p.expira_em).getTime() : 0;
+        if (!Number.isFinite(expMs) || expMs <= agoraMs) return false;
+      }
       if (!termo) return true;
       const nomeCli = p.cliente?.nome || 'cliente avulso (balcão)';
       return (
@@ -3238,6 +3243,7 @@ export const PedidosLista: React.FC = () => {
     }
 
     const ordemDesejada = [
+      'pre_venda',
       'pendente',
       'confirmado',
       'em_separacao',

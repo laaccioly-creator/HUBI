@@ -6,6 +6,7 @@ import { calcularProximoVencimentoPorCiclo, obterConfigCicloCliente } from './ca
 
 export const ROTULOS_STATUS_PEDIDO: Record<string, string> = {
   todos: 'Todos os status',
+  pre_venda: 'Pré-venda (WhatsApp)',
   pendente: 'Pendente',
   confirmado: 'Confirmado',
   em_separacao: 'Em separação',
