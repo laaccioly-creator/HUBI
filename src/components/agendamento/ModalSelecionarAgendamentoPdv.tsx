@@ -130,6 +130,8 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
   const [listaClientes, setListaClientes] = useState<Cliente[]>(clientesDisponiveis || []);
   const [carregandoClientes, setCarregandoClientes] = useState<boolean>(false);
   const [clienteSelecionadoModal, setClienteSelecionadoModal] = useState<Cliente | null>(cliente || null);
+  const [nomeClienteAvulso, setNomeClienteAvulso] = useState<string>(agendamentoExistente?.cliente_nome_avulso || '');
+  const [whatsappClienteAvulso, setWhatsappClienteAvulso] = useState<string>(agendamentoExistente?.cliente_whatsapp_avulso || '');
   const [buscaCliente, setBuscaCliente] = useState<string>('');
   const [dropdownClientesAberto, setDropdownClientesAberto] = useState<boolean>(false);
   const [modalNovoClienteAberto, setModalNovoClienteAberto] = useState<boolean>(false);
@@ -561,6 +563,8 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
 
   useEffect(() => {
     if (!isOpen) return;
+    setNomeClienteAvulso(agendamentoExistente?.cliente_nome_avulso || '');
+    setWhatsappClienteAvulso(agendamentoExistente?.cliente_whatsapp_avulso || '');
     if (cliente) {
       setClienteSelecionadoModal(cliente);
       return;
@@ -569,7 +573,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
       const encontrado = listaClientes.find(c => c.id === agendamentoExistente.cliente_id) || null;
       if (encontrado) setClienteSelecionadoModal(encontrado);
     }
-  }, [isOpen, cliente, agendamentoExistente?.cliente_id, listaClientes]);
+  }, [isOpen, cliente, agendamentoExistente?.cliente_id, agendamentoExistente?.cliente_nome_avulso, agendamentoExistente?.cliente_whatsapp_avulso, listaClientes]);
 
   const carregarEnderecosDoCliente = useCallback(async (clienteId: string, preferredEnderecoId?: string | null) => {
     if (!clienteId) {
@@ -1124,6 +1128,8 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         hora_fim: horaFimPrincipal,
         modalidade_local: modalidadeLocal,
         cliente_id: clienteSelecionadoModal?.id || null,
+        cliente_nome_avulso: !clienteSelecionadoModal && nomeClienteAvulso.trim() ? nomeClienteAvulso.trim() : null,
+        cliente_whatsapp_avulso: whatsappClienteAvulso.trim() || null,
         cliente_endereco_id: modalidadeLocal === 'externo' ? (enderecoSelecionado?.id || null) : null,
         endereco_prestacao_snapshot:
           modalidadeLocal === 'externo' && enderecoSelecionado
@@ -1169,6 +1175,8 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
       hora_fim: slotSelecionado.hora_fim,
       modalidade_local: modalidadeLocal,
       cliente_id: clienteSelecionadoModal?.id || null,
+      cliente_nome_avulso: !clienteSelecionadoModal && nomeClienteAvulso.trim() ? nomeClienteAvulso.trim() : null,
+      cliente_whatsapp_avulso: whatsappClienteAvulso.trim() || null,
       cliente_endereco_id: modalidadeLocal === 'externo' ? (enderecoSelecionado?.id || null) : null,
       endereco_prestacao_snapshot:
         modalidadeLocal === 'externo' && enderecoSelecionado
@@ -1362,6 +1370,46 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                     )}
                   </div>
                 )}
+              </div>
+            )}
+
+            {(!clienteSelecionadoModal || !(clienteSelecionadoModal.whatsapp || clienteSelecionadoModal.telefone)) && (
+              <div className={`p-3 rounded-xl border space-y-2 ${
+                isDark
+                  ? 'bg-slate-800/50 border-slate-700/80'
+                  : 'bg-amber-50/70 border-amber-200/80'
+              }`}>
+                <p className="text-xs font-bold text-amber-700 dark:text-amber-400">
+                  Contato para Comprovante Automático (WhatsApp — opcional/recomendado)
+                </p>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  {!clienteSelecionadoModal && (
+                    <input
+                      type="text"
+                      value={nomeClienteAvulso}
+                      onChange={(e) => setNomeClienteAvulso(e.target.value)}
+                      placeholder="Nome do cliente (balcão)"
+                      className={`w-full px-3 py-2 rounded-xl border text-sm font-medium focus:outline-none focus:border-emerald-500 ${
+                        isDark
+                          ? 'bg-slate-900 border-slate-700 text-white placeholder:text-slate-500'
+                          : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-500'
+                      }`}
+                    />
+                  )}
+                  <input
+                    type="tel"
+                    value={whatsappClienteAvulso}
+                    onChange={(e) => setWhatsappClienteAvulso(e.target.value)}
+                    placeholder="WhatsApp com DDD (ex: 85999999999)"
+                    className={`w-full px-3 py-2 rounded-xl border text-sm font-medium focus:outline-none focus:border-emerald-500 ${
+                      !clienteSelecionadoModal ? '' : 'sm:col-span-2'
+                    } ${
+                      isDark
+                        ? 'bg-slate-900 border-slate-700 text-white placeholder:text-slate-500'
+                        : 'bg-white border-slate-300 text-slate-900 placeholder:text-slate-500'
+                    }`}
+                  />
+                </div>
               </div>
             )}
           </div>

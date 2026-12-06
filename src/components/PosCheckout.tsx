@@ -1324,10 +1324,18 @@ export const PosCheckout: React.FC = () => {
       delete novosMetadados.tipo_atendimento;
       delete novosMetadados.pagamentos_previstos;
 
+      const itemComContatoAvulso = itens.find(
+        (it) => it.agendamento?.cliente_nome_avulso?.trim() || it.agendamento?.cliente_whatsapp_avulso?.trim()
+      );
+      const nomeAvulsoAg = itemComContatoAvulso?.agendamento?.cliente_nome_avulso?.trim() || pedidoEmEdicao?.cliente_nome_avulso || null;
+      const whatsappAvulsoAg = itemComContatoAvulso?.agendamento?.cliente_whatsapp_avulso?.trim() || pedidoEmEdicao?.cliente_telefone_avulso || null;
+
       const dadosBasePedido = {
         loja_id: loja.id,
         vendedor_id: vendedorIdFinal,
         cliente_id: clienteIdSanitizado,
+        ...(!clienteIdSanitizado && nomeAvulsoAg ? { cliente_nome_avulso: nomeAvulsoAg } : {}),
+        ...(!clienteIdSanitizado && whatsappAvulsoAg ? { cliente_telefone_avulso: whatsappAvulsoAg } : {}),
         origem: origemFinal as any,
         tabela_preco_aplicada: tabelaPrecoCalculada,
         status: statusFinal as any,
@@ -1463,8 +1471,8 @@ export const PosCheckout: React.FC = () => {
               lojaId: loja.id,
               pedidoId: pedidoIdFinal,
               clienteId: clienteSelecionado?.id || null,
-              clienteNome: clienteSelecionado?.nome || pedidoEmEdicao?.cliente_nome_avulso || 'Cliente Balcão',
-              clienteWhatsapp: clienteSelecionado?.whatsapp || clienteSelecionado?.telefone || pedidoEmEdicao?.cliente_telefone_avulso || '',
+              clienteNome: clienteSelecionado?.nome || nomeAvulsoAg || 'Cliente Balcão',
+              clienteWhatsapp: clienteSelecionado?.whatsapp || clienteSelecionado?.telefone || whatsappAvulsoAg || '',
               criadoPorUsuarioId: usuario?.id || null,
               loja,
               itens: itensParaAgenda.map((item) => ({
@@ -1677,10 +1685,18 @@ export const PosCheckout: React.FC = () => {
         return null;
       })();
 
+      const itemComContatoAvulsoPag = itens.find(
+        (it) => it.agendamento?.cliente_nome_avulso?.trim() || it.agendamento?.cliente_whatsapp_avulso?.trim()
+      );
+      const nomeAvulsoPag = itemComContatoAvulsoPag?.agendamento?.cliente_nome_avulso?.trim() || pedidoEmEdicao?.cliente_nome_avulso || null;
+      const whatsappAvulsoPag = itemComContatoAvulsoPag?.agendamento?.cliente_whatsapp_avulso?.trim() || pedidoEmEdicao?.cliente_telefone_avulso || null;
+
       const dadosBasePedido = {
         loja_id: loja.id,
         vendedor_id: vendedorIdFinal,
         cliente_id: clienteIdSanitizado,
+        ...(!clienteIdSanitizado && nomeAvulsoPag ? { cliente_nome_avulso: nomeAvulsoPag } : {}),
+        ...(!clienteIdSanitizado && whatsappAvulsoPag ? { cliente_telefone_avulso: whatsappAvulsoPag } : {}),
         origem: origemFinal as any,
         tabela_preco_aplicada: tabelaPrecoCalculada,
         status: statusFinal as any,
@@ -1832,8 +1848,8 @@ export const PosCheckout: React.FC = () => {
             lojaId: loja.id,
             pedidoId: pedidoIdFinal,
             clienteId: clienteSelecionado?.id || null,
-            clienteNome: clienteSelecionado?.nome || pedidoEmEdicao?.cliente_nome_avulso || 'Cliente Balcão',
-            clienteWhatsapp: clienteSelecionado?.whatsapp || clienteSelecionado?.telefone || pedidoEmEdicao?.cliente_telefone_avulso || '',
+            clienteNome: clienteSelecionado?.nome || nomeAvulsoPag || 'Cliente Balcão',
+            clienteWhatsapp: clienteSelecionado?.whatsapp || clienteSelecionado?.telefone || whatsappAvulsoPag || '',
             criadoPorUsuarioId: usuario?.id || null,
             loja,
             itens: itensParaAgenda.map((item) => ({

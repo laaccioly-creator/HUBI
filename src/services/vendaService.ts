@@ -226,11 +226,19 @@ export class VendaService {
       metaExistente.client_request_id = clientRequestId;
     }
 
+    const itemComContatoAvulso = itens.find(
+      (it) => it.agendamento?.cliente_nome_avulso?.trim() || it.agendamento?.cliente_whatsapp_avulso?.trim()
+    );
+    const nomeAvulsoAg = itemComContatoAvulso?.agendamento?.cliente_nome_avulso?.trim() || pedidoEmEdicao?.cliente_nome_avulso || null;
+    const whatsappAvulsoAg = itemComContatoAvulso?.agendamento?.cliente_whatsapp_avulso?.trim() || pedidoEmEdicao?.cliente_telefone_avulso || null;
+
     // Montagem do Payload para public.pedidos SEM passar numero_pedido no insert
     const dadosBasePedido: any = {
       loja_id: lojaId,
       vendedor_id: vendedorIdSanitizado,
       cliente_id: clienteIdSanitizado,
+      ...(!clienteIdSanitizado && nomeAvulsoAg ? { cliente_nome_avulso: nomeAvulsoAg } : {}),
+      ...(!clienteIdSanitizado && whatsappAvulsoAg ? { cliente_telefone_avulso: whatsappAvulsoAg } : {}),
       origem: pedidoEmEdicao?.origem || 'pdv_desktop',
       tabela_preco_aplicada: tabelaPrecoCalculada,
       status: statusFinal,
@@ -448,8 +456,8 @@ export class VendaService {
         lojaId,
         pedidoId,
         clienteId: clienteIdSanitizado,
-        clienteNome: clienteSelecionado?.nome || pedidoGravado?.cliente_nome_avulso || 'Cliente Balcão',
-        clienteWhatsapp: clienteSelecionado?.whatsapp || clienteSelecionado?.telefone || pedidoGravado?.cliente_telefone_avulso || '',
+        clienteNome: clienteSelecionado?.nome || nomeAvulsoAg || pedidoGravado?.cliente_nome_avulso || 'Cliente Balcão',
+        clienteWhatsapp: clienteSelecionado?.whatsapp || clienteSelecionado?.telefone || whatsappAvulsoAg || pedidoGravado?.cliente_telefone_avulso || '',
         criadoPorUsuarioId: vendedorIdSanitizado,
         itens: itensParaSincronizarAgenda
       });

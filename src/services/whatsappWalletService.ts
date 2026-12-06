@@ -442,6 +442,7 @@ export const whatsappWalletService = {
         saldoRestante?: number;
         messageIdMeta?: string | null;
         motivo?: string | null;
+        detalheErro?: string | null;
       }>(
         'whatsapp-outbound-dispatch',
         {
@@ -461,13 +462,17 @@ export const whatsappWalletService = {
       );
 
       if (!error && data && data.modoEnvio) {
+        const motivoResolvido =
+          data.motivo === 'erro_meta_api' && data.detalheErro
+            ? `erro_meta_api: ${data.detalheErro}`
+            : data.motivoFallback ?? data.motivo ?? null;
         return {
           ...data,
           custoAplicado: data.custoAplicado ?? data.custoDebitado ?? 0,
           saldoAtual: data.saldoAtual ?? data.saldoRestante ?? 0,
           metaMessageId: data.metaMessageId ?? data.messageIdMeta ?? null,
           manualUrl: data.manualUrl || data.urlManual || manualUrlPadrao,
-          motivoFallback: data.motivoFallback ?? data.motivo ?? null,
+          motivoFallback: motivoResolvido,
         };
       }
     } catch {

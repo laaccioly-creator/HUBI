@@ -2537,7 +2537,7 @@ export const CatalogoPublico: React.FC = () => {
             pedidoId: pedidoCriado.id,
             clienteId: clienteFinalId && isUuidValido(clienteFinalId) ? clienteFinalId : null,
             clienteNome: nomeCliente.trim() || 'Cliente',
-            clienteWhatsapp: whatsappCliente.trim(),
+            clienteWhatsapp: whatsappCliente.trim() || clienteSelecionado?.whatsapp || clienteSelecionado?.telefone || '',
             enderecoEntregaSnapshot: enderecoEntrega || pedidoEntrega?.destino_logradouro || null,
             itens: itensParaAgendar
           });

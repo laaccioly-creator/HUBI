@@ -2708,6 +2708,19 @@ export const PedidosLista: React.FC = () => {
       setPedidos((prev) =>
         prev.map((p) => (p.id === pedidoSelecionado.id ? { ...p, cliente_id: clienteIdFinal, cliente: clienteEncontrado } : p))
       );
+
+      if (clienteEncontrado) {
+        void agendamentoService.sincronizarClienteAgendamentosDoPedido({
+          lojaId: loja.id,
+          pedidoId: pedidoSelecionado.id,
+          clienteId: clienteEncontrado.id,
+          clienteNome: clienteEncontrado.nome,
+          clienteWhatsapp: clienteEncontrado.whatsapp || clienteEncontrado.telefone || '',
+          loja,
+          usuarioId: usuario?.id || null
+        });
+      }
+
       mostrarSucesso('Cliente do pedido alterado com sucesso!');
     } catch (err: any) {
       console.error('Erro ao alterar cliente do pedido:', err);
@@ -2734,6 +2747,17 @@ export const PedidosLista: React.FC = () => {
         setPedidos((prev) =>
           prev.map((p) => (p.id === pedidoSelecionado.id ? { ...p, cliente: novoCliente } : p))
         );
+        if (loja?.id) {
+          void agendamentoService.sincronizarClienteAgendamentosDoPedido({
+            lojaId: loja.id,
+            pedidoId: pedidoSelecionado.id,
+            clienteId: novoCliente.id,
+            clienteNome: novoCliente.nome,
+            clienteWhatsapp: novoCliente.whatsapp || novoCliente.telefone || '',
+            loja,
+            usuarioId: usuario?.id || null
+          });
+        }
         mostrarSucesso('Cadastro do cliente atualizado com sucesso!');
       } else {
         handleAlterarClientePedido(novoCliente.id);

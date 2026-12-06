@@ -7,6 +7,7 @@ import { supabase } from '../lib/supabase';
 import { getPublicAppUrl } from '../utils/appUrl';
 import { SELECT_PROFISSIONAL_PUBLICO } from '../lib/publicSelects';
 import { whatsappWalletService } from './whatsappWalletService';
+import { configuracoesPlataformaService } from './configuracoesPlataformaService';
 import { logger } from './loggerService';
 import type {
   AgendamentoServico,
@@ -195,6 +196,21 @@ export function formatarDataPtBr(dataStr: string): string {
  */
 export function obterUrlBasePublica(): string {
   return getPublicAppUrl();
+}
+
+const agendamentosComprovanteDisparadoIds = new Set<string>();
+const agendamentosComprovanteEmAndamentoIds = new Set<string>();
+
+export function normalizarTelefoneWhatsappBrasilValido(raw?: string | null): string {
+  const digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  if (digits.startsWith('55') && (digits.length === 12 || digits.length === 13)) {
+    return digits;
+  }
+  if (digits.length === 10 || digits.length === 11) {
+    return `55${digits}`;
+  }
+  return '';
 }
 
 export interface RegraExpedienteDiaEquipe {
@@ -1591,8 +1607,13 @@ export const agendamentoService = {
         .single();
 
       if (!error && data) {
-        await persistirAlocacoesSeNecessario((data as { id: string }).id);
-        return data as unknown as AgendamentoServico;
+        const criado = data as unknown as AgendamentoServico;
+        await persistirAlocacoesSeNecessario(criado.id);
+        void this.dispararComprovanteAgendamentoAutomatico(params.lojaId, criado.id, {
+          agendamentoPreCarregado: criado,
+          usuarioId: params.criadoPorUsuarioId || null
+        });
+        return criado;
       }
     } catch {
       // Prossegue para inserção limpa com hidratação defensiva
@@ -1611,7 +1632,14 @@ export const agendamentoService = {
 
     await persistirAlocacoesSeNecessario((rawData as { id: string }).id);
     const hidratados = await this.hidratarAgendamentosEmMemoria([rawData as Record<string, unknown>], params.lojaId);
-    return hidratados[0] || (rawData as unknown as AgendamentoServico);
+    const agendamentoCriado = hidratados[0] || (rawData as unknown as AgendamentoServico);
+    if (agendamentoCriado?.id) {
+      void this.dispararComprovanteAgendamentoAutomatico(params.lojaId, agendamentoCriado.id, {
+        agendamentoPreCarregado: agendamentoCriado,
+        usuarioId: params.criadoPorUsuarioId || null
+      });
+    }
+    return agendamentoCriado;
   },
 
   /**
@@ -1810,6 +1838,16 @@ export const agendamentoService = {
               operadorUsuarioId: params.criadoPorUsuarioId || null
             });
           }
+        }
+      }
+
+      for (const agRow of inseridosRows || []) {
+        const agDb = agRow as AgendamentoServico;
+        if (agDb?.id && !(agDb.requer_acao_gerencia || agDb.status_agendamento === 'aguardando_alocacao_gerencia')) {
+          void this.dispararComprovanteAgendamentoAutomatico(params.lojaId, agDb.id, {
+            loja: params.loja || undefined,
+            usuarioId: params.criadoPorUsuarioId || null
+          });
         }
       }
 
@@ -2320,7 +2358,8 @@ export const agendamentoService = {
   gerarMensagemWhatsappAgendamento(
     agendamento: AgendamentoServico,
     loja: Loja,
-    tipo: 'confirmacao_criacao' | 'lembrete'
+    tipo: 'confirmacao_criacao' | 'lembrete',
+    urlBaseOverride?: string
   ): string {
     const temEtapasCombo =
       Boolean(agendamento.combo_multi_dias) ||
@@ -2330,7 +2369,8 @@ export const agendamentoService = {
       return this.gerarMensagemWhatsappAgendaComboConfirmada(
         agendamento,
         loja,
-        tipo === 'lembrete' ? 'lembrete' : 'confirmacao'
+        tipo === 'lembrete' ? 'lembrete' : 'confirmacao',
+        urlBaseOverride
       );
     }
 
@@ -2347,7 +2387,8 @@ export const agendamentoService = {
           agendamento.hora_evento ? ` às ${String(agendamento.hora_evento).slice(0, 5)}` : ''
         }`
       : '';
-    const linkPublico = `${obterUrlBasePublica()}/confirmar-agendamento/${agendamento.token_confirmacao}`;
+    const urlBase = (urlBaseOverride || obterUrlBasePublica()).replace(/\/+$/, '');
+    const linkPublico = `${urlBase}/confirmar-agendamento/${agendamento.token_confirmacao}`;
     const localTexto = agendamento.modalidade_local === 'externo'
       ? (agendamento.endereco_prestacao_snapshot ? `No seu endereço: ${agendamento.endereco_prestacao_snapshot}` : 'No seu endereço')
       : `Na nossa loja: ${loja.endereco_logradouro || ''} ${loja.endereco_numero || ''}`.trim();
@@ -4492,25 +4533,244 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
           loja,
           agendamento: ag
         });
-      } else if (loja.wpp_auto_agendamento_criado && loja.whatsapp_auto_ativo && clienteWhatsapp) {
-        try {
-          const msgWpp = this.gerarMensagemWhatsappAgendamento(ag, loja, 'confirmacao_criacao');
-          await whatsappWalletService.dispararNotificacaoHibrida({
-            lojaId: loja.id,
-            loja,
-            telefoneDestino: clienteWhatsapp,
-            mensagem: msgWpp,
-            eventoGatilho: 'agendamento_criado',
-            pedidoId,
-            clienteId: clienteId || null
-          });
-        } catch (errWpp) {
-          console.warn('Erro ao disparar WhatsApp de agendamento criado:', errWpp);
-        }
+      } else if (ag.id) {
+        void this.dispararComprovanteAgendamentoAutomatico(loja.id, ag.id, {
+          loja,
+          agendamentoPreCarregado: ag
+        });
       }
     }
 
     return { inseridos: hidratados, escalonadosGerencia };
+  },
+
+  /**
+   * 9.1 Motor centralizado e idempotente de disparo automático do Comprovante de Serviço Agendado.
+   * Valida flag `lojas.wpp_auto_agendamento_criado`, normaliza WhatsApp, impede duplicidade via
+   * trava em memória + `historico_pedidos` e audita falhas em `sistema_logs`.
+   */
+  async dispararComprovanteAgendamentoAutomatico(
+    lojaId: string,
+    agendamentoId: string,
+    opcoes?: {
+      loja?: Partial<Loja> | null;
+      agendamentoPreCarregado?: AgendamentoServico | null;
+      usuarioId?: string | null;
+    }
+  ): Promise<{ enviado: boolean; modoEnvio?: string; motivo?: string }> {
+    if (!lojaId || !agendamentoId) {
+      return { enviado: false, motivo: 'parametros_invalidos' };
+    }
+
+    if (
+      agendamentosComprovanteDisparadoIds.has(agendamentoId) ||
+      agendamentosComprovanteEmAndamentoIds.has(agendamentoId)
+    ) {
+      return { enviado: false, motivo: 'ja_enviado_ou_em_andamento' };
+    }
+
+    agendamentosComprovanteEmAndamentoIds.add(agendamentoId);
+    try {
+      let ag = opcoes?.agendamentoPreCarregado || null;
+      if (!ag || !ag.token_confirmacao || !ag.produto?.nome || (!ag.profissional?.nome_completo && ag.profissional_id)) {
+        const { data: rawAg, error: errAg } = await supabase
+          .from('agendamentos_servicos')
+          .select('*')
+          .eq('loja_id', lojaId)
+          .eq('id', agendamentoId)
+          .maybeSingle();
+
+        if (errAg || !rawAg) {
+          return { enviado: false, motivo: 'agendamento_nao_encontrado' };
+        }
+        const hidratados = await this.hidratarAgendamentosEmMemoria(
+          [rawAg as Record<string, unknown>],
+          lojaId
+        );
+        ag = hidratados[0] || (rawAg as unknown as AgendamentoServico);
+      }
+
+      if (!ag || ag.status_agendamento === 'cancelado' || ag.requer_acao_gerencia) {
+        return { enviado: false, motivo: 'status_nao_elegivel' };
+      }
+
+      const foneNormalizado = normalizarTelefoneWhatsappBrasilValido(ag.cliente_whatsapp);
+      if (!foneNormalizado) {
+        return { enviado: false, motivo: 'sem_whatsapp_valido' };
+      }
+
+      let lojaCompleta: Partial<Loja> | null = opcoes?.loja || null;
+      if (
+        !lojaCompleta ||
+        lojaCompleta.wpp_auto_agendamento_criado === undefined ||
+        lojaCompleta.whatsapp_auto_ativo === undefined ||
+        !lojaCompleta.nome_fantasia
+      ) {
+        const { data: lojaDb } = await supabase
+          .from('lojas')
+          .select(
+            'id, nome_fantasia, endereco_logradouro, endereco_numero, whatsapp_auto_ativo, whatsapp_saldo, whatsapp_bonus_expira_em, meta_phone_number_id, meta_access_token, wpp_auto_agendamento_criado'
+          )
+          .eq('id', lojaId)
+          .maybeSingle();
+        if (lojaDb) {
+          lojaCompleta = { ...(lojaCompleta || {}), ...(lojaDb as Partial<Loja>) };
+        }
+      }
+
+      if (!lojaCompleta?.whatsapp_auto_ativo || lojaCompleta?.wpp_auto_agendamento_criado !== true) {
+        return { enviado: false, motivo: 'flag_desativada' };
+      }
+
+      const assinatura = `${ag.produto_id}|${ag.data_agendamento}|${(ag.hora_inicio || '').slice(0, 5)}`;
+
+      if (ag.pedido_id) {
+        try {
+          const { data: histRows } = await supabase
+            .from('historico_pedidos')
+            .select('id, motivo')
+            .eq('loja_id', lojaId)
+            .eq('pedido_id', ag.pedido_id)
+            .eq('tipo_evento', 'comprovante_agendamento_enviado')
+            .limit(20);
+
+          const jaRegistrado = (histRows || []).some(
+            (h: { motivo?: string | null }) =>
+              Boolean(h?.motivo) && (h.motivo!.includes(ag!.id) || h.motivo!.includes(assinatura))
+          );
+          if (jaRegistrado) {
+            agendamentosComprovanteDisparadoIds.add(agendamentoId);
+            return { enviado: false, motivo: 'ja_enviado_historico' };
+          }
+        } catch {
+          // Não bloqueia em fluxos públicos anon
+        }
+      }
+
+      const configPlat = await configuracoesPlataformaService.obterParametros();
+      const urlPublica = configPlat?.url_publica_sistema || obterUrlBasePublica();
+      const mensagem = this.gerarMensagemWhatsappAgendamento(
+        ag,
+        lojaCompleta as Loja,
+        'confirmacao_criacao',
+        urlPublica
+      );
+
+      const resWpp = await whatsappWalletService.dispararNotificacaoHibrida({
+        lojaId,
+        loja: lojaCompleta,
+        telefoneDestino: foneNormalizado,
+        mensagem,
+        eventoGatilho: 'agendamento_criado',
+        pedidoId: ag.pedido_id || null,
+        clienteId: ag.cliente_id || null,
+        usuarioId: opcoes?.usuarioId || null
+      });
+
+      if (resWpp.sucesso && resWpp.modoEnvio !== 'manual_link') {
+        agendamentosComprovanteDisparadoIds.add(agendamentoId);
+        if (ag.pedido_id) {
+          try {
+            await supabase.from('historico_pedidos').insert({
+              loja_id: lojaId,
+              pedido_id: ag.pedido_id,
+              usuario_id: opcoes?.usuarioId || null,
+              tipo_evento: 'comprovante_agendamento_enviado',
+              status_anterior: null,
+              status_novo: ag.status_agendamento,
+              descricao: `Comprovante de agendamento enviado automaticamente via WhatsApp (${resWpp.modoEnvio}).`,
+              motivo: `${ag.id}|${assinatura}`
+            });
+          } catch {
+            // Auditoria não-bloqueante (ex.: RLS anon no catálogo)
+          }
+        }
+        return { enviado: true, modoEnvio: resWpp.modoEnvio };
+      }
+
+      logger.warn(
+        'agendamentoService',
+        'disparo_comprovante_agendamento',
+        `Disparo automático não concluído (${resWpp.motivoFallback || resWpp.modoEnvio})`,
+        {
+          loja_id: lojaId,
+          usuario_id: opcoes?.usuarioId || null
+        }
+      );
+      return {
+        enviado: false,
+        modoEnvio: resWpp.modoEnvio,
+        motivo: resWpp.motivoFallback || 'fallback_manual'
+      };
+    } catch (err: unknown) {
+      logger.error('agendamentoService', 'disparo_comprovante_agendamento', err, {
+        loja_id: lojaId,
+        usuario_id: opcoes?.usuarioId || null
+      });
+      return { enviado: false, motivo: 'excecao_disparo' };
+    } finally {
+      agendamentosComprovanteEmAndamentoIds.delete(agendamentoId);
+    }
+  },
+
+  /**
+   * 9.2 Propaga vínculo tardio de cliente (tela de Pedidos) para `agendamentos_servicos`
+   * e dispara o comprovante pendente caso o agendamento ainda não tivesse WhatsApp válido.
+   */
+  async sincronizarClienteAgendamentosDoPedido(params: {
+    lojaId: string;
+    pedidoId: string;
+    clienteId?: string | null;
+    clienteNome?: string | null;
+    clienteWhatsapp?: string | null;
+    loja?: Partial<Loja> | null;
+    usuarioId?: string | null;
+  }): Promise<{ atualizados: number; disparosAcionados: number }> {
+    const { lojaId, pedidoId, clienteId, clienteNome, clienteWhatsapp, loja, usuarioId } = params;
+    if (!lojaId || !pedidoId) return { atualizados: 0, disparosAcionados: 0 };
+
+    const { data: ags, error } = await supabase
+      .from('agendamentos_servicos')
+      .select('id, cliente_whatsapp, status_agendamento')
+      .eq('loja_id', lojaId)
+      .eq('pedido_id', pedidoId)
+      .not('status_agendamento', 'in', '(cancelado,concluido,nao_compareceu)');
+
+    if (error || !ags || ags.length === 0) {
+      return { atualizados: 0, disparosAcionados: 0 };
+    }
+
+    const nomeFinal = (clienteNome || '').trim() || 'Cliente';
+    const foneNovoNormalizado = normalizarTelefoneWhatsappBrasilValido(clienteWhatsapp);
+    const foneFinal = (clienteWhatsapp || '').trim();
+    let atualizados = 0;
+    let disparosAcionados = 0;
+
+    for (const row of ags as Array<{ id: string; cliente_whatsapp?: string | null }>) {
+      const estavaSemWhatsapp = !normalizarTelefoneWhatsappBrasilValido(row.cliente_whatsapp);
+      const { error: errUpd } = await supabase
+        .from('agendamentos_servicos')
+        .update({
+          cliente_id: clienteId || null,
+          cliente_nome: nomeFinal,
+          cliente_whatsapp: foneFinal
+        })
+        .eq('id', row.id)
+        .eq('loja_id', lojaId);
+
+      if (!errUpd) {
+        atualizados++;
+        if (estavaSemWhatsapp && foneNovoNormalizado) {
+          disparosAcionados++;
+          void this.dispararComprovanteAgendamentoAutomatico(lojaId, row.id, {
+            loja,
+            usuarioId
+          });
+        }
+      }
+    }
+
+    return { atualizados, disparosAcionados };
   },
 
   /**
@@ -5053,12 +5313,14 @@ Acesse a *Agenda de Serviços* no sistema e clique em *"Montar / Resolver Equipe
   gerarMensagemWhatsappAgendaComboConfirmada(
     agendamento: AgendamentoServico,
     loja: Partial<Loja>,
-    modo: 'confirmacao' | 'lembrete' = 'confirmacao'
+    modo: 'confirmacao' | 'lembrete' = 'confirmacao',
+    urlBaseOverride?: string
   ): string {
     const nomeLoja = loja.nome_fantasia || 'Nossa Loja';
     const nomeCliente = agendamento.cliente_nome || 'Cliente';
     const nomeServico = agendamento.produto?.nome || 'Combo de Serviços';
-    const linkPublico = `${obterUrlBasePublica()}/confirmar-agendamento/${agendamento.token_confirmacao}`;
+    const urlBase = (urlBaseOverride || obterUrlBasePublica()).replace(/\/+$/, '');
+    const linkPublico = `${urlBase}/confirmar-agendamento/${agendamento.token_confirmacao}`;
 
     const alocsOrdenadas = [...(agendamento.alocacoes_equipe || [])].sort(
       (a, b) =>

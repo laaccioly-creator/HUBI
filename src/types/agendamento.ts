@@ -447,6 +447,8 @@ export interface ItemAgendamentoInfo {
   hora_fim: string; // 'HH:MM'
   modalidade_local: ModalidadeLocalPrestacao; // 'loja' | 'externo'
   cliente_id?: string | null;
+  cliente_nome_avulso?: string | null;
+  cliente_whatsapp_avulso?: string | null;
   cliente_endereco_id?: string | null;
   endereco_prestacao_snapshot?: string | null;
   observacoes?: string | null;

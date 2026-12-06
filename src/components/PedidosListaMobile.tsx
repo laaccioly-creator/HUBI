@@ -897,9 +897,19 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
         .eq('id', pedidoSelecionado.id)
         .eq('loja_id', loja.id);
       if (error) throw error;
-      setPedidoSelecionado(prev => prev ? ({ ...prev, cliente_id: clienteId }) : null);
+      const cliObj = clientes.find((c) => c.id === clienteId) || mapaClientes.get(clienteId) || null;
+      setPedidoSelecionado(prev => prev ? ({ ...prev, cliente_id: clienteId, ...(cliObj ? { cliente: cliObj } : {}) }) : null);
       setModalVincularCliente(false);
       setBuscaVincularCliente('');
+      void agendamentoService.sincronizarClienteAgendamentosDoPedido({
+        lojaId: loja.id,
+        pedidoId: pedidoSelecionado.id,
+        clienteId,
+        clienteNome: cliObj?.nome || 'Cliente',
+        clienteWhatsapp: cliObj?.whatsapp || cliObj?.telefone || '',
+        loja,
+        usuarioId: usuario?.id || null
+      });
       mostrarToast('Cliente vinculado ao pedido!', 'sucesso');
       if (onRecarregar) await onRecarregar();
     } catch {

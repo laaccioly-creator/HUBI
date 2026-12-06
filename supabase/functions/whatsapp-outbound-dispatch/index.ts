@@ -372,6 +372,24 @@ serve(async (req: Request) => {
       }
     }
 
+    if (!janela24hAberta && telefone_destino) {
+      const digitosTelefone = normalizarTelefoneBrasil(telefone_destino).replace(/^55/, "");
+      const { data: convBusca } = await supabaseAdmin
+        .from("conversas_whatsapp")
+        .select("ultima_mensagem_em")
+        .eq("loja_id", loja_id)
+        .or(`telefone_cliente.ilike.%${digitosTelefone}%,telefone_cliente.eq.${foneMeta}`)
+        .order("ultima_mensagem_em", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      if (convBusca?.ultima_mensagem_em) {
+        const diffMs = Date.now() - new Date(convBusca.ultima_mensagem_em).getTime();
+        janela24hAberta = diffMs >= 0 && diffMs < 24 * 60 * 60 * 1000;
+      }
+    }
+
+    let erroMetaApiDetalhes: string | null = null;
+
     // ROTA 1: Janela de 24 Horas Aberta (Custo Zero via Service Conversation)
     if (janela24hAberta && possuiCredenciaisCloudApi) {
       const metaRes = await fetch(
@@ -407,6 +425,11 @@ serve(async (req: Request) => {
           { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }
+
+      const errJson1 = await metaRes.json().catch(() => null);
+      const errMsg1 = errJson1?.error?.message || errJson1?.error?.error_user_msg || "";
+      const errCode1 = errJson1?.error?.code ? `code=${errJson1.error.code}` : "";
+      erroMetaApiDetalhes = `HTTP ${metaRes.status}${errCode1 ? ` (${errCode1})` : ""}${errMsg1 ? `: ${String(errMsg1).slice(0, 180)}` : ""}`;
     }
 
     // Fora da Janela de 24h (Disparo Tarifado na Carteira Pré-Paga)
@@ -415,7 +438,8 @@ serve(async (req: Request) => {
         JSON.stringify({
           sucesso: true,
           modoEnvio: "manual_link",
-          motivo: "saldo_insuficiente",
+          motivo: erroMetaApiDetalhes ? "erro_meta_api" : "saldo_insuficiente",
+          detalheErro: erroMetaApiDetalhes,
           custoDebitado: 0,
           saldoRestante: saldoAtual,
           urlManual,
@@ -472,20 +496,28 @@ serve(async (req: Request) => {
           { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }
+
+      const errJson2 = await metaRes.json().catch(() => null);
+      const errMsg2 = errJson2?.error?.message || errJson2?.error?.error_user_msg || "";
+      const errCode2 = errJson2?.error?.code ? `code=${errJson2.error.code}` : "";
+      erroMetaApiDetalhes = `HTTP ${metaRes.status}${errCode2 ? ` (${errCode2})` : ""}${errMsg2 ? `: ${String(errMsg2).slice(0, 180)}` : ""}`;
     }
 
     // ROTA 3: Fallback Manual Gratuito (Sem Saldo, Automação Desligada ou Sem Cloud API)
-    const motivoFallback = !loja.whatsapp_auto_ativo
-      ? "automacao_desligada"
-      : saldoAtual < tarifaDisparo
-        ? "saldo_insuficiente"
-        : "credenciais_cloud_api_ausentes";
+    const motivoFallback = erroMetaApiDetalhes
+      ? "erro_meta_api"
+      : !loja.whatsapp_auto_ativo
+        ? "automacao_desligada"
+        : saldoAtual < tarifaDisparo
+          ? "saldo_insuficiente"
+          : "credenciais_cloud_api_ausentes";
 
     return new Response(
       JSON.stringify({
         sucesso: true,
         modoEnvio: "manual_link",
         motivo: motivoFallback,
+        detalheErro: erroMetaApiDetalhes,
         custoDebitado: 0,
         saldoRestante: saldoAtual,
         urlManual,

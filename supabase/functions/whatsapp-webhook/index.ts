@@ -3393,6 +3393,8 @@ async function criarAgendamentoServicoNoBanco(
       return {
         agendamento_id: ag.id,
         item_pedido_id: itensCriados[idx].id,
+        produto_id: it.servico.id,
+        modalidade_local: it.modalidadeLocal,
         servico_nome: it.servico.nome,
         profissional_nome: it.profSelecionado.nome_completo,
         data_agendamento: it.dataAg,
@@ -3408,6 +3410,118 @@ async function criarAgendamentoServicoNoBanco(
           : null
       };
     });
+
+    // 4. Atualizar janela gratuita de 24h em public.clientes e disparar Comprovante de Serviço Agendado
+    if (clienteId) {
+      try {
+        await supabaseAdmin
+          .from("clientes")
+          .update({ whatsapp_ultima_interacao_cliente_em: new Date().toISOString() })
+          .eq("id", clienteId)
+          .eq("loja_id", loja.id);
+      } catch (errJanelaCli: any) {
+        console.warn("[WhatsAppWebhook] Aviso ao atualizar janela 24h em clientes:", errJanelaCli?.message);
+      }
+    }
+
+    if (Boolean(loja?.whatsapp_auto_ativo) && loja?.wpp_auto_agendamento_criado === true && telefoneNormalizado) {
+      const supabaseUrlEnv = Deno.env.get("SUPABASE_URL") || "";
+      const supabaseServiceKeyEnv = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+      const nomeLojaWpp = loja.nome_fantasia || "Nossa Loja";
+
+      for (const agItem of resumoAgendamentos) {
+        try {
+          const [anoAg, mesAg, diaAg] = String(agItem.data_agendamento || "").split("-");
+          const dataPtBr = anoAg && mesAg && diaAg ? `${diaAg}/${mesAg}/${anoAg}` : agItem.data_agendamento;
+          const localTextoWpp =
+            agItem.modalidade_local === "externo"
+              ? "No seu endereço"
+              : `Na nossa loja: ${loja.endereco_logradouro || ""} ${loja.endereco_numero || ""}`.trim();
+          const linkPublicoWpp = agItem.link_confirmacao || `${appBaseUrl}/confirmar-agendamento/${agItem.token_confirmacao}`;
+
+          const msgComprovante = `✨ *Agendamento Confirmado - ${nomeLojaWpp}*
+
+Olá, *${nomeFinal}*! Seu horário foi reservado com sucesso:
+
+📅 *Data:* ${dataPtBr}
+⏰ *Horário:* ${agItem.hora_inicio} às ${agItem.hora_fim}
+✂️ *Serviço:* ${agItem.servico_nome}
+👤 *Profissional:* ${agItem.profissional_nome}
+📍 *Local:* ${localTextoWpp}
+
+📲 *Gerencie seu agendamento (Confirmar / Remarcar / Cancelar):*
+${linkPublicoWpp}
+
+Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disposição.`.trim();
+
+          if (!supabaseUrlEnv || !supabaseServiceKeyEnv) {
+            throw new Error("Variáveis de ambiente SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY ausentes no webhook.");
+          }
+
+          const respDispatch = await fetch(`${supabaseUrlEnv}/functions/v1/whatsapp-outbound-dispatch`, {
+            method: "POST",
+            headers: {
+              Authorization: `Bearer ${supabaseServiceKeyEnv}`,
+              apikey: supabaseServiceKeyEnv,
+              "Content-Type": "application/json"
+            },
+            body: JSON.stringify({
+              loja_id: loja.id,
+              cliente_id: clienteId,
+              pedido_id: novoPedido.id,
+              telefone_destino: telefoneNormalizado,
+              mensagem: msgComprovante,
+              evento_gatilho: "agendamento_criado",
+              descricao_auditoria: `Comprovante automático de agendamento via Rubi IA (#${novoPedido.numero_pedido})`
+            })
+          });
+
+          const jsonDispatch = await respDispatch.json().catch(() => null);
+          if (respDispatch.ok && jsonDispatch?.sucesso && jsonDispatch?.modoEnvio && jsonDispatch.modoEnvio !== "manual_link") {
+            const assinaturaHist = `${agItem.produto_id}|${agItem.data_agendamento}|${agItem.hora_inicio}`;
+            try {
+              await supabaseAdmin.from("historico_pedidos").insert({
+                loja_id: loja.id,
+                pedido_id: novoPedido.id,
+                usuario_id: null,
+                tipo_evento: "comprovante_agendamento_enviado",
+                status_anterior: null,
+                status_novo: "confirmado",
+                descricao: `Comprovante de agendamento enviado automaticamente via WhatsApp (${jsonDispatch.modoEnvio}).`,
+                motivo: `${agItem.agendamento_id}|${assinaturaHist}`
+              });
+            } catch (_) {
+              // Auditoria não-bloqueante
+            }
+          } else {
+            const motivoLog = jsonDispatch?.detalheErro
+              ? `${jsonDispatch?.motivo || "erro_meta_api"}: ${jsonDispatch.detalheErro}`
+              : jsonDispatch?.motivo || `HTTP ${respDispatch.status}`;
+            await supabaseAdmin.from("sistema_logs").insert({
+              loja_id: loja.id,
+              nivel: "WARN",
+              origem: "whatsapp-webhook",
+              contexto: "disparo_comprovante_agendamento",
+              mensagem: `Disparo automático não concluído no bot (${String(motivoLog).slice(0, 300)}).`
+            });
+          }
+        } catch (errDisparoBot: any) {
+          const msgSanitizada = String(errDisparoBot?.message || "Falha ao acionar whatsapp-outbound-dispatch").slice(0, 300);
+          console.warn("[WhatsAppWebhook] Aviso ao disparar comprovante de agendamento:", msgSanitizada);
+          try {
+            await supabaseAdmin.from("sistema_logs").insert({
+              loja_id: loja.id,
+              nivel: "ERROR",
+              origem: "whatsapp-webhook",
+              contexto: "disparo_comprovante_agendamento",
+              mensagem: msgSanitizada
+            });
+          } catch (_) {
+            // Não interrompe a resposta conversacional da Rubi IA
+          }
+        }
+      }
+    }
 
     const primeiro = resumoAgendamentos[0];
     return {
