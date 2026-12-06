@@ -123,6 +123,7 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
   const [loading, setLoading] = useState<boolean>(true);
   const [erro, setErro] = useState<string | null>(null);
   const [agendamento, setAgendamento] = useState<AgendamentoPublicoDetalhes | null>(null);
+  const [agendamentosPedido, setAgendamentosPedido] = useState<AgendamentoPublicoDetalhes[]>([]);
   const [lojaInfo, setLojaInfo] = useState<DadosLojaComplementar | null>(null);
   const [profissionaisHabilitados, setProfissionaisHabilitados] = useState<UsuarioLoja[]>([]);
   const [processandoAcao, setProcessandoAcao] = useState<boolean>(false);
@@ -140,7 +141,25 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
   const [cancelando, setCancelando] = useState<boolean>(false);
   const [motivoCancelamento, setMotivoCancelamento] = useState<string>('');
 
-  const carregarDados = useCallback(async () => {
+  const selecionarItemPedido = useCallback(async (item: AgendamentoPublicoDetalhes) => {
+    setAgendamento(item as AgendamentoPublicoComExtras);
+    setProfissionalRemarcacaoId(item.profissional_id);
+    setRemarcando(false);
+    setCancelando(false);
+    setNovaData('');
+    setNovaHora('');
+    try {
+      const profs = await agendamentoService.listarProfissionaisHabilitadosPorServico(
+        item.loja_id,
+        item.produto_id
+      );
+      setProfissionaisHabilitados(profs);
+    } catch (errProfs) {
+      console.warn('Erro ao listar profissionais habilitados:', errProfs);
+    }
+  }, []);
+
+  const carregarDados = useCallback(async (tokenSelecionadoAtual?: string | null) => {
     if (!token) {
       setErro('Token de agendamento não informado ou inválido.');
       setLoading(false);
@@ -150,14 +169,22 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
     try {
       setLoading(true);
       setErro(null);
-      const dados = await agendamentoService.obterAgendamentoPorTokenPublico(token);
+      const listaPedido = await agendamentoService.obterAgendamentosDoPedidoPorTokenPublico(token);
+      const tokenPref = tokenSelecionadoAtual || token;
+      const dados =
+        listaPedido.find((it) => it.token_confirmacao === tokenPref) ||
+        listaPedido.find((it) => it.token_confirmacao === token) ||
+        listaPedido[0] ||
+        null;
 
       if (!dados) {
         setErro('Agendamento não encontrado. O link pode ter expirado ou o código é inválido.');
         setAgendamento(null);
+        setAgendamentosPedido([]);
         return;
       }
 
+      setAgendamentosPedido(listaPedido);
       const dadosExtras = dados as AgendamentoPublicoComExtras;
       setAgendamento(dadosExtras);
       setProfissionalRemarcacaoId(dados.profissional_id);
@@ -264,20 +291,53 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
     };
   }, [remarcando, novaData, profissionalRemarcacaoId, agendamento, duracaoServico, antecedenciaMinimaHoras]);
 
-  // Ação 1: Confirmar Presença
+  // Ação 1: Confirmar Presença (único ou todos do mesmo pedido)
   const handleConfirmarPresenca = async () => {
-    if (!token) return;
+    const tokenAlvo = agendamento?.token_confirmacao || token;
+    if (!tokenAlvo) return;
     try {
       setProcessandoAcao(true);
       setErro(null);
+
+      const pendentesPedido = agendamentosPedido.filter(
+        (it) => it.status_agendamento === 'agendado' || it.status_agendamento === 'pre_agendado'
+      );
+
+      if (pendentesPedido.length > 1) {
+        let confirmadosQtd = 0;
+        let primeiraFalha: string | null = null;
+        for (const item of pendentesPedido) {
+          const resItem = await agendamentoService.processarAcaoCliente({
+            p_token: item.token_confirmacao,
+            p_acao: 'confirmar'
+          });
+          if (resItem.sucesso) {
+            confirmadosQtd += 1;
+          } else if (!primeiraFalha) {
+            primeiraFalha = resItem.mensagem || 'Não foi possível confirmar um dos serviços.';
+          }
+        }
+        if (confirmadosQtd > 0) {
+          setMensagemSucesso(
+            confirmadosQtd === pendentesPedido.length
+              ? `Presença confirmada para todos os ${confirmadosQtd} serviços do pedido! O estabelecimento já foi notificado.`
+              : `${confirmadosQtd} serviço(s) confirmado(s) com sucesso.`
+          );
+          await carregarDados(tokenAlvo);
+        } else {
+          setErro(primeiraFalha || 'Não foi possível confirmar os agendamentos.');
+        }
+        return;
+      }
+
       const res = await agendamentoService.processarAcaoCliente({
-        p_token: token,
+        p_token: tokenAlvo,
         p_acao: 'confirmar'
       });
 
       if (res.sucesso) {
         setMensagemSucesso('Sua presença foi confirmada com sucesso! O estabelecimento já foi notificado.');
-        await carregarDados();
+        await carregarDados(tokenAlvo);
       } else {
         setErro(res.mensagem || 'Não foi possível confirmar o agendamento.');
       }
@@ -291,7 +351,8 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
 
   // Ação 2: Concluir Remarcação
   const handleConfirmarRemarcacao = async () => {
-    if (!token || !novaData || !novaHora) {
+    const tokenAlvo = agendamento?.token_confirmacao || token;
+    if (!tokenAlvo || !novaData || !novaHora) {
       setErro('Por favor, selecione uma data e um horário livre para remarcar.');
       return;
     }
@@ -348,7 +409,7 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
 
       const profId = profissionalRemarcacaoId || agendamento?.profissional_id;
       const res = await agendamentoService.processarAcaoCliente({
-        p_token: token,
+        p_token: tokenAlvo,
         p_acao: 'remarcar',
         p_nova_data: novaData,
         p_nova_hora_inicio: novaHora,
@@ -360,7 +421,7 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
         setRemarcando(false);
         setNovaData('');
         setNovaHora('');
-        await carregarDados();
+        await carregarDados(tokenAlvo);
       } else {
         setErro(res.mensagem || 'Não foi possível remarcar o atendimento.');
       }
@@ -374,12 +435,13 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
 
   // Ação 3: Concluir Cancelamento
   const handleConfirmarCancelamento = async () => {
-    if (!token) return;
+    const tokenAlvo = agendamento?.token_confirmacao || token;
+    if (!tokenAlvo) return;
     try {
       setProcessandoAcao(true);
       setErro(null);
       const res = await agendamentoService.processarAcaoCliente({
-        p_token: token,
+        p_token: tokenAlvo,
         p_acao: 'cancelar',
         p_motivo: motivoCancelamento || 'Cancelado pelo cliente pela página pública'
       });
@@ -387,7 +449,7 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
       if (res.sucesso) {
         setMensagemSucesso('Agendamento cancelado com sucesso. O horário foi liberado.');
         setCancelando(false);
-        await carregarDados();
+        await carregarDados(tokenAlvo);
       } else {
         setErro(res.mensagem || 'Não foi possível cancelar o agendamento.');
       }
@@ -700,6 +762,75 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
           </div>
         )}
 
+        {/* Lista Consolidada quando houver Múltiplos Serviços no Mesmo Pedido */}
+        {agendamentosPedido.length > 1 && (
+          <div className="bg-white border border-slate-200/90 rounded-2xl shadow-sm p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2 flex-wrap">
+              <span className="text-xs font-extrabold text-slate-900 uppercase tracking-wider flex items-center gap-1.5">
+                <Scissors className="w-3.5 h-3.5 text-emerald-600" />
+                Serviços Agendados neste Pedido ({agendamentosPedido.length})
+              </span>
+              <span className="text-xs font-extrabold text-emerald-700">
+                Total: {formatarMoeda(agendamentosPedido.reduce((acc, it) => acc + Number(it.preco_venda_varejo || 0), 0))}
+              </span>
+            </div>
+            <div className="space-y-2">
+              {agendamentosPedido.map((item) => {
+                const selecionado = item.id === agendamento.id;
+                const stItem = item.status_agendamento;
+                const hiItem = (item.hora_inicio || '').slice(0, 5);
+                const hfItem = (item.hora_fim || '').slice(0, 5);
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => selecionarItemPedido(item)}
+                    className={`w-full text-left p-3 rounded-xl border transition cursor-pointer flex items-center justify-between gap-3 ${
+                      selecionado
+                        ? 'bg-emerald-50/70 border-emerald-500 shadow-xs'
+                        : 'bg-slate-50 border-slate-200 hover:border-slate-300'
+                    }`}
+                  >
+                    <div className="min-w-0 space-y-0.5">
+                      <p className="text-sm font-bold text-slate-900 truncate">
+                        {item.produto_nome || 'Serviço Agendado'}
+                      </p>
+                      <p className="text-xs text-slate-600">
+                        {formatarDataPtBr(item.data_agendamento)} • {hiItem} às {hfItem} • {item.profissional_nome || 'Profissional'}
+                      </p>
+                    </div>
+                    <div className="shrink-0 flex flex-col items-end gap-1">
+                      <span className="text-xs font-bold text-emerald-700">
+                        {formatarMoeda(Number(item.preco_venda_varejo || 0))}
+                      </span>
+                      <span
+                        className={`text-[10px] font-bold px-2 py-0.5 rounded-full border ${
+                          stItem === 'confirmado'
+                            ? 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                            : stItem === 'cancelado'
+                            ? 'bg-rose-100 text-rose-800 border-rose-300'
+                            : 'bg-amber-100 text-amber-800 border-amber-300'
+                        }`}
+                      >
+                        {stItem === 'confirmado'
+                          ? 'Confirmado'
+                          : stItem === 'cancelado'
+                          ? 'Cancelado'
+                          : stItem === 'concluido'
+                          ? 'Concluído'
+                          : 'Aguardando'}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="text-[11px] text-slate-500">
+              Toque em um serviço acima caso queira remarcar ou cancelar individualmente.
+            </p>
+          </div>
+        )}
+
         {/* Card Principal de Resumo do Atendimento */}
         <div className="bg-white border border-slate-200/90 rounded-2xl shadow-sm p-5 space-y-4">
           <div className="space-y-1.5">
@@ -933,7 +1064,11 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
                   ) : (
                     <>
                       <CalendarCheck className="w-5 h-5" />
-                      <span>Confirmar Presença</span>
+                      <span>
+                        {agendamentosPedido.filter((it) => it.status_agendamento === 'agendado' || it.status_agendamento === 'pre_agendado').length > 1
+                          ? 'Confirmar Todos os Serviços'
+                          : 'Confirmar Presença'}
+                      </span>
                     </>
                   )}
                 </button>

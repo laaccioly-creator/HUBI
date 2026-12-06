@@ -416,8 +416,8 @@ export const AgendaServicosLoja: React.FC = () => {
     }
 
     for (const ag of agendamentos) {
-      if (ag.status_agendamento === 'pre_agendado') {
-        const expMs = ag.expira_em ? new Date(ag.expira_em).getTime() : 0;
+      if (ag.status_agendamento === 'pre_agendado' && ag.expira_em) {
+        const expMs = new Date(ag.expira_em).getTime();
         if (!Number.isFinite(expMs) || expMs <= Date.now()) continue;
       }
       if (!vistos.has(ag.id)) {
@@ -464,7 +464,9 @@ export const AgendaServicosLoja: React.FC = () => {
       (a) => !ehPendenteGerencia(a) && a.status_agendamento === 'confirmado'
     ).length;
     const agendados = base.filter(
-      (a) => !ehPendenteGerencia(a) && a.status_agendamento === 'agendado'
+      (a) =>
+        !ehPendenteGerencia(a) &&
+        (a.status_agendamento === 'agendado' || a.status_agendamento === 'pre_agendado')
     ).length;
     const concluidos = base.filter((a) => a.status_agendamento === 'concluido').length;
     const emAtendimento = base.filter((a) => a.status_agendamento === 'em_atendimento').length;
@@ -498,7 +500,13 @@ export const AgendaServicosLoja: React.FC = () => {
       filtrados = agendamentosBasePeriodoEBusca;
     } else {
       filtrados = agendamentosBasePeriodoEBusca.filter((a) => {
-        if (statusFiltro === 'agendado' || statusFiltro === 'confirmado') {
+        if (statusFiltro === 'agendado') {
+          return (
+            !ehPendenteGerencia(a) &&
+            (a.status_agendamento === 'agendado' || a.status_agendamento === 'pre_agendado')
+          );
+        }
+        if (statusFiltro === 'confirmado') {
           return !ehPendenteGerencia(a) && a.status_agendamento === statusFiltro;
         }
         return a.status_agendamento === statusFiltro;

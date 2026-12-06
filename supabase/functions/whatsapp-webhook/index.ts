@@ -1732,25 +1732,41 @@ async function sintetizarAudioGeminiTts(
             continue;
           }
 
-          const numSamples = Math.floor(pcmBytes.byteLength / 2);
+          const evenByteLen = pcmBytes.byteLength - (pcmBytes.byteLength % 2);
+          const numSamples = evenByteLen / 2;
           if (numSamples <= 0) {
             console.error("[RUBI TTS ERROR]", `PCM vazio ou inválido (${pcmBytes.byteLength} bytes).`);
             continue;
           }
 
-          const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, pcmBytes.byteLength);
+          const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, evenByteLen);
           const samples = new Int16Array(numSamples);
           for (let i = 0; i < numSamples; i++) {
             samples[i] = view.getInt16(i * 2, true);
           }
 
+          // Fade-out linear suave nos últimos ~30 ms (~720 amostras em 24 kHz) para eliminar estalo/chiado no fim
+          const fadeSamples = Math.min(numSamples, Math.round(sampleRate * 0.03));
+          for (let k = 0; k < fadeSamples; k++) {
+            const idx = numSamples - fadeSamples + k;
+            const fator = fadeSamples > 1 ? (fadeSamples - 1 - k) / (fadeSamples - 1) : 0;
+            samples[idx] = Math.round(samples[idx] * fator);
+          }
+
           const mp3enc = new Mp3Encoder(1, sampleRate, 128);
           const blockSize = 1152;
           const mp3Chunks: Uint8Array[] = [];
+          const paddedBlock = new Int16Array(blockSize);
 
           for (let i = 0; i < samples.length; i += blockSize) {
             const slice = samples.subarray(i, i + blockSize);
-            const buf = mp3enc.encodeBuffer(slice);
+            let frameInput: Int16Array = slice;
+            if (slice.length < blockSize) {
+              paddedBlock.fill(0);
+              paddedBlock.set(slice, 0);
+              frameInput = paddedBlock;
+            }
+            const buf = mp3enc.encodeBuffer(frameInput);
             if (buf && buf.length > 0) {
               const chunk = ArrayBuffer.isView(buf)
                 ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
@@ -3884,7 +3900,6 @@ async function criarAgendamentoServicoNoBanco(
       .order("data_agendamento", { ascending: true })
       .order("hora_inicio", { ascending: true });
 
-    const appBaseUrl = obterAppBaseUrl(urlPublicaSistema);
     const resumoAgendamentos = (todosPreAgs && todosPreAgs.length > 0 ? todosPreAgs : agendamentosCriados).map(
       (ag: any, idx: number) => {
         const itFallback = itensValidados[idx];
@@ -3902,11 +3917,7 @@ async function criarAgendamentoServicoNoBanco(
           data_agendamento_extenso: formatarDataBrNatural(dataAgRow, true),
           hora_inicio: horaIniCurta,
           hora_inicio_br: formatarHoraBrTexto(horaIniCurta),
-          hora_fim: horaFimCurta,
-          token_confirmacao: ag.token_confirmacao,
-          link_confirmacao: ag.token_confirmacao
-            ? `${appBaseUrl}/confirmar-agendamento/${ag.token_confirmacao}`
-            : null
+          hora_fim: horaFimCurta
         };
       }
     );
@@ -4199,23 +4210,28 @@ async function confirmarFechamentoPreReservaNoBanco(
       };
     });
 
-    // 5. Disparo único do comprovante automático
+    // 5. Disparo único consolidado do comprovante automático
     const supabaseUrlEnv = Deno.env.get("SUPABASE_URL") || "";
     const supabaseServiceKeyEnv = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
     const nomeLojaWpp = loja.nome_fantasia || "Nossa Loja";
+    const primeiroAg = resumoAgendamentos[0] || null;
+    const linkUnicoPedido = primeiroAg?.link_confirmacao || null;
 
-    if (temAgendamentos && Boolean(loja?.whatsapp_auto_ativo) && loja?.wpp_auto_agendamento_criado === true && telefoneNormalizado) {
-      for (const agItem of resumoAgendamentos) {
-        try {
+    if (temAgendamentos && Boolean(loja?.whatsapp_auto_ativo) && loja?.wpp_auto_agendamento_criado === true && telefoneNormalizado && primeiroAg) {
+      try {
+        const linkPublicoWpp = linkUnicoPedido || `${appBaseUrl}/confirmar-agendamento/${primeiroAg.token_confirmacao}`;
+        let msgComprovante = "";
+
+        if (resumoAgendamentos.length === 1) {
+          const agItem = primeiroAg;
           const [anoAg, mesAg, diaAg] = String(agItem.data_agendamento || "").split("-");
           const dataPtBr = anoAg && mesAg && diaAg ? `${diaAg}/${mesAg}/${anoAg}` : agItem.data_agendamento;
           const localTextoWpp =
             agItem.modalidade_local === "externo"
               ? "No seu endereço"
               : `Na nossa loja: ${loja.endereco_logradouro || ""} ${loja.endereco_numero || ""}`.trim();
-          const linkPublicoWpp = agItem.link_confirmacao || `${appBaseUrl}/confirmar-agendamento/${agItem.token_confirmacao}`;
 
-          const msgComprovante = `✨ *Agendamento Confirmado - ${nomeLojaWpp}*
+          msgComprovante = `✨ *Agendamento Confirmado - ${nomeLojaWpp}*
 
 Olá, *${nomeFinal}*! Seu horário foi reservado com sucesso:
 
@@ -4229,31 +4245,56 @@ Olá, *${nomeFinal}*! Seu horário foi reservado com sucesso:
 ${linkPublicoWpp}
 
 Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disposição.`.trim();
-
-          if (!supabaseUrlEnv || !supabaseServiceKeyEnv) {
-            throw new Error("Variáveis de ambiente SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY ausentes no webhook.");
-          }
-
-          const respDispatch = await fetch(`${supabaseUrlEnv}/functions/v1/whatsapp-outbound-dispatch`, {
-            method: "POST",
-            headers: {
-              Authorization: `Bearer ${supabaseServiceKeyEnv}`,
-              apikey: supabaseServiceKeyEnv,
-              "Content-Type": "application/json"
-            },
-            body: JSON.stringify({
-              loja_id: loja.id,
-              cliente_id: clienteId,
-              pedido_id: pedidoPre.id,
-              telefone_destino: telefoneNormalizado,
-              mensagem: msgComprovante,
-              evento_gatilho: "agendamento_criado",
-              descricao_auditoria: `Comprovante automático de agendamento via Rubi IA (#${pedidoPre.numero_pedido})`
+        } else {
+          const blocosServicos = resumoAgendamentos
+            .map((agItem: any) => {
+              const [anoAg, mesAg, diaAg] = String(agItem.data_agendamento || "").split("-");
+              const dataPtBr = anoAg && mesAg && diaAg ? `${diaAg}/${mesAg}/${anoAg}` : agItem.data_agendamento;
+              const localTextoWpp =
+                agItem.modalidade_local === "externo"
+                  ? "No seu endereço"
+                  : `Na nossa loja: ${loja.endereco_logradouro || ""} ${loja.endereco_numero || ""}`.trim();
+              return `• ✂️ *${agItem.servico_nome}*\n  📅 ${dataPtBr} | ⏰ ${agItem.hora_inicio} às ${agItem.hora_fim}\n  👤 ${agItem.profissional_nome} | 📍 ${localTextoWpp}`;
             })
-          });
+            .join("\n\n");
 
-          const jsonDispatch = await respDispatch.json().catch(() => null);
-          if (respDispatch.ok && jsonDispatch?.sucesso && jsonDispatch?.modoEnvio && jsonDispatch.modoEnvio !== "manual_link") {
+          msgComprovante = `✨ *Agendamentos Confirmados - ${nomeLojaWpp}*
+
+Olá, *${nomeFinal}*! Seus horários do pedido *#${pedidoPre.numero_pedido}* foram reservados com sucesso:
+
+${blocosServicos}
+
+📲 *Gerencie seus agendamentos (Confirmar / Remarcar / Cancelar):*
+${linkPublicoWpp}
+
+Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disposição.`.trim();
+        }
+
+        if (!supabaseUrlEnv || !supabaseServiceKeyEnv) {
+          throw new Error("Variáveis de ambiente SUPABASE_URL/SUPABASE_SERVICE_ROLE_KEY ausentes no webhook.");
+        }
+
+        const respDispatch = await fetch(`${supabaseUrlEnv}/functions/v1/whatsapp-outbound-dispatch`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${supabaseServiceKeyEnv}`,
+            apikey: supabaseServiceKeyEnv,
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify({
+            loja_id: loja.id,
+            cliente_id: clienteId,
+            pedido_id: pedidoPre.id,
+            telefone_destino: telefoneNormalizado,
+            mensagem: msgComprovante,
+            evento_gatilho: "agendamento_criado",
+            descricao_auditoria: `Comprovante automático de agendamento via Rubi IA (#${pedidoPre.numero_pedido})`
+          })
+        });
+
+        const jsonDispatch = await respDispatch.json().catch(() => null);
+        if (respDispatch.ok && jsonDispatch?.sucesso && jsonDispatch?.modoEnvio && jsonDispatch.modoEnvio !== "manual_link") {
+          for (const agItem of resumoAgendamentos) {
             const assinaturaHist = `${agItem.produto_id}|${agItem.data_agendamento}|${agItem.hora_inicio}`;
             try {
               await supabaseAdmin.from("historico_pedidos").insert({
@@ -4267,30 +4308,30 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
                 motivo: `${agItem.agendamento_id}|${assinaturaHist}`
               });
             } catch (_) {}
-          } else {
-            const motivoLog = jsonDispatch?.detalheErro
-              ? `${jsonDispatch?.motivo || "erro_meta_api"}: ${jsonDispatch.detalheErro}`
-              : jsonDispatch?.motivo || `HTTP ${respDispatch.status}`;
-            await supabaseAdmin.from("sistema_logs").insert({
-              loja_id: loja.id,
-              nivel: "WARN",
-              origem: "whatsapp-webhook",
-              contexto: "disparo_comprovante_agendamento",
-              mensagem: `Disparo automático não concluído no bot (${String(motivoLog).slice(0, 300)}).`
-            });
           }
-        } catch (errDisparoBot: any) {
-          const msgSanitizada = String(errDisparoBot?.message || "Falha ao acionar whatsapp-outbound-dispatch").slice(0, 300);
-          try {
-            await supabaseAdmin.from("sistema_logs").insert({
-              loja_id: loja.id,
-              nivel: "ERROR",
-              origem: "whatsapp-webhook",
-              contexto: "disparo_comprovante_agendamento",
-              mensagem: msgSanitizada
-            });
-          } catch (_) {}
+        } else {
+          const motivoLog = jsonDispatch?.detalheErro
+            ? `${jsonDispatch?.motivo || "erro_meta_api"}: ${jsonDispatch.detalheErro}`
+            : jsonDispatch?.motivo || `HTTP ${respDispatch.status}`;
+          await supabaseAdmin.from("sistema_logs").insert({
+            loja_id: loja.id,
+            nivel: "WARN",
+            origem: "whatsapp-webhook",
+            contexto: "disparo_comprovante_agendamento",
+            mensagem: `Disparo automático não concluído no bot (${String(motivoLog).slice(0, 300)}).`
+          });
         }
+      } catch (errDisparoBot: any) {
+        const msgSanitizada = String(errDisparoBot?.message || "Falha ao acionar whatsapp-outbound-dispatch").slice(0, 300);
+        try {
+          await supabaseAdmin.from("sistema_logs").insert({
+            loja_id: loja.id,
+            nivel: "ERROR",
+            origem: "whatsapp-webhook",
+            contexto: "disparo_comprovante_agendamento",
+            mensagem: msgSanitizada
+          });
+        } catch (_) {}
       }
     } else if (!temAgendamentos && Boolean(loja?.whatsapp_auto_ativo) && loja?.wpp_auto_pedido_confirmado !== false && telefoneNormalizado && supabaseUrlEnv && supabaseServiceKeyEnv) {
       try {
@@ -4624,23 +4665,20 @@ async function gerarRespostaGemini(
               const linksConfirmacao: string[] = [];
 
               for (let i = 0; i < calls.length; i++) {
-                if (calls[i].name !== "criar_agendamento_servico") continue;
-                const resAg = resultadosPorIndice[i];
-                if (!resAg?.success) continue;
-                if (Array.isArray(resAg.agendamentos)) {
-                  for (const ag of resAg.agendamentos) {
-                    if (ag?.link_confirmacao && !linksConfirmacao.includes(ag.link_confirmacao)) {
-                      linksConfirmacao.push(ag.link_confirmacao);
-                    }
-                  }
-                } else if (resAg.link_confirmacao && !linksConfirmacao.includes(resAg.link_confirmacao)) {
-                  linksConfirmacao.push(resAg.link_confirmacao);
+                if (calls[i].name !== "confirmar_fechamento_whatsapp") continue;
+                const resConf = resultadosPorIndice[i];
+                if (!resConf?.success || !resConf?.confirmado) continue;
+                const linkUnico =
+                  resConf.link_confirmacao ||
+                  (Array.isArray(resConf.agendamentos) ? resConf.agendamentos[0]?.link_confirmacao : null);
+                if (linkUnico && !linksConfirmacao.includes(linkUnico)) {
+                  linksConfirmacao.push(linkUnico);
                 }
               }
 
-              const linksFaltantes = linksConfirmacao.filter((l) => !respostaFinal.includes(l));
-              if (linksFaltantes.length > 0) {
-                respostaFinal += `\n\n🔗 Consultar, remarcar ou cancelar:\n${linksFaltantes.join("\n")}`;
+              const linkFinalFaltante = linksConfirmacao.find((l) => !respostaFinal.includes(l));
+              if (linkFinalFaltante) {
+                respostaFinal += `\n\n🔗 Consultar, remarcar ou cancelar:\n${linkFinalFaltante}`;
               }
 
               return respostaFinal;
@@ -4654,6 +4692,34 @@ async function gerarRespostaGemini(
         }
 
         // Fallbacks resilientes multi-serviço caso o 2º turno do Gemini falhe
+        const resultadosConf = calls
+          .map((c: any, i: number) => (c.name === "confirmar_fechamento_whatsapp" ? resultadosPorIndice[i] : null))
+          .filter(Boolean);
+
+        if (resultadosConf.length > 0) {
+          const resConf = resultadosConf[0]!;
+          if (resConf.success && resConf.confirmado) {
+            const listaAgs: any[] = Array.isArray(resConf.agendamentos) ? resConf.agendamentos : [];
+            if (listaAgs.length > 0) {
+              const linhas = listaAgs.map((ag: any) => {
+                const dataBr = ag.data_agendamento_extenso || formatarDataBrNatural(ag.data_agendamento, true);
+                const horaBr = ag.hora_inicio_br || formatarHoraBrTexto(ag.hora_inicio);
+                return `• *${ag.servico_nome}* com *${ag.profissional_nome}* — *${dataBr}, às ${horaBr}*`;
+              });
+              const linkUnico = resConf.link_confirmacao || listaAgs[0]?.link_confirmacao || null;
+              const blocoLink = linkUnico
+                ? `\n\n🔗 Consultar, remarcar ou cancelar:\n${linkUnico}`
+                : "";
+              const cabecalho = listaAgs.length > 1
+                ? "✅ Tudo certo! Seus agendamentos foram confirmados:"
+                : "✅ Tudo certo! Agendamento confirmado:";
+              return `${cabecalho}\n\n${linhas.join("\n")}${blocoLink}\n\nQualquer dúvida ou ajuste, é só chamar por aqui!`;
+            }
+            return `🎉 *Pedido #${resConf.numero_pedido} Confirmado com Sucesso!*\n\n• *Total Geral:* *R$ ${Number(resConf.valor_total || 0).toFixed(2)}*\n\nNossa equipe já recebeu seu pedido na Rubi e está separando tudo com muito carinho!`;
+          }
+          return resConf.erro || "Não consegui confirmar a reserva agora. Gostaria de tentar novamente?";
+        }
+
         const resultadosAg = calls
           .map((c: any, i: number) => (c.name === "criar_agendamento_servico" ? resultadosPorIndice[i] : null))
           .filter(Boolean);
@@ -4669,18 +4735,15 @@ async function gerarRespostaGemini(
               const horaBr = ag.hora_inicio_br || formatarHoraBrTexto(ag.hora_inicio);
               return `• *${ag.servico_nome}* com *${ag.profissional_nome}* — *${dataBr}, às ${horaBr}*`;
             });
-            const links = Array.from(
-              new Set(listaAgs.map((ag: any) => ag.link_confirmacao).filter(Boolean))
-            );
-            const blocoLink = links.length > 0
-              ? `\n\n🔗 Consultar, remarcar ou cancelar:\n${links.join("\n")}`
+            const totalTxt = Number.isFinite(Number(resAg.valor_total))
+              ? `\n\n💰 *Total estimado:* R$ ${Number(resAg.valor_total).toFixed(2).replace(".", ",")}`
               : "";
-            const cabecalho = listaAgs.length > 1
-              ? "✅ Tudo certo! Seus agendamentos foram confirmados:"
-              : "✅ Tudo certo! Agendamento confirmado:";
-            return `${cabecalho}\n\n${linhas.join("\n")}${blocoLink}\n\nQualquer dúvida ou ajuste, é só chamar por aqui!`;
+            const pergunta =
+              resAg.pergunta_encerramento ||
+              "Deseja acrescentar mais algum procedimento ou já posso confirmar na agenda?";
+            return `Deixei pré-reservado para você por 5 minutos:\n\n${linhas.join("\n")}${totalTxt}\n\n${pergunta}`;
           }
-          return `Não consegui finalizar o agendamento agora: ${resAg.erro || "verifique os horários disponíveis e tente novamente."}`;
+          return `Não consegui pré-reservar o agendamento agora: ${resAg.erro || "verifique os horários disponíveis e tente novamente."}`;
         }
 
         const resultadosConsulta = calls
@@ -4741,6 +4804,13 @@ async function gerarRespostaGemini(
         if (idxPedido >= 0) {
           const resultado = resultadosPorIndice[idxPedido];
           if (resultado.success) {
+            if (resultado.modo === "pre_venda") {
+              const freteTxt = resultado.valor_frete ? `R$ ${Number(resultado.valor_frete).toFixed(2)}` : "Grátis";
+              const pergunta =
+                resultado.pergunta_encerramento ||
+                "Deseja acrescentar mais algum produto ou já posso fechar o seu pedido?";
+              return `Deixei os itens separados em pré-reserva por 5 minutos (Pedido #${resultado.numero_pedido}):\n\n• *Subtotal:* R$ ${Number(resultado.subtotal || 0).toFixed(2)}\n• *Taxa de Entrega:* ${freteTxt}\n• *Total Geral:* *R$ ${Number(resultado.valor_total || 0).toFixed(2)}*\n\n${pergunta}`;
+            }
             const freteTxt = resultado.valor_frete ? `R$ ${resultado.valor_frete.toFixed(2)}` : "Grátis";
             return `🎉 *Pedido #${resultado.numero_pedido} Confirmado com Sucesso!*\n\n• *Subtotal:* R$ ${resultado.subtotal?.toFixed(2)}\n• *Taxa de Entrega:* ${freteTxt}\n• *Total Geral:* *R$ ${resultado.valor_total?.toFixed(2)}*\n• *Forma de Pagamento:* ${String(resultado.forma_pagamento || "pix").toUpperCase()}\n• *Tempo Estimado:* ${resultado.tempo_estimado}\n\nNossa equipe já recebeu seu pedido na Rubi e está separando tudo com muito carinho!`;
           }

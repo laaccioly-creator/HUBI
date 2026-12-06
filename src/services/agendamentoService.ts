@@ -2134,7 +2134,9 @@ export const agendamentoService = {
     const agoraMs = Date.now();
     const hidratados = hidratadosBrutos.filter((ag) => {
       if (ag.status_agendamento !== 'pre_agendado') return true;
-      return Boolean(ag.expira_em && new Date(ag.expira_em).getTime() > agoraMs);
+      if (!ag.expira_em) return true;
+      const expMs = new Date(ag.expira_em).getTime();
+      return Number.isFinite(expMs) && expMs > agoraMs;
     });
     const filtrarPedidosCancelados =
       params.status !== 'cancelado' && params.status !== 'nao_compareceu';
@@ -2722,6 +2724,131 @@ Esperamos por você!`.trim();
       return resultadoFallback;
     } catch {
       return null;
+    }
+  },
+
+  /**
+   * 10B. Lista todos os serviços agendados vinculados ao mesmo pedido ao abrir qualquer token público
+   */
+  async obterAgendamentosDoPedidoPorTokenPublico(token: string): Promise<AgendamentoPublicoDetalhes[]> {
+    const tokenLimpo = token?.trim();
+    if (!tokenLimpo) return [];
+
+    const carregarEtapasPorAgendamento = async (
+      agToken: string,
+      agId?: string,
+      lojaIdFallback?: string
+    ): Promise<AlocacaoPublicaEtapa[]> => {
+      try {
+        const { data: etRpc, error: etErr } = await supabase.rpc('obter_alocacoes_agendamento_publico', {
+          p_token: agToken
+        });
+        if (!etErr && Array.isArray(etRpc)) {
+          return etRpc as AlocacaoPublicaEtapa[];
+        }
+      } catch {
+        // Fallback direto abaixo
+      }
+
+      if (!agId || !lojaIdFallback) return [];
+      try {
+        const { data: alocsDir } = await supabase
+          .from('agendamento_alocacoes_equipe')
+          .select('id, etapa_id, profissional_id, data_execucao, dias_antecedencia, data_hora_inicio, data_hora_fim, status_alocacao')
+          .eq('loja_id', lojaIdFallback)
+          .eq('agendamento_id', agId)
+          .order('data_hora_inicio', { ascending: true });
+
+        if (!Array.isArray(alocsDir) || alocsDir.length === 0) return [];
+        const etIds = Array.from(new Set(alocsDir.map((r: any) => String(r.etapa_id || '')).filter(Boolean)));
+        const profIds = Array.from(new Set(alocsDir.map((r: any) => String(r.profissional_id || '')).filter(Boolean)));
+
+        const [etsRes, profsRes] = await Promise.all([
+          etIds.length > 0
+            ? supabase.from('servico_etapas_equipe').select('id, nome_etapa, ordem, duracao_minutos').eq('loja_id', lojaIdFallback).in('id', etIds)
+            : Promise.resolve({ data: [] }),
+          profIds.length > 0
+            ? supabase.from('usuarios_loja').select('id, nome_completo').eq('loja_id', lojaIdFallback).in('id', profIds)
+            : Promise.resolve({ data: [] })
+        ]);
+
+        const etMap = new Map<string, any>((etsRes.data || []).map((e: any) => [e.id, e]));
+        const pfMap = new Map<string, any>((profsRes.data || []).map((p: any) => [p.id, p]));
+
+        return alocsDir.map((r: any) => {
+          const et = etMap.get(r.etapa_id);
+          const pf = r.profissional_id ? pfMap.get(r.profissional_id) : null;
+          return {
+            alocacao_id: r.id,
+            agendamento_id: agId,
+            etapa_id: r.etapa_id,
+            nome_etapa: et?.nome_etapa || 'Etapa',
+            ordem: Number(et?.ordem || 1),
+            duracao_minutos: Number(et?.duracao_minutos || 30),
+            dias_antecedencia: Number(r.dias_antecedencia || 0),
+            data_execucao: r.data_execucao || extrairDataExecucaoDeAlocacao(r.data_hora_inicio, null),
+            data_hora_inicio: r.data_hora_inicio,
+            data_hora_fim: r.data_hora_fim,
+            status_alocacao: r.status_alocacao,
+            profissional_id: r.profissional_id || null,
+            profissional_nome: pf?.nome_completo || null
+          };
+        });
+      } catch {
+        return [];
+      }
+    };
+
+    const { data, error } = await supabase.rpc('obter_agendamento_por_token_publico', {
+      p_token: tokenLimpo
+    });
+
+    if (!error && Array.isArray(data) && data.length > 0) {
+      const lista = await Promise.all(
+        (data as Array<AgendamentoPublicoDetalhes & { servico_nome?: string; duracao_estimada_minutos?: number }>).map(
+          async (registro) => {
+            const alocacoesPublicas = await carregarEtapasPorAgendamento(
+              registro.token_confirmacao || tokenLimpo,
+              registro.id,
+              registro.loja_id
+            );
+            return {
+              ...registro,
+              produto_nome: registro.produto_nome || registro.servico_nome || 'Serviço Agendado',
+              duracao_minutos: Number(registro.duracao_minutos || registro.duracao_estimada_minutos || 30),
+              alocacoes_equipe: alocacoesPublicas
+            };
+          }
+        )
+      );
+      return lista;
+    }
+
+    const unico = await this.obterAgendamentoPorTokenPublico(tokenLimpo);
+    if (!unico) return [];
+    if (!unico.pedido_id) return [unico];
+
+    try {
+      const { data: irmaosRaw } = await supabase
+        .from('agendamentos_servicos')
+        .select('token_confirmacao')
+        .eq('loja_id', unico.loja_id)
+        .eq('pedido_id', unico.pedido_id)
+        .order('data_agendamento', { ascending: true })
+        .order('hora_inicio', { ascending: true });
+
+      const tokens = Array.from(
+        new Set((irmaosRaw || []).map((r: any) => String(r.token_confirmacao || '')).filter(Boolean))
+      );
+      if (tokens.length <= 1) return [unico];
+
+      const detalhes = await Promise.all(
+        tokens.map((t) => (t === tokenLimpo ? Promise.resolve(unico) : this.obterAgendamentoPorTokenPublico(t)))
+      );
+      const validos = detalhes.filter((d): d is AgendamentoPublicoDetalhes => Boolean(d));
+      return validos.length > 0 ? validos : [unico];
+    } catch {
+      return [unico];
     }
   },
 

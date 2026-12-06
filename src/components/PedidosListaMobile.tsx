@@ -923,8 +923,8 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
     const agoraMs = Date.now();
     return pedidos.filter((p) => {
       if (p.status === 'concluido') return false;
-      if (p.status === 'pre_venda') {
-        const expMs = p.expira_em ? new Date(p.expira_em).getTime() : 0;
+      if (p.status === 'pre_venda' && p.expira_em) {
+        const expMs = new Date(p.expira_em).getTime();
         if (!Number.isFinite(expMs) || expMs <= agoraMs) return false;
       }
       if (t) {
