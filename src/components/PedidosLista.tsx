@@ -1716,13 +1716,29 @@ export const PedidosLista: React.FC = () => {
         ).trim();
         if (!foneCli) return null;
 
+        const formatarNomeAmigavel = (nome?: string | null): string => {
+          const limpo = String(nome || '').trim().replace(/\s+/g, ' ');
+          if (!limpo) return '';
+          const preposicoes = new Set(['da', 'de', 'do', 'das', 'dos', 'e']);
+          return limpo
+            .toLowerCase()
+            .split(' ')
+            .map((parte, idx) =>
+              idx > 0 && preposicoes.has(parte)
+                ? parte
+                : parte.charAt(0).toUpperCase() + parte.slice(1)
+            )
+            .join(' ');
+        };
+
         const rotuloStatus = ROTULOS_STATUS_PEDIDO[novoStatus] || novoStatus;
         const numPed = pedAlvo.numero_pedido || pedidoId.slice(0, 6);
-        const msgStatus = `Olá${
-          pedAlvo.cliente?.nome ? `, *${pedAlvo.cliente.nome}*` : ''
-        }! 🛍️\nO status do seu pedido *#${numPed}* na loja *${
-          loja.nome_fantasia || 'Rubi'
-        }* foi atualizado para: *${rotuloStatus}*.`;
+        const nomeLojaWpp = loja.nome_fantasia || 'Rubi';
+        const nomeClienteFmt = formatarNomeAmigavel(
+          pedAlvo.cliente?.nome ||
+            (pedAlvo as { cliente_nome_avulso?: string | null }).cliente_nome_avulso
+        );
+        const saudacaoCliente = `Olá${nomeClienteFmt ? `, *${nomeClienteFmt}*` : ''}`;
 
         const eventoGatilhoStatus: EventoGatilhoWhatsapp =
           novoStatus === 'pronto_para_retirar'
@@ -1730,6 +1746,17 @@ export const PedidosLista: React.FC = () => {
             : (novoStatus as string) === 'entregue' || novoStatus === 'concluido'
             ? 'pedido_entregue_concluido'
             : 'status_andamento_pedido';
+
+        const ehExclusivoServico = ehPedidoExclusivoServico(
+          pedAlvo.itens || pedAlvo.itens_pedido
+        );
+
+        const msgStatus =
+          eventoGatilhoStatus === 'pedido_entregue_concluido'
+            ? ehExclusivoServico
+              ? `${saudacaoCliente}! ✨\n\nMuito obrigado pela sua presença e confiança na *${nomeLojaWpp}*! Foi um prazer cuidar de você.\n\nEsperamos que tenha gostado do resultado e estaremos sempre de portas abertas para te receber novamente! 💚`
+              : `${saudacaoCliente}! 💚\n\nSeu pedido *#${numPed}* na *${nomeLojaWpp}* foi entregue e concluído!\n\nMuito obrigado pela sua preferência e confiança. Esperamos que aproveite bastante — sempre que precisar, estamos por aqui! ✨`
+            : `${saudacaoCliente}! 🛍️\nO status do seu pedido *#${numPed}* na loja *${nomeLojaWpp}* foi atualizado para: *${rotuloStatus}*.`;
 
         return whatsappWalletService
           .dispararNotificacaoHibrida({

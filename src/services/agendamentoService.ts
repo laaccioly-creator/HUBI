@@ -318,23 +318,41 @@ export function obterDataHojeBrasilYmd(dataRef: Date = new Date()): string {
   }
 }
 
-export const STATUS_AGENDAMENTO_EM_ABERTO_ATRASO: readonly StatusAgendamento[] = [
+export const STATUS_AGENDAMENTO_EM_ABERTO_ATRASO: readonly string[] = [
   'agendado',
   'confirmado',
-  'em_atendimento'
+  'em_atendimento',
+  'pendente',
+  'aguardando_alocacao_gerencia'
 ];
 
+const obterHoraAtualBrasilHm = (agora: Date = new Date()): string => {
+  try {
+    return new Intl.DateTimeFormat('pt-BR', {
+      timeZone: 'America/Sao_Paulo',
+      hour: '2-digit',
+      minute: '2-digit',
+      hour12: false
+    }).format(agora);
+  } catch {
+    return `${String(agora.getHours()).padStart(2, '0')}:${String(agora.getMinutes()).padStart(2, '0')}`;
+  }
+};
+
 /**
- * Deriva em runtime se um agendamento em aberto ('agendado', 'confirmado', 'em_atendimento')
+ * Deriva em runtime se um agendamento em aberto ('agendado', 'confirmado', 'em_atendimento', 'pendente')
  * já ultrapassou a data/horário previsto de atendimento e requer atenção da recepção.
  */
 export function isAgendamentoAtrasado(
   agendamento: Pick<AgendamentoServico, 'status_agendamento' | 'data_agendamento'> & {
     data_hora_fim?: string | null;
+    hora_inicio?: string | null;
+    hora_fim?: string | null;
   },
   agora: Date = new Date()
 ): boolean {
-  if (!STATUS_AGENDAMENTO_EM_ABERTO_ATRASO.includes(agendamento.status_agendamento)) {
+  const statusStr = String(agendamento.status_agendamento || '');
+  if (!STATUS_AGENDAMENTO_EM_ABERTO_ATRASO.includes(statusStr)) {
     return false;
   }
 
@@ -348,29 +366,89 @@ export function isAgendamentoAtrasado(
     if (!Number.isNaN(fimMs) && fimMs < agora.getTime()) {
       return true;
     }
+  } else if (agendamento.data_agendamento === hojeDataStr) {
+    const horaRef = String(agendamento.hora_fim || agendamento.hora_inicio || '').slice(0, 5);
+    if (horaRef.length === 5 && horaRef < obterHoraAtualBrasilHm(agora)) {
+      return true;
+    }
   }
 
   return false;
 }
 
 /**
- * Ordenação cronológica inteligente para a visão "Todas as datas":
- * posiciona primeiro os agendamentos atrasados em aberto (do mais antigo ao mais recente),
- * seguidos pelos atendimentos de hoje e futuros em ordem crescente.
+ * Peso determinístico de prioridade operacional para ordenação da Agenda de Serviços (1 a 7):
+ * 1: Atrasados / Não realizados
+ * 2: Pendente / Aguardando confirmação (inclui combos escalados aguardando equipe)
+ * 3: Pré-agendado
+ * 4: Confirmado (no prazo)
+ * 5: Em atendimento (no prazo)
+ * 6: Concluídos
+ * 7: Cancelados / Não compareceu
+ */
+export function obterPesoPrioridadeAgendamento(
+  agendamento: Pick<AgendamentoServico, 'status_agendamento' | 'data_agendamento'> & {
+    data_hora_fim?: string | null;
+    hora_inicio?: string | null;
+    hora_fim?: string | null;
+    requer_acao_gerencia?: boolean | null;
+  },
+  agora: Date = new Date()
+): number {
+  if (isAgendamentoAtrasado(agendamento, agora)) {
+    return 1;
+  }
+
+  const statusStr = String(agendamento.status_agendamento || '');
+  if (
+    agendamento.requer_acao_gerencia ||
+    statusStr === 'pendente' ||
+    statusStr === 'aguardando_alocacao_gerencia' ||
+    statusStr === 'agendado'
+  ) {
+    return 2;
+  }
+
+  if (statusStr === 'pre_agendado') {
+    return 3;
+  }
+
+  if (statusStr === 'confirmado') {
+    return 4;
+  }
+
+  if (statusStr === 'em_atendimento') {
+    return 5;
+  }
+
+  if (statusStr === 'concluido') {
+    return 6;
+  }
+
+  return 7;
+}
+
+/**
+ * Ordenação operacional da Agenda: aplica primeiro o peso determinístico de prioridade (1 a 7)
+ * e desempata cronologicamente de forma crescente (`data_agendamento ASC`, `hora_inicio ASC`).
  */
 export function compararAgendamentosPorPrioridadeCronologica(
   a: Pick<AgendamentoServico, 'status_agendamento' | 'data_agendamento' | 'hora_inicio'> & {
     data_hora_fim?: string | null;
+    hora_fim?: string | null;
+    requer_acao_gerencia?: boolean | null;
   },
   b: Pick<AgendamentoServico, 'status_agendamento' | 'data_agendamento' | 'hora_inicio'> & {
     data_hora_fim?: string | null;
+    hora_fim?: string | null;
+    requer_acao_gerencia?: boolean | null;
   },
   agora: Date = new Date()
 ): number {
-  const atrasadoA = isAgendamentoAtrasado(a, agora);
-  const atrasadoB = isAgendamentoAtrasado(b, agora);
-  if (atrasadoA !== atrasadoB) {
-    return atrasadoA ? -1 : 1;
+  const pesoA = obterPesoPrioridadeAgendamento(a, agora);
+  const pesoB = obterPesoPrioridadeAgendamento(b, agora);
+  if (pesoA !== pesoB) {
+    return pesoA - pesoB;
   }
 
   const cmpData = (a.data_agendamento || '').localeCompare(b.data_agendamento || '');
@@ -2330,6 +2408,72 @@ export const agendamentoService = {
           .eq('agendamento_id', agendamentoId);
       } catch {
         // Tabela opcional se migration ainda não foi aplicada
+      }
+    }
+
+    // Sincronização relacional do pedido vinculado ao concluir um agendamento na Agenda
+    if (novoStatus === 'concluido') {
+      try {
+        const { data: agRef } = await supabase
+          .from('agendamentos_servicos')
+          .select('pedido_id')
+          .eq('id', agendamentoId)
+          .eq('loja_id', lojaId)
+          .maybeSingle();
+
+        const pedidoId = agRef?.pedido_id ? String(agRef.pedido_id) : null;
+        if (pedidoId) {
+          const { data: pedidoVinculado } = await supabase
+            .from('pedidos')
+            .select('id, status, status_pagamento')
+            .eq('id', pedidoId)
+            .eq('loja_id', lojaId)
+            .maybeSingle();
+
+          if (pedidoVinculado && pedidoVinculado.status !== 'cancelado') {
+            const { data: agsDoPedido } = await supabase
+              .from('agendamentos_servicos')
+              .select('id, status_agendamento, expira_em')
+              .eq('pedido_id', pedidoId)
+              .eq('loja_id', lojaId);
+
+            const agoraMs = Date.now();
+            const relevantes = (agsDoPedido || []).filter((ag: any) => {
+              if (ag.status_agendamento === 'cancelado') return false;
+              if (ag.status_agendamento === 'pre_agendado' && ag.expira_em) {
+                const expMs = new Date(ag.expira_em).getTime();
+                if (Number.isFinite(expMs) && expMs <= agoraMs) return false;
+              }
+              return true;
+            });
+
+            const todosConcluidos =
+              relevantes.length > 0 &&
+              relevantes.every((ag: any) => ag.status_agendamento === 'concluido');
+
+            if (todosConcluidos) {
+              const statusPag = String(pedidoVinculado.status_pagamento || '').toLowerCase();
+              const statusPedidoDestino = statusPag === 'pago' ? 'concluido' : 'confirmado';
+              if (pedidoVinculado.status !== statusPedidoDestino) {
+                await supabase
+                  .from('pedidos')
+                  .update({
+                    status: statusPedidoDestino,
+                    atualizado_em: new Date().toISOString()
+                  })
+                  .eq('id', pedidoId)
+                  .eq('loja_id', lojaId);
+              }
+            }
+          }
+        }
+      } catch (errSync) {
+        logger.warn(
+          'agendamentoService',
+          'alterarStatusAgendamento:sincronizar_pedido',
+          'Aviso ao sincronizar status do pedido após conclusão na agenda.',
+          { codigo_erro: errSync instanceof Error ? errSync.name : 'sync_error' }
+        );
       }
     }
   },

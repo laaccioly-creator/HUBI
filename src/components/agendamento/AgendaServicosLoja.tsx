@@ -54,6 +54,7 @@ import {
   formatarDataPtBr,
   isAgendamentoAtrasado,
   obterDataHojeBrasilYmd,
+  obterPesoPrioridadeAgendamento,
   resolverIntervaloPeriodoAgenda,
   timeStringToMinutes,
   type ModoPeriodoAgenda
@@ -67,7 +68,6 @@ import { ModalBloqueioERemanejamentoAgenda } from './ModalBloqueioERemanejamento
 import { ModalResolverEquipeGerencia } from './ModalResolverEquipeGerencia';
 import { ModalGerenciarAgendaCombo } from './ModalGerenciarAgendaCombo';
 import { ReciboPedidoModal } from '../pedidos/ReciboPedidoModal';
-import { ModalPagamentoFechamento } from '../ModalPagamentoFechamento';
 import { obterDataLocalYYYYMMDD } from '../../utils/dateTime';
 import type {
   AgendamentoServico,
@@ -169,8 +169,6 @@ export const AgendaServicosLoja: React.FC = () => {
   const [agendamentoEnderecoModal, setAgendamentoEnderecoModal] = useState<AgendamentoServico | null>(null);
   const [pedidoParaRecibo, setPedidoParaRecibo] = useState<Pedido | null>(null);
   const [carregandoReciboId, setCarregandoReciboId] = useState<string | null>(null);
-  const [pedidoReceberModal, setPedidoReceberModal] = useState<Pedido | null>(null);
-  const [carregandoRecebimentoId, setCarregandoRecebimentoId] = useState<string | null>(null);
   const [motivoCancelamento, setMotivoCancelamento] = useState<string>('');
   const [processandoAcaoId, setProcessandoAcaoId] = useState<string | null>(null);
 
@@ -515,22 +513,19 @@ export const AgendaServicosLoja: React.FC = () => {
 
     return [...filtrados].sort((a, b) => {
       if (ehFiltroHistoricoNoPadrao) {
+        const pesoA = obterPesoPrioridadeAgendamento(a, agora);
+        const pesoB = obterPesoPrioridadeAgendamento(b, agora);
+        if (pesoA !== pesoB) return pesoA - pesoB;
         const cmpData = (b.data_agendamento || '').localeCompare(a.data_agendamento || '');
         if (cmpData !== 0) return cmpData;
         return (b.hora_inicio || '').localeCompare(a.hora_inicio || '');
       }
-      if (modoPeriodo === 'hoje_para_frente') {
-        return compararAgendamentosPorPrioridadeCronologica(a, b, agora);
-      }
-      const cmpData = (a.data_agendamento || '').localeCompare(b.data_agendamento || '');
-      if (cmpData !== 0) return cmpData;
-      return (a.hora_inicio || '').localeCompare(b.hora_inicio || '');
+      return compararAgendamentosPorPrioridadeCronologica(a, b, agora);
     });
   }, [
     agendamentosBasePeriodoEBusca,
     somenteEscalonamentos,
     statusFiltro,
-    modoPeriodo,
     ehFiltroHistoricoNoPadrao
   ]);
 
@@ -543,6 +538,7 @@ export const AgendaServicosLoja: React.FC = () => {
       mostrarToast(`Status atualizado para "${novoStatus}".`, 'sucesso');
       await carregarAgendamentos();
       await carregarEscalonamentosPendentes();
+      window.dispatchEvent(new CustomEvent('hubi:agenda-atualizada'));
     } catch (err: unknown) {
       console.error('Erro ao alterar status:', err);
       const errMsg = err instanceof Error ? err.message : 'Erro ao atualizar status do agendamento.';
@@ -671,29 +667,6 @@ export const AgendaServicosLoja: React.FC = () => {
     }
   }, [loja?.id, carregarPedidoCompletoPorId, mostrarAviso, mostrarErro]);
 
-  // Carrega o pedido completo vinculado e abre o ModalPagamentoFechamento
-  const handleAbrirRecebimentoPedido = useCallback(async (agendamento: AgendamentoServico) => {
-    if (!loja?.id || !agendamento.pedido_id) {
-      mostrarAviso('Este agendamento não possui pedido vinculado para recebimento.');
-      return;
-    }
-
-    setCarregandoRecebimentoId(agendamento.id);
-    try {
-      const pedidoCompleto = await carregarPedidoCompletoPorId(agendamento.pedido_id);
-      if (!pedidoCompleto) {
-        mostrarErro('Não foi possível carregar os dados do pedido para recebimento.');
-        return;
-      }
-
-      setPedidoReceberModal(pedidoCompleto);
-    } catch {
-      mostrarErro('Não foi possível abrir o recebimento deste pedido. Tente novamente.');
-    } finally {
-      setCarregandoRecebimentoId(null);
-    }
-  }, [loja?.id, carregarPedidoCompletoPorId, mostrarAviso, mostrarErro]);
-
   const pagamentoPendenteNoPedido = (item: AgendamentoServico): boolean => {
     if (!item.pedido_id || !item.pedido) return false;
     const statusPag = String(item.pedido.status_pagamento || '').toLowerCase();
@@ -795,7 +768,7 @@ export const AgendaServicosLoja: React.FC = () => {
                 ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
                 : 'bg-amber-50 text-amber-900 border-amber-200'
             }`}
-            title="Agenda confirmada • Aguardando recebimento do pedido para iniciar"
+            title="Agenda confirmada • Pagamento pendente (recebimento centralizado na tela Pedidos)"
           >
             <Clock className="w-3 h-3 shrink-0" />
             Confirmado • Aguardando pgto
@@ -1878,105 +1851,50 @@ export const AgendaServicosLoja: React.FC = () => {
                               )
                             )}
 
-                            {item.status_agendamento === 'agendado' &&
-                              !ehEquipeCombo &&
-                              !precisaAcaoGerencia(item) &&
-                              (atrasado ? (
-                                <button
-                                  type="button"
-                                  disabled={processandoAcaoId === item.id}
-                                  onClick={() => handleAlterarStatus(item.id, 'concluido')}
-                                  className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 border ${
-                                    isDark
-                                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
-                                      : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
-                                  }`}
-                                  title="Concluir atendimento retroativamente"
-                                >
-                                  {processandoAcaoId === item.id ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  ) : (
-                                    <CheckCheck className="w-3.5 h-3.5" />
-                                  )}
-                                  <span>Concluir</span>
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={processandoAcaoId === item.id}
-                                  onClick={() => handleAlterarStatus(item.id, 'confirmado')}
-                                  className="bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-semibold rounded-xl px-3.5 py-1.5 text-xs shadow-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1"
-                                  title="Confirmar agendamento"
-                                >
-                                  {processandoAcaoId === item.id ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  ) : (
-                                    <CheckCircle2 className="w-3.5 h-3.5" />
-                                  )}
-                                  <span>Confirmar</span>
-                                </button>
-                              ))}
+                            {(item.status_agendamento === 'agendado' || item.status_agendamento === 'confirmado') &&
+                              !precisaAcaoGerencia(item) && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={processandoAcaoId === item.id}
+                                    onClick={() => handleAlterarStatus(item.id, 'em_atendimento')}
+                                    className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 border ${
+                                      isDark
+                                        ? 'bg-purple-600 hover:bg-purple-500 text-white border-purple-500'
+                                        : 'bg-purple-600 hover:bg-purple-700 text-white border-purple-600'
+                                    }`}
+                                    title="Iniciar atendimento"
+                                  >
+                                    {processandoAcaoId === item.id ? (
+                                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                    ) : (
+                                      <PlayCircle className="w-3.5 h-3.5" />
+                                    )}
+                                    <span>Iniciar</span>
+                                  </button>
 
-                            {item.status_agendamento === 'confirmado' && !precisaAcaoGerencia(item) && (
-                              pagamentoPendenteNoPedido(item) ? (
-                                <button
-                                  type="button"
-                                  disabled={carregandoRecebimentoId === item.id}
-                                  onClick={() => void handleAbrirRecebimentoPedido(item)}
-                                  className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs whitespace-nowrap shrink-0 shadow-xs transition cursor-pointer active:scale-95 disabled:opacity-50 ${
-                                    isDark
-                                      ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-slate-200 font-semibold'
-                                      : 'bg-white hover:bg-slate-50 border-2 border-slate-300 text-black font-bold'
-                                  }`}
-                                  title="Receber pagamento do pedido antes de iniciar o atendimento"
-                                >
-                                  {carregandoRecebimentoId === item.id ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  ) : (
-                                    <DollarSign className="w-3.5 h-3.5" />
+                                  {atrasado && (
+                                    <button
+                                      type="button"
+                                      disabled={processandoAcaoId === item.id}
+                                      onClick={() => handleAlterarStatus(item.id, 'concluido')}
+                                      className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 border ${
+                                        isDark
+                                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                                          : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
+                                      }`}
+                                      title="Concluir atendimento retroativamente"
+                                    >
+                                      {processandoAcaoId === item.id ? (
+                                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                                      ) : (
+                                        <CheckCheck className="w-3.5 h-3.5" />
+                                      )}
+                                      <span>Concluir</span>
+                                    </button>
                                   )}
-                                  <span>Receber</span>
-                                </button>
-                              ) : atrasado ? (
-                                <button
-                                  type="button"
-                                  disabled={processandoAcaoId === item.id}
-                                  onClick={() => handleAlterarStatus(item.id, 'concluido')}
-                                  className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 border ${
-                                    isDark
-                                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
-                                      : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
-                                  }`}
-                                  title="Concluir atendimento retroativamente"
-                                >
-                                  {processandoAcaoId === item.id ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  ) : (
-                                    <CheckCheck className="w-3.5 h-3.5" />
-                                  )}
-                                  <span>Concluir</span>
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  disabled={processandoAcaoId === item.id}
-                                  onClick={() => handleAlterarStatus(item.id, 'em_atendimento')}
-                                  className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 ${
-                                    isDark
-                                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white border border-emerald-500'
-                                      : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400'
-                                  }`}
-                                  title="Iniciar atendimento"
-                                >
-                                  {processandoAcaoId === item.id ? (
-                                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                                  ) : (
-                                    <PlayCircle className="w-3.5 h-3.5" />
-                                  )}
-                                  <span>Iniciar</span>
-                                </button>
-                              )
-                            )}
+                                </>
+                              )}
 
                             {item.status_agendamento === 'em_atendimento' && (
                               <button
@@ -2313,37 +2231,6 @@ export const AgendaServicosLoja: React.FC = () => {
           }}
         />
       )}
-
-      {/* 14. MODAL OFICIAL DE PAGAMENTO & FECHAMENTO (RECEBIMENTO DIRETO NA AGENDA) */}
-      <ModalPagamentoFechamento
-        isOpen={!!pedidoReceberModal}
-        pedido={pedidoReceberModal}
-        concluirAoQuitar={false}
-        onClose={() => setPedidoReceberModal(null)}
-        onPagamentoConcluido={async (pedidoAtualizado) => {
-          setPedidoReceberModal(null);
-          if (pedidoAtualizado && pedidoAtualizado.status === 'pendente' && loja?.id) {
-            try {
-              await supabase
-                .from('pedidos')
-                .update({
-                  status: 'confirmado',
-                  atualizado_em: new Date().toISOString()
-                })
-                .eq('loja_id', String(loja.id))
-                .eq('id', pedidoAtualizado.id);
-            } catch (err) {
-              console.warn('[AgendaServicosLoja] Aviso ao confirmar status do pedido após pagamento:', err);
-            }
-          }
-          await Promise.all([
-            carregarAgendamentos(),
-            carregarEscalonamentosPendentes(),
-            carregarContadorLembretes()
-          ]);
-          window.dispatchEvent(new CustomEvent('hubi:agenda-atualizada'));
-        }}
-      />
     </div>
   );
 };
