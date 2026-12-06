@@ -1529,7 +1529,7 @@ function normalizarDatasIsoNoTexto(texto: string): string {
  * Função pura (zero tokens de LLM) que higieniza o texto para leitura curta em TTS (máx. 280 chars),
  * convertendo datas, horários e valores monetários para o padrão brasileiro natural falado.
  */
-function prepararTextoLeituraCurta(texto: string, maxChars = 280): string {
+function prepararTextoLeituraCurta(texto: string, maxChars = 420): string {
   if (!texto) return "";
 
   let limpo = texto
@@ -1562,14 +1562,13 @@ function prepararTextoLeituraCurta(texto: string, maxChars = 280): string {
   if (limpo.length <= maxChars) return limpo;
 
   const trecho = limpo.slice(0, maxChars);
-  const minCorte = Math.floor(maxChars * 0.4);
   const ultimoPonto = Math.max(
     trecho.lastIndexOf("."),
     trecho.lastIndexOf("!"),
     trecho.lastIndexOf("?")
   );
 
-  if (ultimoPonto >= minCorte) {
+  if (ultimoPonto >= 20) {
     return trecho.slice(0, ultimoPonto + 1).trim();
   }
 
@@ -1827,7 +1826,7 @@ async function enviarApenasAudioTtsMeta(
   geminiApiKey: string
 ): Promise<boolean> {
   try {
-    const textoCurto = prepararTextoLeituraCurta(textoParaLer, 280);
+    const textoCurto = prepararTextoLeituraCurta(textoParaLer, 420);
     if (!textoCurto || !geminiApiKey) return false;
 
     const audioGerado = await sintetizarAudioGeminiTts(geminiApiKey, textoCurto);
@@ -1867,7 +1866,7 @@ async function enviarRespostaComTtsMeta(
   geminiApiKey: string
 ): Promise<boolean> {
   try {
-    const textoCurto = prepararTextoLeituraCurta(textoOriginal, 280);
+    const textoCurto = prepararTextoLeituraCurta(textoOriginal, 420);
     if (!textoCurto || !geminiApiKey) {
       return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, textoOriginal);
     }
@@ -2054,43 +2053,59 @@ const GEMINI_TOOLS_DECLARATIONS = [
       },
       {
         name: "consultar_horarios_servico",
-        description: "Consulta profissionais habilitados, duração e horários livres reais na agenda para um serviço específico em uma data.",
+        description: "Consulta disponibilidade de um ou mais serviços solicitados pelo cliente. IMPORTANTE: Se o cliente ainda NÃO informou data ou dia da semana, OMITA data_agendamento (nunca presuma a data de hoje).",
         parameters: {
           type: "OBJECT",
           properties: {
             produto_id: {
               type: "STRING",
-              description: "ID UUID do serviço no catálogo (se conhecido)."
+              description: "ID UUID do serviço no catálogo (para serviço único)."
             },
             nome_servico: {
               type: "STRING",
-              description: "Nome do serviço solicitado pelo cliente (ex: Corte Masculino)."
+              description: "Nome do serviço solicitado (para serviço único)."
+            },
+            servicos_ids: {
+              type: "ARRAY",
+              items: { type: "STRING" },
+              description: "Lista de IDs UUID quando o cliente pedir múltiplos serviços na mesma mensagem."
+            },
+            servicos: {
+              type: "ARRAY",
+              description: "Lista de múltiplos serviços solicitados pelo cliente para consulta consolidada.",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  produto_id: { type: "STRING", description: "ID UUID do serviço." },
+                  nome_servico: { type: "STRING", description: "Nome do serviço." },
+                  profissional_nome: { type: "STRING", description: "Profissional preferido para este serviço (opcional)." }
+                }
+              }
             },
             data_agendamento: {
               type: "STRING",
-              description: "Data desejada no formato YYYY-MM-DD (use a data atual em Fortaleza como referência para hoje/amanhã)."
+              description: "Data desejada informada pelo cliente no formato YYYY-MM-DD. OMITA se o cliente não informou data nem dia da semana."
             },
             profissional_nome: {
               type: "STRING",
               description: "Nome do profissional preferido pelo cliente (opcional)."
             }
-          },
-          required: ["nome_servico"]
+          }
         }
       },
       {
         name: "criar_agendamento_servico",
-        description: "Agenda formalmente um serviço na agenda da loja após o cliente confirmar o serviço, profissional, data e horário livre.",
+        description: "Agenda formalmente um ou mais serviços confirmados pelo cliente no mesmo pedido financeiro.",
         parameters: {
           type: "OBJECT",
           properties: {
             produto_id: {
               type: "STRING",
-              description: "ID UUID do serviço no catálogo."
+              description: "ID UUID do serviço no catálogo (para agendamento único)."
             },
             nome_servico: {
               type: "STRING",
-              description: "Nome do serviço."
+              description: "Nome do serviço (para agendamento único)."
             },
             profissional_id: {
               type: "STRING",
@@ -2098,7 +2113,7 @@ const GEMINI_TOOLS_DECLARATIONS = [
             },
             profissional_nome: {
               type: "STRING",
-              description: "Nome do profissional escolhido (caso profissional_id não tenha sido informado)."
+              description: "Nome do profissional escolhido."
             },
             data_agendamento: {
               type: "STRING",
@@ -2108,6 +2123,22 @@ const GEMINI_TOOLS_DECLARATIONS = [
               type: "STRING",
               description: "Horário de início confirmado no formato HH:MM."
             },
+            agendamentos: {
+              type: "ARRAY",
+              description: "Lista de agendamentos quando o cliente confirmar múltiplos serviços na mesma conversa.",
+              items: {
+                type: "OBJECT",
+                properties: {
+                  produto_id: { type: "STRING", description: "ID UUID do serviço." },
+                  nome_servico: { type: "STRING", description: "Nome do serviço." },
+                  profissional_id: { type: "STRING", description: "ID UUID do profissional." },
+                  profissional_nome: { type: "STRING", description: "Nome do profissional." },
+                  data_agendamento: { type: "STRING", description: "Data no formato YYYY-MM-DD." },
+                  hora_inicio: { type: "STRING", description: "Horário no formato HH:MM." }
+                },
+                required: ["nome_servico", "data_agendamento", "hora_inicio"]
+              }
+            },
             nome_cliente: {
               type: "STRING",
               description: "Nome do cliente (opcional se já cadastrado)."
@@ -2116,8 +2147,7 @@ const GEMINI_TOOLS_DECLARATIONS = [
               type: "STRING",
               description: "Observações adicionais do cliente."
             }
-          },
-          required: ["nome_servico", "data_agendamento", "hora_inicio"]
+          }
         }
       },
       {
@@ -2432,8 +2462,315 @@ function obterDataAtualFortalezaIso(): { dataIso: string; minutosAtuais: number 
   };
 }
 
+function somarDiasIso(dataIso: string, dias: number): string {
+  const match = String(dataIso || "").trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!match) return dataIso;
+  const ano = parseInt(match[1], 10);
+  const mes = parseInt(match[2], 10);
+  const dia = parseInt(match[3], 10);
+  const dt = new Date(Date.UTC(ano, mes - 1, dia + dias, 12, 0, 0));
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const d = String(dt.getUTCDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function calcularPrecoVigenteServico(servico: any): number {
+  const precoPromo = Number(servico?.preco_promocional || 0);
+  return servico?.promocao_ativa === true && precoPromo > 0
+    ? precoPromo
+    : Number(servico?.preco_venda_varejo || 0);
+}
+
+async function buscarServicoCatalogoNoBanco(
+  supabaseAdmin: any,
+  lojaId: string,
+  produtoId?: string | null,
+  nomeServico?: string | null
+): Promise<any | null> {
+  const cols =
+    "id, nome, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, duracao_estimada_minutos, tipo_item, requer_agendamento, ativo, taxa_deslocamento_domicilio, local_prestacao_servico";
+
+  if (produtoId) {
+    const { data } = await supabaseAdmin
+      .from("produtos")
+      .select(cols)
+      .eq("loja_id", lojaId)
+      .eq("id", produtoId)
+      .eq("ativo", true)
+      .maybeSingle();
+    if (data) return data;
+  }
+
+  const nomeLimpo = String(nomeServico || "").trim();
+  if (!nomeLimpo) return null;
+
+  const { data } = await supabaseAdmin
+    .from("produtos")
+    .select(cols)
+    .eq("loja_id", lojaId)
+    .eq("ativo", true)
+    .ilike("nome", `%${nomeLimpo}%`)
+    .limit(5);
+
+  if (Array.isArray(data) && data.length > 0) {
+    return data.find((p: any) => p.tipo_item === "servico" || p.requer_agendamento === true) || data[0];
+  }
+
+  // Fallback sem acentuação caso o cliente/modelo escreva sem acento
+  const alvoNorm = normalizarTextoSimples(nomeLimpo);
+  if (!alvoNorm) return null;
+
+  const { data: todosServicos } = await supabaseAdmin
+    .from("produtos")
+    .select(cols)
+    .eq("loja_id", lojaId)
+    .eq("ativo", true)
+    .or("tipo_item.eq.servico,requer_agendamento.eq.true")
+    .limit(80);
+
+  return (todosServicos || []).find((p: any) => {
+    const pNorm = normalizarTextoSimples(p.nome || "");
+    return pNorm === alvoNorm || pNorm.includes(alvoNorm) || alvoNorm.includes(pNorm);
+  }) || null;
+}
+
+async function listarProfissionaisHabilitadosServico(
+  supabaseAdmin: any,
+  lojaId: string,
+  servicoId: string,
+  duracaoPadrao: number,
+  profissionalNome?: string | null
+): Promise<{ profsRaw: any[]; duracaoPorProf: Map<string, number> }> {
+  const { data: vinculos } = await supabaseAdmin
+    .from("servico_profissionais")
+    .select("usuario_id, duracao_customizada_minutos")
+    .eq("loja_id", lojaId)
+    .eq("produto_id", servicoId)
+    .eq("ativo", true);
+
+  let profsRaw: any[] = [];
+  const duracaoPorProf = new Map<string, number>();
+
+  if (Array.isArray(vinculos) && vinculos.length > 0) {
+    const ids = vinculos.map((v: any) => v.usuario_id).filter(Boolean);
+    for (const v of vinculos) {
+      if (v.duracao_customizada_minutos && Number(v.duracao_customizada_minutos) > 0) {
+        duracaoPorProf.set(v.usuario_id, Number(v.duracao_customizada_minutos));
+      }
+    }
+    if (ids.length > 0) {
+      const { data: usuarios } = await supabaseAdmin
+        .from("usuarios_loja")
+        .select("id, nome_completo, especialidade_cargo")
+        .eq("loja_id", lojaId)
+        .eq("ativo", true)
+        .in("id", ids)
+        .order("nome_completo", { ascending: true });
+      profsRaw = usuarios || [];
+    }
+  }
+
+  if (profsRaw.length === 0) {
+    const { data: usuariosFallback } = await supabaseAdmin
+      .from("usuarios_loja")
+      .select("id, nome_completo, especialidade_cargo")
+      .eq("loja_id", lojaId)
+      .eq("ativo", true)
+      .eq("presta_servicos", true)
+      .order("nome_completo", { ascending: true });
+    profsRaw = usuariosFallback || [];
+  }
+
+  if (profsRaw.length === 0) {
+    const { data: usuariosAtivosLoja } = await supabaseAdmin
+      .from("usuarios_loja")
+      .select("id, nome_completo, especialidade_cargo")
+      .eq("loja_id", lojaId)
+      .eq("ativo", true)
+      .order("nome_completo", { ascending: true });
+    profsRaw = usuariosAtivosLoja || [];
+  }
+
+  if (profissionalNome) {
+    const filtro = normalizarTextoSimples(String(profissionalNome));
+    const filtrados = profsRaw.filter((u: any) =>
+      normalizarTextoSimples(u.nome_completo || "").includes(filtro)
+    );
+    if (filtrados.length > 0) {
+      profsRaw = filtrados;
+    }
+  }
+
+  return { profsRaw, duracaoPorProf };
+}
+
+async function consultarDisponibilidadeServicoParaData(
+  supabaseAdmin: any,
+  lojaId: string,
+  servico: any,
+  dataAlvo: string,
+  profsRaw: any[],
+  duracaoPorProf: Map<string, number>,
+  hojeFortaleza: { dataIso: string; minutosAtuais: number }
+): Promise<{
+  servico_id: string;
+  servico_nome: string;
+  valor: number;
+  duracao_minutos: number;
+  data_agendamento: string;
+  data_agendamento_extenso: string;
+  profissionais_disponiveis: string[];
+  profissionais: any[];
+}> {
+  const precoEfetivo = calcularPrecoVigenteServico(servico);
+  const duracaoPadrao = Number(servico.duracao_estimada_minutos || 30);
+  const [ano, mes, dia] = dataAlvo.split("-").map(Number);
+  const diaSemana = new Date(Date.UTC(ano, mes - 1, dia, 12, 0, 0)).getUTCDay();
+  const profIds = profsRaw.map((p: any) => p.id);
+
+  if (profIds.length === 0) {
+    return {
+      servico_id: servico.id,
+      servico_nome: servico.nome,
+      valor: precoEfetivo,
+      duracao_minutos: duracaoPadrao,
+      data_agendamento: dataAlvo,
+      data_agendamento_extenso: formatarDataBrNatural(dataAlvo, true),
+      profissionais_disponiveis: [],
+      profissionais: []
+    };
+  }
+
+  const [horariosRes, bloqueiosRes, agendamentosRes] = await Promise.all([
+    supabaseAdmin
+      .from("profissional_horarios")
+      .select("usuario_id, dia_semana, ativo, hora_inicio, hora_fim, tem_intervalo, intervalo_inicio, intervalo_fim")
+      .eq("loja_id", lojaId)
+      .in("usuario_id", profIds),
+    supabaseAdmin
+      .from("profissional_bloqueios_agenda")
+      .select("usuario_id, data_inicio, data_fim, dia_inteiro, hora_inicio, hora_fim, motivo")
+      .eq("loja_id", lojaId)
+      .in("usuario_id", profIds)
+      .eq("ativo", true)
+      .lte("data_inicio", dataAlvo)
+      .gte("data_fim", dataAlvo),
+    supabaseAdmin
+      .from("agendamentos_servicos")
+      .select("profissional_id, hora_inicio, hora_fim, status_agendamento")
+      .eq("loja_id", lojaId)
+      .in("profissional_id", profIds)
+      .eq("data_agendamento", dataAlvo)
+      .in("status_agendamento", ["agendado", "confirmado", "em_atendimento"])
+  ]);
+
+  const horariosList = horariosRes.data || [];
+  const bloqueiosList = bloqueiosRes.data || [];
+  const agendamentosList = agendamentosRes.data || [];
+
+  const resultadoProfs = profsRaw.map((prof: any) => {
+    const duracaoProf = duracaoPorProf.get(prof.id) || duracaoPadrao;
+    const horariosDoProf = horariosList.filter((h: any) => h.usuario_id === prof.id);
+    let grade = horariosDoProf.find((h: any) => h.dia_semana === diaSemana && h.ativo === true);
+
+    if (horariosDoProf.length === 0 && diaSemana >= 1 && diaSemana <= 6) {
+      grade = {
+        usuario_id: prof.id,
+        dia_semana: diaSemana,
+        ativo: true,
+        hora_inicio: "08:00",
+        hora_fim: "18:00",
+        tem_intervalo: false,
+        intervalo_inicio: null,
+        intervalo_fim: null
+      };
+    }
+
+    if (!grade) {
+      return {
+        profissional_id: prof.id,
+        nome: prof.nome_completo,
+        especialidade: prof.especialidade_cargo || null,
+        duracao_minutos: duracaoProf,
+        horarios_livres: [],
+        motivo_indisponibilidade: "Sem expediente configurado para este dia da semana."
+      };
+    }
+
+    const bloqueiosProf = bloqueiosList.filter((b: any) => b.usuario_id === prof.id);
+    if (bloqueiosProf.some((b: any) => b.dia_inteiro !== false)) {
+      return {
+        profissional_id: prof.id,
+        nome: prof.nome_completo,
+        especialidade: prof.especialidade_cargo || null,
+        duracao_minutos: duracaoProf,
+        horarios_livres: [],
+        motivo_indisponibilidade: "Profissional com bloqueio de agenda neste dia."
+      };
+    }
+
+    const inicioExp = converterHoraParaMinutos(grade.hora_inicio);
+    const fimExp = converterHoraParaMinutos(grade.hora_fim);
+    const inicioInt = grade.tem_intervalo ? converterHoraParaMinutos(grade.intervalo_inicio) : -1;
+    const fimInt = grade.tem_intervalo ? converterHoraParaMinutos(grade.intervalo_fim) : -1;
+
+    const ocupados = agendamentosList
+      .filter((a: any) => a.profissional_id === prof.id)
+      .map((a: any) => ({
+        inicio: converterHoraParaMinutos(a.hora_inicio),
+        fim: converterHoraParaMinutos(a.hora_fim)
+      }))
+      .filter((a: any) => a.inicio >= 0 && a.fim > a.inicio);
+
+    const bloqueiosParciais = bloqueiosProf
+      .filter((b: any) => b.dia_inteiro === false && b.hora_inicio && b.hora_fim)
+      .map((b: any) => ({
+        inicio: converterHoraParaMinutos(b.hora_inicio),
+        fim: converterHoraParaMinutos(b.hora_fim)
+      }));
+
+    const passo = Math.min(30, Math.max(15, duracaoProf));
+    const slotsLivres: string[] = [];
+    const limiteMinimoHoje = dataAlvo === hojeFortaleza.dataIso ? hojeFortaleza.minutosAtuais + 10 : -1;
+
+    for (let t = inicioExp; t + duracaoProf <= fimExp; t += passo) {
+      const tFim = t + duracaoProf;
+      if (limiteMinimoHoje >= 0 && t < limiteMinimoHoje) continue;
+      if (inicioInt >= 0 && fimInt > inicioInt && t < fimInt && tFim > inicioInt) continue;
+      if (ocupados.some((o: any) => t < o.fim && tFim > o.inicio)) continue;
+      if (bloqueiosParciais.some((b: any) => t < b.fim && tFim > b.inicio)) continue;
+      slotsLivres.push(converterMinutosParaHora(t));
+    }
+
+    return {
+      profissional_id: prof.id,
+      nome: prof.nome_completo,
+      especialidade: prof.especialidade_cargo || null,
+      duracao_minutos: duracaoProf,
+      horarios_livres: slotsLivres
+    };
+  });
+
+  const profissionaisDisponiveis = resultadoProfs
+    .filter((p: any) => Array.isArray(p.horarios_livres) && p.horarios_livres.length > 0)
+    .map((p: any) => p.nome);
+
+  return {
+    servico_id: servico.id,
+    servico_nome: servico.nome,
+    valor: precoEfetivo,
+    duracao_minutos: duracaoPadrao,
+    data_agendamento: dataAlvo,
+    data_agendamento_extenso: formatarDataBrNatural(dataAlvo, true),
+    profissionais_disponiveis: profissionaisDisponiveis,
+    profissionais: resultadoProfs
+  };
+}
+
 /**
- * Consulta profissionais habilitados e horários livres reais para agendamento de serviço.
+ * Consulta profissionais habilitados e horários livres reais para um ou mais serviços,
+ * sem assumir "hoje" quando a data não foi informada e sugerindo o próximo dia livre nos próximos 7 dias se lotado.
  */
 async function consultarHorariosServicoNoBanco(
   supabaseAdmin: any,
@@ -2442,254 +2779,177 @@ async function consultarHorariosServicoNoBanco(
   urlPublicaSistema?: string | null
 ): Promise<Record<string, any>> {
   try {
-    let servico: any = null;
-    if (args?.produto_id) {
-      const { data } = await supabaseAdmin
-        .from("produtos")
-        .select("id, nome, preco_venda_varejo, preco_promocional, promocao_ativa, duracao_estimada_minutos, tipo_item, requer_agendamento, ativo")
-        .eq("loja_id", loja.id)
-        .eq("id", args.produto_id)
-        .eq("ativo", true)
-        .maybeSingle();
-      servico = data;
+    const itensRequisitados: Array<{
+      produto_id?: string | null;
+      nome_servico?: string | null;
+      profissional_nome?: string | null;
+    }> = [];
+
+    if (Array.isArray(args?.servicos) && args.servicos.length > 0) {
+      for (const s of args.servicos) {
+        if (s?.produto_id || s?.nome_servico) {
+          itensRequisitados.push({
+            produto_id: s.produto_id || null,
+            nome_servico: s.nome_servico || null,
+            profissional_nome: s.profissional_nome || args?.profissional_nome || null
+          });
+        }
+      }
+    } else if (Array.isArray(args?.servicos_ids) && args.servicos_ids.length > 0) {
+      for (const id of args.servicos_ids) {
+        if (id) {
+          itensRequisitados.push({
+            produto_id: String(id),
+            nome_servico: null,
+            profissional_nome: args?.profissional_nome || null
+          });
+        }
+      }
+    } else if (args?.produto_id || args?.nome_servico) {
+      itensRequisitados.push({
+        produto_id: args?.produto_id || null,
+        nome_servico: args?.nome_servico || null,
+        profissional_nome: args?.profissional_nome || null
+      });
     }
 
-    if (!servico && args?.nome_servico) {
-      const { data } = await supabaseAdmin
-        .from("produtos")
-        .select("id, nome, preco_venda_varejo, preco_promocional, promocao_ativa, duracao_estimada_minutos, tipo_item, requer_agendamento, ativo")
-        .eq("loja_id", loja.id)
-        .eq("ativo", true)
-        .ilike("nome", `%${String(args.nome_servico).trim()}%`)
-        .limit(5);
-      servico = (data || []).find((p: any) => p.tipo_item === "servico" || p.requer_agendamento === true) || data?.[0] || null;
+    if (itensRequisitados.length === 0) {
+      return { success: false, erro: "Informe pelo menos um serviço para consultar a agenda." };
     }
 
-    if (!servico) {
+    const resolvidos = await Promise.all(
+      itensRequisitados.map(async (item) => ({
+        item,
+        servico: await buscarServicoCatalogoNoBanco(
+          supabaseAdmin,
+          loja.id,
+          item.produto_id,
+          item.nome_servico
+        )
+      }))
+    );
+
+    const servicosEncontrados: Array<{ servico: any; profissional_nome?: string | null }> = [];
+    const servicosNaoEncontrados: string[] = [];
+
+    for (const r of resolvidos) {
+      if (r.servico) {
+        servicosEncontrados.push({
+          servico: r.servico,
+          profissional_nome: r.item.profissional_nome
+        });
+      } else {
+        servicosNaoEncontrados.push(String(r.item.nome_servico || r.item.produto_id || "Serviço"));
+      }
+    }
+
+    if (servicosEncontrados.length === 0) {
       return {
         success: false,
-        erro: `Não encontrei o serviço "${args?.nome_servico || ""}" ativo no catálogo.`
+        erro: `Não encontrei o(s) serviço(s) "${servicosNaoEncontrados.join(", ")}" ativo(s) no catálogo.`
       };
     }
 
-    const precoPromo = Number(servico.preco_promocional || 0);
-    const precoEfetivo = servico.promocao_ativa && precoPromo > 0
-      ? precoPromo
-      : Number(servico.preco_venda_varejo || 0);
-    const duracaoPadrao = Number(servico.duracao_estimada_minutos || 30);
+    const linkCatalogo = obterLinkCatalogoLoja(loja, urlPublicaSistema);
+    const dataInformadaRaw = String(args?.data_agendamento || "").trim();
+    const temDataValida = /^\d{4}-\d{2}-\d{2}$/.test(dataInformadaRaw);
 
-    // Buscar profissionais habilitados em servico_profissionais
-    const { data: vinculos } = await supabaseAdmin
-      .from("servico_profissionais")
-      .select("usuario_id, duracao_customizada_minutos")
-      .eq("loja_id", loja.id)
-      .eq("produto_id", servico.id)
-      .eq("ativo", true);
-
-    let profsRaw: any[] = [];
-    const duracaoPorProf = new Map<string, number>();
-
-    if (Array.isArray(vinculos) && vinculos.length > 0) {
-      const ids = vinculos.map((v: any) => v.usuario_id).filter(Boolean);
-      for (const v of vinculos) {
-        if (v.duracao_customizada_minutos && Number(v.duracao_customizada_minutos) > 0) {
-          duracaoPorProf.set(v.usuario_id, Number(v.duracao_customizada_minutos));
-        }
-      }
-      if (ids.length > 0) {
-        const { data: usuarios } = await supabaseAdmin
-          .from("usuarios_loja")
-          .select("id, nome_completo, especialidade_cargo")
-          .eq("loja_id", loja.id)
-          .eq("ativo", true)
-          .in("id", ids)
-          .order("nome_completo", { ascending: true });
-        profsRaw = usuarios || [];
-      }
-    }
-
-    if (profsRaw.length === 0) {
-      const { data: usuariosFallback } = await supabaseAdmin
-        .from("usuarios_loja")
-        .select("id, nome_completo, especialidade_cargo")
-        .eq("loja_id", loja.id)
-        .eq("ativo", true)
-        .eq("presta_servicos", true)
-        .order("nome_completo", { ascending: true });
-      profsRaw = usuariosFallback || [];
-    }
-
-    if (profsRaw.length === 0) {
-      const { data: usuariosAtivosLoja } = await supabaseAdmin
-        .from("usuarios_loja")
-        .select("id, nome_completo, especialidade_cargo")
-        .eq("loja_id", loja.id)
-        .eq("ativo", true)
-        .order("nome_completo", { ascending: true });
-      profsRaw = usuariosAtivosLoja || [];
-    }
-
-    if (args?.profissional_nome) {
-      const filtro = normalizarTextoSimples(String(args.profissional_nome));
-      const filtrados = profsRaw.filter((u: any) =>
-        normalizarTextoSimples(u.nome_completo || "").includes(filtro)
-      );
-      if (filtrados.length > 0) {
-        profsRaw = filtrados;
-      }
+    // Nunca assumir "hoje" quando o cliente ainda não informou a data/dia da semana
+    if (!temDataValida) {
+      return {
+        success: true,
+        data_nao_informada: true,
+        servicos_encontrados: servicosEncontrados.map(({ servico }) => ({
+          servico_id: servico.id,
+          servico_nome: servico.nome,
+          valor: calcularPrecoVigenteServico(servico),
+          duracao_minutos: Number(servico.duracao_estimada_minutos || 30)
+        })),
+        servicos_nao_encontrados: servicosNaoEncontrados,
+        link_agendamento_online: linkCatalogo,
+        instrucao:
+          "O cliente ainda não informou data ou dia da semana. Confirme que encontrou todos os serviços citados e pergunte de forma acolhedora para qual dia (e turno, se preferir) ele gostaria de agendar. Não assuma a data de hoje."
+      };
     }
 
     const hojeFortaleza = obterDataAtualFortalezaIso();
-    const dataAlvo = (args?.data_agendamento && /^\d{4}-\d{2}-\d{2}$/.test(String(args.data_agendamento)))
-      ? String(args.data_agendamento)
-      : hojeFortaleza.dataIso;
+    const dataAlvo = dataInformadaRaw;
 
-    const [ano, mes, dia] = dataAlvo.split("-").map(Number);
-    const diaSemana = new Date(Date.UTC(ano, mes - 1, dia, 12, 0, 0)).getUTCDay();
-    const profIds = profsRaw.map((p: any) => p.id);
+    const resultadosServicos = await Promise.all(
+      servicosEncontrados.map(async ({ servico, profissional_nome }) => {
+        const duracaoPadrao = Number(servico.duracao_estimada_minutos || 30);
+        const { profsRaw, duracaoPorProf } = await listarProfissionaisHabilitadosServico(
+          supabaseAdmin,
+          loja.id,
+          servico.id,
+          duracaoPadrao,
+          profissional_nome
+        );
 
-    if (profIds.length === 0) {
+        const dispData = await consultarDisponibilidadeServicoParaData(
+          supabaseAdmin,
+          loja.id,
+          servico,
+          dataAlvo,
+          profsRaw,
+          duracaoPorProf,
+          hojeFortaleza
+        );
+
+        let proximaDataDisponivel: Record<string, any> | null = null;
+        if (dispData.profissionais_disponiveis.length === 0 && profsRaw.length > 0) {
+          for (let offset = 1; offset <= 7; offset++) {
+            const dataCand = somarDiasIso(dataAlvo, offset);
+            const dispCand = await consultarDisponibilidadeServicoParaData(
+              supabaseAdmin,
+              loja.id,
+              servico,
+              dataCand,
+              profsRaw,
+              duracaoPorProf,
+              hojeFortaleza
+            );
+            if (dispCand.profissionais_disponiveis.length > 0) {
+              proximaDataDisponivel = {
+                data_agendamento: dispCand.data_agendamento,
+                data_agendamento_extenso: dispCand.data_agendamento_extenso,
+                profissionais_disponiveis: dispCand.profissionais_disponiveis,
+                profissionais: dispCand.profissionais
+              };
+              break;
+            }
+          }
+        }
+
+        return {
+          ...dispData,
+          lotado_na_data_solicitada: dispData.profissionais_disponiveis.length === 0,
+          proxima_data_disponivel: proximaDataDisponivel
+        };
+      })
+    );
+
+    const regraApresentacao =
+      "Por padrão, cite apenas os nomes das profissionais disponíveis para cada serviço e pergunte qual horário o cliente prefere. Liste horários individuais apenas se o cliente pedir explicitamente. Se algum serviço estiver lotado na data pedida e houver proxima_data_disponivel, já sugira proativamente a próxima data livre com as profissionais disponíveis.";
+
+    if (resultadosServicos.length === 1 && servicosNaoEncontrados.length === 0) {
       return {
         success: true,
-        servico_id: servico.id,
-        servico_nome: servico.nome,
-        valor: precoEfetivo,
-        duracao_minutos: duracaoPadrao,
-        data_agendamento: dataAlvo,
-        profissionais: [],
-        aviso: "Nenhum profissional habilitado encontrado no momento.",
-        link_agendamento_online: obterLinkCatalogoLoja(loja, urlPublicaSistema)
+        ...resultadosServicos[0],
+        regra_apresentacao: regraApresentacao,
+        link_agendamento_online: linkCatalogo
       };
     }
 
-    const [horariosRes, bloqueiosRes, agendamentosRes] = await Promise.all([
-      supabaseAdmin
-        .from("profissional_horarios")
-        .select("usuario_id, dia_semana, ativo, hora_inicio, hora_fim, tem_intervalo, intervalo_inicio, intervalo_fim")
-        .eq("loja_id", loja.id)
-        .in("usuario_id", profIds),
-      supabaseAdmin
-        .from("profissional_bloqueios_agenda")
-        .select("usuario_id, data_inicio, data_fim, dia_inteiro, hora_inicio, hora_fim, motivo")
-        .eq("loja_id", loja.id)
-        .in("usuario_id", profIds)
-        .eq("ativo", true)
-        .lte("data_inicio", dataAlvo)
-        .gte("data_fim", dataAlvo),
-      supabaseAdmin
-        .from("agendamentos_servicos")
-        .select("profissional_id, hora_inicio, hora_fim, status_agendamento")
-        .eq("loja_id", loja.id)
-        .in("profissional_id", profIds)
-        .eq("data_agendamento", dataAlvo)
-        .in("status_agendamento", ["agendado", "confirmado", "em_atendimento"])
-    ]);
-
-    const horariosList = horariosRes.data || [];
-    const bloqueiosList = bloqueiosRes.data || [];
-    const agendamentosList = agendamentosRes.data || [];
-
-    const resultadoProfs = profsRaw.map((prof: any) => {
-      const duracaoProf = duracaoPorProf.get(prof.id) || duracaoPadrao;
-      const horariosDoProf = horariosList.filter((h: any) => h.usuario_id === prof.id);
-      let grade = horariosDoProf.find((h: any) => h.dia_semana === diaSemana && h.ativo === true);
-
-      // Fallback de expediente padrão (Seg-Sáb 08:00 às 18:00) caso o profissional não possua horários configurados
-      if (horariosDoProf.length === 0 && diaSemana >= 1 && diaSemana <= 6) {
-        grade = {
-          usuario_id: prof.id,
-          dia_semana: diaSemana,
-          ativo: true,
-          hora_inicio: "08:00",
-          hora_fim: "18:00",
-          tem_intervalo: false,
-          intervalo_inicio: null,
-          intervalo_fim: null
-        };
-      }
-
-      if (!grade) {
-        return {
-          profissional_id: prof.id,
-          nome: prof.nome_completo,
-          especialidade: prof.especialidade_cargo || null,
-          duracao_minutos: duracaoProf,
-          horarios_livres: [],
-          motivo_indisponibilidade: "Sem expediente configurado para este dia da semana."
-        };
-      }
-
-      const bloqueiosProf = bloqueiosList.filter((b: any) => b.usuario_id === prof.id);
-      if (bloqueiosProf.some((b: any) => b.dia_inteiro !== false)) {
-        return {
-          profissional_id: prof.id,
-          nome: prof.nome_completo,
-          especialidade: prof.especialidade_cargo || null,
-          duracao_minutos: duracaoProf,
-          horarios_livres: [],
-          motivo_indisponibilidade: "Profissional com bloqueio de agenda neste dia."
-        };
-      }
-
-      const inicioExp = converterHoraParaMinutos(grade.hora_inicio);
-      const fimExp = converterHoraParaMinutos(grade.hora_fim);
-      const inicioInt = grade.tem_intervalo ? converterHoraParaMinutos(grade.intervalo_inicio) : -1;
-      const fimInt = grade.tem_intervalo ? converterHoraParaMinutos(grade.intervalo_fim) : -1;
-
-      const ocupados = agendamentosList
-        .filter((a: any) => a.profissional_id === prof.id)
-        .map((a: any) => ({
-          inicio: converterHoraParaMinutos(a.hora_inicio),
-          fim: converterHoraParaMinutos(a.hora_fim)
-        }))
-        .filter((a: any) => a.inicio >= 0 && a.fim > a.inicio);
-
-      const bloqueiosParciais = bloqueiosProf
-        .filter((b: any) => b.dia_inteiro === false && b.hora_inicio && b.hora_fim)
-        .map((b: any) => ({
-          inicio: converterHoraParaMinutos(b.hora_inicio),
-          fim: converterHoraParaMinutos(b.hora_fim)
-        }));
-
-      const passo = Math.min(30, Math.max(15, duracaoProf));
-      const slotsLivres: string[] = [];
-      const limiteMinimoHoje = dataAlvo === hojeFortaleza.dataIso ? hojeFortaleza.minutosAtuais + 10 : -1;
-
-      for (let t = inicioExp; t + duracaoProf <= fimExp; t += passo) {
-        const tFim = t + duracaoProf;
-        if (limiteMinimoHoje >= 0 && t < limiteMinimoHoje) continue;
-        if (inicioInt >= 0 && fimInt > inicioInt && t < fimInt && tFim > inicioInt) continue;
-        if (ocupados.some((o: any) => t < o.fim && tFim > o.inicio)) continue;
-        if (bloqueiosParciais.some((b: any) => t < b.fim && tFim > b.inicio)) continue;
-        slotsLivres.push(converterMinutosParaHora(t));
-      }
-
-      return {
-        profissional_id: prof.id,
-        nome: prof.nome_completo,
-        especialidade: prof.especialidade_cargo || null,
-        duracao_minutos: duracaoProf,
-        horarios_livres: slotsLivres
-      };
-    });
-
-    const profissionaisDisponiveis = resultadoProfs
-      .filter((p: any) => Array.isArray(p.horarios_livres) && p.horarios_livres.length > 0)
-      .map((p: any) => p.nome);
-
     return {
       success: true,
-      servico_id: servico.id,
-      servico_nome: servico.nome,
-      valor: precoEfetivo,
-      duracao_minutos: duracaoPadrao,
+      multi_servicos: true,
       data_agendamento: dataAlvo,
       data_agendamento_extenso: formatarDataBrNatural(dataAlvo, true),
-      profissionais_disponiveis: profissionaisDisponiveis,
-      profissionais: resultadoProfs,
-      regra_apresentacao:
-        "Por padrão, cite apenas os nomes das profissionais disponíveis nesta data e pergunte qual horário o cliente prefere. Liste horários individuais apenas se o cliente pedir explicitamente.",
-      link_agendamento_online: obterLinkCatalogoLoja(loja, urlPublicaSistema)
+      servicos: resultadosServicos,
+      servicos_nao_encontrados: servicosNaoEncontrados,
+      regra_apresentacao: regraApresentacao,
+      link_agendamento_online: linkCatalogo
     };
   } catch (err: any) {
     console.error("[WhatsAppWebhook] Erro em consultarHorariosServicoNoBanco:", err?.message || err);
@@ -2698,7 +2958,8 @@ async function consultarHorariosServicoNoBanco(
 }
 
 /**
- * Grava pedido financeiro (public.pedidos + public.itens_pedido) e agendamento em public.agendamentos_servicos validando conflitos.
+ * Grava pedido financeiro único (public.pedidos + public.itens_pedido) e um ou mais agendamentos
+ * em public.agendamentos_servicos validando conflitos no banco e entre itens do mesmo lote.
  */
 async function criarAgendamentoServicoNoBanco(
   supabaseAdmin: any,
@@ -2709,121 +2970,208 @@ async function criarAgendamentoServicoNoBanco(
   urlPublicaSistema?: string | null
 ): Promise<Record<string, any>> {
   try {
-    let servico: any = null;
-    if (args?.produto_id) {
-      const { data } = await supabaseAdmin
-        .from("produtos")
-        .select("id, nome, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, duracao_estimada_minutos, tipo_item, requer_agendamento, ativo, taxa_deslocamento_domicilio, local_prestacao_servico")
-        .eq("loja_id", loja.id)
-        .eq("id", args.produto_id)
-        .eq("ativo", true)
-        .maybeSingle();
-      servico = data;
+    const itensSolicitados: any[] =
+      Array.isArray(args?.agendamentos) && args.agendamentos.length > 0
+        ? args.agendamentos
+        : [args];
+
+    if (itensSolicitados.length === 0) {
+      return { success: false, erro: "Nenhum serviço informado para agendamento." };
     }
 
-    if (!servico && args?.nome_servico) {
-      const { data } = await supabaseAdmin
-        .from("produtos")
-        .select("id, nome, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, duracao_estimada_minutos, tipo_item, requer_agendamento, ativo, taxa_deslocamento_domicilio, local_prestacao_servico")
-        .eq("loja_id", loja.id)
-        .eq("ativo", true)
-        .ilike("nome", `%${String(args.nome_servico).trim()}%`)
-        .limit(5);
-      servico = (data || []).find((p: any) => p.tipo_item === "servico" || p.requer_agendamento === true) || data?.[0] || null;
-    }
+    const hojeFortaleza = obterDataAtualFortalezaIso();
+    const itensValidados: Array<{
+      servico: any;
+      profSelecionado: any;
+      dataAg: string;
+      horaInicioStr: string;
+      horaFimStr: string;
+      minInicio: number;
+      minFim: number;
+      duracaoMin: number;
+      valorServico: number;
+      modalidadeLocal: string;
+      valorTaxaDomicilio: number;
+      dataHoraInicioIso: string;
+      dataHoraFimIso: string;
+      observacoesItem: string;
+    }> = [];
 
-    if (!servico) {
-      return { success: false, erro: "Serviço não encontrado ou inativo." };
-    }
-
-    const dataAg = String(args?.data_agendamento || "").trim();
-    const horaInicioStr = String(args?.hora_inicio || "").trim().slice(0, 5);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(dataAg) || !/^\d{2}:\d{2}$/.test(horaInicioStr)) {
-      return { success: false, erro: "Data ou horário inválidos para agendamento." };
-    }
-
-    // Resolver profissional
-    let profSelecionado: any = null;
-    if (args?.profissional_id) {
-      const { data } = await supabaseAdmin
-        .from("usuarios_loja")
-        .select("id, nome_completo")
-        .eq("loja_id", loja.id)
-        .eq("id", args.profissional_id)
-        .eq("ativo", true)
-        .maybeSingle();
-      profSelecionado = data;
-    }
-
-    if (!profSelecionado) {
-      const consulta = await consultarHorariosServicoNoBanco(supabaseAdmin, loja, {
-        produto_id: servico.id,
-        data_agendamento: dataAg,
-        profissional_nome: args?.profissional_nome
-      });
-      const disponivel = (consulta.profissionais || []).find((p: any) =>
-        Array.isArray(p.horarios_livres) && p.horarios_livres.includes(horaInicioStr)
+    for (const itemReq of itensSolicitados) {
+      const servico = await buscarServicoCatalogoNoBanco(
+        supabaseAdmin,
+        loja.id,
+        itemReq?.produto_id,
+        itemReq?.nome_servico
       );
-      if (disponivel) {
-        profSelecionado = {
-          id: disponivel.profissional_id,
-          nome_completo: disponivel.nome,
-          duracao_minutos: disponivel.duracao_minutos
-        };
-      } else if (Array.isArray(consulta.profissionais) && consulta.profissionais.length > 0 && !args?.profissional_nome) {
+
+      if (!servico) {
         return {
           success: false,
-          erro: `O horário ${horaInicioStr} em ${dataAg} não está livre. Consulte os horários disponíveis antes de confirmar.`
+          erro: `Serviço "${itemReq?.nome_servico || itemReq?.produto_id || ""}" não encontrado ou inativo.`
         };
       }
+
+      const dataAg = String(itemReq?.data_agendamento || args?.data_agendamento || "").trim();
+      const horaInicioStr = String(itemReq?.hora_inicio || "").trim().slice(0, 5);
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(dataAg) || !/^\d{2}:\d{2}$/.test(horaInicioStr)) {
+        return {
+          success: false,
+          erro: `Data ou horário inválidos para o serviço ${servico.nome}.`
+        };
+      }
+
+      let profSelecionado: any = null;
+      if (itemReq?.profissional_id) {
+        const { data } = await supabaseAdmin
+          .from("usuarios_loja")
+          .select("id, nome_completo")
+          .eq("loja_id", loja.id)
+          .eq("id", itemReq.profissional_id)
+          .eq("ativo", true)
+          .maybeSingle();
+        profSelecionado = data;
+      }
+
+      const duracaoPadrao = Number(servico.duracao_estimada_minutos || 30);
+      const { profsRaw, duracaoPorProf } = await listarProfissionaisHabilitadosServico(
+        supabaseAdmin,
+        loja.id,
+        servico.id,
+        duracaoPadrao,
+        itemReq?.profissional_nome || args?.profissional_nome
+      );
+
+      if (!profSelecionado) {
+        const disp = await consultarDisponibilidadeServicoParaData(
+          supabaseAdmin,
+          loja.id,
+          servico,
+          dataAg,
+          profsRaw,
+          duracaoPorProf,
+          hojeFortaleza
+        );
+
+        const disponivel = (disp.profissionais || []).find((p: any) =>
+          Array.isArray(p.horarios_livres) && p.horarios_livres.includes(horaInicioStr)
+        );
+
+        if (disponivel) {
+          profSelecionado = {
+            id: disponivel.profissional_id,
+            nome_completo: disponivel.nome,
+            duracao_minutos: disponivel.duracao_minutos
+          };
+        } else if (Array.isArray(disp.profissionais) && disp.profissionais.length > 0 && !(itemReq?.profissional_nome || args?.profissional_nome)) {
+          return {
+            success: false,
+            erro: `O horário ${formatarHoraBrTexto(horaInicioStr)} em ${formatarDataBrNatural(dataAg, true)} para ${servico.nome} não está livre. Consulte os horários disponíveis antes de confirmar.`
+          };
+        } else if (profsRaw.length > 0 && (itemReq?.profissional_nome || args?.profissional_nome)) {
+          // Profissional explicitamente escolhido mas sem slot livre exato
+          return {
+            success: false,
+            erro: `A profissional ${profsRaw[0].nome_completo} não tem vaga às ${formatarHoraBrTexto(horaInicioStr)} em ${formatarDataBrNatural(dataAg, true)} para ${servico.nome}.`
+          };
+        }
+      }
+
+      if (!profSelecionado) {
+        return {
+          success: false,
+          erro: `Profissional não encontrada ou indisponível para ${servico.nome} neste horário.`
+        };
+      }
+
+      const duracaoMin = Number(
+        profSelecionado.duracao_minutos || duracaoPorProf.get(profSelecionado.id) || duracaoPadrao
+      );
+      const minInicio = converterHoraParaMinutos(horaInicioStr);
+      const minFim = minInicio + duracaoMin;
+      const horaFimStr = converterMinutosParaHora(minFim);
+
+      // Verificar conflito final na agenda do banco
+      const { data: conflitos } = await supabaseAdmin
+        .from("agendamentos_servicos")
+        .select("id, hora_inicio, hora_fim")
+        .eq("loja_id", loja.id)
+        .eq("profissional_id", profSelecionado.id)
+        .eq("data_agendamento", dataAg)
+        .in("status_agendamento", ["agendado", "confirmado", "em_atendimento"]);
+
+      const temConflitoDb = (conflitos || []).some((c: any) => {
+        const ci = converterHoraParaMinutos(c.hora_inicio);
+        const cf = converterHoraParaMinutos(c.hora_fim);
+        return minInicio < cf && minFim > ci;
+      });
+
+      const temConflitoLote = itensValidados.some(
+        (prev) =>
+          prev.profSelecionado.id === profSelecionado.id &&
+          prev.dataAg === dataAg &&
+          minInicio < prev.minFim &&
+          minFim > prev.minInicio
+      );
+
+      if (temConflitoDb || temConflitoLote) {
+        return {
+          success: false,
+          erro: `O horário ${formatarHoraBrTexto(horaInicioStr)} com ${profSelecionado.nome_completo} acabou de ser ocupado. Escolha outro horário livre.`
+        };
+      }
+
+      const valorServico = calcularPrecoVigenteServico(servico);
+      const modalidadeLocal =
+        itemReq?.modalidade_local === "externo" ||
+        args?.modalidade_local === "externo" ||
+        servico.local_prestacao_servico === "externo"
+          ? "externo"
+          : "loja";
+      const valorTaxaDomicilio =
+        modalidadeLocal === "externo"
+          ? Number(servico.taxa_deslocamento_domicilio ?? loja?.taxa_padrao_domicilio ?? 0)
+          : 0;
+
+      itensValidados.push({
+        servico,
+        profSelecionado,
+        dataAg,
+        horaInicioStr,
+        horaFimStr,
+        minInicio,
+        minFim,
+        duracaoMin,
+        valorServico,
+        modalidadeLocal,
+        valorTaxaDomicilio,
+        dataHoraInicioIso: `${dataAg}T${horaInicioStr}:00-03:00`,
+        dataHoraFimIso: `${dataAg}T${horaFimStr}:00-03:00`,
+        observacoesItem: itemReq?.observacoes
+          ? String(itemReq.observacoes).slice(0, 300)
+          : args?.observacoes
+            ? String(args.observacoes).slice(0, 300)
+            : "Agendado via Rubi IA (WhatsApp)"
+      });
     }
 
-    if (!profSelecionado) {
-      return { success: false, erro: "Profissional não encontrado ou indisponível para este horário." };
+    const subtotalServicos = Number(
+      itensValidados.reduce((acc, it) => acc + it.valorServico, 0).toFixed(2)
+    );
+    const taxaPorData = new Map<string, number>();
+    for (const it of itensValidados) {
+      taxaPorData.set(it.dataAg, Math.max(taxaPorData.get(it.dataAg) || 0, it.valorTaxaDomicilio));
     }
-
-    const duracaoMin = Number(profSelecionado.duracao_minutos || servico.duracao_estimada_minutos || 30);
-    const minInicio = converterHoraParaMinutos(horaInicioStr);
-    const minFim = minInicio + duracaoMin;
-    const horaFimStr = converterMinutosParaHora(minFim);
-
-    // Verificar conflito final na agenda
-    const { data: conflitos } = await supabaseAdmin
-      .from("agendamentos_servicos")
-      .select("id, hora_inicio, hora_fim")
-      .eq("loja_id", loja.id)
-      .eq("profissional_id", profSelecionado.id)
-      .eq("data_agendamento", dataAg)
-      .in("status_agendamento", ["agendado", "confirmado", "em_atendimento"]);
-
-    const temConflito = (conflitos || []).some((c: any) => {
-      const ci = converterHoraParaMinutos(c.hora_inicio);
-      const cf = converterHoraParaMinutos(c.hora_fim);
-      return minInicio < cf && minFim > ci;
-    });
-
-    if (temConflito) {
-      return { success: false, erro: `O horário ${horaInicioStr} acabou de ser ocupado. Escolha outro horário livre.` };
-    }
-
-    const precoPromo = Number(servico.preco_promocional || 0);
-    const valorServico = servico.promocao_ativa === true && precoPromo > 0
-      ? precoPromo
-      : Number(servico.preco_venda_varejo || 0);
-    const modalidadeLocal = args?.modalidade_local === "externo" || servico.local_prestacao_servico === "externo"
-      ? "externo"
-      : "loja";
-    const valorTaxaDomicilio = modalidadeLocal === "externo"
-      ? Number(servico.taxa_deslocamento_domicilio ?? loja?.taxa_padrao_domicilio ?? 0)
-      : 0;
-    const valorTotal = Number((valorServico + valorTaxaDomicilio).toFixed(2));
+    const valorTaxaDomicilioTotal = Number(
+      Array.from(taxaPorData.values()).reduce((acc, v) => acc + v, 0).toFixed(2)
+    );
+    const valorTotal = Number((subtotalServicos + valorTaxaDomicilioTotal).toFixed(2));
     const clienteId = clienteIdentificado?.id || null;
     const telefoneNormalizado = normalizarTelefoneComDdi(telefoneCliente);
-    const nomeFinal = clienteIdentificado?.nomeCompleto || String(args?.nome_cliente || "").trim() || "Cliente WhatsApp";
-    const dataHoraInicioIso = `${dataAg}T${horaInicioStr}:00-03:00`;
-    const dataHoraFimIso = `${dataAg}T${horaFimStr}:00-03:00`;
+    const nomeFinal =
+      clienteIdentificado?.nomeCompleto || String(args?.nome_cliente || "").trim() || "Cliente WhatsApp";
 
-    // 1. Criar Pedido financeiro correspondente em public.pedidos
+    // 1. Criar Pedido financeiro único correspondente em public.pedidos
     const { data: novoPedido, error: errPedido } = await supabaseAdmin
       .from("pedidos")
       .insert({
@@ -2835,11 +3183,11 @@ async function criarAgendamentoServicoNoBanco(
         tabela_preco_aplicada: "varejo",
         status: "pendente",
         status_pagamento: "aguardando_pagamento",
-        subtotal: valorServico,
-        subtotal_produtos: valorServico,
+        subtotal: subtotalServicos,
+        subtotal_produtos: subtotalServicos,
         valor_desconto: 0,
         valor_frete: 0,
-        valor_taxa_domicilio: valorTaxaDomicilio,
+        valor_taxa_domicilio: valorTaxaDomicilioTotal,
         valor_total: valorTotal,
         valor_pago: 0,
         saldo_devedor: valorTotal,
@@ -2855,86 +3203,111 @@ async function criarAgendamentoServicoNoBanco(
       return { success: false, erro: "Não foi possível registrar o pedido financeiro do agendamento." };
     }
 
-    // 2. Criar Item do Pedido em public.itens_pedido
-    const { data: itemCriado, error: errItem } = await supabaseAdmin
-      .from("itens_pedido")
-      .insert({
-        pedido_id: novoPedido.id,
-        loja_id: loja.id,
-        produto_id: servico.id,
-        nome_produto: servico.nome,
-        preco_custo_unitario: Number(servico.preco_custo || 0),
-        preco_venda_unitario: valorServico,
-        quantidade: 1,
-        subtotal: valorServico,
-        tipo_item: "servico",
-        tipo_unidade: "un",
-        unidade_medida: "UN",
-        tabela_preco_utilizada: "varejo"
-      })
-      .select("id")
-      .single();
+    // 2. Criar Itens do Pedido em public.itens_pedido
+    const itensPedidoPayload = itensValidados.map((it) => ({
+      pedido_id: novoPedido.id,
+      loja_id: loja.id,
+      produto_id: it.servico.id,
+      nome_produto: it.servico.nome,
+      preco_custo_unitario: Number(it.servico.preco_custo || 0),
+      preco_venda_unitario: it.valorServico,
+      quantidade: 1,
+      subtotal: it.valorServico,
+      tipo_item: "servico",
+      tipo_unidade: "un",
+      unidade_medida: "UN",
+      tabela_preco_utilizada: "varejo"
+    }));
 
-    if (errItem || !itemCriado) {
-      console.error("[WhatsAppWebhook] Erro ao criar item do pedido do agendamento, executando rollback:", errItem?.message);
+    const { data: itensCriados, error: errItem } = await supabaseAdmin
+      .from("itens_pedido")
+      .insert(itensPedidoPayload)
+      .select("id");
+
+    if (errItem || !Array.isArray(itensCriados) || itensCriados.length !== itensValidados.length) {
+      console.error("[WhatsAppWebhook] Erro ao criar itens do pedido do agendamento, executando rollback:", errItem?.message);
+      await supabaseAdmin.from("itens_pedido").delete().eq("pedido_id", novoPedido.id).eq("loja_id", loja.id);
       await supabaseAdmin.from("pedidos").delete().eq("id", novoPedido.id).eq("loja_id", loja.id);
-      return { success: false, erro: "Não foi possível registrar o item de serviço no pedido." };
+      return { success: false, erro: "Não foi possível registrar os itens de serviço no pedido." };
     }
 
-    // 3. Criar Agendamento vinculado em public.agendamentos_servicos
-    const { data: agendamentoCriado, error: errAg } = await supabaseAdmin
-      .from("agendamentos_servicos")
-      .insert({
-        loja_id: loja.id,
-        pedido_id: novoPedido.id,
-        item_pedido_id: itemCriado.id,
-        produto_id: servico.id,
-        profissional_id: profSelecionado.id,
-        cliente_id: clienteId,
-        cliente_nome: nomeFinal,
-        cliente_whatsapp: telefoneNormalizado,
-        data_agendamento: dataAg,
-        hora_inicio: `${horaInicioStr}:00`,
-        hora_fim: `${horaFimStr}:00`,
-        data_hora_inicio: dataHoraInicioIso,
-        data_hora_fim: dataHoraFimIso,
-        modalidade_local: modalidadeLocal,
-        status_agendamento: "confirmado",
-        observacoes: args?.observacoes ? String(args.observacoes).slice(0, 300) : "Agendado via Rubi IA (WhatsApp)"
-      })
-      .select("id, data_agendamento, hora_inicio, hora_fim, token_confirmacao")
-      .single();
+    // 3. Criar Agendamentos vinculados em public.agendamentos_servicos
+    const agendamentosPayload = itensValidados.map((it, idx) => ({
+      loja_id: loja.id,
+      pedido_id: novoPedido.id,
+      item_pedido_id: itensCriados[idx].id,
+      produto_id: it.servico.id,
+      profissional_id: it.profSelecionado.id,
+      cliente_id: clienteId,
+      cliente_nome: nomeFinal,
+      cliente_whatsapp: telefoneNormalizado,
+      data_agendamento: it.dataAg,
+      hora_inicio: `${it.horaInicioStr}:00`,
+      hora_fim: `${it.horaFimStr}:00`,
+      data_hora_inicio: it.dataHoraInicioIso,
+      data_hora_fim: it.dataHoraFimIso,
+      modalidade_local: it.modalidadeLocal,
+      status_agendamento: "confirmado",
+      observacoes: it.observacoesItem
+    }));
 
-    if (errAg || !agendamentoCriado) {
+    const { data: agendamentosCriados, error: errAg } = await supabaseAdmin
+      .from("agendamentos_servicos")
+      .insert(agendamentosPayload)
+      .select("id, data_agendamento, hora_inicio, hora_fim, token_confirmacao");
+
+    if (errAg || !Array.isArray(agendamentosCriados) || agendamentosCriados.length !== itensValidados.length) {
       console.error("[WhatsAppWebhook] Erro ao criar agendamento_servico, executando rollback do pedido:", errAg?.message);
+      await supabaseAdmin.from("agendamentos_servicos").delete().eq("pedido_id", novoPedido.id).eq("loja_id", loja.id);
       await supabaseAdmin.from("itens_pedido").delete().eq("pedido_id", novoPedido.id).eq("loja_id", loja.id);
       await supabaseAdmin.from("pedidos").delete().eq("id", novoPedido.id).eq("loja_id", loja.id);
       return { success: false, erro: "Não foi possível gravar o agendamento na agenda." };
     }
 
-    const linkConfirmacao = agendamentoCriado.token_confirmacao
-      ? `${obterAppBaseUrl(urlPublicaSistema)}/confirmar-agendamento/${agendamentoCriado.token_confirmacao}`
-      : null;
+    const appBaseUrl = obterAppBaseUrl(urlPublicaSistema);
+    const resumoAgendamentos = agendamentosCriados.map((ag: any, idx: number) => {
+      const it = itensValidados[idx];
+      return {
+        agendamento_id: ag.id,
+        item_pedido_id: itensCriados[idx].id,
+        servico_nome: it.servico.nome,
+        profissional_nome: it.profSelecionado.nome_completo,
+        data_agendamento: it.dataAg,
+        data_agendamento_extenso: formatarDataBrNatural(it.dataAg, true),
+        hora_inicio: it.horaInicioStr,
+        hora_inicio_br: formatarHoraBrTexto(it.horaInicioStr),
+        hora_fim: it.horaFimStr,
+        duracao_minutos: it.duracaoMin,
+        valor_servico: it.valorServico,
+        token_confirmacao: ag.token_confirmacao,
+        link_confirmacao: ag.token_confirmacao
+          ? `${appBaseUrl}/confirmar-agendamento/${ag.token_confirmacao}`
+          : null
+      };
+    });
 
+    const primeiro = resumoAgendamentos[0];
     return {
       success: true,
-      agendamento_id: agendamentoCriado.id,
+      multi_agendamentos: resumoAgendamentos.length > 1,
       pedido_id: novoPedido.id,
       numero_pedido: novoPedido.numero_pedido,
-      item_pedido_id: itemCriado.id,
-      servico_nome: servico.nome,
-      profissional_nome: profSelecionado.nome_completo,
-      data_agendamento: dataAg,
-      data_agendamento_extenso: formatarDataBrNatural(dataAg, true),
-      hora_inicio: horaInicioStr,
-      hora_inicio_br: formatarHoraBrTexto(horaInicioStr),
-      hora_fim: horaFimStr,
-      duracao_minutos: duracaoMin,
-      valor_servico: valorServico,
-      valor_taxa_domicilio: valorTaxaDomicilio,
+      valor_servico: subtotalServicos,
+      valor_taxa_domicilio: valorTaxaDomicilioTotal,
       valor_total: valorTotal,
-      token_confirmacao: agendamentoCriado.token_confirmacao,
-      link_confirmacao: linkConfirmacao
+      agendamentos: resumoAgendamentos,
+      agendamento_id: primeiro.agendamento_id,
+      item_pedido_id: primeiro.item_pedido_id,
+      servico_nome: primeiro.servico_nome,
+      profissional_nome: primeiro.profissional_nome,
+      data_agendamento: primeiro.data_agendamento,
+      data_agendamento_extenso: primeiro.data_agendamento_extenso,
+      hora_inicio: primeiro.hora_inicio,
+      hora_inicio_br: primeiro.hora_inicio_br,
+      hora_fim: primeiro.hora_fim,
+      duracao_minutos: primeiro.duracao_minutos,
+      token_confirmacao: primeiro.token_confirmacao,
+      link_confirmacao: primeiro.link_confirmacao
     };
   } catch (err: any) {
     console.error("[WhatsAppWebhook] Exceção em criarAgendamentoServicoNoBanco:", err?.message || err);
@@ -3067,33 +3440,80 @@ async function gerarRespostaGemini(
       const data = await response.json();
       const candidate = data?.candidates?.[0];
       const parts = candidate?.content?.parts || [];
-      const functionCallPart = parts.find((p: any) => p.functionCall);
+      const functionCallParts = parts.filter((p: any) => p?.functionCall);
 
-      // Tratamento de Function Calling (Tools)
-      if (functionCallPart?.functionCall && contextoTool) {
-        const { name, args } = functionCallPart.functionCall;
-        console.log(`[WhatsAppWebhook] Gemini invocou Function Calling: ${name}`, JSON.stringify(args));
+      // Tratamento de Function Calling (Tools) — suporta múltiplas chamadas paralelas na mesma rodada
+      if (functionCallParts.length > 0 && contextoTool) {
+        const calls = functionCallParts.map((p: any) => p.functionCall);
+        console.log(
+          `[WhatsAppWebhook] Gemini invocou ${calls.length} Function Calling(s):`,
+          calls.map((c: any) => c.name).join(", ")
+        );
 
-        if (name === "solicitar_atendente_humano") {
+        const handoffCall = calls.find((c: any) => c.name === "solicitar_atendente_humano");
+        if (handoffCall) {
           await pausarParaHandoffHumano(
             contextoTool.supabaseAdmin,
             contextoTool.loja,
             contextoTool.conversa,
             contextoTool.sessaoId,
-            args?.motivo || "Solicitado pelo cliente via WhatsApp"
+            handoffCall.args?.motivo || "Solicitado pelo cliente via WhatsApp"
           );
           return "Entendido! Estou transferindo seu atendimento para nossa equipe agora mesmo. Um de nossos colaboradores assumirá a conversa por aqui em instantes. Obrigado pela compreensão!";
         }
 
-        if (name === "consultar_horarios_servico" || name === "criar_agendamento_servico") {
-          const resultado = name === "consultar_horarios_servico"
-            ? await consultarHorariosServicoNoBanco(
+        const resultadosPorIndice: Array<Record<string, any>> = new Array(calls.length);
+
+        // Consolidar múltiplas chamadas de criar_agendamento_servico na mesma rodada em um único pedido
+        const indicesCriarAg = calls
+          .map((c: any, idx: number) => (c.name === "criar_agendamento_servico" ? idx : -1))
+          .filter((idx: number) => idx >= 0);
+
+        if (indicesCriarAg.length > 1) {
+          const itensConsolidados: any[] = [];
+          for (const idx of indicesCriarAg) {
+            const a = calls[idx].args || {};
+            if (Array.isArray(a.agendamentos) && a.agendamentos.length > 0) {
+              itensConsolidados.push(...a.agendamentos);
+            } else {
+              itensConsolidados.push(a);
+            }
+          }
+          const primeiraArgs = calls[indicesCriarAg[0]].args || {};
+          const resConsolidado = await criarAgendamentoServicoNoBanco(
+            contextoTool.supabaseAdmin,
+            contextoTool.loja,
+            contextoTool.fromCliente,
+            contextoTool.clienteIdentificado || null,
+            {
+              ...primeiraArgs,
+              agendamentos: itensConsolidados
+            },
+            contextoTool.urlPublicaSistema
+          );
+          for (const idx of indicesCriarAg) {
+            resultadosPorIndice[idx] = resConsolidado;
+          }
+        }
+
+        // Executar demais chamadas (consultas em paralelo; criação única e pedidos)
+        await Promise.all(
+          calls.map(async (call: any, idx: number) => {
+            if (resultadosPorIndice[idx]) return;
+            const { name, args } = call;
+
+            if (name === "consultar_horarios_servico") {
+              resultadosPorIndice[idx] = await consultarHorariosServicoNoBanco(
                 contextoTool.supabaseAdmin,
                 contextoTool.loja,
                 args,
                 contextoTool.urlPublicaSistema
-              )
-            : await criarAgendamentoServicoNoBanco(
+              );
+              return;
+            }
+
+            if (name === "criar_agendamento_servico") {
+              resultadosPorIndice[idx] = await criarAgendamentoServicoNoBanco(
                 contextoTool.supabaseAdmin,
                 contextoTool.loja,
                 contextoTool.fromCliente,
@@ -3101,151 +3521,186 @@ async function gerarRespostaGemini(
                 args,
                 contextoTool.urlPublicaSistema
               );
+              return;
+            }
 
-          try {
-            const payloadSegundoTurno = {
-              systemInstruction: {
-                parts: [{ text: systemInstructionText }]
-              },
-              contents: [
-                ...contents,
-                candidate.content,
-                {
-                  role: "function",
-                  parts: [
-                    {
-                      functionResponse: {
-                        name,
-                        response: {
-                          name,
-                          content: resultado
-                        }
-                      }
+            if (name === "registrar_pedido") {
+              resultadosPorIndice[idx] = await salvarPedidoNoBanco(
+                contextoTool.supabaseAdmin,
+                contextoTool.loja,
+                contextoTool.fromCliente,
+                args,
+                contextoTool.sessaoId,
+                contextoTool.clienteIdentificado
+              );
+              return;
+            }
+
+            resultadosPorIndice[idx] = { success: false, erro: `Ferramenta desconhecida: ${name}` };
+          })
+        );
+
+        const functionResponseParts = calls.map((call: any, idx: number) => ({
+          functionResponse: {
+            name: call.name,
+            response: {
+              name: call.name,
+              content: resultadosPorIndice[idx]
+            }
+          }
+        }));
+
+        try {
+          const payloadSegundoTurno = {
+            systemInstruction: {
+              parts: [{ text: systemInstructionText }]
+            },
+            contents: [
+              ...contents,
+              candidate.content,
+              {
+                role: "function",
+                parts: functionResponseParts
+              }
+            ],
+            generationConfig: {
+              temperature: 0.3,
+              maxOutputTokens: 1200
+            }
+          };
+
+          const respTurno2 = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payloadSegundoTurno)
+          });
+
+          if (respTurno2.ok) {
+            const data2 = await respTurno2.json();
+            const textoFinal = data2?.candidates?.[0]?.content?.parts?.[0]?.text;
+            if (textoFinal && textoFinal.trim()) {
+              let respostaFinal = normalizarDatasIsoNoTexto(textoFinal.trim());
+              const linksConfirmacao: string[] = [];
+
+              for (let i = 0; i < calls.length; i++) {
+                if (calls[i].name !== "criar_agendamento_servico") continue;
+                const resAg = resultadosPorIndice[i];
+                if (!resAg?.success) continue;
+                if (Array.isArray(resAg.agendamentos)) {
+                  for (const ag of resAg.agendamentos) {
+                    if (ag?.link_confirmacao && !linksConfirmacao.includes(ag.link_confirmacao)) {
+                      linksConfirmacao.push(ag.link_confirmacao);
                     }
-                  ]
+                  }
+                } else if (resAg.link_confirmacao && !linksConfirmacao.includes(resAg.link_confirmacao)) {
+                  linksConfirmacao.push(resAg.link_confirmacao);
                 }
-              ],
-              generationConfig: {
-                temperature: 0.3,
-                maxOutputTokens: 1200
               }
-            };
 
-            const respTurno2 = await fetch(url, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(payloadSegundoTurno)
-            });
-
-            if (respTurno2.ok) {
-              const data2 = await respTurno2.json();
-              const textoFinal = data2?.candidates?.[0]?.content?.parts?.[0]?.text;
-              if (textoFinal && textoFinal.trim()) {
-                let respostaFinal = normalizarDatasIsoNoTexto(textoFinal.trim());
-                if (
-                  name === "criar_agendamento_servico" &&
-                  resultado.success &&
-                  resultado.link_confirmacao &&
-                  !respostaFinal.includes(resultado.link_confirmacao)
-                ) {
-                  respostaFinal += `\n\n🔗 Consultar, remarcar ou cancelar: ${resultado.link_confirmacao}`;
-                }
-                return respostaFinal;
+              const linksFaltantes = linksConfirmacao.filter((l) => !respostaFinal.includes(l));
+              if (linksFaltantes.length > 0) {
+                respostaFinal += `\n\n🔗 Consultar, remarcar ou cancelar:\n${linksFaltantes.join("\n")}`;
               }
-            }
-          } catch (errTurno2: any) {
-            console.warn(`[WhatsAppWebhook] Aviso ao chamar 2º turno de ${name}:`, errTurno2?.message);
-          }
 
-          if (name === "criar_agendamento_servico") {
-            if (resultado.success) {
-              const dataBr = resultado.data_agendamento_extenso || formatarDataBrNatural(resultado.data_agendamento, true);
-              const horaBr = resultado.hora_inicio_br || formatarHoraBrTexto(resultado.hora_inicio);
-              const blocoLink = resultado.link_confirmacao
-                ? `\n\n🔗 Consultar, remarcar ou cancelar: ${resultado.link_confirmacao}`
-                : "";
-              return `✅ Tudo certo! Agendei seu *${resultado.servico_nome}* com *${resultado.profissional_nome}* para *${dataBr}, às ${horaBr}*.${blocoLink}\n\nQualquer dúvida ou ajuste, é só chamar por aqui!`;
+              return respostaFinal;
             }
-            return `Não consegui finalizar esse horário agora: ${resultado.erro || "verifique os horários disponíveis e tente novamente."}`;
+          } else {
+            const errT2 = await respTurno2.text().catch(() => "");
+            console.warn(`[WhatsAppWebhook] 2º turno HTTP ${respTurno2.status}:`, errT2.slice(0, 220));
           }
-
-          if (resultado.success) {
-            const dataBr = resultado.data_agendamento_extenso || formatarDataBrNatural(resultado.data_agendamento, true);
-            const valorBr = Number(resultado.valor || 0).toFixed(2).replace(".", ",");
-            const nomesDisponiveis = (resultado.profissionais_disponiveis || []) as string[];
-            if (nomesDisponiveis.length > 0) {
-              const listaNomes = formatarListaNomesBr(nomesDisponiveis);
-              return `Para *${resultado.servico_nome}* (R$ ${valorBr}, cerca de ${resultado.duracao_minutos} min) em *${dataBr}*, temos disponíveis *${listaNomes}*. Qual horário você gostaria? É só me falar que eu agendo para você!\n\nSe preferir ver a grade completa: ${resultado.link_agendamento_online}`;
-            }
-            return `Para *${resultado.servico_nome}* (R$ ${valorBr}) em *${dataBr}*, não encontrei horários livres no momento. Se quiser, me diga outro dia ou confira direto no link: ${resultado.link_agendamento_online}`;
-          }
-          return resultado.erro || "Não consegui consultar os horários no momento.";
+        } catch (errTurno2: any) {
+          console.warn("[WhatsAppWebhook] Aviso ao chamar 2º turno de Function Calling:", errTurno2?.message);
         }
 
-        if (name === "registrar_pedido") {
-          const resultado = await salvarPedidoNoBanco(
-            contextoTool.supabaseAdmin,
-            contextoTool.loja,
-            contextoTool.fromCliente,
-            args,
-            contextoTool.sessaoId,
-            contextoTool.clienteIdentificado
-          );
+        // Fallbacks resilientes multi-serviço caso o 2º turno do Gemini falhe
+        const resultadosAg = calls
+          .map((c: any, i: number) => (c.name === "criar_agendamento_servico" ? resultadosPorIndice[i] : null))
+          .filter(Boolean);
 
-          // Segundo turno: informar o Gemini sobre o resultado da gravação do pedido para gerar a mensagem final amigável
-          try {
-            const payloadSegundoTurno = {
-              systemInstruction: {
-                parts: [{ text: systemInstructionText }]
-              },
-              contents: [
-                ...contents,
-                candidate.content,
-                {
-                  role: "function",
-                  parts: [
-                    {
-                      functionResponse: {
-                        name: "registrar_pedido",
-                        response: {
-                          name: "registrar_pedido",
-                          content: resultado
-                        }
-                      }
-                    }
-                  ]
-                }
-              ],
-              generationConfig: {
-                temperature: 0.3,
-                maxOutputTokens: 1200
-              }
-            };
-
-            const respTurno2 = await fetch(url, {
-              method: "POST",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify(payloadSegundoTurno)
+        if (resultadosAg.length > 0) {
+          const resAg = resultadosAg[0]!;
+          if (resAg.success) {
+            const listaAgs: any[] = Array.isArray(resAg.agendamentos) && resAg.agendamentos.length > 0
+              ? resAg.agendamentos
+              : [resAg];
+            const linhas = listaAgs.map((ag: any) => {
+              const dataBr = ag.data_agendamento_extenso || formatarDataBrNatural(ag.data_agendamento, true);
+              const horaBr = ag.hora_inicio_br || formatarHoraBrTexto(ag.hora_inicio);
+              return `• *${ag.servico_nome}* com *${ag.profissional_nome}* — *${dataBr}, às ${horaBr}*`;
             });
+            const links = Array.from(
+              new Set(listaAgs.map((ag: any) => ag.link_confirmacao).filter(Boolean))
+            );
+            const blocoLink = links.length > 0
+              ? `\n\n🔗 Consultar, remarcar ou cancelar:\n${links.join("\n")}`
+              : "";
+            const cabecalho = listaAgs.length > 1
+              ? "✅ Tudo certo! Seus agendamentos foram confirmados:"
+              : "✅ Tudo certo! Agendamento confirmado:";
+            return `${cabecalho}\n\n${linhas.join("\n")}${blocoLink}\n\nQualquer dúvida ou ajuste, é só chamar por aqui!`;
+          }
+          return `Não consegui finalizar o agendamento agora: ${resAg.erro || "verifique os horários disponíveis e tente novamente."}`;
+        }
 
-            if (respTurno2.ok) {
-              const data2 = await respTurno2.json();
-              const textoFinal = data2?.candidates?.[0]?.content?.parts?.[0]?.text;
-              if (textoFinal && textoFinal.trim()) {
-                return textoFinal.trim();
-              }
+        const resultadosConsulta = calls
+          .map((c: any, i: number) => (c.name === "consultar_horarios_servico" ? resultadosPorIndice[i] : null))
+          .filter(Boolean);
+
+        if (resultadosConsulta.length > 0) {
+          const todosServicosConsulta: any[] = [];
+          const servicosSemData: any[] = [];
+          let linkCat = "";
+
+          for (const rc of resultadosConsulta) {
+            if (rc.link_agendamento_online) linkCat = rc.link_agendamento_online;
+            if (!rc.success) continue;
+            if (rc.data_nao_informada && Array.isArray(rc.servicos_encontrados)) {
+              servicosSemData.push(...rc.servicos_encontrados);
+            } else if (rc.multi_servicos && Array.isArray(rc.servicos)) {
+              todosServicosConsulta.push(...rc.servicos);
+            } else if (rc.servico_nome) {
+              todosServicosConsulta.push(rc);
             }
-          } catch (errTurno2: any) {
-            console.warn("[WhatsAppWebhook] Aviso ao chamar 2º turno do tool:", errTurno2?.message);
           }
 
-          // Fallback resiliente garantido caso o 2º turno da IA não responda
+          if (servicosSemData.length > 0 && todosServicosConsulta.length === 0) {
+            const listaSvs = servicosSemData.map((s: any) => {
+              const valBr = Number(s.valor || 0).toFixed(2).replace(".", ",");
+              return `• *${s.servico_nome}* (R$ ${valBr}, cerca de ${s.duracao_minutos} min)`;
+            });
+            return `Claro! Encontrei aqui os serviços que você pediu:\n\n${listaSvs.join("\n")}\n\nPara qual dia (e turno, se preferir) você gostaria de agendar?`;
+          }
+
+          if (todosServicosConsulta.length > 0) {
+            const blocos = todosServicosConsulta.map((sv: any) => {
+              const dataBr = sv.data_agendamento_extenso || formatarDataBrNatural(sv.data_agendamento, true);
+              const disponiveis = (sv.profissionais_disponiveis || []) as string[];
+              if (disponiveis.length > 0) {
+                return `• *${sv.servico_nome}* em *${dataBr}*: disponíveis *${formatarListaNomesBr(disponiveis)}*`;
+              }
+              if (sv.proxima_data_disponivel) {
+                const prox = sv.proxima_data_disponivel;
+                const proxNomes = formatarListaNomesBr(prox.profissionais_disponiveis || []);
+                return `• *${sv.servico_nome}*: sem vagas em *${dataBr}*, próximo dia livre é *${prox.data_agendamento_extenso}* com *${proxNomes}*`;
+              }
+              return `• *${sv.servico_nome}*: sem horários livres em *${dataBr}*`;
+            });
+            const sufixoLink = linkCat ? `\n\nSe preferir ver a grade completa: ${linkCat}` : "";
+            return `${blocos.join("\n")}\n\nQual dia e horário você prefere? É só me falar que eu agendo para você!${sufixoLink}`;
+          }
+
+          const primeiroErro = resultadosConsulta.find((rc: any) => !rc.success)?.erro;
+          return primeiroErro || "Não consegui consultar os horários no momento.";
+        }
+
+        const idxPedido = calls.findIndex((c: any) => c.name === "registrar_pedido");
+        if (idxPedido >= 0) {
+          const resultado = resultadosPorIndice[idxPedido];
           if (resultado.success) {
             const freteTxt = resultado.valor_frete ? `R$ ${resultado.valor_frete.toFixed(2)}` : "Grátis";
             return `🎉 *Pedido #${resultado.numero_pedido} Confirmado com Sucesso!*\n\n• *Subtotal:* R$ ${resultado.subtotal?.toFixed(2)}\n• *Taxa de Entrega:* ${freteTxt}\n• *Total Geral:* *R$ ${resultado.valor_total?.toFixed(2)}*\n• *Forma de Pagamento:* ${String(resultado.forma_pagamento || "pix").toUpperCase()}\n• *Tempo Estimado:* ${resultado.tempo_estimado}\n\nNossa equipe já recebeu seu pedido na Rubi e está separando tudo com muito carinho!`;
-          } else {
-            return `Ops! Tivemos uma pequena divergência ao registrar seu pedido: ${resultado.erro || "Por favor, confirme os itens novamente com a gente."}`;
           }
+          return `Ops! Tivemos uma pequena divergência ao registrar seu pedido: ${resultado.erro || "Por favor, confirme os itens novamente com a gente."}`;
         }
       }
 
@@ -3699,15 +4154,19 @@ ${catalogoFormatado}
 
 3. DIFERENCIAÇÃO ESTRITA ENTRE SERVIÇOS E PRODUTOS:
    - **SERVIÇOS ([SERVIÇO | Agendável]):** Serviços NÃO têm controle de estoque. NUNCA diga que um serviço está "esgotado" ou "sem estoque"!
-   - Quando o cliente pedir ou perguntar sobre um **serviço** (ex: "Corte Masculino"):
-     1) Informe o valor, a duração estimada e acione imediatamente a ferramenta \`consultar_horarios_servico\` para consultar a agenda real para a data desejada (ou para hoje ${formatarDataBrNatural(hojeFortaleza.dataIso, true)} se não especificada).
-     2) **REGRA DE OURO DA DISPONIBILIDADE:** Por padrão, cite **APENAS os nomes das profissionais disponíveis** naquele dia de forma natural e acolhedora (ex: *"Para corte masculino (R$ 78,00, cerca de 45 min) na segunda-feira, dia 7 de dezembro, temos disponíveis a Martinha, a Netinha e a Nira. Qual horário você gostaria? É só me falar que eu agendo para você!"*), junto com o link do Catálogo/Agendamento Online (${catalogoLink}) para quem quiser ver a grade completa.
-     3) **SOMENTE** liste os horários individuais de cada profissional se o cliente pedir explicitamente (ex: *"quais horários a Netinha tem?"*, *"me passa os horários livres"*).
+   - **COMPREENSÃO INTEGRAL DE MÚLTIPLOS SERVIÇOS:** Leia TODA a mensagem ou áudio do cliente (e o histórico da sessão) e identifique **TODOS os serviços, datas, turnos e profissionais mencionados** (ex: *Corte Feminino*, *Manicure* e *Pedicure* na mesma mensagem). Nunca ignore o 2º ou 3º serviço citado!
+   - Quando o cliente pedir ou perguntar sobre um ou mais **serviços**:
+     1) **NUNCA ASSUMA "HOJE" SEM DATA:** Se o cliente NÃO informou data nem dia da semana, **NÃO** consulte a data de hoje por conta própria! Chame \`consultar_horarios_servico\` passando \`servicos\` (sem \`data_agendamento\`) ou confirme todos os serviços solicitados (com valores e duração na 1ª menção) e pergunte de forma acolhedora **para qual dia (e turno, se preferir)** ele gostaria de agendar.
+     2) Quando o cliente informar a data/dia desejado (hoje ${formatarDataBrNatural(hojeFortaleza.dataIso, true)}, amanhã, segunda-feira, etc.), consulte a disponibilidade de **TODOS** os serviços solicitados na mesma chamada via \`consultar_horarios_servico\` (usando \`servicos\` com todos os itens).
+     3) **REGRA DE OURO DA DISPONIBILIDADE:** Por padrão, cite **APENAS os nomes das profissionais disponíveis** para cada serviço naquele dia de forma natural e acolhedora (ex: *"Para corte masculino na segunda-feira, dia 7 de dezembro, temos disponíveis a Martinha, a Netinha e a Nira. Qual horário você gostaria? É só me falar que eu agendo para você!"*), junto com o link do Catálogo/Agendamento Online (${catalogoLink}) para quem quiser ver a grade completa.
+     4) **PRÓXIMO DIA LIVRE PROATIVO:** Se a data pedida estiver lotada para algum serviço e a ferramenta retornar \`proxima_data_disponivel\`, avise que não há mais vagas na data pedida e já sugira proativamente a próxima data livre com as profissionais disponíveis de cada serviço!
+     5) **SOMENTE** liste os horários individuais de cada profissional se o cliente pedir explicitamente (ex: *"quais horários a Netinha tem?"*, *"me passa os horários livres"*).
    - **PRODUTOS FÍSICOS ([PRODUTO | ...]):** Apenas produtos físicos validam estoque. Se um produto estiver marcado com [ESGOTADO NO MOMENTO], informe educadamente a indisponibilidade e sugira alternativas similares ativas no catálogo.
 
 4. COMUNICAÇÃO NATURAL PARA WHATSAPP (PADRÃO BRASILEIRO):
    - Mensagens curtas, acolhedoras, naturais e fáceis de ler no celular.
    - **PROIBIÇÃO DE DATA ISO:** NUNCA escreva datas no formato \`AAAA-MM-DD\` (como \`2026-12-07\`) para o cliente! Escreva sempre no formato brasileiro natural por extenso com dia da semana (ex: *"segunda-feira, dia 7 de dezembro"*).
+   - **NÃO REPETIR PREÇO/DURAÇÃO TODA RODADA:** Depois que o valor e a duração dos serviços já foram informados na primeira resposta da conversa, não os repita nas mensagens seguintes de escolha de data, horário ou confirmação.
    - Formate horários de forma natural brasileira (ex: *"9h"*, *"9h30"*, *"14h"*).
    - Na confirmação de agendamento, use frase fluida e humana (ex: *"✅ Tudo certo! Agendei seu *Corte Masculino* com a *Netinha* para *segunda-feira, dia 7 de dezembro, às 9h*."*), seguida do \`link_confirmacao\` e encerramento cordial.
    - Use negrito com moderação para destacar nomes de itens, horários e valores (ex: *Corte Masculino*, *R$ 40,00*).
@@ -3715,7 +4174,7 @@ ${catalogoFormatado}
 
 5. CONDUÇÃO DO ATENDIMENTO:
    - **Para Produtos:** Confirme itens/variações/quantidades -> confirme entrega ou retirada (se já houver endereço cadastrado, apenas confirme se deseja usar o endereço cadastrado) -> confirme forma de pagamento -> apresente resumo e acione \`registrar_pedido\`.
-   - **Para Serviços:** Informe valor, duração e profissionais -> consulte horários reais com \`consultar_horarios_servico\` -> confirme profissional, data e horário -> acione \`criar_agendamento_servico\` (sem pedir novamente o nome completo se o cliente já for cadastrado) e sempre envie também o \`link_confirmacao\` retornado pela ferramenta para o cliente consultar, remarcar ou cancelar (além do link do catálogo ${catalogoLink} quando útil).
+   - **Para Serviços:** Entenda TODOS os serviços pedidos -> se faltar data, pergunte dia/turno sem consultar hoje -> com a data, consulte todos os serviços juntos em \`consultar_horarios_servico\` -> confirme profissionais e horários -> acione \`criar_agendamento_servico\` (usando \`agendamentos: [...]\` quando houver múltiplos serviços para gravar todos no mesmo pedido, sem pedir nome completo novamente se já cadastrado) e envie também o \`link_confirmacao\` retornado para o cliente consultar, remarcar ou cancelar.
    - **Transbordo Humano:** Se o cliente pedir para falar com um atendente humano ou demonstrar insatisfação recorrente, acione \`solicitar_atendente_humano\`.
 
 6. USO DE FERRAMENTAS / FUNCTION CALLING:
