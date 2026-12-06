@@ -1686,26 +1686,91 @@ function validarAssinaturaMp3(bytes: Uint8Array): boolean {
 }
 
 /**
- * Prepara PCM 16-bit LE mono com comprimento par, fade-out linear de 50 ms (1200 samples em 24 kHz)
- * e cauda de silêncio absoluto de 300 ms (7200 samples = 14400 bytes 0x00) para zerar chiados de borda.
+ * Extrai exatamente os bytes PCM 16-bit de container WAV (respeitando tamanho real do chunk "data"
+ * e descartando qualquer metadado posterior) ou retorna o buffer PCM bruto.
+ */
+function extrairPcmDeWavOuBruto(
+  rawBytes: Uint8Array,
+  ehWav: boolean
+): { pcmBytes: Uint8Array; sampleRateWav: number | null } {
+  if (!ehWav || rawBytes.byteLength <= 44) {
+    return { pcmBytes: rawBytes, sampleRateWav: null };
+  }
+
+  const headerRiff = String.fromCharCode(rawBytes[0], rawBytes[1], rawBytes[2], rawBytes[3]);
+  const headerWave = String.fromCharCode(rawBytes[8], rawBytes[9], rawBytes[10], rawBytes[11]);
+  if (headerRiff !== "RIFF" || headerWave !== "WAVE") {
+    return { pcmBytes: rawBytes.subarray(44), sampleRateWav: null };
+  }
+
+  const view = new DataView(rawBytes.buffer, rawBytes.byteOffset, rawBytes.byteLength);
+  let sampleRateWav: number | null = null;
+  let offset = 12;
+
+  while (offset + 8 <= rawBytes.byteLength) {
+    const chunkId = String.fromCharCode(
+      rawBytes[offset],
+      rawBytes[offset + 1],
+      rawBytes[offset + 2],
+      rawBytes[offset + 3]
+    );
+    const chunkSize = view.getUint32(offset + 4, true);
+    const dataStart = offset + 8;
+
+    if (chunkId === "fmt " && chunkSize >= 16 && dataStart + 16 <= rawBytes.byteLength) {
+      sampleRateWav = view.getUint32(dataStart + 4, true);
+    } else if (chunkId === "data") {
+      const dataEnd = Math.min(rawBytes.byteLength, dataStart + chunkSize);
+      return { pcmBytes: rawBytes.subarray(dataStart, dataEnd), sampleRateWav };
+    }
+
+    const paddedSize = chunkSize + (chunkSize % 2);
+    if (paddedSize <= 0 && chunkSize === 0) break;
+    offset = dataStart + paddedSize;
+  }
+
+  return { pcmBytes: rawBytes.subarray(44), sampleRateWav };
+}
+
+/**
+ * Remove eventual ruído residual de vocoder no final, aplica fade-out linear nos últimos 50 ms
+ * (1200 samples em 24 kHz) e anexa 200 ms de silêncio absoluto (0x00) antes da codificação MP3.
  */
 function prepararPcm16ComFadeESilencio(
   pcmBytes: Uint8Array,
   sampleRate: number
 ): Int16Array | null {
   const evenByteLen = pcmBytes.byteLength - (pcmBytes.byteLength % 2);
-  const numSamples = evenByteLen / 2;
-  if (numSamples <= 0) return null;
+  const numSamplesBruto = evenByteLen / 2;
+  if (numSamplesBruto <= 0) return null;
 
-  const fadeTargetSamples = Math.max(1, Math.round((sampleRate * 50) / 1000)); // 1200 samples (2400 bytes) em 24 kHz
+  const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, evenByteLen);
+  const rawSamples = new Int16Array(numSamplesBruto);
+  for (let i = 0; i < numSamplesBruto; i++) {
+    rawSamples[i] = view.getInt16(i * 2, true);
+  }
+
+  // Preservar até o último ponto audível (> 350) + 80 ms de folga natural para remover ruído residual no fim
+  const limiarVoz = 350;
+  let ultimoIndiceAudivel = -1;
+  for (let i = numSamplesBruto - 1; i >= 0; i--) {
+    if (Math.abs(rawSamples[i]) >= limiarVoz) {
+      ultimoIndiceAudivel = i;
+      break;
+    }
+  }
+  const margemFimSamples = Math.round((sampleRate * 80) / 1000);
+  const numSamples =
+    ultimoIndiceAudivel >= 0
+      ? Math.min(numSamplesBruto, ultimoIndiceAudivel + 1 + margemFimSamples)
+      : numSamplesBruto;
+
+  const fadeTargetSamples = Math.max(1, Math.round((sampleRate * 50) / 1000)); // 1200 samples (50 ms em 24 kHz)
   const fadeSamples = Math.min(numSamples, fadeTargetSamples);
-  const silenceSamples = Math.max(1, Math.round((sampleRate * 300) / 1000)); // 7200 samples (14400 bytes) em 24 kHz
+  const silenceSamples = Math.max(1, Math.round((sampleRate * 200) / 1000)); // 4800 samples (200 ms em 24 kHz)
 
   const samplesComSilencio = new Int16Array(numSamples + silenceSamples); // cauda inicializada em 0x00
-  const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, evenByteLen);
-  for (let i = 0; i < numSamples; i++) {
-    samplesComSilencio[i] = view.getInt16(i * 2, true);
-  }
+  samplesComSilencio.set(rawSamples.subarray(0, numSamples), 0);
 
   for (let k = 0; k < fadeSamples; k++) {
     const idx = numSamples - fadeSamples + k;
@@ -1717,36 +1782,24 @@ function prepararPcm16ComFadeESilencio(
 }
 
 /**
- * Empacota amostras PCM 16-bit LE mono (já com cauda de silêncio) em container RIFF/WAV padrão.
+ * Converte PCM 24 kHz (MPEG-2) para 48 kHz (MPEG-1 Layer III padrão) por interpolação linear 2x
+ * para eliminar distorções e estalos de fim de stream no @breezystack/lamejs.
  */
-function empacotarPcm16EmWav(samples: Int16Array, sampleRate: number): Uint8Array {
-  const totalPcmBytesWithSilence = samples.length * 2;
-  const wavBuffer = new ArrayBuffer(44 + totalPcmBytesWithSilence);
-  const view = new DataView(wavBuffer);
-  const writeStr = (offset: number, texto: string) => {
-    for (let i = 0; i < texto.length; i++) {
-      view.setUint8(offset + i, texto.charCodeAt(i));
-    }
-  };
-
-  writeStr(0, "RIFF");
-  view.setUint32(4, 36 + totalPcmBytesWithSilence, true);
-  writeStr(8, "WAVE");
-  writeStr(12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true); // PCM linear
-  view.setUint16(22, 1, true); // mono
-  view.setUint32(24, sampleRate, true);
-  view.setUint32(28, sampleRate * 2, true);
-  view.setUint16(32, 2, true);
-  view.setUint16(34, 16, true);
-  writeStr(36, "data");
-  view.setUint32(40, totalPcmBytesWithSilence, true);
-
-  for (let i = 0; i < samples.length; i++) {
-    view.setInt16(44 + i * 2, samples[i], true);
+function upsamplePcm16Para48kHz(
+  samples: Int16Array,
+  sampleRate: number
+): { samples: Int16Array; sampleRate: number } {
+  if (sampleRate !== 24000) {
+    return { samples, sampleRate };
   }
-  return new Uint8Array(wavBuffer);
+  const out = new Int16Array(samples.length * 2);
+  for (let i = 0; i < samples.length; i++) {
+    const atual = samples[i];
+    const prox = i + 1 < samples.length ? samples[i + 1] : 0;
+    out[i * 2] = atual;
+    out[i * 2 + 1] = Math.round((atual + prox) / 2);
+  }
+  return { samples: out, sampleRate: 48000 };
 }
 
 async function sintetizarAudioGeminiTts(
@@ -1830,14 +1883,15 @@ async function sintetizarAudioGeminiTts(
           console.error("[RUBI TTS ERROR]", `MP3 direto falhou na validação de cabeçalho/tamanho (${rawBytes.length} bytes, header=${headerHex}).`);
           continue;
         }
-        return { bytes: rawBytes, mimeType: "audio/mpeg", filename: "rubi-resposta.mp3" };
+        return { bytes: rawBytes, mimeType: "audio/mpeg", filename: "resposta_rubi.mp3" };
       }
 
       if (mimeLower.includes("pcm") || mimeLower.includes("l16") || (mimeLower.includes("wav") && rawBytes.length > 44)) {
         const ehWav = mimeLower.includes("wav") && rawBytes.length > 44;
-        const pcmBytes = ehWav ? rawBytes.subarray(44) : rawBytes;
+        const { pcmBytes, sampleRateWav } = extrairPcmDeWavOuBruto(rawBytes, ehWav);
         const rateMatch = mimeRaw.match(/rate=(\d+)/i);
-        const sampleRate = !ehWav && rateMatch?.[1] ? parseInt(rateMatch[1], 10) : 24000;
+        const sampleRateEntrada =
+          sampleRateWav || (!ehWav && rateMatch?.[1] ? parseInt(rateMatch[1], 10) : 24000);
 
         let mp3Bytes: Uint8Array;
         try {
@@ -1847,14 +1901,13 @@ async function sintetizarAudioGeminiTts(
             continue;
           }
 
-          const samples = prepararPcm16ComFadeESilencio(pcmBytes, sampleRate);
-          if (!samples) {
+          const samplesPreparados = prepararPcm16ComFadeESilencio(pcmBytes, sampleRateEntrada);
+          if (!samplesPreparados) {
             console.error("[RUBI TTS ERROR]", `PCM vazio ou inválido (${pcmBytes.byteLength} bytes).`);
             continue;
           }
 
-          // Garante integridade de bytes WAV e evita aliasing de buffer ao codificar MP3 para upload na Meta Cloud API
-          void empacotarPcm16EmWav;
+          const { samples, sampleRate } = upsamplePcm16Para48kHz(samplesPreparados, sampleRateEntrada);
           const mp3enc = new Mp3Encoder(1, sampleRate, 128);
           const blockSize = 1152;
           const mp3Chunks: Uint8Array[] = [];
@@ -1903,7 +1956,7 @@ async function sintetizarAudioGeminiTts(
           continue;
         }
 
-        return { bytes: mp3Bytes, mimeType: "audio/mpeg", filename: "rubi-resposta.mp3" };
+        return { bytes: mp3Bytes, mimeType: "audio/mpeg", filename: "resposta_rubi.mp3" };
       }
 
       if (rawBytes.length <= 1000) {
@@ -3641,6 +3694,23 @@ async function criarAgendamentoServicoNoBanco(
   sessaoId?: string | null,
   textoContextoRecente?: string | null
 ): Promise<Record<string, any>> {
+  const registrarErroPreMarcacao = async (etapa: string, errObj: any) => {
+    const msg = String(errObj?.message || errObj || "Erro desconhecido").slice(0, 260);
+    const details = errObj?.details ? String(errObj.details).slice(0, 180) : "";
+    const code = errObj?.code ? String(errObj.code) : "";
+    const resumo = `[${etapa}]${code ? ` code=${code}` : ""} msg=${msg}${details ? ` details=${details}` : ""}`.slice(0, 500);
+    console.error("[WhatsAppWebhook] erro_pre_marcacao_agendamento:", resumo);
+    try {
+      await supabaseAdmin.from("sistema_logs").insert({
+        loja_id: loja.id,
+        nivel: "ERROR",
+        origem: "whatsapp-webhook",
+        contexto: "erro_pre_marcacao_agendamento",
+        mensagem: resumo
+      });
+    } catch (_) {}
+  };
+
   try {
     const itensSolicitadosRaw: any[] =
       Array.isArray(args?.agendamentos) && args.agendamentos.length > 0
@@ -3956,7 +4026,6 @@ async function criarAgendamentoServicoNoBanco(
       const horaFimStr = converterMinutosParaHora(minFim);
 
       // Verificar conflito final na agenda do banco (considera agendados e pré-agendados vigentes de outros)
-      const foneNormCheck = normalizarTelefoneComDdi(telefoneCliente);
       const { data: conflitos } = await supabaseAdmin
         .from("agendamentos_servicos")
         .select("id, hora_inicio, hora_fim, status_agendamento, expira_em, whatsapp_sessao_id, cliente_whatsapp")
@@ -4009,7 +4078,6 @@ async function criarAgendamentoServicoNoBanco(
         }
       }
 
-      const clienteIdCheck = clienteIdentificado?.id || null;
       if (clienteIdCheck || foneNormCheck) {
         const { data: agsClienteDia } = await supabaseAdmin
           .from("agendamentos_servicos")
@@ -4150,6 +4218,7 @@ async function criarAgendamentoServicoNoBanco(
         .select("id, numero_pedido, subtotal, valor_taxa_domicilio, valor_total")
         .single();
       if (errUpdPed || !pedAtualizado) {
+        await registrarErroPreMarcacao("update_pedido_pre_venda", errUpdPed);
         return { success: false, erro: "Não foi possível atualizar a pré-reserva de agendamento." };
       }
       novoPedido = pedAtualizado;
@@ -4183,7 +4252,7 @@ async function criarAgendamentoServicoNoBanco(
         .single();
 
       if (errPedido || !pedCriado) {
-        console.error("[WhatsAppWebhook] Erro ao criar pedido do pré-agendamento:", errPedido?.message);
+        await registrarErroPreMarcacao("insert_pedido_pre_venda", errPedido);
         return { success: false, erro: "Não foi possível registrar o pedido financeiro do pré-agendamento." };
       }
       novoPedido = pedCriado;
@@ -4211,7 +4280,7 @@ async function criarAgendamentoServicoNoBanco(
       .select("id");
 
     if (errItem || !Array.isArray(itensCriados) || itensCriados.length !== itensValidados.length) {
-      console.error("[WhatsAppWebhook] Erro ao criar itens do pedido do pré-agendamento:", errItem?.message);
+      await registrarErroPreMarcacao("insert_itens_pedido_pre_venda", errItem);
       if (!pedidoPreExistente) {
         await supabaseAdmin.from("itens_pedido").delete().eq("pedido_id", novoPedido.id).eq("loja_id", loja.id);
         await supabaseAdmin.from("pedidos").delete().eq("id", novoPedido.id).eq("loja_id", loja.id);
@@ -4236,7 +4305,7 @@ async function criarAgendamentoServicoNoBanco(
       hora_fim: `${it.horaFimStr}:00`,
       data_hora_inicio: it.dataHoraInicioIso,
       data_hora_fim: it.dataHoraFimIso,
-      modalidade_local: it.modalidadeLocal,
+      modalidade_local: it.modalidadeLocal || "loja",
       status_agendamento: "pre_agendado",
       observacoes: it.observacoesItem
     }));
@@ -4247,7 +4316,7 @@ async function criarAgendamentoServicoNoBanco(
       .select("id, data_agendamento, hora_inicio, hora_fim, token_confirmacao");
 
     if (errAg || !Array.isArray(agendamentosCriados) || agendamentosCriados.length !== itensValidados.length) {
-      console.error("[WhatsAppWebhook] Erro ao criar pre_agendado:", errAg?.message);
+      await registrarErroPreMarcacao("insert_agendamentos_pre_agendado", errAg);
       if (!pedidoPreExistente) {
         await supabaseAdmin.from("agendamentos_servicos").delete().eq("pedido_id", novoPedido.id).eq("loja_id", loja.id);
         await supabaseAdmin.from("itens_pedido").delete().eq("pedido_id", novoPedido.id).eq("loja_id", loja.id);
@@ -4332,7 +4401,7 @@ async function criarAgendamentoServicoNoBanco(
       pergunta_encerramento: "Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?"
     };
   } catch (err: any) {
-    console.error("[WhatsAppWebhook] Exceção em criarAgendamentoServicoNoBanco:", err?.message || err);
+    await registrarErroPreMarcacao("excecao_criar_agendamento_servico", err);
     return { success: false, erro: "Erro inesperado ao criar a pré-marcação de agendamento." };
   }
 }
