@@ -961,7 +961,7 @@ async function processarEventoWhatsApp(payload: any) {
         .eq("id", sessaoId);
     }
 
-    const msgHandoff = "Entendido! Estou transferindo você para nossa equipe de atendimento. Um de nossos colaboradores responderá em breve por aqui.";
+    const msgHandoff = "Entendido! Estou transferindo você para nossa equipe de atendimento. Alguém da nossa equipe responderá em breve por aqui.";
     if (tokenMetaEfetivo) {
       await enviarMensagemMeta(rawPhoneId, tokenMetaEfetivo, fromCliente, msgHandoff);
     }
@@ -1227,7 +1227,9 @@ async function processarEventoWhatsApp(payload: any) {
     }
   );
 
-  const respostaGemini = respostaGeminiBruta ? normalizarDatasIsoNoTexto(respostaGeminiBruta) : null;
+  const respostaGemini = respostaGeminiBruta
+    ? sanitizarVocabularioCliente(normalizarDatasIsoNoTexto(respostaGeminiBruta))
+    : null;
 
   if (!respostaGemini) {
     return;
@@ -1523,6 +1525,28 @@ function normalizarDatasIsoNoTexto(texto: string): string {
     if (isoDate) return formatarDataBrNatural(isoDate, true);
     return full;
   });
+}
+
+function sanitizarVocabularioCliente(texto: string): string {
+  if (!texto) return texto;
+  return texto
+    .replace(/\bcolaboradoras\b/gi, (m) => (m[0] === m[0].toUpperCase() ? "Profissionais" : "profissionais"))
+    .replace(/\bcolaboradores\b/gi, (m) => (m[0] === m[0].toUpperCase() ? "Profissionais" : "profissionais"))
+    .replace(/\bcolaboradora\b/gi, (m) => (m[0] === m[0].toUpperCase() ? "Profissional" : "profissional"))
+    .replace(/\bcolaborador\b/gi, (m) => (m[0] === m[0].toUpperCase() ? "Profissional" : "profissional"));
+}
+
+function rotuloProfissionalComEspecialidade(prof: {
+  nome?: string | null;
+  nome_completo?: string | null;
+  especialidade?: string | null;
+  especialidade_cargo?: string | null;
+}): string {
+  const nome = String(prof?.nome_completo || prof?.nome || "").trim();
+  const esp = String(prof?.especialidade_cargo || prof?.especialidade || "").trim();
+  if (esp && nome) return `${esp.toLowerCase()} ${nome}`;
+  if (nome) return `profissional ${nome}`;
+  return esp ? esp.toLowerCase() : "profissional";
 }
 
 /**
@@ -3021,11 +3045,29 @@ async function criarAgendamentoServicoNoBanco(
         };
       }
 
+      // Resolver profissional (alocação automática se não houver preferência; sugestão inteligente se ocupada)
+      const profNomeRaw = String(itemReq?.profissional_nome || args?.profissional_nome || "").trim();
+      const semPreferenciaProf =
+        !profNomeRaw ||
+        /^(qualquer|qualquer uma|tanto faz|sem preferencia|sem preferência|voce escolhe|você escolhe|nao tenho preferencia|não tenho preferência|indiferente|a que tiver livre|quem estiver livre)$/i.test(
+          normalizarTextoSimples(profNomeRaw)
+        );
+      const profNomeSolicitado = semPreferenciaProf ? "" : profNomeRaw;
+
+      const duracaoPadrao = Number(servico.duracao_estimada_minutos || 30);
+      const { profsRaw: todasProfs, duracaoPorProf } = await listarProfissionaisHabilitadosServico(
+        supabaseAdmin,
+        loja.id,
+        servico.id,
+        duracaoPadrao,
+        null
+      );
+
       let profSelecionado: any = null;
       if (itemReq?.profissional_id) {
         const { data } = await supabaseAdmin
           .from("usuarios_loja")
-          .select("id, nome_completo")
+          .select("id, nome_completo, especialidade_cargo")
           .eq("loja_id", loja.id)
           .eq("id", itemReq.profissional_id)
           .eq("ativo", true)
@@ -3033,54 +3075,135 @@ async function criarAgendamentoServicoNoBanco(
         profSelecionado = data;
       }
 
-      const duracaoPadrao = Number(servico.duracao_estimada_minutos || 30);
-      const { profsRaw, duracaoPorProf } = await listarProfissionaisHabilitadosServico(
-        supabaseAdmin,
-        loja.id,
-        servico.id,
-        duracaoPadrao,
-        itemReq?.profissional_nome || args?.profissional_nome
-      );
+      const temHorarioLivreParaProf = (p: any, horaStr: string): boolean => {
+        if (!Array.isArray(p?.horarios_livres) || !p.horarios_livres.includes(horaStr)) return false;
+        const dMin = Number(p.duracao_minutos || duracaoPorProf.get(p.profissional_id) || duracaoPadrao);
+        const ini = converterHoraParaMinutos(horaStr);
+        const fim = ini + dMin;
+        return !itensValidados.some(
+          (prev) =>
+            prev.profSelecionado.id === p.profissional_id &&
+            prev.dataAg === dataAg &&
+            ini < prev.minFim &&
+            fim > prev.minInicio
+        );
+      };
 
       if (!profSelecionado) {
-        const disp = await consultarDisponibilidadeServicoParaData(
+        const dispTodas = await consultarDisponibilidadeServicoParaData(
           supabaseAdmin,
           loja.id,
           servico,
           dataAg,
-          profsRaw,
+          todasProfs,
           duracaoPorProf,
           hojeFortaleza
         );
 
-        const disponivel = (disp.profissionais || []).find((p: any) =>
-          Array.isArray(p.horarios_livres) && p.horarios_livres.includes(horaInicioStr)
-        );
+        const minReq = converterHoraParaMinutos(horaInicioStr);
+        const idsJaAlocados = new Set(itensValidados.map((prev) => prev.profSelecionado.id));
 
-        if (disponivel) {
-          profSelecionado = {
-            id: disponivel.profissional_id,
-            nome_completo: disponivel.nome,
-            duracao_minutos: disponivel.duracao_minutos
-          };
-        } else if (Array.isArray(disp.profissionais) && disp.profissionais.length > 0 && !(itemReq?.profissional_nome || args?.profissional_nome)) {
-          return {
-            success: false,
-            erro: `O horário ${formatarHoraBrTexto(horaInicioStr)} em ${formatarDataBrNatural(dataAg, true)} para ${servico.nome} não está livre. Consulte os horários disponíveis antes de confirmar.`
-          };
-        } else if (profsRaw.length > 0 && (itemReq?.profissional_nome || args?.profissional_nome)) {
-          // Profissional explicitamente escolhido mas sem slot livre exato
-          return {
-            success: false,
-            erro: `A profissional ${profsRaw[0].nome_completo} não tem vaga às ${formatarHoraBrTexto(horaInicioStr)} em ${formatarDataBrNatural(dataAg, true)} para ${servico.nome}.`
-          };
+        if (profNomeSolicitado) {
+          const filtroProf = normalizarTextoSimples(profNomeSolicitado);
+          const profMatch = (dispTodas.profissionais || []).find((p: any) =>
+            normalizarTextoSimples(p.nome || "").includes(filtroProf)
+          );
+
+          if (profMatch && temHorarioLivreParaProf(profMatch, horaInicioStr)) {
+            profSelecionado = {
+              id: profMatch.profissional_id,
+              nome_completo: profMatch.nome,
+              especialidade_cargo: profMatch.especialidade || null,
+              duracao_minutos: profMatch.duracao_minutos
+            };
+          } else if (profMatch) {
+            const slotsDisponiveisDela = (profMatch.horarios_livres || []).filter((h: string) =>
+              temHorarioLivreParaProf(profMatch, h)
+            );
+            const proxSlotDela =
+              slotsDisponiveisDela.find((h: string) => converterHoraParaMinutos(h) > minReq) ||
+              slotsDisponiveisDela[0] ||
+              null;
+
+            const outrasLivres = (dispTodas.profissionais || []).filter(
+              (p: any) => p.profissional_id !== profMatch.profissional_id && temHorarioLivreParaProf(p, horaInicioStr)
+            );
+
+            const rotuloEscolhida = rotuloProfissionalComEspecialidade(profMatch);
+            let msgOcupado = `Esse horário das ${formatarHoraBrTexto(horaInicioStr)} já está reservado com a ${rotuloEscolhida}`;
+            if (proxSlotDela) {
+              msgOcupado += `, mas ela tem vaga às ${formatarHoraBrTexto(proxSlotDela)}`;
+            } else {
+              msgOcupado += ` em ${formatarDataBrNatural(dataAg, true)}`;
+            }
+            if (outrasLivres.length > 0) {
+              const nomesOutras = formatarListaNomesBr(
+                outrasLivres.map((o: any) => rotuloProfissionalComEspecialidade(o))
+              );
+              msgOcupado += `. Se preferir manter às ${formatarHoraBrTexto(horaInicioStr)}, temos disponível ${nomesOutras}`;
+            }
+            msgOcupado += ". Como você prefere seguir?";
+
+            return {
+              success: false,
+              conflito_horario_profissional: true,
+              servico_nome: servico.nome,
+              profissional_escolhida: profMatch.nome,
+              especialidade_profissional: profMatch.especialidade || null,
+              horario_solicitado: horaInicioStr,
+              horario_solicitado_br: formatarHoraBrTexto(horaInicioStr),
+              proximo_horario_mesma_profissional: proxSlotDela,
+              proximo_horario_mesma_profissional_br: proxSlotDela ? formatarHoraBrTexto(proxSlotDela) : null,
+              outras_profissionais_livres_no_horario: outrasLivres.map((o: any) => ({
+                nome: o.nome,
+                especialidade: o.especialidade || null
+              })),
+              erro: msgOcupado
+            };
+          }
+        } else {
+          // Sem preferência: alocar automaticamente quem estiver livre no horário pedido
+          // Prioriza profissional já alocada no mesmo pedido (ex: mesma manicure para Manicure + Pedicure)
+          const candidatasLivres = (dispTodas.profissionais || []).filter((p: any) =>
+            temHorarioLivreParaProf(p, horaInicioStr)
+          );
+
+          const candidataMesmaProf = candidatasLivres.find((p: any) => idsJaAlocados.has(p.profissional_id));
+          const escolhidaAuto = candidataMesmaProf || candidatasLivres[0] || null;
+
+          if (escolhidaAuto) {
+            profSelecionado = {
+              id: escolhidaAuto.profissional_id,
+              nome_completo: escolhidaAuto.nome,
+              especialidade_cargo: escolhidaAuto.especialidade || null,
+              duracao_minutos: escolhidaAuto.duracao_minutos
+            };
+          } else if (Array.isArray(dispTodas.profissionais) && dispTodas.profissionais.length > 0) {
+            const sugestoes = (dispTodas.profissionais || [])
+              .flatMap((p: any) =>
+                (p.horarios_livres || [])
+                  .filter((h: string) => temHorarioLivreParaProf(p, h))
+                  .map((h: string) => ({ hora: h, mins: converterHoraParaMinutos(h), prof: p }))
+              )
+              .sort((a: any, b: any) => Math.abs(a.mins - minReq) - Math.abs(b.mins - minReq));
+
+            const proximoGeral = sugestoes[0];
+            const msgSemVaga = proximoGeral
+              ? `Às ${formatarHoraBrTexto(horaInicioStr)} em ${formatarDataBrNatural(dataAg, true)} não temos vaga livre para ${servico.nome}, mas temos horário às ${formatarHoraBrTexto(proximoGeral.hora)} com ${rotuloProfissionalComEspecialidade(proximoGeral.prof)}. Deseja que eu agende nesse horário?`
+              : `Não encontrei horários livres para ${servico.nome} em ${formatarDataBrNatural(dataAg, true)}.`;
+
+            return {
+              success: false,
+              erro: msgSemVaga
+            };
+          }
         }
       }
 
       if (!profSelecionado) {
         return {
           success: false,
-          erro: `Profissional não encontrada ou indisponível para ${servico.nome} neste horário.`
+          erro: `Não encontrei profissional disponível para ${servico.nome} neste horário.`
         };
       }
 
@@ -3117,7 +3240,7 @@ async function criarAgendamentoServicoNoBanco(
       if (temConflitoDb || temConflitoLote) {
         return {
           success: false,
-          erro: `O horário ${formatarHoraBrTexto(horaInicioStr)} com ${profSelecionado.nome_completo} acabou de ser ocupado. Escolha outro horário livre.`
+          erro: `Esse horário das ${formatarHoraBrTexto(horaInicioStr)} já está reservado com a ${rotuloProfissionalComEspecialidade(profSelecionado)}. Gostaria de tentar outro horário com ela ou prefere outra profissional disponível?`
         };
       }
 
@@ -3459,7 +3582,7 @@ async function gerarRespostaGemini(
             contextoTool.sessaoId,
             handoffCall.args?.motivo || "Solicitado pelo cliente via WhatsApp"
           );
-          return "Entendido! Estou transferindo seu atendimento para nossa equipe agora mesmo. Um de nossos colaboradores assumirá a conversa por aqui em instantes. Obrigado pela compreensão!";
+          return "Entendido! Estou transferindo seu atendimento para nossa equipe agora mesmo. Alguém da nossa equipe assumirá a conversa por aqui em instantes. Obrigado pela compreensão!";
         }
 
         const resultadosPorIndice: Array<Record<string, any>> = new Array(calls.length);
@@ -3579,7 +3702,7 @@ async function gerarRespostaGemini(
             const data2 = await respTurno2.json();
             const textoFinal = data2?.candidates?.[0]?.content?.parts?.[0]?.text;
             if (textoFinal && textoFinal.trim()) {
-              let respostaFinal = normalizarDatasIsoNoTexto(textoFinal.trim());
+              let respostaFinal = sanitizarVocabularioCliente(normalizarDatasIsoNoTexto(textoFinal.trim()));
               const linksConfirmacao: string[] = [];
 
               for (let i = 0; i < calls.length; i++) {
@@ -3672,21 +3795,24 @@ async function gerarRespostaGemini(
           }
 
           if (todosServicosConsulta.length > 0) {
+            const primeiroSv = todosServicosConsulta[0];
+            const dataPrincipalBr =
+              primeiroSv.data_agendamento_extenso || formatarDataBrNatural(primeiroSv.data_agendamento, true);
+
             const blocos = todosServicosConsulta.map((sv: any) => {
-              const dataBr = sv.data_agendamento_extenso || formatarDataBrNatural(sv.data_agendamento, true);
               const disponiveis = (sv.profissionais_disponiveis || []) as string[];
               if (disponiveis.length > 0) {
-                return `• *${sv.servico_nome}* em *${dataBr}*: disponíveis *${formatarListaNomesBr(disponiveis)}*`;
+                return `• *${sv.servico_nome}*: ${formatarListaNomesBr(disponiveis)}`;
               }
               if (sv.proxima_data_disponivel) {
                 const prox = sv.proxima_data_disponivel;
                 const proxNomes = formatarListaNomesBr(prox.profissionais_disponiveis || []);
-                return `• *${sv.servico_nome}*: sem vagas em *${dataBr}*, próximo dia livre é *${prox.data_agendamento_extenso}* com *${proxNomes}*`;
+                return `• *${sv.servico_nome}*: sem vagas nesta data (próximo dia livre: *${prox.data_agendamento_extenso}* com ${proxNomes})`;
               }
-              return `• *${sv.servico_nome}*: sem horários livres em *${dataBr}*`;
+              return `• *${sv.servico_nome}*: sem horários livres nesta data`;
             });
             const sufixoLink = linkCat ? `\n\nSe preferir ver a grade completa: ${linkCat}` : "";
-            return `${blocos.join("\n")}\n\nQual dia e horário você prefere? É só me falar que eu agendo para você!${sufixoLink}`;
+            return `Para *${dataPrincipalBr}*, temos disponíveis:\n\n${blocos.join("\n")}\n\nVocê tem preferência por alguma profissional e qual horário gostaria? Se não tiver preferência, eu mesma encaixo para você no horário pedido!${sufixoLink}`;
           }
 
           const primeiroErro = resultadosConsulta.find((rc: any) => !rc.success)?.erro;
@@ -4158,13 +4284,20 @@ ${catalogoFormatado}
    - Quando o cliente pedir ou perguntar sobre um ou mais **serviços**:
      1) **NUNCA ASSUMA "HOJE" SEM DATA:** Se o cliente NÃO informou data nem dia da semana, **NÃO** consulte a data de hoje por conta própria! Chame \`consultar_horarios_servico\` passando \`servicos\` (sem \`data_agendamento\`) ou confirme todos os serviços solicitados (com valores e duração na 1ª menção) e pergunte de forma acolhedora **para qual dia (e turno, se preferir)** ele gostaria de agendar.
      2) Quando o cliente informar a data/dia desejado (hoje ${formatarDataBrNatural(hojeFortaleza.dataIso, true)}, amanhã, segunda-feira, etc.), consulte a disponibilidade de **TODOS** os serviços solicitados na mesma chamada via \`consultar_horarios_servico\` (usando \`servicos\` com todos os itens).
-     3) **REGRA DE OURO DA DISPONIBILIDADE:** Por padrão, cite **APENAS os nomes das profissionais disponíveis** para cada serviço naquele dia de forma natural e acolhedora (ex: *"Para corte masculino na segunda-feira, dia 7 de dezembro, temos disponíveis a Martinha, a Netinha e a Nira. Qual horário você gostaria? É só me falar que eu agendo para você!"*), junto com o link do Catálogo/Agendamento Online (${catalogoLink}) para quem quiser ver a grade completa.
+     3) **REGRA DE OURO DA DISPONIBILIDADE (DATA UMA ÚNICA VEZ + PREFERÊNCIA E HORÁRIO):**
+        - Mencione a data **apenas UMA vez** na abertura da resposta (nunca repita *"em segunda-feira, dia 7 de dezembro"* em cada tópico da lista).
+        - Liste os serviços pedidos e apenas os nomes das profissionais livres naquele dia.
+        - **NUNCA pergunte "qual dia" novamente** se o dia já foi informado na conversa!
+        - Encerre perguntando de forma natural **se o cliente tem preferência por alguma cabeleireira/manicure/profissional e qual horário gostaria** (deixando claro que, se não tiver preferência, você mesma encaixa automaticamente no horário pedido — inclusive alocando a mesma profissional para Manicure e Pedicure quando possível).
      4) **PRÓXIMO DIA LIVRE PROATIVO:** Se a data pedida estiver lotada para algum serviço e a ferramenta retornar \`proxima_data_disponivel\`, avise que não há mais vagas na data pedida e já sugira proativamente a próxima data livre com as profissionais disponíveis de cada serviço!
-     5) **SOMENTE** liste os horários individuais de cada profissional se o cliente pedir explicitamente (ex: *"quais horários a Netinha tem?"*, *"me passa os horários livres"*).
+     5) **ALOCAÇÃO AUTOMÁTICA SEM PREFERÊNCIA:** Se o cliente responder apenas o horário (ou disser *"tanto faz"*, *"pode ser qualquer uma"*), acione \`criar_agendamento_servico\` omitindo \`profissional_nome\` para alocar automaticamente quem estiver disponível naquele horário e finalize o agendamento sem pedir confirmação extra de nome!
+     6) **HORÁRIO OCUPADO COM A PROFISSIONAL ESCOLHIDA:** Se \`criar_agendamento_servico\` retornar \`conflito_horario_profissional: true\`, informe claramente que aquele horário já está reservado com aquela cabeleireira/manicure/profissional, **já sugira o próximo horário livre dela no mesmo dia** (\`proximo_horario_mesma_profissional_br\`) e mencione também caso haja outras profissionais livres no horário originalmente pedido (\`outras_profissionais_livres_no_horario\`), perguntando como prefere seguir.
+     7) **SOMENTE** liste os horários individuais de cada profissional se o cliente pedir explicitamente (ex: *"quais horários a Netinha tem?"*, *"me passa os horários livres"*).
    - **PRODUTOS FÍSICOS ([PRODUTO | ...]):** Apenas produtos físicos validam estoque. Se um produto estiver marcado com [ESGOTADO NO MOMENTO], informe educadamente a indisponibilidade e sugira alternativas similares ativas no catálogo.
 
-4. COMUNICAÇÃO NATURAL PARA WHATSAPP (PADRÃO BRASILEIRO):
-   - Mensagens curtas, acolhedoras, naturais e fáceis de ler no celular.
+4. COMUNICAÇÃO NATURAL DE RECEPCIONISTA DE SALÃO (PADRÃO BRASILEIRO):
+   - Mensagens curtas, acolhedoras, naturais e fáceis de ler no celular, falando como uma recepcionista real de salão de beleza.
+   - **PROIBIÇÃO DO TERMO "COLABORADORA":** NUNCA use a palavra *"colaboradora"* ou *"colaborador"* para o cliente! Use sempre a **função/especialidade real** da profissional cadastrada (ex: *cabeleireira*, *manicure*, *pedicure*, *esteticista*, *maquiadora*) ou o próprio nome dela (ou *"profissional"* apenas se não houver especialidade). Ex.: *"Você tem preferência por alguma cabeleireira ou manicure?"*, *"Esse horário já está reservado com a cabeleireira Netinha, mas ela tem vaga às 10h"*.
    - **PROIBIÇÃO DE DATA ISO:** NUNCA escreva datas no formato \`AAAA-MM-DD\` (como \`2026-12-07\`) para o cliente! Escreva sempre no formato brasileiro natural por extenso com dia da semana (ex: *"segunda-feira, dia 7 de dezembro"*).
    - **NÃO REPETIR PREÇO/DURAÇÃO TODA RODADA:** Depois que o valor e a duração dos serviços já foram informados na primeira resposta da conversa, não os repita nas mensagens seguintes de escolha de data, horário ou confirmação.
    - Formate horários de forma natural brasileira (ex: *"9h"*, *"9h30"*, *"14h"*).
