@@ -164,7 +164,9 @@ export class VendaService {
       ? 'pago'
       : (valorPago > 0 ? 'parcialmente_pago' : 'fiado');
 
-    const ehEntrega = pedidoEntrega?.tipo_atendimento === 'entrega' || taxaEntrega > 0;
+    const ehExclusivoServicoVenda =
+      itens.length > 0 && itens.every((it) => (it.produto?.tipo_item || 'produto') === 'servico');
+    const ehEntrega = !ehExclusivoServicoVenda && (pedidoEntrega?.tipo_atendimento === 'entrega' || taxaEntrega > 0);
     let statusFinal: StatusPedido = 'concluido';
     if (pedidoEmEdicao?.status && pedidoEmEdicao.status !== 'pendente') {
       statusFinal = pedidoEmEdicao.status;

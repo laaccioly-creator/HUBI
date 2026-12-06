@@ -173,6 +173,17 @@ export function obterOpcoesStatusAlteracao(
     return [];
   }
 
+  // Pedidos exclusivos de serviço ignoram etapas logísticas de transporte/expedição
+  if (ehExclusivoServico) {
+    const opcoesServico: { id: StatusPedido; label: string }[] = [];
+    if (statusAtual !== 'confirmado') {
+      opcoesServico.push({ id: 'confirmado', label: 'Confirmado' });
+    }
+    opcoesServico.push({ id: 'concluido', label: 'Concluído' });
+    opcoesServico.push({ id: 'cancelado', label: 'Cancelar Pedido' });
+    return opcoesServico;
+  }
+
   // De pendente: permite Confirmado (e Concluído se exclusivo de serviço ou retirada na loja) ou Cancelado
   if (statusAtual === 'pendente') {
     const opcoesPendente: { id: StatusPedido; label: string }[] = [

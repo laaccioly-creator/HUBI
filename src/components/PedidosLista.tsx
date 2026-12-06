@@ -1395,9 +1395,10 @@ export const PedidosLista: React.FC = () => {
           };
         });
 
-        // Sincronizar pedidos de entrega pagos/fiado que ficaram como 'confirmado' para 'aguardando_envio'
+        // Sincronizar pedidos de entrega pagos/fiado que ficaram como 'confirmado' para 'aguardando_envio' (nunca serviços exclusivos)
         const pedidosEntregaParaAguardando = (pedidosNormalizados as any[]).filter((p: any) => {
           if (p.status !== 'confirmado') return false;
+          if (ehPedidoExclusivoServico(p.itens || p.itens_pedido)) return false;
           const statusPag = resolverStatusPagamento(p);
           const estaPago = statusPag === 'pago' || statusPag === 'fiado' || statusPag === 'caderneta';
           if (!estaPago) return false;
@@ -5583,7 +5584,7 @@ export const PedidosLista: React.FC = () => {
                                     <CheckCircle2 className="w-3.5 h-3.5" />
                                     <span>Confirmar</span>
                                   </button>
-                                ) : (pedido.status === 'pronto_para_retirar' || ((pedido.status === 'confirmado' || pedido.status === 'pendente') && (resolverProvedorEntrega(pedido).isRetirada || ehPedidoExclusivoServico(pedido.itens || pedido.itens_pedido)))) ? (
+                                ) : (pedido.status === 'pronto_para_retirar' || ((pedido.status === 'confirmado' || pedido.status === 'pendente') && (resolverProvedorEntrega(pedido).isRetirada || ehPedidoExclusivoServico(pedido.itens || pedido.itens_pedido))) || (pedido.status === 'aguardando_envio' && ehPedidoExclusivoServico(pedido.itens || pedido.itens_pedido))) ? (
                                   <button
                                     type="button"
                                     onClick={(e) => {

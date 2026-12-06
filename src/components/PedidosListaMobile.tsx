@@ -2777,7 +2777,8 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                 const prontoParaConcluir =
                   emTransitoOuEntregue ||
                   pedidoSelecionado.status === 'pronto_para_retirar' ||
-                  (pedidoSelecionado.status === 'confirmado' && (ehExclusivoServicoOpcoes || isRetirada));
+                  ((pedidoSelecionado.status === 'confirmado' || pedidoSelecionado.status === 'aguardando_envio') && ehExclusivoServicoOpcoes) ||
+                  (pedidoSelecionado.status === 'confirmado' && isRetirada);
 
                 const temRastreio = Boolean(codigoRastreio || linkRastreio || (ehMelhorEnvio && emTransitoOuEntregue));
 

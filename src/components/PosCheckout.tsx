@@ -2193,7 +2193,9 @@ export const PosCheckout: React.FC = () => {
       }
       delete metaExistente.pagamento_previsto;
 
-      const ehEntrega = pedidoEntrega?.tipo_atendimento === 'entrega' || taxaEntrega > 0;
+      const ehExclusivoServicoVenda =
+        itens.length > 0 && itens.every((it) => (it.produto?.tipo_item || 'produto') === 'servico');
+      const ehEntrega = !ehExclusivoServicoVenda && (pedidoEntrega?.tipo_atendimento === 'entrega' || taxaEntrega > 0);
       const estaTotalmentePago = valorFiadoTotal === 0;
       let statusFinal: StatusPedido = 'concluido';
 

@@ -28,6 +28,7 @@ import { CadernetaService } from '../services/cadernetaService';
 import { dashboardJevService } from '../services/dashboardJevService';
 import { obterDataOperacaoISO } from '../utils/dataOperacao';
 import { formatarMoeda, formatarValorBRL } from '../utils/formatters';
+import { ehPedidoExclusivoServico } from '../utils/statusPedidoUtils';
 import { ModalDefinirEnvio } from './pedidos/ModalDefinirEnvio';
 import { ShippingOrchestrator } from '../services/shippingOrchestrator';
 
@@ -926,25 +927,37 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
       }
 
       // Se o pedido estava pendente e teve pagamento registrado (ou se foi quitado), transiciona automaticamente
-      const isStatusLogistico = ['aguardando_envio', 'em_expedicao', 'enviado', 'concluido'].includes(pedido.status);
-      if (!isStatusLogistico) {
-        const rawPe = (pedido as any).pedido_entregas || (pedido as any).pedido_entrega;
-        const pe = Array.isArray(rawPe) ? rawPe[0] : rawPe;
-        const ehRetirada = pe?.tipo_atendimento === 'retirada' || (pedido as any).tipo_atendimento === 'retirada';
-        const ehEntrega = !ehRetirada && (
-          Boolean(pe) ||
-          Boolean(pedido.endereco_entrega && !pedido.endereco_entrega.toLowerCase().includes('retirada') && pedido.endereco_entrega.toLowerCase() !== 'retirada na loja') ||
-          Boolean(pedido.forma_entrega_id) ||
-          Boolean((pedido as any).nome_transportadora) ||
-          Number(pedido.valor_frete || 0) > 0
-        );
+      const ehExclusivoServico = ehPedidoExclusivoServico(pedido.itens || pedido.itens_pedido);
+      const isStatusLogistico =
+        pedido.status === 'concluido' ||
+        (!ehExclusivoServico && ['aguardando_envio', 'em_expedicao', 'enviado'].includes(pedido.status));
 
-        if (quitado && concluirAoQuitarCheck && !ehEntrega) {
-          payloadUpdate.status = 'concluido';
-        } else if (ehEntrega) {
-          payloadUpdate.status = 'aguardando_envio';
-        } else if (pedido.status === 'pendente') {
-          payloadUpdate.status = 'confirmado';
+      if (!isStatusLogistico) {
+        if (ehExclusivoServico) {
+          if (quitado && concluirAoQuitarCheck) {
+            payloadUpdate.status = 'concluido';
+          } else if (['pendente', 'aguardando_envio', 'envio_pendente'].includes(pedido.status)) {
+            payloadUpdate.status = 'confirmado';
+          }
+        } else {
+          const rawPe = (pedido as any).pedido_entregas || (pedido as any).pedido_entrega;
+          const pe = Array.isArray(rawPe) ? rawPe[0] : rawPe;
+          const ehRetirada = pe?.tipo_atendimento === 'retirada' || (pedido as any).tipo_atendimento === 'retirada';
+          const ehEntrega = !ehRetirada && (
+            Boolean(pe) ||
+            Boolean(pedido.endereco_entrega && !pedido.endereco_entrega.toLowerCase().includes('retirada') && pedido.endereco_entrega.toLowerCase() !== 'retirada na loja') ||
+            Boolean(pedido.forma_entrega_id) ||
+            Boolean((pedido as any).nome_transportadora) ||
+            Number(pedido.valor_frete || 0) > 0
+          );
+
+          if (quitado && concluirAoQuitarCheck && !ehEntrega) {
+            payloadUpdate.status = 'concluido';
+          } else if (ehEntrega) {
+            payloadUpdate.status = 'aguardando_envio';
+          } else if (pedido.status === 'pendente') {
+            payloadUpdate.status = 'confirmado';
+          }
         }
       }
 
