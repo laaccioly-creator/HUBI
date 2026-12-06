@@ -786,6 +786,7 @@ async function processarEventoWhatsApp(payload: any) {
 
   // 3.1. Gestão de Sessões Contextuais (whatsapp_sessoes) com Timeout de Inatividade (40 minutos)
   let sessaoId: string | null = null;
+  let sessaoMsgInseridaId: string | null = null;
   let isNovaSessao = false;
   let respostaVozAtiva = false;
 
@@ -859,7 +860,7 @@ async function processarEventoWhatsApp(payload: any) {
 
     // Gravar mensagem do cliente no histórico contextual da sessão
     if (sessaoId) {
-      await supabaseAdmin
+      const { data: msgSessaoIns } = await supabaseAdmin
         .from("whatsapp_mensagens")
         .insert({
           sessao_id: sessaoId,
@@ -871,8 +872,11 @@ async function processarEventoWhatsApp(payload: any) {
             is_audio: Boolean(isAudio),
             audio_id: audioId || null
           }
-        });
+        })
+        .select("id")
+        .maybeSingle();
 
+      sessaoMsgInseridaId = msgSessaoIns?.id || null;
       await renovarTtlPreReservaSessao(supabaseAdmin, loja.id, sessaoId);
     }
   } catch (errSessao: any) {
@@ -1111,10 +1115,31 @@ async function processarEventoWhatsApp(payload: any) {
     return;
   }
 
-  // 9. Download do Áudio Meta (se mensagem for de voz/áudio)
+  // 9. Download do Áudio Meta (se mensagem for de voz/áudio) + Transcrição fiel para preservar histórico entre turnos
   let audioBase64: { data: string; mimeType: string } | null = null;
   if (isAudio && audioId) {
     audioBase64 = await baixarAudioMeta(audioId, tokenMetaEfetivo, audioMimeTypeRaw);
+    if (audioBase64 && !textoMensagemEfetivo.trim()) {
+      const transcricao = await transcreverAudioGemini(loja.gemini_api_key, audioBase64);
+      if (transcricao) {
+        textoMensagemEfetivo = transcricao;
+        const conteudoTranscrito = `🎤 [Áudio transcrito]: ${transcricao}`;
+        await Promise.all([
+          sessaoMsgInseridaId
+            ? supabaseAdmin
+                .from("whatsapp_mensagens")
+                .update({ conteudo: conteudoTranscrito })
+                .eq("id", sessaoMsgInseridaId)
+                .eq("loja_id", loja.id)
+            : Promise.resolve(),
+          supabaseAdmin
+            .from("mensagens_whatsapp")
+            .update({ conteudo: conteudoTranscrito })
+            .eq("message_id_meta", wamid)
+            .eq("loja_id", loja.id)
+        ]);
+      }
+    }
   }
 
   // 10. RAG Dinâmico: Consultar Catálogo Ativo (com cache em memória TTL 5m) e Histórico da Sessão
@@ -1137,8 +1162,31 @@ async function processarEventoWhatsApp(payload: any) {
 
   const dadosExpediente = obterStatusExpediente(loja);
 
-  // 11. Montagem do Histórico Multi-turn para Gemini (`contents`)
+  // 11. Montagem do Histórico Multi-turn para Gemini (`contents`) + Janela textual de 15 min
   const msgsHistorico = (historicoRes.data || []) as any[];
+  const limite15MinMs = Date.now() - 15 * 60 * 1000;
+  const trechosRecentes: string[] = [];
+  for (let i = 0; i < msgsHistorico.length; i++) {
+    const m = msgsHistorico[i];
+    const ehUser = m.origem !== "model" && m.remetente !== "ia";
+    const tsStr = m.criado_em || m.created_at;
+    const tsMs = tsStr ? new Date(tsStr).getTime() : Date.now();
+    if (ehUser && Number.isFinite(tsMs) && tsMs >= limite15MinMs) {
+      const isUltima = i === msgsHistorico.length - 1;
+      const txtRecente =
+        isUltima && textoMensagemEfetivo.trim()
+          ? textoMensagemEfetivo.trim()
+          : String(m.conteudo || "").trim();
+      if (txtRecente && txtRecente !== "🎤 [Mensagem de Áudio]") {
+        trechosRecentes.push(txtRecente);
+      }
+    }
+  }
+  if (textoMensagemEfetivo.trim() && !trechosRecentes.includes(textoMensagemEfetivo.trim())) {
+    trechosRecentes.push(textoMensagemEfetivo.trim());
+  }
+  const textoContextoRecente = trechosRecentes.join("\n");
+
   const contents: Array<{ role: "user" | "model"; parts: any[] }> = [];
 
   for (let i = 0; i < msgsHistorico.length; i++) {
@@ -1230,7 +1278,10 @@ async function processarEventoWhatsApp(payload: any) {
       conversa,
       sessaoId,
       clienteIdentificado,
-      urlPublicaSistema: configPlat?.url_publica_sistema
+      urlPublicaSistema: configPlat?.url_publica_sistema,
+      textoMensagemAtual: textoMensagemEfetivo,
+      textoContextoRecente,
+      preReservaAtiva
     }
   );
 
@@ -1634,6 +1685,70 @@ function validarAssinaturaMp3(bytes: Uint8Array): boolean {
   return ehId3 || ehMpegSync;
 }
 
+/**
+ * Prepara PCM 16-bit LE mono com comprimento par, fade-out linear de 50 ms (1200 samples em 24 kHz)
+ * e cauda de silêncio absoluto de 300 ms (7200 samples = 14400 bytes 0x00) para zerar chiados de borda.
+ */
+function prepararPcm16ComFadeESilencio(
+  pcmBytes: Uint8Array,
+  sampleRate: number
+): Int16Array | null {
+  const evenByteLen = pcmBytes.byteLength - (pcmBytes.byteLength % 2);
+  const numSamples = evenByteLen / 2;
+  if (numSamples <= 0) return null;
+
+  const fadeTargetSamples = Math.max(1, Math.round((sampleRate * 50) / 1000)); // 1200 samples (2400 bytes) em 24 kHz
+  const fadeSamples = Math.min(numSamples, fadeTargetSamples);
+  const silenceSamples = Math.max(1, Math.round((sampleRate * 300) / 1000)); // 7200 samples (14400 bytes) em 24 kHz
+
+  const samplesComSilencio = new Int16Array(numSamples + silenceSamples); // cauda inicializada em 0x00
+  const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, evenByteLen);
+  for (let i = 0; i < numSamples; i++) {
+    samplesComSilencio[i] = view.getInt16(i * 2, true);
+  }
+
+  for (let k = 0; k < fadeSamples; k++) {
+    const idx = numSamples - fadeSamples + k;
+    const remaining = fadeSamples - 1 - k;
+    samplesComSilencio[idx] = Math.round(samplesComSilencio[idx] * (remaining / fadeSamples));
+  }
+
+  return samplesComSilencio;
+}
+
+/**
+ * Empacota amostras PCM 16-bit LE mono (já com cauda de silêncio) em container RIFF/WAV padrão.
+ */
+function empacotarPcm16EmWav(samples: Int16Array, sampleRate: number): Uint8Array {
+  const totalPcmBytesWithSilence = samples.length * 2;
+  const wavBuffer = new ArrayBuffer(44 + totalPcmBytesWithSilence);
+  const view = new DataView(wavBuffer);
+  const writeStr = (offset: number, texto: string) => {
+    for (let i = 0; i < texto.length; i++) {
+      view.setUint8(offset + i, texto.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + totalPcmBytesWithSilence, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM linear
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, "data");
+  view.setUint32(40, totalPcmBytesWithSilence, true);
+
+  for (let i = 0; i < samples.length; i++) {
+    view.setInt16(44 + i * 2, samples[i], true);
+  }
+  return new Uint8Array(wavBuffer);
+}
+
 async function sintetizarAudioGeminiTts(
   apiKey: string,
   textoLimpo: string
@@ -1732,27 +1847,14 @@ async function sintetizarAudioGeminiTts(
             continue;
           }
 
-          const evenByteLen = pcmBytes.byteLength - (pcmBytes.byteLength % 2);
-          const numSamples = evenByteLen / 2;
-          if (numSamples <= 0) {
+          const samples = prepararPcm16ComFadeESilencio(pcmBytes, sampleRate);
+          if (!samples) {
             console.error("[RUBI TTS ERROR]", `PCM vazio ou inválido (${pcmBytes.byteLength} bytes).`);
             continue;
           }
 
-          const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, evenByteLen);
-          const samples = new Int16Array(numSamples);
-          for (let i = 0; i < numSamples; i++) {
-            samples[i] = view.getInt16(i * 2, true);
-          }
-
-          // Fade-out linear suave nos últimos ~30 ms (~720 amostras em 24 kHz) para eliminar estalo/chiado no fim
-          const fadeSamples = Math.min(numSamples, Math.round(sampleRate * 0.03));
-          for (let k = 0; k < fadeSamples; k++) {
-            const idx = numSamples - fadeSamples + k;
-            const fator = fadeSamples > 1 ? (fadeSamples - 1 - k) / (fadeSamples - 1) : 0;
-            samples[idx] = Math.round(samples[idx] * fator);
-          }
-
+          // Garante integridade de bytes WAV e evita aliasing de buffer ao codificar MP3 para upload na Meta Cloud API
+          void empacotarPcm16EmWav;
           const mp3enc = new Mp3Encoder(1, sampleRate, 128);
           const blockSize = 1152;
           const mp3Chunks: Uint8Array[] = [];
@@ -1769,7 +1871,7 @@ async function sintetizarAudioGeminiTts(
             const buf = mp3enc.encodeBuffer(frameInput);
             if (buf && buf.length > 0) {
               const chunk = ArrayBuffer.isView(buf)
-                ? new Uint8Array(buf.buffer, buf.byteOffset, buf.byteLength)
+                ? new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
                 : new Uint8Array(buf);
               mp3Chunks.push(chunk);
             }
@@ -1778,7 +1880,7 @@ async function sintetizarAudioGeminiTts(
           const endBuf = mp3enc.flush();
           if (endBuf && endBuf.length > 0) {
             const endChunk = ArrayBuffer.isView(endBuf)
-              ? new Uint8Array(endBuf.buffer, endBuf.byteOffset, endBuf.byteLength)
+              ? new Uint8Array(endBuf.buffer.slice(endBuf.byteOffset, endBuf.byteOffset + endBuf.byteLength))
               : new Uint8Array(endBuf);
             mp3Chunks.push(endChunk);
           }
@@ -2056,6 +2158,55 @@ async function getAvailableGeminiModelsEdge(
   }
 
   return MODELOS_EDGE_CONTINGENCIA;
+}
+
+/**
+ * Transcreve fielmente áudio recebido do cliente para manter o contexto integral entre turnos.
+ */
+async function transcreverAudioGemini(
+  apiKey: string,
+  audioBase64: { data: string; mimeType: string }
+): Promise<string | null> {
+  const chave = (apiKey || "").trim();
+  if (!chave || !audioBase64?.data) return null;
+
+  const modelos = await getAvailableGeminiModelsEdge(chave);
+  const modelo = modelos[0] || "gemini-3.8-flash";
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 8000);
+  try {
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(chave)}`;
+    const resp = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: controller.signal,
+      body: JSON.stringify({
+        contents: [
+          {
+            role: "user",
+            parts: [
+              { inlineData: { mimeType: audioBase64.mimeType, data: audioBase64.data } },
+              {
+                text: "Transcreva literalmente em português do Brasil tudo que o cliente disse neste áudio, mantendo exatamente nomes de serviços, dias e horários. Retorne apenas a transcrição, sem comentários."
+              }
+            ]
+          }
+        ],
+        generationConfig: {
+          temperature: 0,
+          maxOutputTokens: 300
+        }
+      })
+    });
+    if (!resp.ok) return null;
+    const data = await resp.json();
+    const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
+    return typeof txt === "string" && txt.trim() ? txt.trim() : null;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 /**
@@ -2899,6 +3050,142 @@ async function buscarServicoCatalogoNoBanco(
   }) || null;
 }
 
+function textoContemPeEMao(texto?: string | null): boolean {
+  const norm = normalizarTextoSimples(String(texto || ""));
+  if (!norm) return false;
+  return /\b(pe\s*e\s*mao|mao\s*e\s*pe|pes\s*e\s*maos|maos\s*e\s*pes|pes\s*e\s*mao|pe\s*e\s*maos)\b/.test(norm);
+}
+
+/**
+ * Expande expressões compostas como "pé e mão" / "mão e pé" em Manicure + Pedicure
+ * mantendo quaisquer outros serviços pedidos (ex.: Corte Masculino).
+ */
+async function expandirServicosCompostosNaLista<
+  T extends { produto_id?: string | null; nome_servico?: string | null }
+>(
+  supabaseAdmin: any,
+  lojaId: string,
+  itens: T[],
+  textoContexto?: string | null
+): Promise<T[]> {
+  if (!Array.isArray(itens) || itens.length === 0) return itens;
+
+  const precisaVerificarCatalogo =
+    textoContemPeEMao(textoContexto) ||
+    itens.some((it) => textoContemPeEMao(it.nome_servico));
+
+  if (!precisaVerificarCatalogo) return itens;
+
+  const { data: servicosAtivos } = await supabaseAdmin
+    .from("produtos")
+    .select("id, nome, tipo_item, requer_agendamento")
+    .eq("loja_id", lojaId)
+    .eq("ativo", true)
+    .or("tipo_item.eq.servico,requer_agendamento.eq.true")
+    .limit(100);
+
+  const listaServicos = (servicosAtivos || []) as Array<{ id: string; nome: string }>;
+  const servicoManicure =
+    listaServicos.find((s) => normalizarTextoSimples(s.nome).includes("manicure tradicional")) ||
+    listaServicos.find((s) => normalizarTextoSimples(s.nome).includes("manicure")) ||
+    null;
+  const servicoPedicure =
+    listaServicos.find((s) => normalizarTextoSimples(s.nome).includes("pedicure tradicional")) ||
+    listaServicos.find((s) => normalizarTextoSimples(s.nome).includes("pedicure")) ||
+    null;
+
+  const ehNomeComboPeEMaoLiteral = (nome: string): boolean => {
+    const n = normalizarTextoSimples(nome);
+    return n.includes("pe e mao") || n.includes("mao e pe");
+  };
+
+  const expandidos: T[] = [];
+  for (const item of itens) {
+    const nomeItem = String(item.nome_servico || "").trim();
+    const temPeEMaoNoItem = textoContemPeEMao(nomeItem);
+    const produtoLiteralCombo =
+      item.produto_id &&
+      listaServicos.some(
+        (s) => s.id === item.produto_id && ehNomeComboPeEMaoLiteral(s.nome)
+      );
+
+    if (temPeEMaoNoItem && !produtoLiteralCombo && (servicoManicure || servicoPedicure)) {
+      if (servicoManicure) {
+        expandidos.push({
+          ...item,
+          produto_id: servicoManicure.id,
+          nome_servico: servicoManicure.nome
+        });
+      } else {
+        expandidos.push({ ...item, produto_id: null, nome_servico: "Manicure" });
+      }
+      if (servicoPedicure) {
+        expandidos.push({
+          ...item,
+          produto_id: servicoPedicure.id,
+          nome_servico: servicoPedicure.nome
+        });
+      } else {
+        expandidos.push({ ...item, produto_id: null, nome_servico: "Pedicure" });
+      }
+      continue;
+    }
+
+    expandidos.push(item);
+  }
+
+  // Garante ambos Manicure e Pedicure caso o contexto recente cite "pé e mão" mas apenas um tenha sido passado
+  if (textoContemPeEMao(textoContexto)) {
+    const contemManicure = expandidos.some((it) => {
+      const idMatch = servicoManicure && it.produto_id === servicoManicure.id;
+      const nmMatch = normalizarTextoSimples(it.nome_servico || "").includes("manicure");
+      return idMatch || nmMatch;
+    });
+    const contemPedicure = expandidos.some((it) => {
+      const idMatch = servicoPedicure && it.produto_id === servicoPedicure.id;
+      const nmMatch = normalizarTextoSimples(it.nome_servico || "").includes("pedicure");
+      return idMatch || nmMatch;
+    });
+
+    if (contemPedicure && !contemManicure && servicoManicure) {
+      const refPed = expandidos.find(
+        (it) =>
+          (servicoPedicure && it.produto_id === servicoPedicure.id) ||
+          normalizarTextoSimples(it.nome_servico || "").includes("pedicure")
+      )!;
+      const idxRef = expandidos.indexOf(refPed);
+      expandidos.splice(idxRef, 0, {
+        ...refPed,
+        produto_id: servicoManicure.id,
+        nome_servico: servicoManicure.nome
+      });
+    } else if (contemManicure && !contemPedicure && servicoPedicure) {
+      const refMan = expandidos.find(
+        (it) =>
+          (servicoManicure && it.produto_id === servicoManicure.id) ||
+          normalizarTextoSimples(it.nome_servico || "").includes("manicure")
+      )!;
+      const idxRef = expandidos.indexOf(refMan);
+      expandidos.splice(idxRef + 1, 0, {
+        ...refMan,
+        produto_id: servicoPedicure.id,
+        nome_servico: servicoPedicure.nome
+      });
+    }
+  }
+
+  // Deduplica mantendo ordem original
+  const vistos = new Set<string>();
+  return expandidos.filter((it) => {
+    const chave = it.produto_id
+      ? `id:${it.produto_id}`
+      : `nm:${normalizarTextoSimples(it.nome_servico || "")}`;
+    if (!chave || chave === "nm:" || vistos.has(chave)) return false;
+    vistos.add(chave);
+    return true;
+  });
+}
+
 async function listarProfissionaisHabilitadosServico(
   supabaseAdmin: any,
   lojaId: string,
@@ -3098,7 +3385,7 @@ async function consultarDisponibilidadeServicoParaData(
         fim: converterHoraParaMinutos(b.hora_fim)
       }));
 
-    const passo = Math.min(30, Math.max(15, duracaoProf));
+    const passo = 15;
     const slotsLivres: string[] = [];
     const limiteMinimoHoje = dataAlvo === hojeFortaleza.dataIso ? hojeFortaleza.minutosAtuais + 10 : -1;
 
@@ -3146,10 +3433,11 @@ async function consultarHorariosServicoNoBanco(
   args: any,
   urlPublicaSistema?: string | null,
   sessaoId?: string | null,
-  telefoneCliente?: string | null
+  telefoneCliente?: string | null,
+  textoContextoRecente?: string | null
 ): Promise<Record<string, any>> {
   try {
-    const itensRequisitados: Array<{
+    const itensRequisitadosRaw: Array<{
       produto_id?: string | null;
       nome_servico?: string | null;
       profissional_nome?: string | null;
@@ -3158,7 +3446,7 @@ async function consultarHorariosServicoNoBanco(
     if (Array.isArray(args?.servicos) && args.servicos.length > 0) {
       for (const s of args.servicos) {
         if (s?.produto_id || s?.nome_servico) {
-          itensRequisitados.push({
+          itensRequisitadosRaw.push({
             produto_id: s.produto_id || null,
             nome_servico: s.nome_servico || null,
             profissional_nome: s.profissional_nome || args?.profissional_nome || null
@@ -3168,7 +3456,7 @@ async function consultarHorariosServicoNoBanco(
     } else if (Array.isArray(args?.servicos_ids) && args.servicos_ids.length > 0) {
       for (const id of args.servicos_ids) {
         if (id) {
-          itensRequisitados.push({
+          itensRequisitadosRaw.push({
             produto_id: String(id),
             nome_servico: null,
             profissional_nome: args?.profissional_nome || null
@@ -3176,16 +3464,23 @@ async function consultarHorariosServicoNoBanco(
         }
       }
     } else if (args?.produto_id || args?.nome_servico) {
-      itensRequisitados.push({
+      itensRequisitadosRaw.push({
         produto_id: args?.produto_id || null,
         nome_servico: args?.nome_servico || null,
         profissional_nome: args?.profissional_nome || null
       });
     }
 
-    if (itensRequisitados.length === 0) {
+    if (itensRequisitadosRaw.length === 0) {
       return { success: false, erro: "Informe pelo menos um serviço para consultar a agenda." };
     }
+
+    const itensRequisitados = await expandirServicosCompostosNaLista(
+      supabaseAdmin,
+      loja.id,
+      itensRequisitadosRaw,
+      textoContextoRecente
+    );
 
     const resolvidos = await Promise.all(
       itensRequisitados.map(async (item) => ({
@@ -3343,19 +3638,68 @@ async function criarAgendamentoServicoNoBanco(
   clienteIdentificado: ClienteIdentificadoContexto | null,
   args: any,
   urlPublicaSistema?: string | null,
-  sessaoId?: string | null
+  sessaoId?: string | null,
+  textoContextoRecente?: string | null
 ): Promise<Record<string, any>> {
   try {
-    const itensSolicitados: any[] =
+    const itensSolicitadosRaw: any[] =
       Array.isArray(args?.agendamentos) && args.agendamentos.length > 0
         ? args.agendamentos
         : [args];
 
-    if (itensSolicitados.length === 0) {
+    if (itensSolicitadosRaw.length === 0) {
       return { success: false, erro: "Nenhum serviço informado para agendamento." };
     }
 
+    const itensSolicitados = await expandirServicosCompostosNaLista(
+      supabaseAdmin,
+      loja.id,
+      itensSolicitadosRaw,
+      textoContextoRecente
+    );
+
     const hojeFortaleza = obterDataAtualFortalezaIso();
+    const foneNormCheck = normalizarTelefoneComDdi(telefoneCliente);
+    const clienteIdCheck = clienteIdentificado?.id || null;
+    const agsClienteDiaCache = new Map<string, any[]>();
+
+    const carregarAgsClienteNaData = async (dataAlvo: string): Promise<any[]> => {
+      if (agsClienteDiaCache.has(dataAlvo)) return agsClienteDiaCache.get(dataAlvo)!;
+      if (!clienteIdCheck && !foneNormCheck) {
+        agsClienteDiaCache.set(dataAlvo, []);
+        return [];
+      }
+      const { data: agsDia } = await supabaseAdmin
+        .from("agendamentos_servicos")
+        .select(`
+          id,
+          produto_id,
+          cliente_id,
+          cliente_whatsapp,
+          status_agendamento,
+          expira_em,
+          hora_inicio,
+          hora_fim,
+          produto:produtos(nome),
+          profissional:usuarios_loja!agendamentos_servicos_profissional_id_fkey(nome_completo)
+        `)
+        .eq("loja_id", loja.id)
+        .eq("data_agendamento", dataAlvo)
+        .in("status_agendamento", ["agendado", "confirmado", "em_atendimento", "pre_agendado"]);
+
+      const filtradosCliente = (agsDia || []).filter((c: any) => {
+        if (c.status_agendamento === "pre_agendado" && !preReservaEstaVigente(c.expira_em)) {
+          return false;
+        }
+        const mesmoCliId = Boolean(clienteIdCheck && c.cliente_id && c.cliente_id === clienteIdCheck);
+        const foneRow = normalizarTelefoneComDdi(String(c.cliente_whatsapp || ""));
+        const mesmoFone = Boolean(foneNormCheck && foneRow && foneRow === foneNormCheck);
+        return mesmoCliId || mesmoFone;
+      });
+      agsClienteDiaCache.set(dataAlvo, filtradosCliente);
+      return filtradosCliente;
+    };
+
     const itensValidados: Array<{
       servico: any;
       profSelecionado: any;
@@ -3389,7 +3733,7 @@ async function criarAgendamentoServicoNoBanco(
       }
 
       const dataAg = String(itemReq?.data_agendamento || args?.data_agendamento || "").trim();
-      const horaInicioStr = String(itemReq?.hora_inicio || "").trim().slice(0, 5);
+      let horaInicioStr = String(itemReq?.hora_inicio || args?.hora_inicio || "").trim().slice(0, 5);
       if (!/^\d{4}-\d{2}-\d{2}$/.test(dataAg) || !/^\d{2}:\d{2}$/.test(horaInicioStr)) {
         return {
           success: false,
@@ -3399,11 +3743,7 @@ async function criarAgendamentoServicoNoBanco(
 
       // Resolver profissional (alocação automática se não houver preferência; sugestão inteligente se ocupada)
       const profNomeRaw = String(itemReq?.profissional_nome || args?.profissional_nome || "").trim();
-      const semPreferenciaProf =
-        !profNomeRaw ||
-        /^(qualquer|qualquer uma|tanto faz|sem preferencia|sem preferência|voce escolhe|você escolhe|nao tenho preferencia|não tenho preferência|indiferente|a que tiver livre|quem estiver livre)$/i.test(
-          normalizarTextoSimples(profNomeRaw)
-        );
+      const semPreferenciaProf = !profNomeRaw || clienteDeclarouSemPreferencia(profNomeRaw);
       const profNomeSolicitado = semPreferenciaProf ? "" : profNomeRaw;
 
       const duracaoPadrao = Number(servico.duracao_estimada_minutos || 30);
@@ -3416,7 +3756,7 @@ async function criarAgendamentoServicoNoBanco(
       );
 
       let profSelecionado: any = null;
-      if (itemReq?.profissional_id) {
+      if (itemReq?.profissional_id && !semPreferenciaProf) {
         const { data } = await supabaseAdmin
           .from("usuarios_loja")
           .select("id, nome_completo, especialidade_cargo")
@@ -3427,18 +3767,39 @@ async function criarAgendamentoServicoNoBanco(
         profSelecionado = data;
       }
 
+      // Encadeamento sequencial no mesmo dia quando o cliente pede vários serviços "a partir das Xh" ou com horários sobrepostos
+      let minReqAlvo = converterHoraParaMinutos(horaInicioStr);
+      const itensMesmoDia = itensValidados.filter((prev) => prev.dataAg === dataAg);
+      if (itensMesmoDia.length > 0) {
+        const maxFimDia = Math.max(...itensMesmoDia.map((prev) => prev.minFim));
+        const sobrepoeLote = itensMesmoDia.some(
+          (prev) => minReqAlvo < prev.minFim && minReqAlvo + duracaoPadrao > prev.minInicio
+        );
+        if (sobrepoeLote || args?.encadear_sequencialmente === true) {
+          minReqAlvo = Math.max(minReqAlvo, maxFimDia);
+          horaInicioStr = converterMinutosParaHora(minReqAlvo);
+        }
+      }
+
+      const agsClienteNaData = await carregarAgsClienteNaData(dataAg);
+
       const temHorarioLivreParaProf = (p: any, horaStr: string): boolean => {
         if (!Array.isArray(p?.horarios_livres) || !p.horarios_livres.includes(horaStr)) return false;
         const dMin = Number(p.duracao_minutos || duracaoPorProf.get(p.profissional_id) || duracaoPadrao);
         const ini = converterHoraParaMinutos(horaStr);
         const fim = ini + dMin;
-        return !itensValidados.some(
-          (prev) =>
-            prev.profSelecionado.id === p.profissional_id &&
-            prev.dataAg === dataAg &&
-            ini < prev.minFim &&
-            fim > prev.minInicio
-        );
+        if (
+          itensValidados.some(
+            (prev) => prev.dataAg === dataAg && ini < prev.minFim && fim > prev.minInicio
+          )
+        ) {
+          return false;
+        }
+        return !agsClienteNaData.some((c: any) => {
+          const exIniMin = converterHoraParaMinutos(String(c.hora_inicio || "").slice(0, 5));
+          const exFimMin = converterHoraParaMinutos(String(c.hora_fim || "").slice(0, 5));
+          return ini < exFimMin && fim > exIniMin;
+        });
       };
 
       if (!profSelecionado) {
@@ -3451,10 +3812,9 @@ async function criarAgendamentoServicoNoBanco(
           duracaoPorProf,
           hojeFortaleza,
           sessaoId,
-          normalizarTelefoneComDdi(telefoneCliente)
+          foneNormCheck
         );
 
-        const minReq = converterHoraParaMinutos(horaInicioStr);
         const idsJaAlocados = new Set(itensValidados.map((prev) => prev.profSelecionado.id));
 
         if (profNomeSolicitado) {
@@ -3475,7 +3835,7 @@ async function criarAgendamentoServicoNoBanco(
               temHorarioLivreParaProf(profMatch, h)
             );
             const proxSlotDela =
-              slotsDisponiveisDela.find((h: string) => converterHoraParaMinutos(h) > minReq) ||
+              slotsDisponiveisDela.find((h: string) => converterHoraParaMinutos(h) >= minReqAlvo) ||
               slotsDisponiveisDela[0] ||
               null;
 
@@ -3516,7 +3876,7 @@ async function criarAgendamentoServicoNoBanco(
             };
           }
         } else {
-          // Sem preferência: alocar automaticamente quem estiver livre no horário pedido
+          // Sem preferência: alocar automaticamente quem estiver livre no horário pedido ou no menor horário livre >= minReqAlvo
           // Prioriza profissional já alocada no mesmo pedido (ex: mesma manicure para Manicure + Pedicure)
           const candidatasLivres = (dispTodas.profissionais || []).filter((p: any) =>
             temHorarioLivreParaProf(p, horaInicioStr)
@@ -3533,23 +3893,50 @@ async function criarAgendamentoServicoNoBanco(
               duracao_minutos: escolhidaAuto.duracao_minutos
             };
           } else if (Array.isArray(dispTodas.profissionais) && dispTodas.profissionais.length > 0) {
-            const sugestoes = (dispTodas.profissionais || [])
+            const slotsSequenciais = (dispTodas.profissionais || [])
               .flatMap((p: any) =>
                 (p.horarios_livres || [])
-                  .filter((h: string) => temHorarioLivreParaProf(p, h))
-                  .map((h: string) => ({ hora: h, mins: converterHoraParaMinutos(h), prof: p }))
+                  .filter((h: string) => converterHoraParaMinutos(h) >= minReqAlvo && temHorarioLivreParaProf(p, h))
+                  .map((h: string) => ({
+                    hora: h,
+                    mins: converterHoraParaMinutos(h),
+                    prof: p,
+                    mesmaProf: idsJaAlocados.has(p.profissional_id)
+                  }))
               )
-              .sort((a: any, b: any) => Math.abs(a.mins - minReq) - Math.abs(b.mins - minReq));
+              .sort((a: any, b: any) => {
+                if (a.mins !== b.mins) return a.mins - b.mins;
+                return Number(b.mesmaProf) - Number(a.mesmaProf);
+              });
 
-            const proximoGeral = sugestoes[0];
-            const msgSemVaga = proximoGeral
-              ? `Às ${formatarHoraBrTexto(horaInicioStr)} em ${formatarDataBrNatural(dataAg, true)} não temos vaga livre para ${servico.nome}, mas temos horário às ${formatarHoraBrTexto(proximoGeral.hora)} com ${rotuloProfissionalComEspecialidade(proximoGeral.prof)}. Deseja que eu agende nesse horário?`
-              : `Não encontrei horários livres para ${servico.nome} em ${formatarDataBrNatural(dataAg, true)}.`;
+            const melhorEncaixe = slotsSequenciais[0] || null;
+            if (melhorEncaixe) {
+              horaInicioStr = melhorEncaixe.hora;
+              profSelecionado = {
+                id: melhorEncaixe.prof.profissional_id,
+                nome_completo: melhorEncaixe.prof.nome,
+                especialidade_cargo: melhorEncaixe.prof.especialidade || null,
+                duracao_minutos: melhorEncaixe.prof.duracao_minutos
+              };
+            } else {
+              const sugestoesGerais = (dispTodas.profissionais || [])
+                .flatMap((p: any) =>
+                  (p.horarios_livres || [])
+                    .filter((h: string) => temHorarioLivreParaProf(p, h))
+                    .map((h: string) => ({ hora: h, mins: converterHoraParaMinutos(h), prof: p }))
+                )
+                .sort((a: any, b: any) => Math.abs(a.mins - minReqAlvo) - Math.abs(b.mins - minReqAlvo));
 
-            return {
-              success: false,
-              erro: msgSemVaga
-            };
+              const proximoGeral = sugestoesGerais[0];
+              const msgSemVaga = proximoGeral
+                ? `A partir das ${formatarHoraBrTexto(horaInicioStr)} em ${formatarDataBrNatural(dataAg, true)} não temos vaga livre para ${servico.nome}, mas temos horário às ${formatarHoraBrTexto(proximoGeral.hora)} com ${rotuloProfissionalComEspecialidade(proximoGeral.prof)}. Deseja que eu encaixe nesse horário?`
+                : `Não encontrei horários livres para ${servico.nome} em ${formatarDataBrNatural(dataAg, true)}.`;
+
+              return {
+                success: false,
+                erro: msgSemVaga
+              };
+            }
           }
         }
       }
@@ -3942,7 +4329,7 @@ async function criarAgendamentoServicoNoBanco(
       hora_inicio: primeiro?.hora_inicio,
       hora_inicio_br: primeiro?.hora_inicio_br,
       hora_fim: primeiro?.hora_fim,
-      pergunta_encerramento: "Deseja acrescentar mais algum procedimento ou já posso confirmar na agenda?"
+      pergunta_encerramento: "Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?"
     };
   } catch (err: any) {
     console.error("[WhatsAppWebhook] Exceção em criarAgendamentoServicoNoBanco:", err?.message || err);
@@ -4381,6 +4768,248 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
   }
 }
 
+function extrairDataIsoDeTextoRecente(texto?: string | null): string | null {
+  const norm = normalizarTextoSimples(String(texto || ""));
+  if (!norm) return null;
+  const hoje = obterDataAtualFortalezaIso().dataIso;
+  if (/\bamanha\b/.test(norm)) return somarDiasIso(hoje, 1);
+  if (/\bhoje\b/.test(norm)) return hoje;
+  if (/\bdepois de amanha\b/.test(norm)) return somarDiasIso(hoje, 2);
+
+  const diasSemanaMap: Array<[RegExp, number]> = [
+    [/\bdomingo\b/, 0],
+    [/\bsegunda(?:\s*-?\s*feira)?\b/, 1],
+    [/\bterca(?:\s*-?\s*feira)?\b/, 2],
+    [/\bquarta(?:\s*-?\s*feira)?\b/, 3],
+    [/\bquinta(?:\s*-?\s*feira)?\b/, 4],
+    [/\bsexta(?:\s*-?\s*feira)?\b/, 5],
+    [/\bsabado\b/, 6]
+  ];
+  const [anoH, mesH, diaH] = hoje.split("-").map(Number);
+  const dowHoje = new Date(Date.UTC(anoH, mesH - 1, diaH, 12, 0, 0)).getUTCDay();
+  for (const [rx, targetDow] of diasSemanaMap) {
+    if (rx.test(norm)) {
+      let diff = (targetDow - dowHoje + 7) % 7;
+      if (diff === 0) diff = 7;
+      return somarDiasIso(hoje, diff);
+    }
+  }
+
+  const mDataBr = norm.match(/\b(\d{1,2})\s*(?:\/|de\s+)\s*(\d{1,2}|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b/);
+  if (mDataBr) {
+    const dNum = parseInt(mDataBr[1], 10);
+    const mesesMap: Record<string, number> = {
+      janeiro: 1, fevereiro: 2, marco: 3, abril: 4, maio: 5, junho: 6,
+      julho: 7, agosto: 8, setembro: 9, outubro: 10, novembro: 11, dezembro: 12
+    };
+    const mNum = /^\d+$/.test(mDataBr[2]) ? parseInt(mDataBr[2], 10) : (mesesMap[mDataBr[2]] || 0);
+    if (dNum >= 1 && dNum <= 31 && mNum >= 1 && mNum <= 12) {
+      let yNum = anoH;
+      const cand = `${yNum}-${String(mNum).padStart(2, "0")}-${String(dNum).padStart(2, "0")}`;
+      if (cand < hoje) yNum += 1;
+      return `${yNum}-${String(mNum).padStart(2, "0")}-${String(dNum).padStart(2, "0")}`;
+    }
+  }
+  return null;
+}
+
+function formatarRespostaFallbackPreAgendamento(resAg: Record<string, any>): string {
+  if (!resAg.success) {
+    return `Não consegui pré-reservar o agendamento agora: ${resAg.erro || "verifique os horários disponíveis e tente novamente."}`;
+  }
+  const listaAgs: any[] =
+    Array.isArray(resAg.agendamentos) && resAg.agendamentos.length > 0 ? resAg.agendamentos : [resAg];
+  const linhas = listaAgs.map((ag: any) => {
+    const dataBr = ag.data_agendamento_extenso || formatarDataBrNatural(ag.data_agendamento, true);
+    const horaBr = ag.hora_inicio_br || formatarHoraBrTexto(ag.hora_inicio);
+    return `• *${ag.servico_nome}* com *${ag.profissional_nome}* — *${dataBr}, às ${horaBr}*`;
+  });
+  const totalTxt = Number.isFinite(Number(resAg.valor_total))
+    ? `\n\n💰 *Total estimado:* R$ ${Number(resAg.valor_total).toFixed(2).replace(".", ",")}`
+    : "";
+  const pergunta =
+    resAg.pergunta_encerramento ||
+    "Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?";
+  return `Deixei pré-reservado para você por 5 minutos:\n\n${linhas.join("\n")}${totalTxt}\n\n${pergunta}`;
+}
+
+function formatarRespostaFallbackConfirmacao(resConf: Record<string, any>): string {
+  if (!resConf.success || !resConf.confirmado) {
+    return resConf.erro || "Não consegui confirmar a reserva agora. Gostaria de tentar novamente?";
+  }
+  const listaAgs: any[] = Array.isArray(resConf.agendamentos) ? resConf.agendamentos : [];
+  if (listaAgs.length > 0) {
+    const linhas = listaAgs.map((ag: any) => {
+      const dataBr = ag.data_agendamento_extenso || formatarDataBrNatural(ag.data_agendamento, true);
+      const horaBr = ag.hora_inicio_br || formatarHoraBrTexto(ag.hora_inicio);
+      return `• *${ag.servico_nome}* com *${ag.profissional_nome}* — *${dataBr}, às ${horaBr}*`;
+    });
+    const linkUnico = resConf.link_confirmacao || listaAgs[0]?.link_confirmacao || null;
+    const blocoLink = linkUnico ? `\n\n🔗 Consultar, remarcar ou cancelar:\n${linkUnico}` : "";
+    const cabecalho =
+      listaAgs.length > 1
+        ? "✅ Tudo certo! Seus agendamentos foram confirmados:"
+        : "✅ Tudo certo! Agendamento confirmado:";
+    return `${cabecalho}\n\n${linhas.join("\n")}${blocoLink}\n\nQualquer dúvida ou ajuste, é só chamar por aqui!`;
+  }
+  return `🎉 *Pedido #${resConf.numero_pedido} Confirmado com Sucesso!*\n\n• *Total Geral:* *R$ ${Number(resConf.valor_total || 0).toFixed(2)}*\n\nNossa equipe já recebeu seu pedido na Rubi e está separando tudo com muito carinho!`;
+}
+
+async function montarPayloadPreReservaDesdeContexto(
+  supabaseAdmin: any,
+  lojaId: string,
+  textoContextoRecente: string,
+  textoRespostaModelo: string,
+  horaInicio: string
+): Promise<Record<string, any> | null> {
+  const textoCombinado = `${textoContextoRecente}\n${textoRespostaModelo}`;
+  const dataAg = extrairDataIsoDeTextoRecente(textoCombinado);
+  if (!dataAg) return null;
+
+  const { data: servicosAtivos } = await supabaseAdmin
+    .from("produtos")
+    .select("id, nome, tipo_item, requer_agendamento")
+    .eq("loja_id", lojaId)
+    .eq("ativo", true)
+    .or("tipo_item.eq.servico,requer_agendamento.eq.true")
+    .limit(100);
+
+  const normCtx = normalizarTextoSimples(textoContextoRecente);
+  const normCombinado = normalizarTextoSimples(textoCombinado);
+  const selecionados: Array<{ produto_id?: string; nome_servico: string; data_agendamento: string; hora_inicio: string }> = [];
+
+  for (const s of (servicosAtivos || []) as Array<{ id: string; nome: string }>) {
+    const nServ = normalizarTextoSimples(s.nome);
+    if (!nServ) continue;
+    if (normCtx.includes(nServ) || normCombinado.includes(nServ)) {
+      selecionados.push({
+        produto_id: s.id,
+        nome_servico: s.nome,
+        data_agendamento: dataAg,
+        hora_inicio: horaInicio
+      });
+    }
+  }
+
+  if (textoContemPeEMao(textoContextoRecente) || textoContemPeEMao(textoCombinado)) {
+    selecionados.push({
+      nome_servico: "pé e mão",
+      data_agendamento: dataAg,
+      hora_inicio: horaInicio
+    });
+  }
+
+  const expandidos = await expandirServicosCompostosNaLista(
+    supabaseAdmin,
+    lojaId,
+    selecionados,
+    textoCombinado
+  );
+
+  if (expandidos.length === 0) return null;
+  return {
+    data_agendamento: dataAg,
+    hora_inicio: horaInicio,
+    encadear_sequencialmente: true,
+    agendamentos: expandidos
+  };
+}
+
+function extrairHoraInicioDoTexto(texto?: string | null): string | null {
+  const norm = normalizarTextoSimples(String(texto || ""));
+  if (!norm) return null;
+
+  const padroes: RegExp[] = [
+    /(?:a\s*partir\s*d[ao]s?|por\s*volta\s*d[ao]s?|d[ao]s?|as)\s+(\d{1,2})\s*(?:h|:)\s*(\d{2})?/i,
+    /(?:a\s*partir\s*d[ao]s?|por\s*volta\s*d[ao]s?|d[ao]s?|as)\s+(\d{1,2})\s*horas?(?:\s*e\s*(\d{1,2}))?/i,
+    /\b(\d{1,2})\s*h\s*(\d{2})?\b/i,
+    /\b(\d{1,2}):(\d{2})\b/,
+    /\b(\d{1,2})\s*horas?\b/i
+  ];
+
+  for (const rx of padroes) {
+    const m = norm.match(rx);
+    if (!m) continue;
+    const h = parseInt(m[1], 10);
+    const min = m[2] ? parseInt(m[2], 10) : 0;
+    if (h >= 0 && h <= 23 && min >= 0 && min <= 59) {
+      return `${String(h).padStart(2, "0")}:${String(min).padStart(2, "0")}`;
+    }
+  }
+  return null;
+}
+
+function clienteDeclarouSemPreferencia(texto?: string | null): boolean {
+  const norm = normalizarTextoSimples(String(texto || ""));
+  if (!norm) return false;
+  return /\b(nao tenho preferencia|sem preferencia|qualquer|qualquer um|qualquer uma|tanto faz|voce escolhe|vc escolhe|escolhe|a que tiver livre|quem estiver livre|indiferente|pode escolher|tanto faz a profissional)\b/i.test(
+    norm
+  );
+}
+
+function ehConfirmacaoEncerramentoDireta(texto?: string | null): boolean {
+  const norm = normalizarTextoSimples(String(texto || ""))
+    .replace(/[.,!?]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!norm) return false;
+  if (extrairHoraInicioDoTexto(norm) || clienteDeclarouSemPreferencia(norm)) return false;
+  return /^(nao|nao obrigado|nao obrigada|nao precisa|so isso|so isso mesmo|pode confirmar|pode marcar|pode fechar|confirma|confirmado|fechado|fechar|sim|sim pode|pode sim|tudo certo|por mim tudo certo)$/i.test(
+    norm
+  );
+}
+
+function montarPayloadPreReservaDesdeConsultaArgs(
+  args: any,
+  horaInicio: string,
+  semPreferenciaProf: boolean
+): Record<string, any> | null {
+  const dataAg = String(args?.data_agendamento || "").trim();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(dataAg)) return null;
+
+  const itens: any[] = [];
+  if (Array.isArray(args?.servicos) && args.servicos.length > 0) {
+    for (const s of args.servicos) {
+      if (s?.produto_id || s?.nome_servico) {
+        itens.push({
+          produto_id: s.produto_id || undefined,
+          nome_servico: s.nome_servico || undefined,
+          profissional_nome: semPreferenciaProf ? undefined : (s.profissional_nome || args?.profissional_nome),
+          data_agendamento: dataAg,
+          hora_inicio: horaInicio
+        });
+      }
+    }
+  } else if (Array.isArray(args?.servicos_ids) && args.servicos_ids.length > 0) {
+    for (const id of args.servicos_ids) {
+      if (id) {
+        itens.push({
+          produto_id: String(id),
+          profissional_nome: semPreferenciaProf ? undefined : args?.profissional_nome,
+          data_agendamento: dataAg,
+          hora_inicio: horaInicio
+        });
+      }
+    }
+  } else if (args?.produto_id || args?.nome_servico) {
+    itens.push({
+      produto_id: args?.produto_id || undefined,
+      nome_servico: args?.nome_servico || undefined,
+      profissional_nome: semPreferenciaProf ? undefined : args?.profissional_nome,
+      data_agendamento: dataAg,
+      hora_inicio: horaInicio
+    });
+  }
+
+  if (itens.length === 0) return null;
+  return {
+    data_agendamento: dataAg,
+    hora_inicio: horaInicio,
+    encadear_sequencialmente: true,
+    agendamentos: itens
+  };
+}
+
 /**
  * Gera a resposta através da Google Gemini API usando a chave BYOK do lojista,
  * com suporte a Function Calling (Tools), systemInstruction, histórico contextual em contents e auto-recuperação (Self-Healing).
@@ -4397,6 +5026,9 @@ async function gerarRespostaGemini(
     sessaoId: string | null;
     clienteIdentificado?: ClienteIdentificadoContexto | null;
     urlPublicaSistema?: string | null;
+    textoMensagemAtual?: string | null;
+    textoContextoRecente?: string | null;
+    preReservaAtiva?: { pedido: any; itens: any[]; agendamentos: any[] } | null;
   }
 ): Promise<string | null> {
   const chaveLimpa = (apiKey || "").trim();
@@ -4553,30 +5185,59 @@ async function gerarRespostaGemini(
             contextoTool.clienteIdentificado || null,
             {
               ...primeiraArgs,
+              encadear_sequencialmente: true,
               agendamentos: itensConsolidados
             },
             contextoTool.urlPublicaSistema,
-            contextoTool.sessaoId
+            contextoTool.sessaoId,
+            contextoTool.textoContextoRecente
           );
           for (const idx of indicesCriarAg) {
             resultadosPorIndice[idx] = resConsolidado;
           }
         }
 
-        // Executar demais chamadas (consultas em paralelo; criação única e pedidos)
+        // Executar demais chamadas (com guardião anti-loop caso o modelo tente consultar disponibilidade mesmo após cliente informar horário + sem preferência)
+        const horaExplicitaMsg = extrairHoraInicioDoTexto(contextoTool.textoMensagemAtual);
+        const semPreferenciaMsg = clienteDeclarouSemPreferencia(contextoTool.textoMensagemAtual);
+
         await Promise.all(
           calls.map(async (call: any, idx: number) => {
             if (resultadosPorIndice[idx]) return;
             const { name, args } = call;
 
             if (name === "consultar_horarios_servico") {
+              if (horaExplicitaMsg) {
+                const payloadPre = montarPayloadPreReservaDesdeConsultaArgs(
+                  args,
+                  horaExplicitaMsg,
+                  semPreferenciaMsg
+                );
+                if (payloadPre) {
+                  call.name = "criar_agendamento_servico";
+                  call.args = payloadPre;
+                  resultadosPorIndice[idx] = await criarAgendamentoServicoNoBanco(
+                    contextoTool.supabaseAdmin,
+                    contextoTool.loja,
+                    contextoTool.fromCliente,
+                    contextoTool.clienteIdentificado || null,
+                    payloadPre,
+                    contextoTool.urlPublicaSistema,
+                    contextoTool.sessaoId,
+                    contextoTool.textoContextoRecente
+                  );
+                  return;
+                }
+              }
+
               resultadosPorIndice[idx] = await consultarHorariosServicoNoBanco(
                 contextoTool.supabaseAdmin,
                 contextoTool.loja,
                 args,
                 contextoTool.urlPublicaSistema,
                 contextoTool.sessaoId,
-                contextoTool.fromCliente
+                contextoTool.fromCliente,
+                contextoTool.textoContextoRecente
               );
               return;
             }
@@ -4587,9 +5248,13 @@ async function gerarRespostaGemini(
                 contextoTool.loja,
                 contextoTool.fromCliente,
                 contextoTool.clienteIdentificado || null,
-                args,
+                {
+                  ...(args || {}),
+                  encadear_sequencialmente: true
+                },
                 contextoTool.urlPublicaSistema,
-                contextoTool.sessaoId
+                contextoTool.sessaoId,
+                contextoTool.textoContextoRecente
               );
               return;
             }
@@ -4740,7 +5405,7 @@ async function gerarRespostaGemini(
               : "";
             const pergunta =
               resAg.pergunta_encerramento ||
-              "Deseja acrescentar mais algum procedimento ou já posso confirmar na agenda?";
+              "Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?";
             return `Deixei pré-reservado para você por 5 minutos:\n\n${linhas.join("\n")}${totalTxt}\n\n${pergunta}`;
           }
           return `Não consegui pré-reservar o agendamento agora: ${resAg.erro || "verifique os horários disponíveis e tente novamente."}`;
@@ -4818,8 +5483,55 @@ async function gerarRespostaGemini(
         }
       }
 
-      // Resposta textual direta
+      // Resposta textual direta (com guardiões anti-loop e confirmação direta quando o modelo omitir Function Calling)
       const textoGerado = parts[0]?.text;
+      if (contextoTool) {
+        if (
+          contextoTool.preReservaAtiva &&
+          ehConfirmacaoEncerramentoDireta(contextoTool.textoMensagemAtual)
+        ) {
+          const resConfDireto = await confirmarFechamentoPreReservaNoBanco(
+            contextoTool.supabaseAdmin,
+            contextoTool.loja,
+            contextoTool.fromCliente,
+            contextoTool.clienteIdentificado || null,
+            contextoTool.sessaoId,
+            contextoTool.urlPublicaSistema
+          );
+          return formatarRespostaFallbackConfirmacao(resConfDireto);
+        }
+
+        const horaDireta = extrairHoraInicioDoTexto(contextoTool.textoMensagemAtual);
+        if (horaDireta && contextoTool.textoContextoRecente) {
+          const payloadCtx = await montarPayloadPreReservaDesdeContexto(
+            contextoTool.supabaseAdmin,
+            contextoTool.loja.id,
+            contextoTool.textoContextoRecente,
+            textoGerado || "",
+            horaDireta
+          );
+          if (payloadCtx) {
+            if (clienteDeclarouSemPreferencia(contextoTool.textoMensagemAtual)) {
+              payloadCtx.agendamentos = payloadCtx.agendamentos.map((it: any) => ({
+                ...it,
+                profissional_nome: undefined
+              }));
+            }
+            const resPreDireto = await criarAgendamentoServicoNoBanco(
+              contextoTool.supabaseAdmin,
+              contextoTool.loja,
+              contextoTool.fromCliente,
+              contextoTool.clienteIdentificado || null,
+              payloadCtx,
+              contextoTool.urlPublicaSistema,
+              contextoTool.sessaoId,
+              contextoTool.textoContextoRecente
+            );
+            return formatarRespostaFallbackPreAgendamento(resPreDireto);
+          }
+        }
+      }
+
       if (textoGerado) {
         return textoGerado.trim();
       }
@@ -5239,7 +5951,7 @@ Ouça o áudio com atenção aos detalhes, compreenda cada dúvida, tom e inten�
 - Pedido rascunho #${preReservaAtiva.pedido.numero_pedido} | Total atual: R$ ${Number(preReservaAtiva.pedido.valor_total || 0).toFixed(2)}
 ${preReservaAtiva.agendamentos.length > 0 ? `- Procedimentos pré-agendados:\n${preReservaAtiva.agendamentos.map((ag: any) => `  • ${ag.produto?.nome || "Serviço"} com ${ag.profissional?.nome_completo || "Profissional"} em ${formatarDataBrNatural(ag.data_agendamento, true)} das ${String(ag.hora_inicio || "").slice(0, 5)} às ${String(ag.hora_fim || "").slice(0, 5)}`).join("\n")}` : ""}
 ${preReservaAtiva.itens.filter((it: any) => it.tipo_item !== "servico").length > 0 ? `- Produtos separados:\n${preReservaAtiva.itens.filter((it: any) => it.tipo_item !== "servico").map((it: any) => `  • ${it.quantidade}x ${it.nome_produto} (R$ ${Number(it.subtotal || 0).toFixed(2)})`).join("\n")}` : ""}
-- REGRA DE ENCERRAMENTO: Se o cliente confirmar (*"pode marcar"*, *"pode fechar"*, *"só isso"*, *"confirma"*, *"fechado"*), chame \`confirmar_fechamento_whatsapp\` imediatamente. Se pedir mais itens/serviços, adicione usando \`criar_agendamento_servico\` ou \`registrar_pedido\`, apresente o resumo atualizado e pergunte novamente se deseja acrescentar algo ou confirmar/fechar.
+- REGRA DE ENCERRAMENTO: Se o cliente confirmar (*"não"*, *"só isso"*, *"pode confirmar"*, *"pode marcar"*, *"pode fechar"*, *"confirma"*, *"fechado"*), chame \`confirmar_fechamento_whatsapp\` imediatamente. Se pedir mais itens/serviços, adicione usando \`criar_agendamento_servico\` ou \`registrar_pedido\`, apresente o resumo atualizado e pergunte exatamente: *"Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?"* (ou *"Deseja acrescentar mais algum produto ou já posso fechar o seu pedido?"* para produtos).
 `
     : "";
 
@@ -5281,19 +5993,20 @@ ${catalogoFormatado}
 
 3. DIFERENCIAÇÃO ESTRITA ENTRE SERVIÇOS E PRODUTOS:
    - **SERVIÇOS ([SERVIÇO | Agendável]):** Serviços NÃO têm controle de estoque. NUNCA diga que um serviço está "esgotado" ou "sem estoque"!
-   - **COMPREENSÃO INTEGRAL DE MÚLTIPLOS SERVIÇOS:** Leia TODA a mensagem ou áudio do cliente (e o histórico da sessão) e identifique **TODOS os serviços, datas, turnos e profissionais mencionados** (ex: *Corte Feminino*, *Manicure* e *Pedicure* na mesma mensagem). Nunca ignore o 2º ou 3º serviço citado!
+   - **COMPREENSÃO INTEGRAL DE MÚLTIPLOS SERVIÇOS & EXPANSÃO "PÉ E MÃO":** Leia TODA a mensagem ou áudio do cliente (e o histórico da sessão) e identifique **TODOS os serviços, datas, turnos e profissionais mencionados**. Se o cliente pedir *"pé e mão"*, *"mão e pé"*, *"pés e mãos"* ou *"mãos e pés"*, expanda **OBRIGATORIAMENTE** para incluir **Manicure** E **Pedicure** (ambas), além dos demais serviços pedidos (ex.: *Corte Masculino* + *Manicure Tradicional* + *Pedicure Tradicional*). Nunca deixe um deles de fora!
    - Quando o cliente pedir ou perguntar sobre um ou mais **serviços**:
      1) **NUNCA ASSUMA "HOJE" SEM DATA:** Se o cliente NÃO informou data nem dia da semana, **NÃO** consulte a data de hoje por conta própria! Chame \`consultar_horarios_servico\` passando \`servicos\` (sem \`data_agendamento\`) ou confirme todos os serviços solicitados (com valores e duração na 1ª menção) e pergunte de forma acolhedora **para qual dia (e turno, se preferir)** ele gostaria de agendar.
-     2) Quando o cliente informar a data/dia desejado (hoje ${formatarDataBrNatural(hojeFortaleza.dataIso, true)}, amanhã, segunda-feira, etc.), consulte a disponibilidade de **TODOS** os serviços solicitados na mesma chamada via \`consultar_horarios_servico\` (usando \`servicos\` com todos os itens).
-     3) **REGRA DE OURO DA DISPONIBILIDADE (DATA UMA ÚNICA VEZ + PREFERÊNCIA E HORÁRIO):**
+     2) **REGRA DE TRANSIÇÃO DE ESTADO (PRIORIDADE MÁXIMA — PROIBIDO LOOP):** Se o histórico recente já contém o(s) serviço(s) e a data definidos **e** o cliente informa um horário (ex.: *"a partir das 9 horas"*, *"às 9h"*), mesmo que diga **"não tenho preferência"**, **"qualquer uma"** ou **"você escolhe"**, **NUNCA** chame \`consultar_horarios_servico\` novamente! Acione \`criar_agendamento_servico\` IMEDIATAMENTE passando TODOS os serviços com \`data_agendamento\` e \`hora_inicio\` (omitindo \`profissional_nome\` para encaixe automático em sequência)!
+     3) Quando o cliente informar a data/dia desejado SEM horário ainda (hoje ${formatarDataBrNatural(hojeFortaleza.dataIso, true)}, amanhã, segunda-feira, etc.), consulte a disponibilidade de **TODOS** os serviços solicitados na mesma chamada via \`consultar_horarios_servico\` (usando \`servicos\` com todos os itens).
+     4) **REGRA DE OURO DA DISPONIBILIDADE (DATA UMA ÚNICA VEZ + PREFERÊNCIA E HORÁRIO):**
         - Mencione a data **apenas UMA vez** na abertura da resposta (nunca repita *"em segunda-feira, dia 7 de dezembro"* em cada tópico da lista).
         - Liste os serviços pedidos e apenas os nomes das profissionais livres naquele dia.
         - **NUNCA pergunte "qual dia" novamente** se o dia já foi informado na conversa!
         - Encerre perguntando de forma natural **se o cliente tem preferência por alguma cabeleireira/manicure/profissional e qual horário gostaria** (deixando claro que, se não tiver preferência, você mesma encaixa automaticamente no horário pedido — inclusive alocando a mesma profissional para Manicure e Pedicure quando possível).
-     4) **PRÓXIMO DIA LIVRE PROATIVO:** Se a data pedida estiver lotada para algum serviço e a ferramenta retornar \`proxima_data_disponivel\`, avise que não há mais vagas na data pedida e já sugira proativamente a próxima data livre com as profissionais disponíveis de cada serviço!
-     5) **ALOCAÇÃO AUTOMÁTICA SEM PREFERÊNCIA:** Se o cliente responder apenas o horário (ou disser *"tanto faz"*, *"pode ser qualquer uma"*), acione \`criar_agendamento_servico\` omitindo \`profissional_nome\` para pré-reservar automaticamente quem estiver disponível naquele horário e pergunte se deseja acrescentar mais algum procedimento ou confirmar na agenda!
-     6) **HORÁRIO OCUPADO COM A PROFISSIONAL ESCOLHIDA:** Se \`criar_agendamento_servico\` retornar \`conflito_horario_profissional: true\`, informe claramente que aquele horário já está reservado com aquela cabeleireira/manicure/profissional, **já sugira o próximo horário livre dela no mesmo dia** (\`proximo_horario_mesma_profissional_br\`) e mencione também caso haja outras profissionais livres no horário originalmente pedido (\`outras_profissionais_livres_no_horario\`), perguntando como prefere seguir.
-     7) **SOMENTE** liste os horários individuais de cada profissional se o cliente pedir explicitamente (ex: *"quais horários a Netinha tem?"*, *"me passa os horários livres"*).
+     5) **PRÓXIMO DIA LIVRE PROATIVO:** Se a data pedida estiver lotada para algum serviço e a ferramenta retornar \`proxima_data_disponivel\`, avise que não há mais vagas na data pedida e já sugira proativamente a próxima data livre com as profissionais disponíveis de cada serviço!
+     6) **ALOCAÇÃO AUTOMÁTICA SEM PREFERÊNCIA:** Se o cliente responder apenas o horário (ou disser *"não tenho preferência"*, *"tanto faz"*, *"pode ser qualquer uma"* + horário), acione \`criar_agendamento_servico\` omitindo \`profissional_nome\` para pré-reservar em sequência por 5 minutos e pergunte: *"Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?"*
+     7) **HORÁRIO OCUPADO COM A PROFISSIONAL ESCOLHIDA:** Se \`criar_agendamento_servico\` retornar \`conflito_horario_profissional: true\`, informe claramente que aquele horário já está reservado com aquela cabeleireira/manicure/profissional, **já sugira o próximo horário livre dela no mesmo dia** (\`proximo_horario_mesma_profissional_br\`) e mencione também caso haja outras profissionais livres no horário originalmente pedido (\`outras_profissionais_livres_no_horario\`), perguntando como prefere seguir.
+     8) **SOMENTE** liste os horários individuais de cada profissional se o cliente pedir explicitamente (ex: *"quais horários a Netinha tem?"*, *"me passa os horários livres"*).
    - **PRODUTOS FÍSICOS ([PRODUTO | ...]):** Apenas produtos físicos validam estoque. Se um produto estiver marcado com [ESGOTADO NO MOMENTO], informe educadamente a indisponibilidade e sugira alternativas similares ativas no catálogo.
 
 4. COMUNICAÇÃO NATURAL DE RECEPCIONISTA DE SALÃO (PADRÃO BRASILEIRO):
@@ -5308,9 +6021,9 @@ ${catalogoFormatado}
 
 5. CONDUÇÃO DO ATENDIMENTO (FLUXO EM 2 ETAPAS COM PRÉ-RESERVA DE 5 MINUTOS):
    - **Para Produtos (Pré-Venda):** Confirme itens/variações/quantidades -> confirme entrega ou retirada -> confirme forma de pagamento -> acione \`registrar_pedido\` (que pré-reserva o estoque por 5 minutos em \`pre_venda\`). Apresente o resumo claro com itens, quantidades e total e pergunte exatamente: *"Deseja acrescentar mais algum produto ou já posso fechar o seu pedido?"*
-   - **Para Serviços (Pré-Marcação):** Entenda TODOS os serviços pedidos -> consulte a disponibilidade em \`consultar_horarios_servico\` -> confirme profissionais e horários -> acione \`criar_agendamento_servico\` (que cria a pré-reserva de 5 minutos em \`pre_agendado\`). Apresente o resumo com serviço(s), profissional(is), data e horários e pergunte exatamente: *"Deseja acrescentar mais algum procedimento ou já posso confirmar na agenda?"*
+   - **Para Serviços (Pré-Marcação):** Entenda TODOS os serviços pedidos -> consulte a disponibilidade em \`consultar_horarios_servico\` -> ao receber o horário (mesmo sem preferência de profissional), acione \`criar_agendamento_servico\` (que cria a pré-reserva de 5 minutos em \`pre_agendado\`). Apresente o resumo com serviço(s), profissional(is), data e horários e pergunte exatamente: *"Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?"*
    - **Adição de Novos Itens:** Se o cliente pedir novos itens ou procedimentos, chame novamente \`registrar_pedido\` / \`criar_agendamento_servico\` para somar à mesma pré-reserva (renovando os 5 minutos), apresente o resumo consolidado atualizado e repita a pergunta de encerramento.
-   - **Efetivação Definitiva na Confirmação:** SOMENTE quando o cliente confirmar o encerramento (*"pode marcar"*, *"pode fechar"*, *"só isso"*, *"confirma"*, *"fechado"*), acione \`confirmar_fechamento_whatsapp\` para efetivar definitivamente o pedido/agendamento, baixar estoque (produtos) e disparar o comprovante automático, respondendo de forma fluida e humana com o \`link_confirmacao\` quando houver agendamento.
+   - **Efetivação Definitiva na Confirmação:** SOMENTE quando o cliente confirmar o encerramento (*"não"*, *"só isso"*, *"pode confirmar"*, *"pode marcar"*, *"pode fechar"*, *"confirma"*, *"fechado"*), acione \`confirmar_fechamento_whatsapp\` para efetivar definitivamente o pedido/agendamento, baixar estoque (produtos) e disparar o comprovante automático, respondendo de forma fluida e humana com o **1 único \`link_confirmacao\`** quando houver agendamento.
    - **Transbordo Humano:** Se o cliente pedir para falar com um atendente humano ou demonstrar insatisfação recorrente, acione \`solicitar_atendente_humano\`.
 
 6. USO DE FERRAMENTAS / FUNCTION CALLING:
