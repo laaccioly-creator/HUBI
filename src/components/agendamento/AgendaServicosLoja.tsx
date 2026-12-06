@@ -1860,8 +1860,8 @@ export const AgendaServicosLoja: React.FC = () => {
                                     onClick={() => handleAlterarStatus(item.id, 'em_atendimento')}
                                     className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 border ${
                                       isDark
-                                        ? 'bg-purple-600 hover:bg-purple-500 text-white border-purple-500'
-                                        : 'bg-purple-600 hover:bg-purple-700 text-white border-purple-600'
+                                        ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 border-emerald-400'
+                                        : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
                                     }`}
                                     title="Iniciar atendimento"
                                   >
@@ -1880,7 +1880,7 @@ export const AgendaServicosLoja: React.FC = () => {
                                       onClick={() => handleAlterarStatus(item.id, 'concluido')}
                                       className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs whitespace-nowrap shrink-0 shadow-xs transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 border ${
                                         isDark
-                                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                                          ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 border-emerald-400'
                                           : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
                                       }`}
                                       title="Concluir atendimento retroativamente"
@@ -1903,7 +1903,7 @@ export const AgendaServicosLoja: React.FC = () => {
                                 onClick={() => handleAlterarStatus(item.id, 'concluido')}
                                 className={`font-semibold rounded-xl px-3.5 py-1.5 text-xs shadow-sm transition-colors cursor-pointer disabled:opacity-50 inline-flex items-center gap-1 border ${
                                   isDark
-                                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                                    ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 border-emerald-400'
                                     : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
                                 }`}
                                 title="Concluir atendimento"
