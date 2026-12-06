@@ -4672,6 +4672,7 @@ async function confirmarFechamentoPreReservaNoBanco(
     const nomeLojaWpp = loja.nome_fantasia || "Nossa Loja";
     const primeiroAg = resumoAgendamentos[0] || null;
     const linkUnicoPedido = primeiroAg?.link_confirmacao || null;
+    let comprovanteAutomaticoEnviado = false;
 
     if (temAgendamentos && Boolean(loja?.whatsapp_auto_ativo) && loja?.wpp_auto_agendamento_criado === true && telefoneNormalizado && primeiroAg) {
       try {
@@ -4702,23 +4703,47 @@ ${linkPublicoWpp}
 
 Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disposição.`.trim();
         } else {
+          const formatarDataPtBrCurta = (iso?: string) => {
+            const [anoAg, mesAg, diaAg] = String(iso || "").split("-");
+            return anoAg && mesAg && diaAg ? `${diaAg}/${mesAg}/${anoAg}` : String(iso || "");
+          };
+          const resolverLocalTexto = (agItem: any) =>
+            agItem.modalidade_local === "externo"
+              ? "No seu endereço"
+              : `Na nossa loja: ${loja.endereco_logradouro || ""} ${loja.endereco_numero || ""}`.trim();
+
+          const datasDistintas = Array.from(
+            new Set(resumoAgendamentos.map((agItem: any) => agItem.data_agendamento).filter(Boolean))
+          );
+          const mesmaData = datasDistintas.length === 1;
+          const locaisDistintos = Array.from(
+            new Set(resumoAgendamentos.map((agItem: any) => resolverLocalTexto(agItem)))
+          );
+          const mesmoLocal = locaisDistintos.length === 1;
+
+          const cabecalhoAgrupado = [
+            mesmaData ? `📅 *Data:* ${formatarDataPtBrCurta(datasDistintas[0])}` : "",
+            mesmoLocal ? `📍 *Local:* ${locaisDistintos[0]}` : ""
+          ]
+            .filter(Boolean)
+            .join("\n");
+
           const blocosServicos = resumoAgendamentos
             .map((agItem: any) => {
-              const [anoAg, mesAg, diaAg] = String(agItem.data_agendamento || "").split("-");
-              const dataPtBr = anoAg && mesAg && diaAg ? `${diaAg}/${mesAg}/${anoAg}` : agItem.data_agendamento;
-              const localTextoWpp =
-                agItem.modalidade_local === "externo"
-                  ? "No seu endereço"
-                  : `Na nossa loja: ${loja.endereco_logradouro || ""} ${loja.endereco_numero || ""}`.trim();
-              return `• ✂️ *${agItem.servico_nome}*\n  📅 ${dataPtBr} | ⏰ ${agItem.hora_inicio} às ${agItem.hora_fim}\n  👤 ${agItem.profissional_nome} | 📍 ${localTextoWpp}`;
+              const partesInfo = [
+                !mesmaData ? `📅 ${formatarDataPtBrCurta(agItem.data_agendamento)}` : "",
+                `⏰ ${agItem.hora_inicio} às ${agItem.hora_fim}`,
+                `👤 ${agItem.profissional_nome}`,
+                !mesmoLocal ? `📍 ${resolverLocalTexto(agItem)}` : ""
+              ].filter(Boolean);
+              return `• ✂️ *${agItem.servico_nome}*\n  ${partesInfo.join(" | ")}`;
             })
             .join("\n\n");
 
           msgComprovante = `✨ *Agendamentos Confirmados - ${nomeLojaWpp}*
 
 Olá, *${nomeFinal}*! Seus horários do pedido *#${pedidoPre.numero_pedido}* foram reservados com sucesso:
-
-${blocosServicos}
+${cabecalhoAgrupado ? `\n${cabecalhoAgrupado}\n` : "\n"}${blocosServicos}
 
 📲 *Gerencie seus agendamentos (Confirmar / Remarcar / Cancelar):*
 ${linkPublicoWpp}
@@ -4750,6 +4775,7 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
 
         const jsonDispatch = await respDispatch.json().catch(() => null);
         if (respDispatch.ok && jsonDispatch?.sucesso && jsonDispatch?.modoEnvio && jsonDispatch.modoEnvio !== "manual_link") {
+          comprovanteAutomaticoEnviado = true;
           for (const agItem of resumoAgendamentos) {
             const assinaturaHist = `${agItem.produto_id}|${agItem.data_agendamento}|${agItem.hora_inicio}`;
             try {
@@ -4819,12 +4845,16 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
     return {
       success: true,
       confirmado: true,
+      comprovante_automatico_enviado: comprovanteAutomaticoEnviado,
+      instrucao_resposta: comprovanteAutomaticoEnviado
+        ? "O comprovante completo com o link já foi enviado acima automaticamente. Responda em apenas 1 ou 2 frases curtas confirmando e sem repetir a lista de serviços nem o link."
+        : "Confirme com os detalhes agrupando a data uma única vez se todos os serviços forem no mesmo dia e inclua o link único.",
       pedido_id: pedidoPre.id,
       numero_pedido: pedidoPre.numero_pedido,
       valor_total: Number(pedidoPre.valor_total || 0),
       multi_agendamentos: resumoAgendamentos.length > 1,
       agendamentos: resumoAgendamentos,
-      link_confirmacao: primeiro?.link_confirmacao || null,
+      link_confirmacao: comprovanteAutomaticoEnviado ? null : (primeiro?.link_confirmacao || null),
       itens: itensList.map((it: any) => ({
         nome_produto: it.nome_produto,
         quantidade: Number(it.quantidade || 1),
@@ -4888,18 +4918,33 @@ function formatarRespostaFallbackPreAgendamento(resAg: Record<string, any>): str
   }
   const listaAgs: any[] =
     Array.isArray(resAg.agendamentos) && resAg.agendamentos.length > 0 ? resAg.agendamentos : [resAg];
+  const datasDistintas = Array.from(
+    new Set(listaAgs.map((ag: any) => ag.data_agendamento).filter(Boolean))
+  );
+  const mesmaData = datasDistintas.length === 1;
+  const dataUnicaBr = mesmaData
+    ? (listaAgs[0]?.data_agendamento_extenso || formatarDataBrNatural(datasDistintas[0], true))
+    : "";
+
   const linhas = listaAgs.map((ag: any) => {
-    const dataBr = ag.data_agendamento_extenso || formatarDataBrNatural(ag.data_agendamento, true);
     const horaBr = ag.hora_inicio_br || formatarHoraBrTexto(ag.hora_inicio);
-    return `• *${ag.servico_nome}* com *${ag.profissional_nome}* — *${dataBr}, às ${horaBr}*`;
+    if (mesmaData) {
+      return `• *${ag.servico_nome}* com *${ag.profissional_nome}* — às *${horaBr}*`;
+    }
+    const dataBr = ag.data_agendamento_extenso || formatarDataBrNatural(ag.data_agendamento, true);
+    return `• *${ag.servico_nome}* com *${ag.profissional_nome}* — *${dataBr}*, às *${horaBr}*`;
   });
+
+  const cabecalho = mesmaData
+    ? `Deixei pré-reservado para você por 5 minutos para *${dataUnicaBr}*:`
+    : "Deixei pré-reservado para você por 5 minutos:";
   const totalTxt = Number.isFinite(Number(resAg.valor_total))
     ? `\n\n💰 *Total estimado:* R$ ${Number(resAg.valor_total).toFixed(2).replace(".", ",")}`
     : "";
   const pergunta =
     resAg.pergunta_encerramento ||
     "Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?";
-  return `Deixei pré-reservado para você por 5 minutos:\n\n${linhas.join("\n")}${totalTxt}\n\n${pergunta}`;
+  return `${cabecalho}\n\n${linhas.join("\n")}${totalTxt}\n\n${pergunta}`;
 }
 
 function formatarRespostaFallbackConfirmacao(resConf: Record<string, any>): string {
@@ -4908,17 +4953,39 @@ function formatarRespostaFallbackConfirmacao(resConf: Record<string, any>): stri
   }
   const listaAgs: any[] = Array.isArray(resConf.agendamentos) ? resConf.agendamentos : [];
   if (listaAgs.length > 0) {
+    if (resConf.comprovante_automatico_enviado) {
+      const plural = listaAgs.length > 1;
+      return plural
+        ? "Prontinho! Seus agendamentos já estão confirmados e acabei de enviar o comprovante completo com o link de acompanhamento aqui acima. Qualquer dúvida ou ajuste, é só me chamar!"
+        : "Prontinho! Seu agendamento já está confirmado e acabei de enviar o comprovante completo com o link de acompanhamento aqui acima. Qualquer dúvida ou ajuste, é só me chamar!";
+    }
+
+    const datasDistintas = Array.from(
+      new Set(listaAgs.map((ag: any) => ag.data_agendamento).filter(Boolean))
+    );
+    const mesmaData = datasDistintas.length === 1;
+    const dataUnicaBr = mesmaData
+      ? (listaAgs[0]?.data_agendamento_extenso || formatarDataBrNatural(datasDistintas[0], true))
+      : "";
+
     const linhas = listaAgs.map((ag: any) => {
-      const dataBr = ag.data_agendamento_extenso || formatarDataBrNatural(ag.data_agendamento, true);
       const horaBr = ag.hora_inicio_br || formatarHoraBrTexto(ag.hora_inicio);
-      return `• *${ag.servico_nome}* com *${ag.profissional_nome}* — *${dataBr}, às ${horaBr}*`;
+      if (mesmaData) {
+        return `• *${ag.servico_nome}* com *${ag.profissional_nome}* — às *${horaBr}*`;
+      }
+      const dataBr = ag.data_agendamento_extenso || formatarDataBrNatural(ag.data_agendamento, true);
+      return `• *${ag.servico_nome}* com *${ag.profissional_nome}* — *${dataBr}*, às *${horaBr}*`;
     });
+
     const linkUnico = resConf.link_confirmacao || listaAgs[0]?.link_confirmacao || null;
     const blocoLink = linkUnico ? `\n\n🔗 Consultar, remarcar ou cancelar:\n${linkUnico}` : "";
-    const cabecalho =
-      listaAgs.length > 1
-        ? "✅ Tudo certo! Seus agendamentos foram confirmados:"
-        : "✅ Tudo certo! Agendamento confirmado:";
+    const cabecalho = mesmaData
+      ? (listaAgs.length > 1
+          ? `✅ Tudo certo! Seus agendamentos para *${dataUnicaBr}* foram confirmados:`
+          : `✅ Tudo certo! Seu agendamento para *${dataUnicaBr}* foi confirmado:`)
+      : (listaAgs.length > 1
+          ? "✅ Tudo certo! Seus agendamentos foram confirmados:"
+          : "✅ Tudo certo! Agendamento confirmado:");
     return `${cabecalho}\n\n${linhas.join("\n")}${blocoLink}\n\nQualquer dúvida ou ajuste, é só chamar por aqui!`;
   }
   return `🎉 *Pedido #${resConf.numero_pedido} Confirmado com Sucesso!*\n\n• *Total Geral:* *R$ ${Number(resConf.valor_total || 0).toFixed(2)}*\n\nNossa equipe já recebeu seu pedido na Rubi e está separando tudo com muito carinho!`;
@@ -5356,6 +5423,20 @@ async function gerarRespostaGemini(
           })
         );
 
+        // Se o comprovante estruturado automático já foi disparado (wpp_auto_agendamento_criado), evita duplicar lista/link e envia apenas 1 frase curta
+        const idxConfAutoEnviado = calls.findIndex(
+          (c: any, idx: number) =>
+            c.name === "confirmar_fechamento_whatsapp" &&
+            resultadosPorIndice[idx]?.success &&
+            resultadosPorIndice[idx]?.confirmado &&
+            resultadosPorIndice[idx]?.comprovante_automatico_enviado === true &&
+            Array.isArray(resultadosPorIndice[idx]?.agendamentos) &&
+            resultadosPorIndice[idx].agendamentos.length > 0
+        );
+        if (idxConfAutoEnviado >= 0) {
+          return formatarRespostaFallbackConfirmacao(resultadosPorIndice[idxConfAutoEnviado]);
+        }
+
         const functionResponseParts = calls.map((call: any, idx: number) => ({
           functionResponse: {
             name: call.name,
@@ -5401,7 +5482,7 @@ async function gerarRespostaGemini(
               for (let i = 0; i < calls.length; i++) {
                 if (calls[i].name !== "confirmar_fechamento_whatsapp") continue;
                 const resConf = resultadosPorIndice[i];
-                if (!resConf?.success || !resConf?.confirmado) continue;
+                if (!resConf?.success || !resConf?.confirmado || resConf?.comprovante_automatico_enviado) continue;
                 const linkUnico =
                   resConf.link_confirmacao ||
                   (Array.isArray(resConf.agendamentos) ? resConf.agendamentos[0]?.link_confirmacao : null);
@@ -5431,27 +5512,7 @@ async function gerarRespostaGemini(
           .filter(Boolean);
 
         if (resultadosConf.length > 0) {
-          const resConf = resultadosConf[0]!;
-          if (resConf.success && resConf.confirmado) {
-            const listaAgs: any[] = Array.isArray(resConf.agendamentos) ? resConf.agendamentos : [];
-            if (listaAgs.length > 0) {
-              const linhas = listaAgs.map((ag: any) => {
-                const dataBr = ag.data_agendamento_extenso || formatarDataBrNatural(ag.data_agendamento, true);
-                const horaBr = ag.hora_inicio_br || formatarHoraBrTexto(ag.hora_inicio);
-                return `• *${ag.servico_nome}* com *${ag.profissional_nome}* — *${dataBr}, às ${horaBr}*`;
-              });
-              const linkUnico = resConf.link_confirmacao || listaAgs[0]?.link_confirmacao || null;
-              const blocoLink = linkUnico
-                ? `\n\n🔗 Consultar, remarcar ou cancelar:\n${linkUnico}`
-                : "";
-              const cabecalho = listaAgs.length > 1
-                ? "✅ Tudo certo! Seus agendamentos foram confirmados:"
-                : "✅ Tudo certo! Agendamento confirmado:";
-              return `${cabecalho}\n\n${linhas.join("\n")}${blocoLink}\n\nQualquer dúvida ou ajuste, é só chamar por aqui!`;
-            }
-            return `🎉 *Pedido #${resConf.numero_pedido} Confirmado com Sucesso!*\n\n• *Total Geral:* *R$ ${Number(resConf.valor_total || 0).toFixed(2)}*\n\nNossa equipe já recebeu seu pedido na Rubi e está separando tudo com muito carinho!`;
-          }
-          return resConf.erro || "Não consegui confirmar a reserva agora. Gostaria de tentar novamente?";
+          return formatarRespostaFallbackConfirmacao(resultadosConf[0]!);
         }
 
         const resultadosAg = calls
@@ -5459,25 +5520,7 @@ async function gerarRespostaGemini(
           .filter(Boolean);
 
         if (resultadosAg.length > 0) {
-          const resAg = resultadosAg[0]!;
-          if (resAg.success) {
-            const listaAgs: any[] = Array.isArray(resAg.agendamentos) && resAg.agendamentos.length > 0
-              ? resAg.agendamentos
-              : [resAg];
-            const linhas = listaAgs.map((ag: any) => {
-              const dataBr = ag.data_agendamento_extenso || formatarDataBrNatural(ag.data_agendamento, true);
-              const horaBr = ag.hora_inicio_br || formatarHoraBrTexto(ag.hora_inicio);
-              return `• *${ag.servico_nome}* com *${ag.profissional_nome}* — *${dataBr}, às ${horaBr}*`;
-            });
-            const totalTxt = Number.isFinite(Number(resAg.valor_total))
-              ? `\n\n💰 *Total estimado:* R$ ${Number(resAg.valor_total).toFixed(2).replace(".", ",")}`
-              : "";
-            const pergunta =
-              resAg.pergunta_encerramento ||
-              "Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?";
-            return `Deixei pré-reservado para você por 5 minutos:\n\n${linhas.join("\n")}${totalTxt}\n\n${pergunta}`;
-          }
-          return `Não consegui pré-reservar o agendamento agora: ${resAg.erro || "verifique os horários disponíveis e tente novamente."}`;
+          return formatarRespostaFallbackPreAgendamento(resultadosAg[0]!);
         }
 
         const resultadosConsulta = calls
@@ -6090,9 +6133,9 @@ ${catalogoFormatado}
 
 5. CONDUÇÃO DO ATENDIMENTO (FLUXO EM 2 ETAPAS COM PRÉ-RESERVA DE 5 MINUTOS):
    - **Para Produtos (Pré-Venda):** Confirme itens/variações/quantidades -> confirme entrega ou retirada -> confirme forma de pagamento -> acione \`registrar_pedido\` (que pré-reserva o estoque por 5 minutos em \`pre_venda\`). Apresente o resumo claro com itens, quantidades e total e pergunte exatamente: *"Deseja acrescentar mais algum produto ou já posso fechar o seu pedido?"*
-   - **Para Serviços (Pré-Marcação):** Entenda TODOS os serviços pedidos -> consulte a disponibilidade em \`consultar_horarios_servico\` -> ao receber o horário (mesmo sem preferência de profissional), acione \`criar_agendamento_servico\` (que cria a pré-reserva de 5 minutos em \`pre_agendado\`). Apresente o resumo com serviço(s), profissional(is), data e horários e pergunte exatamente: *"Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?"*
-   - **Adição de Novos Itens:** Se o cliente pedir novos itens ou procedimentos, chame novamente \`registrar_pedido\` / \`criar_agendamento_servico\` para somar à mesma pré-reserva (renovando os 5 minutos), apresente o resumo consolidado atualizado e repita a pergunta de encerramento.
-   - **Efetivação Definitiva na Confirmação:** SOMENTE quando o cliente confirmar o encerramento (*"não"*, *"só isso"*, *"pode confirmar"*, *"pode marcar"*, *"pode fechar"*, *"confirma"*, *"fechado"*), acione \`confirmar_fechamento_whatsapp\` para efetivar definitivamente o pedido/agendamento, baixar estoque (produtos) e disparar o comprovante automático, respondendo de forma fluida e humana com o **1 único \`link_confirmacao\`** quando houver agendamento.
+   - **Para Serviços (Pré-Marcação):** Entenda TODOS os serviços pedidos -> consulte a disponibilidade em \`consultar_horarios_servico\` -> ao receber o horário (mesmo sem preferência de profissional), acione \`criar_agendamento_servico\` (que cria a pré-reserva de 5 minutos em \`pre_agendado\`). Quando todos os serviços forem na mesma data, cite a data **uma única vez** na frase de abertura (*"Deixei pré-reservado para você por 5 minutos para segunda-feira, dia 7 de dezembro:"*) e omita a data dentro de cada item (*"• CORTE MASCULINO com Martinha — às 9h"*), encerrando com: *"Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?"*
+   - **Adição de Novos Itens:** Se o cliente pedir novos itens ou procedimentos, chame novamente \`registrar_pedido\` / \`criar_agendamento_servico\` para somar à mesma pré-reserva (renovando os 5 minutos), apresente o resumo consolidado atualizado (sem repetir a data por linha) e repita a pergunta de encerramento.
+   - **Efetivação Definitiva na Confirmação:** SOMENTE quando o cliente confirmar o encerramento (*"não"*, *"só isso"*, *"pode confirmar"*, *"pode marcar"*, *"pode fechar"*, *"confirma"*, *"fechado"*), acione \`confirmar_fechamento_whatsapp\`. Se \`comprovante_automatico_enviado\` for \`true\`, responda em apenas 1–2 frases curtas sem repetir a lista de serviços nem o link (pois o comprovante completo já foi enviado acima). Caso contrário, envie o resumo com a data agrupada uma única vez e o **1 único \`link_confirmacao\`**.
    - **Transbordo Humano:** Se o cliente pedir para falar com um atendente humano ou demonstrar insatisfação recorrente, acione \`solicitar_atendente_humano\`.
 
 6. USO DE FERRAMENTAS / FUNCTION CALLING:
