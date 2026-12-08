@@ -31,7 +31,7 @@ import {
 import { supabase } from '../../lib/supabase';
 import { configuracoesPlataformaService } from '../../services/configuracoesPlataformaService';
 import { testarConexaoMeta, salvarConfiguracoesWhatsApp } from '../../services/whatsappIaService';
-import { ConfiguracoesPlataformaHubi } from '../../types';
+import { ConfiguracoesPlataformaHubi, CredenciaisPrivadasPlataforma } from '../../types';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useFeedbackModal } from '../../contexts/FeedbackContext';
@@ -106,14 +106,44 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
   const [urlPublicaSistema, setUrlPublicaSistema] = useState<string>(DEFAULT_PUBLIC_APP_URL);
   const [copiadoUrlPublica, setCopiadoUrlPublica] = useState<boolean>(false);
 
-  // Estados do Mercado Pago Recebedor da Plataforma
-  const [mpAmbiente, setMpAmbiente] = useState<'sandbox' | 'producao'>('sandbox');
-  const [mpPublicKey, setMpPublicKey] = useState<string>('');
-  const [mpAccessToken, setMpAccessToken] = useState<string>('');
-  const [mpWebhookSecret, setMpWebhookSecret] = useState<string>('');
-  const [mostrarMpToken, setMostrarMpToken] = useState<boolean>(false);
-  const [testandoMp, setTestandoMp] = useState<boolean>(false);
-  const [statusMp, setStatusMp] = useState<{ sucesso: boolean; mensagem: string } | null>(null);
+  // Chave Mestra Única Global (production | sandbox)
+  const [ambienteGlobal, setAmbienteGlobal] = useState<'production' | 'sandbox'>('production');
+  const [abaCredenciais, setAbaCredenciais] = useState<'producao' | 'sandbox'>('producao');
+
+  // Credenciais Privadas — Produção (plataforma_credenciais_privadas)
+  const [mpProdPublicKey, setMpProdPublicKey] = useState<string>('');
+  const [mpProdAccessToken, setMpProdAccessToken] = useState<string>('');
+  const [mpProdWebhookSecret, setMpProdWebhookSecret] = useState<string>('');
+  const [mostrarMpProdToken, setMostrarMpProdToken] = useState<boolean>(false);
+  const [testandoMpProd, setTestandoMpProd] = useState<boolean>(false);
+  const [statusMpProd, setStatusMpProd] = useState<{ sucesso: boolean; mensagem: string } | null>(null);
+  const [mlProdClientId, setMlProdClientId] = useState<string>('');
+  const [mlProdClientSecret, setMlProdClientSecret] = useState<string>('');
+  const [mostrarMlProdSecret, setMostrarMlProdSecret] = useState<boolean>(false);
+  const [shopeeProdPartnerId, setShopeeProdPartnerId] = useState<string>('');
+  const [shopeeProdPartnerKey, setShopeeProdPartnerKey] = useState<string>('');
+  const [mostrarShopeeProdKey, setMostrarShopeeProdKey] = useState<boolean>(false);
+
+  // Credenciais Privadas — Sandbox / Homologação (plataforma_credenciais_privadas)
+  const [mpSandboxPublicKey, setMpSandboxPublicKey] = useState<string>('');
+  const [mpSandboxAccessToken, setMpSandboxAccessToken] = useState<string>('');
+  const [mpSandboxWebhookSecret, setMpSandboxWebhookSecret] = useState<string>('');
+  const [mostrarMpSandboxToken, setMostrarMpSandboxToken] = useState<boolean>(false);
+  const [testandoMpSandbox, setTestandoMpSandbox] = useState<boolean>(false);
+  const [statusMpSandbox, setStatusMpSandbox] = useState<{ sucesso: boolean; mensagem: string } | null>(null);
+  const [mlSandboxClientId, setMlSandboxClientId] = useState<string>('');
+  const [mlSandboxClientSecret, setMlSandboxClientSecret] = useState<string>('');
+  const [mostrarMlSandboxSecret, setMostrarMlSandboxSecret] = useState<boolean>(false);
+  const [shopeeSandboxPartnerId, setShopeeSandboxPartnerId] = useState<string>('');
+  const [shopeeSandboxPartnerKey, setShopeeSandboxPartnerKey] = useState<string>('');
+  const [mostrarShopeeSandboxKey, setMostrarShopeeSandboxKey] = useState<boolean>(false);
+  const [uberSandboxCustomerId, setUberSandboxCustomerId] = useState<string>('');
+  const [uberSandboxClientId, setUberSandboxClientId] = useState<string>('');
+  const [uberSandboxClientSecret, setUberSandboxClientSecret] = useState<string>('');
+  const [mostrarUberSandboxSecret, setMostrarUberSandboxSecret] = useState<boolean>(false);
+  const [melhorEnvioSandboxToken, setMelhorEnvioSandboxToken] = useState<string>('');
+  const [mostrarMeSandboxToken, setMostrarMeSandboxToken] = useState<boolean>(false);
+
   const [copiadoMpWebhook, setCopiadoMpWebhook] = useState<boolean>(false);
 
   // URLs dos Webhooks dinamicamente montadas com o host do Supabase
@@ -123,6 +153,29 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
 
   // Calcula valor total anual dinâmico (12x mensal anual)
   const valorAnualCalculado = Number((valorMensalAnual * 12).toFixed(2));
+
+  const aplicarCredenciaisPrivadasNoFormulario = useCallback((priv: CredenciaisPrivadasPlataforma | null) => {
+    if (!priv) return;
+    setMpProdPublicKey(priv.mp_prod_public_key || '');
+    setMpProdAccessToken(priv.mp_prod_access_token || '');
+    setMpProdWebhookSecret(priv.mp_prod_webhook_secret || '');
+    setMlProdClientId(priv.ml_prod_client_id || '');
+    setMlProdClientSecret(priv.ml_prod_client_secret || '');
+    setShopeeProdPartnerId(priv.shopee_prod_partner_id || '');
+    setShopeeProdPartnerKey(priv.shopee_prod_partner_key || '');
+
+    setMpSandboxPublicKey(priv.mp_sandbox_public_key || '');
+    setMpSandboxAccessToken(priv.mp_sandbox_access_token || '');
+    setMpSandboxWebhookSecret(priv.mp_sandbox_webhook_secret || '');
+    setMlSandboxClientId(priv.ml_sandbox_client_id || '');
+    setMlSandboxClientSecret(priv.ml_sandbox_client_secret || '');
+    setShopeeSandboxPartnerId(priv.shopee_sandbox_partner_id || '');
+    setShopeeSandboxPartnerKey(priv.shopee_sandbox_partner_key || '');
+    setUberSandboxCustomerId(priv.uber_sandbox_customer_id || '');
+    setUberSandboxClientId(priv.uber_sandbox_client_id || '');
+    setUberSandboxClientSecret(priv.uber_sandbox_client_secret || '');
+    setMelhorEnvioSandboxToken(priv.melhor_envio_sandbox_token || '');
+  }, []);
 
   const aplicarParametrosNoFormulario = useCallback((params: ConfiguracoesPlataformaHubi) => {
     setDiasTrial(params.dias_trial);
@@ -141,23 +194,37 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
     setMetaAccessToken(params.meta_access_token || '');
     setMetaVerifyToken(params.meta_verify_token || 'hubi_whatsapp_webhook_token');
     setUrlPublicaSistema(normalizePublicAppUrl(params.url_publica_sistema));
-    setMpAmbiente(params.mp_ambiente === 'producao' ? 'producao' : 'sandbox');
-    setMpPublicKey(params.mp_public_key || '');
-    setMpAccessToken(params.mp_access_token || '');
-    setMpWebhookSecret(params.mp_webhook_secret || '');
+    const amb: 'production' | 'sandbox' =
+      params.ambiente_global === 'sandbox' ||
+      (!params.ambiente_global && params.mp_ambiente === 'sandbox')
+        ? 'sandbox'
+        : 'production';
+    setAmbienteGlobal(amb);
+    setAbaCredenciais(amb === 'sandbox' ? 'sandbox' : 'producao');
     setUltimaAtualizacao(params.atualizado_em || null);
   }, []);
+
+  // Carrega credenciais privadas quando Super Admin autenticado
+  const carregarCredenciaisPrivadas = useCallback(async () => {
+    if (!ehSuperAdmin) return;
+    const priv = await configuracoesPlataformaService.obterCredenciaisPrivadasSuperAdmin();
+    aplicarCredenciaisPrivadasNoFormulario(priv);
+  }, [ehSuperAdmin, aplicarCredenciaisPrivadasNoFormulario]);
 
   // Carrega parâmetros iniciais do banco (modo autônomo com validação explícita de sessão)
   const carregarParametros = useCallback(async () => {
     try {
       setCarregandoLocal(true);
-      const res = await configuracoesPlataformaService.obterParametrosSuperAdminDetalhado();
+      const [res, priv] = await Promise.all([
+        configuracoesPlataformaService.obterParametrosSuperAdminDetalhado(),
+        ehSuperAdmin ? configuracoesPlataformaService.obterCredenciaisPrivadasSuperAdmin() : Promise.resolve(null),
+      ]);
       setOrigemLocal(res.origem);
       setErroLocal(res.mensagemErro || null);
       if (res.dados) {
         aplicarParametrosNoFormulario(res.dados);
       }
+      aplicarCredenciaisPrivadasNoFormulario(priv);
     } catch (err: unknown) {
       console.error('[CardParametrosHubiAdmin] Falha ao carregar parâmetros:', err);
       setOrigemLocal('erro');
@@ -165,13 +232,14 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
     } finally {
       setCarregandoLocal(false);
     }
-  }, [aplicarParametrosNoFormulario]);
+  }, [ehSuperAdmin, aplicarParametrosNoFormulario, aplicarCredenciaisPrivadasNoFormulario]);
 
   useEffect(() => {
     if (modoExterno) {
       if (parametrosGlobais) {
         aplicarParametrosNoFormulario(parametrosGlobais);
       }
+      void carregarCredenciaisPrivadas();
       return;
     }
 
@@ -187,7 +255,7 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
     return () => {
       subscription.unsubscribe();
     };
-  }, [modoExterno, parametrosGlobais, aplicarParametrosNoFormulario, carregarParametros]);
+  }, [modoExterno, parametrosGlobais, aplicarParametrosNoFormulario, carregarParametros, carregarCredenciaisPrivadas]);
 
   const carregandoAtual = modoExterno
     ? Boolean(carregandoExterno && !parametrosGlobais)
@@ -240,20 +308,24 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
     }
   };
 
-  const handleTestarMp = async () => {
+  const handleTestarMp = async (alvo: 'production' | 'sandbox') => {
+    const token = alvo === 'sandbox' ? mpSandboxAccessToken : mpProdAccessToken;
+    const setTestando = alvo === 'sandbox' ? setTestandoMpSandbox : setTestandoMpProd;
+    const setStatus = alvo === 'sandbox' ? setStatusMpSandbox : setStatusMpProd;
+
     try {
-      setTestandoMp(true);
-      setStatusMp(null);
+      setTestando(true);
+      setStatus(null);
       const resultado = await configuracoesPlataformaService.testarCredencialMercadoPago(
-        mpAccessToken,
-        mpAmbiente
+        token,
+        alvo
       );
-      setStatusMp({ sucesso: resultado.sucesso, mensagem: resultado.mensagem });
+      setStatus({ sucesso: resultado.sucesso, mensagem: resultado.mensagem });
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Falha ao validar credencial do Mercado Pago.';
-      setStatusMp({ sucesso: false, mensagem: msg });
+      setStatus({ sucesso: false, mensagem: msg });
     } finally {
-      setTestandoMp(false);
+      setTestando(false);
     }
   };
 
@@ -269,6 +341,9 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
     try {
       setSalvando(true);
       const urlPublicaNormalizada = normalizePublicAppUrl(urlPublicaSistema);
+      const publicKeyAtiva =
+        (ambienteGlobal === 'sandbox' ? mpSandboxPublicKey : mpProdPublicKey).trim() || null;
+
       const atualizado = await configuracoesPlataformaService.salvarParametros({
         dias_trial: diasTrial,
         valor_mensal_anual: valorMensalAnual,
@@ -287,11 +362,34 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
         meta_access_token: metaAccessToken.trim() || null,
         meta_verify_token: metaVerifyToken.trim() || 'hubi_whatsapp_webhook_token',
         url_publica_sistema: urlPublicaNormalizada,
-        mp_ambiente: mpAmbiente,
-        mp_public_key: mpPublicKey.trim() || null,
-        mp_access_token: mpAccessToken.trim() || null,
-        mp_webhook_secret: mpWebhookSecret.trim() || null,
+        ambiente_global: ambienteGlobal,
+        mp_ambiente: ambienteGlobal === 'sandbox' ? 'sandbox' : 'producao',
+        mp_public_key: publicKeyAtiva,
       });
+
+      if (ehSuperAdmin) {
+        const privAtualizada = await configuracoesPlataformaService.salvarCredenciaisPrivadasSuperAdmin({
+          mp_prod_public_key: mpProdPublicKey.trim() || null,
+          mp_prod_access_token: mpProdAccessToken.trim() || null,
+          mp_prod_webhook_secret: mpProdWebhookSecret.trim() || null,
+          ml_prod_client_id: mlProdClientId.trim() || null,
+          ml_prod_client_secret: mlProdClientSecret.trim() || null,
+          shopee_prod_partner_id: shopeeProdPartnerId.trim() || null,
+          shopee_prod_partner_key: shopeeProdPartnerKey.trim() || null,
+          mp_sandbox_public_key: mpSandboxPublicKey.trim() || null,
+          mp_sandbox_access_token: mpSandboxAccessToken.trim() || null,
+          mp_sandbox_webhook_secret: mpSandboxWebhookSecret.trim() || null,
+          ml_sandbox_client_id: mlSandboxClientId.trim() || null,
+          ml_sandbox_client_secret: mlSandboxClientSecret.trim() || null,
+          shopee_sandbox_partner_id: shopeeSandboxPartnerId.trim() || null,
+          shopee_sandbox_partner_key: shopeeSandboxPartnerKey.trim() || null,
+          uber_sandbox_customer_id: uberSandboxCustomerId.trim() || null,
+          uber_sandbox_client_id: uberSandboxClientId.trim() || null,
+          uber_sandbox_client_secret: uberSandboxClientSecret.trim() || null,
+          melhor_envio_sandbox_token: melhorEnvioSandboxToken.trim() || null,
+        });
+        aplicarCredenciaisPrivadasNoFormulario(privAtualizada);
+      }
 
       setUrlPublicaSistema(urlPublicaNormalizada);
       setPublicAppUrlCache(urlPublicaNormalizada);
@@ -308,7 +406,7 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
       setUltimaAtualizacao(atualizado.atualizado_em || null);
       onParametrosGlobaisSalvos?.(atualizado);
       mostrarSucesso(
-        'Os parâmetros comerciais e credenciais da Meta Cloud API foram atualizados com sucesso.',
+        'Parâmetros globais, chave mestra de ambiente e cofre privado atualizados com sucesso.',
         'Parâmetros Globais Salvos'
       );
     } catch (err: unknown) {
@@ -416,6 +514,108 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
       )}
 
       <form onSubmit={handleSalvar} className="mt-5 space-y-5">
+        {/* Bloco 0 (Exclusivo Super Admin): Chave Mestra Única de Ambiente Global */}
+        {ehSuperAdmin && (
+          <div
+            className={`p-4 rounded-2xl border space-y-3 ${
+              ambienteGlobal === 'sandbox'
+                ? isDark
+                  ? 'bg-amber-950/25 border-amber-500/60'
+                  : 'bg-amber-50 border-amber-400'
+                : isDark
+                  ? 'bg-emerald-950/20 border-emerald-500/40'
+                  : 'bg-emerald-50/70 border-emerald-300'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <ShieldAlert
+                  className={`w-4 h-4 shrink-0 ${
+                    ambienteGlobal === 'sandbox' ? 'text-amber-500' : 'text-emerald-500'
+                  }`}
+                />
+                <h4
+                  className={`text-xs font-black uppercase tracking-wider ${
+                    isDark ? 'text-white' : 'text-slate-900'
+                  }`}
+                >
+                  Chave Mestra Global do Sistema (ambiente_global)
+                </h4>
+              </div>
+              <span
+                className={`text-[10px] font-black px-2.5 py-0.5 rounded-full border uppercase tracking-wider shrink-0 ${
+                  ambienteGlobal === 'production'
+                    ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-400 border-emerald-500/40'
+                    : 'bg-amber-500/20 text-amber-800 dark:text-amber-300 border-amber-500/50'
+                }`}
+              >
+                {ambienteGlobal === 'production' ? 'Produção Ativa' : 'Sandbox Global (Homologação)'}
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setAmbienteGlobal('production');
+                  setAbaCredenciais('producao');
+                }}
+                className={`px-3.5 py-2.5 rounded-xl border text-left transition cursor-pointer flex items-center justify-between ${
+                  ambienteGlobal === 'production'
+                    ? 'bg-emerald-500/15 border-emerald-500 text-emerald-800 dark:text-emerald-300'
+                    : isDark
+                      ? 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-600'
+                      : 'bg-white border-slate-300 text-black hover:border-slate-400'
+                }`}
+              >
+                <div>
+                  <span className="text-sm font-black block">Modo Produção (production)</span>
+                  <span className="text-xs leading-relaxed opacity-90 block">
+                    Lojas operam 100% em produção e plataforma usa credenciais reais
+                  </span>
+                </div>
+                {ambienteGlobal === 'production' && (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                )}
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setAmbienteGlobal('sandbox');
+                  setAbaCredenciais('sandbox');
+                }}
+                className={`px-3.5 py-2.5 rounded-xl border text-left transition cursor-pointer flex items-center justify-between ${
+                  ambienteGlobal === 'sandbox'
+                    ? 'bg-amber-500/20 border-amber-500 text-amber-900 dark:text-amber-300'
+                    : isDark
+                      ? 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-600'
+                      : 'bg-white border-slate-300 text-black hover:border-slate-400'
+                }`}
+              >
+                <div>
+                  <span className="text-sm font-black block">Modo Sandbox / Testes (sandbox)</span>
+                  <span className="text-xs leading-relaxed opacity-90 block">
+                    Redireciona MP Plataforma, ML, Shopee, Uber Direct e Melhor Envio para homologação
+                  </span>
+                </div>
+                {ambienteGlobal === 'sandbox' && (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 text-amber-600 dark:text-amber-400" />
+                )}
+              </button>
+            </div>
+
+            {ambienteGlobal === 'sandbox' && (
+              <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-500/40 text-xs font-semibold text-amber-900 dark:text-amber-200 flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+                <span>
+                  Atenção: O Modo Sandbox Global está selecionado. Ao salvar, as Edge Functions passarão a usar as credenciais de Sandbox do cofre privado para assinaturas MP, recargas WhatsApp, Mercado Livre, Shopee, Uber Direct e Melhor Envio (sem alterar os dados reais das lojas).
+                </span>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Bloco 1: Degustação Gratuita (Trial) */}
         <div>
           <h4
@@ -719,249 +919,564 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
           </div>
         </div>
 
-        {/* Bloco 3.5: Gateway Recebedor da Plataforma (Mercado Pago) */}
-        <div>
-          <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-            <h4
-              className={`text-xs font-black uppercase tracking-wider flex items-center gap-1.5 ${
-                isDark ? 'text-slate-300' : 'text-black'
-              }`}
-            >
-              <Shield className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-              <span>Gateway Recebedor da Plataforma (Mercado Pago)</span>
-            </h4>
-            <span
-              className={`text-[10px] font-bold px-2 py-0.5 rounded-full border uppercase tracking-wider shrink-0 ${
-                mpAmbiente === 'producao'
-                  ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border-emerald-500/30'
-                  : 'bg-amber-500/10 text-amber-700 dark:text-amber-400 border-amber-500/30'
-              }`}
-            >
-              {mpAmbiente === 'producao' ? 'Produção Ativa' : 'Sandbox (Teste)'}
-            </span>
-          </div>
-          <p className="text-sm leading-relaxed text-black dark:text-slate-300 mb-3">
-            Credenciais exclusivas da conta Rubi para recebimento de assinaturas anuais do sistema e recargas da carteira WhatsApp (totalmente isoladas do Mercado Pago das lojas).
-          </p>
-
-          <div
-            className={`p-4 rounded-xl border space-y-4 ${
-              isDark ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'
-            }`}
-          >
-            {/* Seletor de Ambiente */}
-            <div>
-              <label
-                className={`block text-sm font-bold mb-1.5 ${
+        {/* Bloco 3.5 (Exclusivo Super Admin): Cofre Privado de Credenciais da Plataforma */}
+        {ehSuperAdmin && (
+          <div>
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+              <h4
+                className={`text-xs font-black uppercase tracking-wider flex items-center gap-1.5 ${
                   isDark ? 'text-slate-300' : 'text-black'
                 }`}
               >
-                Ambiente do Gateway
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <Shield className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
+                <span>Cofre Privado de Credenciais da Plataforma (RLS Restrito)</span>
+              </h4>
+              <div className="flex items-center gap-1.5">
                 <button
                   type="button"
-                  onClick={() => {
-                    setMpAmbiente('sandbox');
-                    setStatusMp(null);
-                  }}
-                  className={`px-3.5 py-2.5 rounded-xl border text-left transition cursor-pointer flex items-center justify-between ${
-                    mpAmbiente === 'sandbox'
-                      ? 'bg-amber-500/15 border-amber-500 text-amber-700 dark:text-amber-400'
+                  onClick={() => setAbaCredenciais('producao')}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                    abaCredenciais === 'producao'
+                      ? 'bg-emerald-500/15 border-emerald-500 text-emerald-700 dark:text-emerald-300'
                       : isDark
-                        ? 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-600'
-                        : 'bg-white border-slate-300 text-black hover:border-slate-400'
+                        ? 'bg-slate-900 border-slate-700 text-slate-300'
+                        : 'bg-slate-100 border-slate-300 text-slate-700'
                   }`}
                 >
-                  <div>
-                    <span className="text-sm font-black block">Modo Teste (Sandbox)</span>
-                    <span className="text-sm leading-relaxed opacity-90 block">
-                      Usa comprador de teste e checkout sandbox_init_point
-                    </span>
-                  </div>
-                  {mpAmbiente === 'sandbox' && <CheckCircle2 className="w-4 h-4 shrink-0 text-amber-700 dark:text-amber-400" />}
+                  Produção
                 </button>
-
                 <button
                   type="button"
-                  onClick={() => {
-                    setMpAmbiente('producao');
-                    setStatusMp(null);
-                  }}
-                  className={`px-3.5 py-2.5 rounded-xl border text-left transition cursor-pointer flex items-center justify-between ${
-                    mpAmbiente === 'producao'
-                      ? 'bg-emerald-500/15 border-emerald-500 text-emerald-700 dark:text-emerald-400'
+                  onClick={() => setAbaCredenciais('sandbox')}
+                  className={`px-3 py-1 rounded-lg text-xs font-bold border transition cursor-pointer ${
+                    abaCredenciais === 'sandbox'
+                      ? 'bg-amber-500/15 border-amber-500 text-amber-800 dark:text-amber-300'
                       : isDark
-                        ? 'bg-slate-950 border-slate-700 text-slate-300 hover:border-slate-600'
-                        : 'bg-white border-slate-300 text-black hover:border-slate-400'
+                        ? 'bg-slate-900 border-slate-700 text-slate-300'
+                        : 'bg-slate-100 border-slate-300 text-slate-700'
                   }`}
                 >
-                  <div>
-                    <span className="text-sm font-black block">Modo Produção</span>
-                    <span className="text-sm leading-relaxed opacity-90 block">
-                      Cobranças reais via Checkout Pro (init_point)
-                    </span>
-                  </div>
-                  {mpAmbiente === 'producao' && <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-700 dark:text-emerald-400" />}
+                  Sandbox (Homologação)
                 </button>
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label
-                  className={`block text-sm font-bold mb-1 ${
-                    isDark ? 'text-slate-300' : 'text-black'
-                  }`}
-                >
-                  Public Key
-                </label>
-                <input
-                  type="text"
-                  placeholder={mpAmbiente === 'sandbox' ? 'TEST-...' : 'APP_USR-...'}
-                  value={mpPublicKey}
-                  onChange={(e) => setMpPublicKey(e.target.value)}
-                  className={`w-full px-3 py-2 text-xs rounded-xl border outline-hidden font-mono ${
-                    isDark
-                      ? 'bg-slate-950 border-slate-700 text-white focus:border-emerald-500'
-                      : 'bg-white border-slate-300 text-slate-900 focus:border-emerald-500'
-                  }`}
-                />
-              </div>
+            <p className="text-sm leading-relaxed text-black dark:text-slate-300 mb-3">
+              Armazenado na tabela isolada <code>plataforma_credenciais_privadas</code>, acessível apenas pelo Super Admin e pelas Edge Functions.
+            </p>
 
-              <div>
-                <label
-                  className={`block text-sm font-bold mb-1 ${
-                    isDark ? 'text-slate-300' : 'text-black'
-                  }`}
-                >
-                  Webhook Secret (Opcional)
-                </label>
-                <input
-                  type="password"
-                  placeholder="Chave secreta de assinatura MP"
-                  value={mpWebhookSecret}
-                  onChange={(e) => setMpWebhookSecret(e.target.value)}
-                  className={`w-full px-3 py-2 text-xs rounded-xl border outline-hidden font-mono ${
-                    isDark
-                      ? 'bg-slate-950 border-slate-700 text-white focus:border-emerald-500'
-                      : 'bg-white border-slate-300 text-slate-900 focus:border-emerald-500'
-                  }`}
-                />
-              </div>
-            </div>
-
-            {/* Access Token + Botão Testar Credencial MP */}
-            <div>
-              <label
-                className={`block text-sm font-bold mb-1 ${
-                  isDark ? 'text-slate-300' : 'text-black'
+            {abaCredenciais === 'producao' ? (
+              <div
+                className={`p-4 rounded-xl border space-y-5 ${
+                  isDark ? 'bg-slate-800 border-slate-700' : 'bg-slate-50 border-slate-200'
                 }`}
               >
-                Access Token (Privado — Restrito ao Super Admin)
-              </label>
-              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                <div className="relative flex-1">
-                  <input
-                    type={mostrarMpToken ? 'text' : 'password'}
-                    placeholder={mpAmbiente === 'sandbox' ? 'TEST-...' : 'APP_USR-...'}
-                    value={mpAccessToken}
-                    onChange={(e) => {
-                      setMpAccessToken(e.target.value);
-                      setStatusMp(null);
-                    }}
-                    className={`w-full pl-3 pr-10 py-2 text-xs rounded-xl border outline-hidden font-mono ${
-                      isDark
-                        ? 'bg-slate-950 border-slate-700 text-white focus:border-emerald-500'
-                        : 'bg-white border-slate-300 text-slate-900 focus:border-emerald-500'
-                    }`}
-                  />
-                  <button
-                    type="button"
-                    onClick={() => setMostrarMpToken(!mostrarMpToken)}
-                    className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300 cursor-pointer"
-                    title={mostrarMpToken ? 'Ocultar token' : 'Exibir token'}
-                  >
-                    {mostrarMpToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
-                  </button>
+                {/* Produção: Mercado Pago Plataforma */}
+                <div className="space-y-3">
+                  <h5 className={`text-xs font-black uppercase tracking-wider ${isDark ? 'text-emerald-400' : 'text-emerald-800'}`}>
+                    Mercado Pago Plataforma — Produção (Assinaturas &amp; Recargas WhatsApp)
+                  </h5>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className={`block text-sm font-bold mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                        Public Key (Produção)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="APP_USR-..."
+                        value={mpProdPublicKey}
+                        onChange={(e) => setMpProdPublicKey(e.target.value)}
+                        className={`w-full px-3 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                          isDark
+                            ? 'bg-slate-950 border-slate-700 text-white focus:border-emerald-500'
+                            : 'bg-white border-slate-300 text-slate-900 focus:border-emerald-500'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`block text-sm font-bold mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                        Webhook Secret (Produção)
+                      </label>
+                      <input
+                        type="password"
+                        placeholder="Chave secreta MP Produção"
+                        value={mpProdWebhookSecret}
+                        onChange={(e) => setMpProdWebhookSecret(e.target.value)}
+                        className={`w-full px-3 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                          isDark
+                            ? 'bg-slate-950 border-slate-700 text-white focus:border-emerald-500'
+                            : 'bg-white border-slate-300 text-slate-900 focus:border-emerald-500'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className={`block text-sm font-bold mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                      Access Token (Produção)
+                    </label>
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <div className="relative flex-1">
+                        <input
+                          type={mostrarMpProdToken ? 'text' : 'password'}
+                          placeholder="APP_USR-..."
+                          value={mpProdAccessToken}
+                          onChange={(e) => {
+                            setMpProdAccessToken(e.target.value);
+                            setStatusMpProd(null);
+                          }}
+                          className={`w-full pl-3 pr-10 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                            isDark
+                              ? 'bg-slate-950 border-slate-700 text-white focus:border-emerald-500'
+                              : 'bg-white border-slate-300 text-slate-900 focus:border-emerald-500'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setMostrarMpProdToken(!mostrarMpProdToken)}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-slate-300 cursor-pointer"
+                          title={mostrarMpProdToken ? 'Ocultar token' : 'Exibir token'}
+                        >
+                          {mostrarMpProdToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleTestarMp('production')}
+                        disabled={testandoMpProd || !mpProdAccessToken.trim()}
+                        className={`flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                          isDark
+                            ? 'bg-slate-900 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                            : 'bg-slate-200 hover:bg-slate-300 text-slate-800'
+                        } disabled:opacity-50`}
+                      >
+                        {testandoMpProd ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
+                            <span>Validando...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Shield className="w-3.5 h-3.5 text-emerald-500" />
+                            <span>Testar Credencial MP</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    {statusMpProd && (
+                      <div
+                        className={`p-2.5 mt-2 rounded-xl flex items-center gap-2 text-xs ${
+                          statusMpProd.sucesso
+                            ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20'
+                            : 'bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20'
+                        }`}
+                      >
+                        {statusMpProd.sucesso ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
+                        <span>{statusMpProd.mensagem}</span>
+                      </div>
+                    )}
+                  </div>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={handleTestarMp}
-                  disabled={testandoMp || !mpAccessToken.trim()}
-                  className={`flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                    isDark
-                      ? 'bg-slate-900 hover:bg-slate-700 text-slate-200 border border-slate-700'
-                      : 'bg-slate-200 hover:bg-slate-300 text-slate-800'
-                  } disabled:opacity-50`}
-                >
-                  {testandoMp ? (
-                    <>
-                      <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
-                      <span>Validando...</span>
-                    </>
-                  ) : (
-                    <>
-                      <Shield className="w-3.5 h-3.5 text-emerald-500" />
-                      <span>Testar Credencial MP</span>
-                    </>
-                  )}
-                </button>
-              </div>
+                {/* Produção: Mercado Livre App */}
+                <div className="pt-4 border-t border-slate-200 dark:border-slate-700 space-y-3">
+                  <h5 className={`text-xs font-black uppercase tracking-wider ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
+                    Mercado Livre App — Produção (OAuth2 Global)
+                  </h5>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className={`block text-sm font-bold mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                        ML Client ID (App ID)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ex: 1234567890123456"
+                        value={mlProdClientId}
+                        onChange={(e) => setMlProdClientId(e.target.value)}
+                        className={`w-full px-3 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                          isDark
+                            ? 'bg-slate-950 border-slate-700 text-white focus:border-emerald-500'
+                            : 'bg-white border-slate-300 text-slate-900 focus:border-emerald-500'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`block text-sm font-bold mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                        ML Client Secret
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={mostrarMlProdSecret ? 'text' : 'password'}
+                          placeholder="Client Secret de Produção"
+                          value={mlProdClientSecret}
+                          onChange={(e) => setMlProdClientSecret(e.target.value)}
+                          className={`w-full pl-3 pr-10 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                            isDark
+                              ? 'bg-slate-950 border-slate-700 text-white focus:border-emerald-500'
+                              : 'bg-white border-slate-300 text-slate-900 focus:border-emerald-500'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setMostrarMlProdSecret(!mostrarMlProdSecret)}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-700 dark:text-slate-400 cursor-pointer"
+                        >
+                          {mostrarMlProdSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
 
-              {statusMp && (
+                {/* Produção: Shopee Partner */}
+                <div className="pt-4 border-t border-slate-200 dark:border-slate-700 space-y-3">
+                  <h5 className={`text-xs font-black uppercase tracking-wider ${isDark ? 'text-orange-400' : 'text-orange-700'}`}>
+                    Shopee Open Platform — Produção (partner.shopeemobile.com)
+                  </h5>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className={`block text-sm font-bold mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                        Shopee Partner ID (Live)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ex: 2001234"
+                        value={shopeeProdPartnerId}
+                        onChange={(e) => setShopeeProdPartnerId(e.target.value)}
+                        className={`w-full px-3 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                          isDark
+                            ? 'bg-slate-950 border-slate-700 text-white focus:border-emerald-500'
+                            : 'bg-white border-slate-300 text-slate-900 focus:border-emerald-500'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`block text-sm font-bold mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                        Shopee Partner Key (Live)
+                      </label>
+                      <div className="relative">
+                        <input
+                          type={mostrarShopeeProdKey ? 'text' : 'password'}
+                          placeholder="Partner Key de Produção"
+                          value={shopeeProdPartnerKey}
+                          onChange={(e) => setShopeeProdPartnerKey(e.target.value)}
+                          className={`w-full pl-3 pr-10 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                            isDark
+                              ? 'bg-slate-950 border-slate-700 text-white focus:border-emerald-500'
+                              : 'bg-white border-slate-300 text-slate-900 focus:border-emerald-500'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setMostrarShopeeProdKey(!mostrarShopeeProdKey)}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-700 dark:text-slate-400 cursor-pointer"
+                        >
+                          {mostrarShopeeProdKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* URL do Webhook Mercado Pago da Plataforma */}
                 <div
-                  className={`p-2.5 mt-2 rounded-xl flex items-center gap-2 text-xs ${
-                    statusMp.sucesso
-                      ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20'
-                      : 'bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20'
-                  }`}
-                >
-                  {statusMp.sucesso ? (
-                    <CheckCircle2 className="w-4 h-4 shrink-0" />
-                  ) : (
-                    <AlertTriangle className="w-4 h-4 shrink-0" />
-                  )}
-                  <span>{statusMp.mensagem}</span>
-                </div>
-              )}
-            </div>
-
-            {/* URL do Webhook Mercado Pago da Plataforma */}
-            <div
-              className={`p-3 rounded-xl border space-y-1.5 ${
-                isDark
-                  ? 'bg-slate-950 border-slate-700 text-slate-200'
-                  : 'bg-white border-slate-200 text-slate-800'
-              }`}
-            >
-              <label className="block text-sm font-bold text-black dark:text-slate-300 mb-1">
-                URL de Notificação Webhook (IPN / Webhooks v2)
-              </label>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  readOnly
-                  value={mpWebhookCallbackUrl}
-                  className={`min-w-0 flex-1 px-3 py-2 sm:py-1.5 text-xs rounded-lg border font-mono select-all ${
+                  className={`p-3 rounded-xl border space-y-1.5 ${
                     isDark
-                      ? 'bg-slate-900 border-slate-700 text-emerald-400'
-                      : 'bg-slate-50 border-slate-300 text-emerald-800'
+                      ? 'bg-slate-950 border-slate-700 text-slate-200'
+                      : 'bg-white border-slate-200 text-slate-800'
                   }`}
-                />
-                <button
-                  type="button"
-                  onClick={() => copiarParaClipboard(mpWebhookCallbackUrl, setCopiadoMpWebhook)}
-                  className="px-3 py-2 sm:py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium flex items-center gap-1 shrink-0 cursor-pointer"
                 >
-                  {copiadoMpWebhook ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                  <span>{copiadoMpWebhook ? 'Copiado' : 'Copiar'}</span>
-                </button>
+                  <label className="block text-sm font-bold text-black dark:text-slate-300 mb-1">
+                    URL de Notificação Webhook Mercado Pago (IPN / Webhooks v2)
+                  </label>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={mpWebhookCallbackUrl}
+                      className={`min-w-0 flex-1 px-3 py-2 sm:py-1.5 text-xs rounded-lg border font-mono select-all ${
+                        isDark
+                          ? 'bg-slate-900 border-slate-700 text-emerald-400'
+                          : 'bg-slate-50 border-slate-300 text-emerald-800'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => copiarParaClipboard(mpWebhookCallbackUrl, setCopiadoMpWebhook)}
+                      className="px-3 py-2 sm:py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-medium flex items-center gap-1 shrink-0 cursor-pointer"
+                    >
+                      {copiadoMpWebhook ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiadoMpWebhook ? 'Copiado' : 'Copiar'}</span>
+                    </button>
+                  </div>
+                </div>
               </div>
-            </div>
+            ) : (
+              <div
+                className={`p-4 rounded-xl border space-y-5 ${
+                  isDark ? 'bg-slate-800 border-amber-700/50' : 'bg-amber-50/40 border-amber-300'
+                }`}
+              >
+                {/* Sandbox: Mercado Pago */}
+                <div className="space-y-3">
+                  <h5 className={`text-xs font-black uppercase tracking-wider ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
+                    Mercado Pago Sandbox (Testes Super Admin)
+                  </h5>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div>
+                      <label className={`block text-sm font-bold mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                        Public Key (Sandbox)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="TEST-..."
+                        value={mpSandboxPublicKey}
+                        onChange={(e) => setMpSandboxPublicKey(e.target.value)}
+                        className={`w-full px-3 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                          isDark
+                            ? 'bg-slate-950 border-slate-700 text-white focus:border-amber-500'
+                            : 'bg-white border-slate-300 text-slate-900 focus:border-amber-500'
+                        }`}
+                      />
+                    </div>
+                    <div>
+                      <label className={`block text-sm font-bold mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                        Webhook Secret (Sandbox)
+                      </label>
+                      <input
+                        type="password"
+                        placeholder="Chave secreta MP Sandbox"
+                        value={mpSandboxWebhookSecret}
+                        onChange={(e) => setMpSandboxWebhookSecret(e.target.value)}
+                        className={`w-full px-3 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                          isDark
+                            ? 'bg-slate-950 border-slate-700 text-white focus:border-amber-500'
+                            : 'bg-white border-slate-300 text-slate-900 focus:border-amber-500'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                  <div>
+                    <label className={`block text-sm font-bold mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                      Access Token (Sandbox)
+                    </label>
+                    <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                      <div className="relative flex-1">
+                        <input
+                          type={mostrarMpSandboxToken ? 'text' : 'password'}
+                          placeholder="TEST-..."
+                          value={mpSandboxAccessToken}
+                          onChange={(e) => {
+                            setMpSandboxAccessToken(e.target.value);
+                            setStatusMpSandbox(null);
+                          }}
+                          className={`w-full pl-3 pr-10 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                            isDark
+                              ? 'bg-slate-950 border-slate-700 text-white focus:border-amber-500'
+                              : 'bg-white border-slate-300 text-slate-900 focus:border-amber-500'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setMostrarMpSandboxToken(!mostrarMpSandboxToken)}
+                          className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-700 dark:text-slate-400 cursor-pointer"
+                        >
+                          {mostrarMpSandboxToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void handleTestarMp('sandbox')}
+                        disabled={testandoMpSandbox || !mpSandboxAccessToken.trim()}
+                        className={`flex items-center justify-center gap-1.5 px-3 py-2.5 sm:py-2 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                          isDark
+                            ? 'bg-slate-900 hover:bg-slate-700 text-slate-200 border border-slate-700'
+                            : 'bg-slate-200 hover:bg-slate-300 text-slate-800'
+                        } disabled:opacity-50`}
+                      >
+                        {testandoMpSandbox ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
+                            <span>Validando...</span>
+                          </>
+                        ) : (
+                          <>
+                            <Shield className="w-3.5 h-3.5 text-amber-500" />
+                            <span>Testar Sandbox MP</span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+                    {statusMpSandbox && (
+                      <div
+                        className={`p-2.5 mt-2 rounded-xl flex items-center gap-2 text-xs ${
+                          statusMpSandbox.sucesso
+                            ? 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 border border-emerald-500/20'
+                            : 'bg-rose-500/10 text-rose-700 dark:text-rose-400 border border-rose-500/20'
+                        }`}
+                      >
+                        {statusMpSandbox.sucesso ? <CheckCircle2 className="w-4 h-4 shrink-0" /> : <AlertTriangle className="w-4 h-4 shrink-0" />}
+                        <span>{statusMpSandbox.mensagem}</span>
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {/* Sandbox: Mercado Livre & Shopee */}
+                <div className="pt-4 border-t border-slate-200 dark:border-slate-700 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-2.5">
+                    <h5 className={`text-xs font-black uppercase tracking-wider ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
+                      Mercado Livre Sandbox
+                    </h5>
+                    <input
+                      type="text"
+                      placeholder="ML Sandbox Client ID"
+                      value={mlSandboxClientId}
+                      onChange={(e) => setMlSandboxClientId(e.target.value)}
+                      className={`w-full px-3 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                        isDark
+                          ? 'bg-slate-950 border-slate-700 text-white focus:border-amber-500'
+                          : 'bg-white border-slate-300 text-slate-900 focus:border-amber-500'
+                      }`}
+                    />
+                    <div className="relative">
+                      <input
+                        type={mostrarMlSandboxSecret ? 'text' : 'password'}
+                        placeholder="ML Sandbox Client Secret"
+                        value={mlSandboxClientSecret}
+                        onChange={(e) => setMlSandboxClientSecret(e.target.value)}
+                        className={`w-full pl-3 pr-10 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                          isDark
+                            ? 'bg-slate-950 border-slate-700 text-white focus:border-amber-500'
+                            : 'bg-white border-slate-300 text-slate-900 focus:border-amber-500'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setMostrarMlSandboxSecret(!mostrarMlSandboxSecret)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-700 dark:text-slate-400 cursor-pointer"
+                      >
+                        {mostrarMlSandboxSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <h5 className={`text-xs font-black uppercase tracking-wider ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
+                      Shopee Sandbox (test-stable)
+                    </h5>
+                    <input
+                      type="text"
+                      placeholder="Shopee Sandbox Partner ID"
+                      value={shopeeSandboxPartnerId}
+                      onChange={(e) => setShopeeSandboxPartnerId(e.target.value)}
+                      className={`w-full px-3 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                        isDark
+                          ? 'bg-slate-950 border-slate-700 text-white focus:border-amber-500'
+                          : 'bg-white border-slate-300 text-slate-900 focus:border-amber-500'
+                      }`}
+                    />
+                    <div className="relative">
+                      <input
+                        type={mostrarShopeeSandboxKey ? 'text' : 'password'}
+                        placeholder="Shopee Sandbox Partner Key"
+                        value={shopeeSandboxPartnerKey}
+                        onChange={(e) => setShopeeSandboxPartnerKey(e.target.value)}
+                        className={`w-full pl-3 pr-10 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                          isDark
+                            ? 'bg-slate-950 border-slate-700 text-white focus:border-amber-500'
+                            : 'bg-white border-slate-300 text-slate-900 focus:border-amber-500'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setMostrarShopeeSandboxKey(!mostrarShopeeSandboxKey)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-700 dark:text-slate-400 cursor-pointer"
+                      >
+                        {mostrarShopeeSandboxKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Sandbox: Uber Direct & Melhor Envio */}
+                <div className="pt-4 border-t border-slate-200 dark:border-slate-700 space-y-3">
+                  <h5 className={`text-xs font-black uppercase tracking-wider ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
+                    Logística Sandbox — Uber Direct &amp; Melhor Envio
+                  </h5>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <input
+                      type="text"
+                      placeholder="Uber Sandbox Customer ID"
+                      value={uberSandboxCustomerId}
+                      onChange={(e) => setUberSandboxCustomerId(e.target.value)}
+                      className={`w-full px-3 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                        isDark
+                          ? 'bg-slate-950 border-slate-700 text-white focus:border-amber-500'
+                          : 'bg-white border-slate-300 text-slate-900 focus:border-amber-500'
+                      }`}
+                    />
+                    <input
+                      type="text"
+                      placeholder="Uber Sandbox Client ID"
+                      value={uberSandboxClientId}
+                      onChange={(e) => setUberSandboxClientId(e.target.value)}
+                      className={`w-full px-3 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                        isDark
+                          ? 'bg-slate-950 border-slate-700 text-white focus:border-amber-500'
+                          : 'bg-white border-slate-300 text-slate-900 focus:border-amber-500'
+                      }`}
+                    />
+                    <div className="relative">
+                      <input
+                        type={mostrarUberSandboxSecret ? 'text' : 'password'}
+                        placeholder="Uber Sandbox Client Secret"
+                        value={uberSandboxClientSecret}
+                        onChange={(e) => setUberSandboxClientSecret(e.target.value)}
+                        className={`w-full pl-3 pr-10 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                          isDark
+                            ? 'bg-slate-950 border-slate-700 text-white focus:border-amber-500'
+                            : 'bg-white border-slate-300 text-slate-900 focus:border-amber-500'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setMostrarUberSandboxSecret(!mostrarUberSandboxSecret)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-700 dark:text-slate-400 cursor-pointer"
+                      >
+                        {mostrarUberSandboxSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className={`block text-sm font-bold mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                      Melhor Envio Sandbox Token (sandbox.melhorenvio.com.br)
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={mostrarMeSandboxToken ? 'text' : 'password'}
+                        placeholder="Token JWT Sandbox do Melhor Envio (eyJ...)"
+                        value={melhorEnvioSandboxToken}
+                        onChange={(e) => setMelhorEnvioSandboxToken(e.target.value)}
+                        className={`w-full pl-3 pr-10 py-2 text-xs rounded-xl border outline-hidden font-mono ${
+                          isDark
+                            ? 'bg-slate-950 border-slate-700 text-white focus:border-amber-500'
+                            : 'bg-white border-slate-300 text-slate-900 focus:border-amber-500'
+                        }`}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setMostrarMeSandboxToken(!mostrarMeSandboxToken)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1.5 text-slate-500 hover:text-slate-700 dark:text-slate-400 cursor-pointer"
+                      >
+                        {mostrarMeSandboxToken ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
-        </div>
+        )}
 
         {/* Bloco 4: Carteira Pré-Paga & Motor Híbrido WhatsApp */}
         <div>
@@ -1324,7 +1839,7 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
                       type="url"
                       value={urlPublicaSistema}
                       onChange={(e) => setUrlPublicaSistema(e.target.value)}
-                      placeholder="https://hubi-studio.ai.studio"
+                      placeholder="https://rubi.ia.br"
                       className={`min-w-0 flex-1 px-3 py-2 sm:py-1.5 text-xs rounded-lg border font-mono focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 ${
                         isDark
                           ? 'bg-slate-900 border-slate-700 text-white placeholder:text-slate-500'
@@ -1346,7 +1861,7 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
                   <span className={`text-[11px] font-medium ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                     Atalhos rápidos:
                   </span>
-                  {['https://hubi-studio.ai.studio', 'https://rubi.ia.br'].map((urlAtalho) => (
+                  {['https://rubi.ia.br', 'http://localhost:3000'].map((urlAtalho) => (
                     <button
                       key={urlAtalho}
                       type="button"
@@ -1366,7 +1881,7 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
               </div>
 
               <p className="text-xs sm:text-sm text-black dark:text-slate-300 leading-relaxed">
-                Todos os links enviados via WhatsApp (confirmação de agendamento, cronograma de combos, recibos e catálogo) usarão este endereço base. Altere para <code>https://rubi.ia.br</code> no lançamento oficial.
+                Todos os links enviados via WhatsApp (confirmação de agendamento, cronograma de combos, recibos e catálogo) usarão este endereço base oficial (<code>https://rubi.ia.br</code>).
               </p>
             </div>
           </div>

@@ -148,6 +148,7 @@ serve(async (req: Request) => {
         shopId: auth.shopId,
         partnerId: auth.partnerId,
         partnerKey: auth.partnerKey,
+        apiBase: auth.apiBase,
         queryParams: { item_id_list: [itemIdPush] },
       }).catch(() => null);
 
@@ -243,6 +244,7 @@ serve(async (req: Request) => {
         shopId: auth.shopId,
         partnerId: auth.partnerId,
         partnerKey: auth.partnerKey,
+        apiBase: auth.apiBase,
         queryParams: {
           order_sn_list: orderSn,
           response_optional_fields:

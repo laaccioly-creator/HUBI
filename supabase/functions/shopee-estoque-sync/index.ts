@@ -5,7 +5,6 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
-  SHOPEE_API_BASE,
   ShopeeError,
   assinarRequisicaoLojaShopee,
   chamarApiShopeeLoja,
@@ -99,6 +98,7 @@ async function consultarCanaisLogisticosAtivosShopee(params: {
   shopId: number;
   partnerId: string;
   partnerKey: string;
+  apiBase?: string;
 }) {
   const res = await chamarApiShopeeLoja<any>({
     apiPath: "/api/v2/logistics/get_channel_list",
@@ -125,6 +125,7 @@ async function fazerUploadImagemMediaSpaceShopee(params: {
   shopId: number;
   partnerId: string;
   partnerKey: string;
+  apiBase: string;
   supabaseAdmin: any;
   lojaId: string;
   supabaseUrl: string;
@@ -136,6 +137,7 @@ async function fazerUploadImagemMediaSpaceShopee(params: {
     shopId,
     partnerId,
     partnerKey,
+    apiBase,
     supabaseAdmin,
     lojaId,
     supabaseUrl,
@@ -192,7 +194,7 @@ async function fazerUploadImagemMediaSpaceShopee(params: {
   const blob = new Blob([bytes], { type: mime });
   formData.append("image", blob, `produto_${indice + 1}.${ext}`);
 
-  const urlUpload = `${SHOPEE_API_BASE}${apiPath}?partner_id=${encodeURIComponent(partnerId)}&timestamp=${timestamp}&access_token=${encodeURIComponent(token)}&shop_id=${shopId}&sign=${sign}`;
+  const urlUpload = `${apiBase}${apiPath}?partner_id=${encodeURIComponent(partnerId)}&timestamp=${timestamp}&access_token=${encodeURIComponent(token)}&shop_id=${shopId}&sign=${sign}`;
   const respUpload = await fetch(urlUpload, {
     method: "POST",
     headers: { "Accept": "application/json" },
@@ -258,6 +260,7 @@ serve(async (req: Request) => {
           shopId: auth.shopId,
           partnerId: auth.partnerId,
           partnerKey: auth.partnerKey,
+          apiBase: auth.apiBase,
           queryParams: { item_name: titulo.slice(0, 120) },
         }).catch(() => ({}));
 
@@ -273,6 +276,7 @@ serve(async (req: Request) => {
             shopId: auth.shopId,
             partnerId: auth.partnerId,
             partnerKey: auth.partnerKey,
+            apiBase: auth.apiBase,
             queryParams: { language: "pt-br" },
           }).catch(() => ({}));
 
@@ -317,6 +321,7 @@ serve(async (req: Request) => {
           shopId: auth.shopId,
           partnerId: auth.partnerId,
           partnerKey: auth.partnerKey,
+          apiBase: auth.apiBase,
           queryParams: { category_id: categoryIdAlvo, language: "pt-br" },
         }).catch(() => ({})),
         consultarCanaisLogisticosAtivosShopee(auth).catch(() => []),
@@ -370,6 +375,7 @@ serve(async (req: Request) => {
         shopId: auth.shopId,
         partnerId: auth.partnerId,
         partnerKey: auth.partnerKey,
+        apiBase: auth.apiBase,
         queryParams: { item_id_list: [itemIdNum] },
       });
 
@@ -547,6 +553,7 @@ serve(async (req: Request) => {
             shopId: auth.shopId,
             partnerId: auth.partnerId,
             partnerKey: auth.partnerKey,
+            apiBase: auth.apiBase,
             supabaseAdmin,
             lojaId: loja_id,
             supabaseUrl,
@@ -586,6 +593,7 @@ serve(async (req: Request) => {
           shopId: auth.shopId,
           partnerId: auth.partnerId,
           partnerKey: auth.partnerKey,
+          apiBase: auth.apiBase,
           queryParams: { item_name: nomeItem },
         }).catch(() => ({}));
         categoryIdAlvo = Number(resRec?.response?.category_id?.[0] || 0);
@@ -669,6 +677,7 @@ serve(async (req: Request) => {
         shopId: auth.shopId,
         partnerId: auth.partnerId,
         partnerKey: auth.partnerKey,
+        apiBase: auth.apiBase,
         bodyJson: payloadShopee,
       });
 
@@ -804,6 +813,7 @@ serve(async (req: Request) => {
           shopId: auth.shopId,
           partnerId: auth.partnerId,
           partnerKey: auth.partnerKey,
+          apiBase: auth.apiBase,
           bodyJson: {
             item_id: itemIdNum,
             stock_list: [
@@ -884,6 +894,7 @@ serve(async (req: Request) => {
           shopId: auth.shopId,
           partnerId: auth.partnerId,
           partnerKey: auth.partnerKey,
+          apiBase: auth.apiBase,
           queryParams: { item_id_list: lote },
         }).catch(() => ({}));
 

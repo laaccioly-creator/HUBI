@@ -8,6 +8,7 @@ import {
   consultarPerfilColetorMp,
   obterConfigMpPlataforma,
 } from "../_shared/mpPlataformaConfig.ts";
+import { resolverCredenciaisPlataforma } from "../_shared/credenciaisPlataforma.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -28,8 +29,22 @@ serve(async (req: Request) => {
 
     // 0. Modo de validação de credencial MP do Super Admin
     if (body?.action === "testar_credencial") {
-      const configMp = await obterConfigMpPlataforma(supabaseAdmin);
-      const tokenParaTeste = String(body?.access_token || "").trim() || configMp.mpAccessToken;
+      let tokenParaTeste = String(body?.access_token || "").trim();
+      if (!tokenParaTeste) {
+        const ambienteAlvo = body?.ambiente === "sandbox" ? "sandbox" : "production";
+        const { data: priv } = await supabaseAdmin
+          .from("plataforma_credenciais_privadas")
+          .select("mp_prod_access_token, mp_sandbox_access_token")
+          .eq("id", 1)
+          .maybeSingle();
+        tokenParaTeste = String(
+          (ambienteAlvo === "sandbox" ? priv?.mp_sandbox_access_token : priv?.mp_prod_access_token) || ""
+        ).trim();
+        if (!tokenParaTeste) {
+          const configMp = await obterConfigMpPlataforma(supabaseAdmin);
+          tokenParaTeste = configMp.mpAccessToken;
+        }
+      }
 
       if (!tokenParaTeste) {
         return new Response(
@@ -110,7 +125,7 @@ serve(async (req: Request) => {
     const perfilColetor = await consultarPerfilColetorMp(mpAccessToken);
     const isCollectorTestUser = perfilColetor.isCollectorTestUser;
     const isSandboxMode = configMp.mpAmbiente === "sandbox";
-    const appUrlPadrao = (Deno.env.get("APP_URL") || Deno.env.get("VITE_APP_URL") || "https://rubi.ia.br").trim().replace(/\/+$/, "");
+    const appUrlPadrao = configMp.urlPublicaSistema || "https://rubi.ia.br";
     const backUrlBase = String(body?.back_url || `${appUrlPadrao}/dashboard`).trim().replace(/\/+$/, "");
 
     // 2.2 Payload Canônico da Preferência Checkout Pro (clone estrito de public.criar_link_mercado_pago do Catálogo Online)

@@ -4,6 +4,7 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { gerarStateHmac, validarStateHmac, MlTokenResponse } from "../_shared/mlClient.ts";
+import { resolverCredenciaisPlataforma } from "../_shared/credenciaisPlataforma.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -18,11 +19,14 @@ Deno.serve(async (req: Request) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-  const mlAppId = Deno.env.get("ML_APP_ID") || "";
-  const mlClientSecret = Deno.env.get("ML_CLIENT_SECRET") || "";
-  const mlRedirectUri = Deno.env.get("ML_REDIRECT_URI") || "";
-  const stateSecret = Deno.env.get("ML_STATE_HMAC_SECRET") || mlClientSecret || "hubi-ml-secret-salt";
-  const hubiFrontendUrl = Deno.env.get("APP_URL") || Deno.env.get("FRONTEND_URL") || Deno.env.get("HUBI_FRONTEND_URL") || "https://rubi.ia.br";
+  const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+
+  const credsPlat = await resolverCredenciaisPlataforma(supabaseAdmin, { supabaseUrl });
+  const mlAppId = credsPlat.mercadoLivre.clientId;
+  const mlClientSecret = credsPlat.mercadoLivre.clientSecret;
+  const mlRedirectUri = credsPlat.mercadoLivre.redirectUri;
+  const stateSecret = credsPlat.mercadoLivre.stateHmacSecret;
+  const hubiFrontendUrl = credsPlat.urlPublicaSistema;
 
   const url = new URL(req.url);
 
@@ -88,7 +92,6 @@ Deno.serve(async (req: Request) => {
         }
 
         // 4. Persistência segura via Service Role (sem RLS de usuário, pois é callback de sistema)
-        const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
         const tokenExpiraEm = new Date(Date.now() + (tokenData.expires_in || 21600) * 1000).toISOString();
 
         const dadosConta = {
@@ -178,7 +181,6 @@ Deno.serve(async (req: Request) => {
       }
 
       // Validação multi-tenant: o usuário autenticado pertence a esta loja?
-      const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
       const { data: usuarioLoja, error: erroVinculo } = await supabaseAdmin
         .from("usuarios_loja")
         .select("id, perfil")
@@ -228,7 +230,6 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
         await supabaseAdmin
           .from("marketplace_contas")
           .update({
@@ -305,7 +306,6 @@ Deno.serve(async (req: Request) => {
         mlSiteId = usuarioDados.site_id || mlSiteId;
       }
 
-      const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
       const tokenExpiraEm = new Date(Date.now() + (tokenData.expires_in || 21600) * 1000).toISOString();
 
       // Grava ou atualiza a conta conectada no Supabase (UPSERT por loja_id + provedor)

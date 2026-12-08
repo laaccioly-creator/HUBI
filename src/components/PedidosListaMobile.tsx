@@ -1859,8 +1859,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                                     body: {
                                       pedidoId: pedidoSelecionado.id,
                                       loja_id: loja?.id || pedidoSelecionado.loja_id,
-                                      acao: 'sincronizar_rastreio',
-                                      isSandbox: true
+                                      acao: 'sincronizar_rastreio'
                                     }
                                   });
                                   if (onRecarregar) await onRecarregar();

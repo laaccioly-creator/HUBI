@@ -1,6 +1,6 @@
 import { supabase } from '../lib/supabase';
 
-export const DEFAULT_PUBLIC_APP_URL = 'https://hubi-studio.ai.studio';
+export const DEFAULT_PUBLIC_APP_URL = 'https://rubi.ia.br';
 
 let cachedPublicAppUrl: string | null = null;
 let hydratePromise: Promise<string> | null = null;

@@ -100,7 +100,6 @@ export const ShippingSettingsScreen: React.FC = () => {
 
   // 2. Uber Direct
   const [uberAtivo, setUberAtivo] = useState<boolean>(false);
-  const [uberSandboxMode, setUberSandboxMode] = useState<boolean>(true);
   const [uberCustomerId, setUberCustomerId] = useState<string>('');
   const [uberClientId, setUberClientId] = useState<string>('');
   const [uberClientSecret, setUberClientSecret] = useState<string>('');
@@ -115,7 +114,6 @@ export const ShippingSettingsScreen: React.FC = () => {
 
   // 3. Melhor Envio
   const [melhorEnvioAtivo, setMelhorEnvioAtivo] = useState<boolean>(false);
-  const [melhorEnvioSandboxMode, setMelhorEnvioSandboxMode] = useState<boolean>(true);
   const [melhorEnvioToken, setMelhorEnvioToken] = useState<string>('');
   const [embalagemPadraoPesoKg, setEmbalagemPadraoPesoKg] = useState<string>('0.3');
   const [embalagemPadraoAlturaCm, setEmbalagemPadraoAlturaCm] = useState<string>('4');
@@ -168,7 +166,6 @@ export const ShippingSettingsScreen: React.FC = () => {
           setOrigemLongitude(config.origem_longitude != null ? String(config.origem_longitude) : '');
 
           setUberAtivo(Boolean(config.uber_ativo));
-          setUberSandboxMode(Boolean(config.uber_sandbox_mode));
           setUberCustomerId(config.uber_customer_id || '');
           setUberClientId(config.uber_client_id || '');
           setUberClientSecret(config.uber_client_secret || '');
@@ -181,7 +178,6 @@ export const ShippingSettingsScreen: React.FC = () => {
           if ((config as any).frete_proprio_raio_maximo_km != null) setFreteProprioRaioMaximoKm(String((config as any).frete_proprio_raio_maximo_km));
 
           setMelhorEnvioAtivo(Boolean(config.melhor_envio_ativo));
-          setMelhorEnvioSandboxMode(Boolean(config.melhor_envio_sandbox_mode));
           setMelhorEnvioToken(config.melhor_envio_token || '');
           if (config.embalagem_padrao_peso_kg != null) setEmbalagemPadraoPesoKg(String(config.embalagem_padrao_peso_kg));
           if (config.embalagem_padrao_altura_cm != null) setEmbalagemPadraoAlturaCm(String(config.embalagem_padrao_altura_cm));
@@ -423,7 +419,7 @@ export const ShippingSettingsScreen: React.FC = () => {
         origem_longitude: origemLongitude.trim() ? parseFloat(origemLongitude) : null,
 
         uber_ativo: uberAtivo,
-        uber_sandbox_mode: uberSandboxMode,
+        uber_sandbox_mode: false,
         uber_customer_id: uberCustomerId.trim() || null,
         uber_client_id: uberClientId.trim() || null,
         uber_client_secret: uberClientSecret.trim() || null,
@@ -435,7 +431,7 @@ export const ShippingSettingsScreen: React.FC = () => {
         frete_proprio_prazo_estimado: freteProprioPrazoEstimado.trim() || 'A combinar',
         frete_proprio_raio_maximo_km: freteProprioRaioMaximoKm.trim() ? parseFloat(freteProprioRaioMaximoKm.replace(',', '.')) : 5.00,
         melhor_envio_ativo: melhorEnvioAtivo,
-        melhor_envio_sandbox_mode: melhorEnvioSandboxMode,
+        melhor_envio_sandbox_mode: false,
         melhor_envio_token: melhorEnvioToken.trim() || null,
         embalagem_padrao_peso_kg: embalagemPadraoPesoKg.trim() ? parseFloat(embalagemPadraoPesoKg.replace(',', '.')) : 0.3,
         embalagem_padrao_altura_cm: embalagemPadraoAlturaCm.trim() ? parseFloat(embalagemPadraoAlturaCm.replace(',', '.')) : 4,
@@ -721,29 +717,6 @@ export const ShippingSettingsScreen: React.FC = () => {
                 Ativar Uber Direct no Checkout
               </span>
             </label>
-
-            <label className="flex items-center gap-3 cursor-pointer select-none group">
-              <div className="relative flex items-center justify-center">
-                <input
-                  type="checkbox"
-                  checked={uberSandboxMode}
-                  onChange={(e) => setUberSandboxMode(e.target.checked)}
-                  className="sr-only"
-                />
-                <div
-                  className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${
-                    uberSandboxMode
-                      ? 'bg-amber-500 border-amber-500 text-white shadow-sm shadow-amber-500/30'
-                      : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 group-hover:border-amber-400'
-                  }`}
-                >
-                  {uberSandboxMode && <Check className="w-3.5 h-3.5 stroke-[3] text-white" />}
-                </div>
-              </div>
-              <span className="text-sm font-semibold text-black dark:text-slate-200">
-                Modo Sandbox (Ambiente de Testes)
-              </span>
-            </label>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -836,29 +809,6 @@ export const ShippingSettingsScreen: React.FC = () => {
               </div>
               <span className="text-sm font-semibold text-black dark:text-slate-200">
                 Ativar Melhor Envio no Checkout
-              </span>
-            </label>
-
-            <label className="flex items-center gap-3 cursor-pointer select-none group">
-              <div className="relative flex items-center justify-center">
-                <input
-                  type="checkbox"
-                  checked={melhorEnvioSandboxMode}
-                  onChange={(e) => setMelhorEnvioSandboxMode(e.target.checked)}
-                  className="sr-only"
-                />
-                <div
-                  className={`w-5 h-5 rounded-md border flex items-center justify-center transition-all ${
-                    melhorEnvioSandboxMode
-                      ? 'bg-amber-500 border-amber-500 text-white shadow-sm shadow-amber-500/30'
-                      : 'bg-white dark:bg-slate-800 border-slate-300 dark:border-slate-600 group-hover:border-amber-400'
-                  }`}
-                >
-                  {melhorEnvioSandboxMode && <Check className="w-3.5 h-3.5 stroke-[3] text-white" />}
-                </div>
-              </div>
-              <span className="text-sm font-semibold text-black dark:text-slate-200">
-                Modo Sandbox (Ambiente de Testes)
               </span>
             </label>
           </div>

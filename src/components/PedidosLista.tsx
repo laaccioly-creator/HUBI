@@ -3970,8 +3970,7 @@ export const PedidosLista: React.FC = () => {
                                         body: {
                                           pedidoId: pedidoSelecionado.id,
                                           loja_id: loja?.id || pedidoSelecionado.loja_id,
-                                          acao: 'sincronizar_rastreio',
-                                          isSandbox: true
+                                          acao: 'sincronizar_rastreio'
                                         }
                                       });
                                       await carregarPedidos();

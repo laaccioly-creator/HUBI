@@ -126,22 +126,7 @@ export const ModalTutorialUberDirect: React.FC<ModalTutorialUberDirectProps> = (
                   Ativação da Forma de Pagamento
                 </h4>
                 <p className="text-xs text-slate-900 dark:text-slate-400 leading-relaxed">
-                  Na aba <strong className="text-black dark:text-slate-200">Cobrança / Pagamentos</strong> da Uber Direct, cadastre um cartão de crédito corporativo ou aprove o faturamento. A Uber exige método de pagamento ativo para autorizar cotações e despachos de entregadores.
-                </p>
-              </div>
-            </div>
-
-            {/* Passo 5 */}
-            <div className="flex gap-4 p-4 rounded-xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-800">
-              <div className={`w-8 h-8 rounded-full font-bold flex items-center justify-center shrink-0 ${
-                isDark ? 'bg-emerald-500 text-slate-900' : 'bg-slate-100 border border-slate-300 text-black'
-              }`}>
-                5
-              </div>
-              <div className="space-y-1">
-                <h4 className="font-semibold text-slate-950 dark:text-white">Modo Sandbox vs Produção</h4>
-                <p className="text-xs text-slate-900 dark:text-slate-400 leading-relaxed">
-                  Enquanto estiver testando, mantenha o switch <strong className="text-black dark:text-slate-200">&quot;Modo Sandbox&quot;</strong> ligado. Quando estiver pronto para atender clientes reais com motoboys de verdade, desative o sandbox para entrar no modo de produção.
+                  Na aba <strong className="text-black dark:text-slate-200">Cobrança / Pagamentos</strong> da Uber Direct, cadastre um cartão de crédito corporativo ou aprove o faturamento. A Uber exige método de pagamento ativo para autorizar cotações e despachos de entregadores reais.
                 </p>
               </div>
             </div>

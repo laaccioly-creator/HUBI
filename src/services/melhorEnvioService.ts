@@ -293,8 +293,8 @@ export class MelhorEnvioService {
     // -------------------------------------------------------------------------
     // MÉTODO 2: Proxy Local / Vite (/api/shipping/melhor-envio)
     // -------------------------------------------------------------------------
-    let baseUrl = this.getBaseUrl(config.melhor_envio_sandbox_mode);
-    let endpoint = `${baseUrl}/api/v2/me/shipment/calculate`;
+    const baseUrl = this.getBaseUrl(false);
+    const endpoint = `${baseUrl}/api/v2/me/shipment/calculate`;
 
     try {
       const proxyRes = await fetch('/api/shipping/melhor-envio', {
@@ -330,29 +330,10 @@ export class MelhorEnvioService {
           'Accept': 'application/json',
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${config.melhor_envio_token.trim()}`,
-          'User-Agent': 'HUBI Sistema (suporte@hubi.app)'
+          'User-Agent': 'Rubi Sistema (suporte@rubi.ia.br)'
         },
         body: JSON.stringify(payload)
       });
-
-      // Fallback automático se retornar 401
-      if (response.status === 401) {
-        const fallbackBase = config.melhor_envio_sandbox_mode
-          ? 'https://melhorenvio.com.br'
-          : 'https://sandbox.melhorenvio.com.br';
-        console.warn(`[MelhorEnvio] 401 Unauthenticated em ${baseUrl}. Tentando fallback em: ${fallbackBase}`);
-        
-        response = await fetch(`${fallbackBase}/api/v2/me/shipment/calculate`, {
-          method: 'POST',
-          headers: {
-            'Accept': 'application/json',
-            'Content-Type': 'application/json',
-            'Authorization': `Bearer ${config.melhor_envio_token.trim()}`,
-            'User-Agent': 'HUBI Sistema (suporte@hubi.app)'
-          },
-          body: JSON.stringify(payload)
-        });
-      }
 
       if (!response.ok) {
         const erroTexto = await response.text();
@@ -389,9 +370,9 @@ export class MelhorEnvioService {
       throw new Error('CEPs de origem ou destino inválidos para geração de etiqueta no Melhor Envio.');
     }
 
-    const baseUrl = this.getBaseUrl(config.melhor_envio_sandbox_mode);
+    const baseUrl = this.getBaseUrl(false);
 
-    const isSandbox = Boolean(config.melhor_envio_sandbox_mode);
+    const isSandbox = false;
 
     // Validação de Documento da Loja (Remetente)
     let docLoja = (loja.numero_documento || '').replace(/\D/g, '');
@@ -518,7 +499,7 @@ export class MelhorEnvioService {
 
     const docRemetenteRaw = (loja as any).numero_documento || (loja as any).cnpj || (loja as any).cpf || docLoja || '';
     const docLimpo = String(docRemetenteRaw).replace(/\D/g, '');
-    const isSandboxEnv = Boolean(config.melhor_envio_sandbox_mode);
+    const isSandboxEnv = false;
 
     const cpfResponsavel = String(
       (loja as any).cpf_responsavel ||
@@ -664,7 +645,6 @@ export class MelhorEnvioService {
           pedidoId: pedido.id,
           loja_id: config.loja_id,
           usuarioId: usuarioId || null,
-          isSandbox: Boolean(config.melhor_envio_sandbox_mode),
           payload: cartPayload
         }
       });

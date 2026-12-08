@@ -2,6 +2,7 @@
 // Gerenciador centralizado de chamadas à API do Mercado Livre, renovação transparente de OAuth e sanitização de erros.
 
 import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { resolverCredenciaisPlataforma } from "./credenciaisPlataforma.ts";
 
 export interface MlContaCredenciais {
   id: string;
@@ -74,9 +75,10 @@ export async function obterAccessTokenValido(
     return { token: conta.access_token, conta: conta as MlContaCredenciais };
   }
 
-  // Token expirado ou prestes a expirar: realiza refresh
-  const mlAppId = Deno.env.get("ML_APP_ID") || "";
-  const mlClientSecret = Deno.env.get("ML_CLIENT_SECRET") || "";
+  // Token expirado ou prestes a expirar: realiza refresh usando ambiente global resolvido
+  const credsPlat = await resolverCredenciaisPlataforma(supabaseAdmin);
+  const mlAppId = credsPlat.mercadoLivre.clientId;
+  const mlClientSecret = credsPlat.mercadoLivre.clientSecret;
 
   if (!mlAppId || !mlClientSecret) {
     throw new MercadoLivreError("Credenciais de aplicativo do Mercado Livre não configuradas no servidor.", 500);

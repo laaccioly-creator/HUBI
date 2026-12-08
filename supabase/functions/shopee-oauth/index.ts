@@ -4,13 +4,13 @@
 
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import {
-  SHOPEE_API_BASE,
   assinarRequisicaoLojaShopee,
   assinarRequisicaoPublicaShopee,
   gerarStateShopeeHmac,
   obterCredenciaisAppShopee,
   validarStateShopeeHmac,
 } from "../_shared/shopeeClient.ts";
+import { resolverCredenciaisPlataforma } from "../_shared/credenciaisPlataforma.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -25,8 +25,9 @@ async function concluirTrocaTokenShopee(params: {
   shopId: number;
   partnerId: string;
   partnerKey: string;
+  apiBase: string;
 }) {
-  const { supabaseAdmin, lojaId, code, shopId, partnerId, partnerKey } = params;
+  const { supabaseAdmin, lojaId, code, shopId, partnerId, partnerKey, apiBase } = params;
 
   const tokenPath = "/api/v2/auth/token/get";
   const tsToken = Math.floor(Date.now() / 1000);
@@ -38,7 +39,7 @@ async function concluirTrocaTokenShopee(params: {
   );
 
   const respTroca = await fetch(
-    `${SHOPEE_API_BASE}${tokenPath}?partner_id=${encodeURIComponent(partnerId)}&timestamp=${tsToken}&sign=${signToken}`,
+    `${apiBase}${tokenPath}?partner_id=${encodeURIComponent(partnerId)}&timestamp=${tsToken}&sign=${signToken}`,
     {
       method: "POST",
       headers: {
@@ -74,7 +75,7 @@ async function concluirTrocaTokenShopee(params: {
       shopId
     );
     const respInfo = await fetch(
-      `${SHOPEE_API_BASE}${infoPath}?partner_id=${encodeURIComponent(partnerId)}&timestamp=${tsInfo}&access_token=${encodeURIComponent(tokenData.access_token)}&shop_id=${shopId}&sign=${signInfo}`,
+      `${apiBase}${infoPath}?partner_id=${encodeURIComponent(partnerId)}&timestamp=${tsInfo}&access_token=${encodeURIComponent(tokenData.access_token)}&shop_id=${shopId}&sign=${signInfo}`,
       { headers: { "Accept": "application/json" } }
     );
     const infoJson = await respInfo.json().catch(() => ({}));
@@ -144,16 +145,12 @@ Deno.serve(async (req: Request) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-  const shopeeRedirectUri =
-    Deno.env.get("SHOPEE_REDIRECT_URI") ||
-    `${supabaseUrl.replace(/\/$/, "")}/functions/v1/shopee-oauth`;
-  const hubiFrontendUrl =
-    Deno.env.get("APP_URL") ||
-    Deno.env.get("FRONTEND_URL") ||
-    Deno.env.get("HUBI_FRONTEND_URL") ||
-    "https://rubi.ia.br";
-
   const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+
+  const credsPlat = await resolverCredenciaisPlataforma(supabaseAdmin, { supabaseUrl });
+  const shopeeRedirectUri = credsPlat.shopee.redirectUri;
+  const hubiFrontendUrl = credsPlat.urlPublicaSistema;
+
   const url = new URL(req.url);
 
   try {
@@ -165,8 +162,7 @@ Deno.serve(async (req: Request) => {
       // CASO A: Callback oficial da Shopee (?code=...&shop_id=...&state=...)
       if (code && shopIdStr && state) {
         const shopId = Number(shopIdStr);
-        const stateSecret =
-          (Deno.env.get("SHOPEE_STATE_HMAC_SECRET") || Deno.env.get("SHOPEE_PARTNER_KEY") || "hubi-shopee-state-salt");
+        const stateSecret = credsPlat.shopee.stateHmacSecret;
 
         const { valido, lojaId } = await validarStateShopeeHmac(state, stateSecret);
         if (!valido || !lojaId || !Number.isFinite(shopId) || shopId <= 0) {
@@ -175,7 +171,7 @@ Deno.serve(async (req: Request) => {
         }
 
         try {
-          const { partnerId, partnerKey } = await obterCredenciaisAppShopee(supabaseAdmin, lojaId);
+          const { partnerId, partnerKey, apiBase } = await obterCredenciaisAppShopee(supabaseAdmin, lojaId);
           const { shopName } = await concluirTrocaTokenShopee({
             supabaseAdmin,
             lojaId,
@@ -183,6 +179,7 @@ Deno.serve(async (req: Request) => {
             shopId,
             partnerId,
             partnerKey,
+            apiBase,
           });
 
           const redirectSucesso = `${hubiFrontendUrl}/config?tab=parceiros&shopee_status=success&shop_name=${encodeURIComponent(shopName)}`;
@@ -241,17 +238,15 @@ Deno.serve(async (req: Request) => {
         );
       }
 
-      const { partnerId, partnerKey } = await obterCredenciaisAppShopee(supabaseAdmin, lojaId);
-      const stateSecret =
-        Deno.env.get("SHOPEE_STATE_HMAC_SECRET") || partnerKey || "hubi-shopee-state-salt";
-      const stateAssinado = await gerarStateShopeeHmac(lojaId, stateSecret);
+      const { partnerId, partnerKey, apiBase, stateHmacSecret } = await obterCredenciaisAppShopee(supabaseAdmin, lojaId);
+      const stateAssinado = await gerarStateShopeeHmac(lojaId, stateHmacSecret);
 
       const authPath = "/api/v2/shop/auth_partner";
       const timestamp = Math.floor(Date.now() / 1000);
       const sign = await assinarRequisicaoPublicaShopee(partnerId, partnerKey, authPath, timestamp);
       const redirectComState = `${shopeeRedirectUri}${shopeeRedirectUri.includes("?") ? "&" : "?"}state=${encodeURIComponent(stateAssinado)}`;
 
-      const urlAutorizacao = `${SHOPEE_API_BASE}${authPath}?partner_id=${encodeURIComponent(partnerId)}&timestamp=${timestamp}&sign=${sign}&redirect=${encodeURIComponent(redirectComState)}`;
+      const urlAutorizacao = `${apiBase}${authPath}?partner_id=${encodeURIComponent(partnerId)}&timestamp=${timestamp}&sign=${sign}&redirect=${encodeURIComponent(redirectComState)}`;
 
       return new Response(
         JSON.stringify({ sucesso: true, url: urlAutorizacao }),
@@ -305,15 +300,13 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const { partnerId, partnerKey } = await obterCredenciaisAppShopee(supabaseAdmin, lojaId);
-        const stateSecret =
-          Deno.env.get("SHOPEE_STATE_HMAC_SECRET") || partnerKey || "hubi-shopee-state-salt";
-        const stateAssinado = await gerarStateShopeeHmac(lojaId, stateSecret);
+        const { partnerId, partnerKey, apiBase, stateHmacSecret } = await obterCredenciaisAppShopee(supabaseAdmin, lojaId);
+        const stateAssinado = await gerarStateShopeeHmac(lojaId, stateHmacSecret);
         const authPath = "/api/v2/shop/auth_partner";
         const timestamp = Math.floor(Date.now() / 1000);
         const sign = await assinarRequisicaoPublicaShopee(partnerId, partnerKey, authPath, timestamp);
         const redirectComState = `${shopeeRedirectUri}${shopeeRedirectUri.includes("?") ? "&" : "?"}state=${encodeURIComponent(stateAssinado)}`;
-        const urlAutorizacao = `${SHOPEE_API_BASE}${authPath}?partner_id=${encodeURIComponent(partnerId)}&timestamp=${timestamp}&sign=${sign}&redirect=${encodeURIComponent(redirectComState)}`;
+        const urlAutorizacao = `${apiBase}${authPath}?partner_id=${encodeURIComponent(partnerId)}&timestamp=${timestamp}&sign=${sign}&redirect=${encodeURIComponent(redirectComState)}`;
 
         return new Response(
           JSON.stringify({ sucesso: true, url: urlAutorizacao }),
@@ -322,8 +315,7 @@ Deno.serve(async (req: Request) => {
       }
 
       if (action === "exchange_code" || (corpo?.code && corpo?.shop_id && corpo?.state)) {
-        const stateSecret =
-          Deno.env.get("SHOPEE_STATE_HMAC_SECRET") || Deno.env.get("SHOPEE_PARTNER_KEY") || "hubi-shopee-state-salt";
+        const stateSecret = credsPlat.shopee.stateHmacSecret;
         const { valido, lojaId: lojaDoState } = await validarStateShopeeHmac(
           String(corpo.state || ""),
           stateSecret
@@ -338,7 +330,7 @@ Deno.serve(async (req: Request) => {
           );
         }
 
-        const { partnerId, partnerKey } = await obterCredenciaisAppShopee(supabaseAdmin, lojaAlvo);
+        const { partnerId, partnerKey, apiBase } = await obterCredenciaisAppShopee(supabaseAdmin, lojaAlvo);
         const { conta } = await concluirTrocaTokenShopee({
           supabaseAdmin,
           lojaId: lojaAlvo,
@@ -346,6 +338,7 @@ Deno.serve(async (req: Request) => {
           shopId: shopIdNum,
           partnerId,
           partnerKey,
+          apiBase,
         });
 
         return new Response(

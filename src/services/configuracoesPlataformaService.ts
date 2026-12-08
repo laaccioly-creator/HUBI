@@ -7,7 +7,7 @@ import {
   SystemBillingValues,
   validarConfiguracaoCobrancaPlataforma,
 } from '../lib/validations';
-import { ConfiguracoesPlataformaHubi } from '../types';
+import { ConfiguracoesPlataformaHubi, CredenciaisPrivadasPlataforma } from '../types';
 import { DomainError, Result, err } from '../types/domain-contracts';
 import {
   DEFAULT_PUBLIC_APP_URL,
@@ -19,12 +19,15 @@ const COLUNAS_COBRANCA_PUBLICAS =
   'dias_trial, valor_mensal_anual, valor_anual_total, valor_plano_mensal_avulso, desconto_pix_percentual, aceita_cartao_debito, max_parcelas_cartao, parcelas_sem_juros';
 
 const COLUNAS_OPERACIONAIS_LOJISTA =
-  'id, dias_trial, valor_mensal_anual, valor_anual_total, valor_plano_mensal_avulso, desconto_pix_percentual, aceita_cartao_debito, max_parcelas_cartao, parcelas_sem_juros, email_super_admin, custo_disparo_whatsapp, valor_minimo_recarga_whatsapp, credito_bonus_trial_whatsapp, meta_phone_number_id, meta_waba_id, meta_access_token, meta_verify_token, url_publica_sistema, mp_ambiente, mp_public_key, meta_hubi_faturamento, meta_hubi_vendas, meta_hubi_conversao_percentual, meta_hubi_max_nao_renovados, meta_hubi_lojas_ativas, meta_hubi_receita_whatsapp, atualizado_em, atualizado_por';
+  'id, dias_trial, valor_mensal_anual, valor_anual_total, valor_plano_mensal_avulso, desconto_pix_percentual, aceita_cartao_debito, max_parcelas_cartao, parcelas_sem_juros, email_super_admin, custo_disparo_whatsapp, valor_minimo_recarga_whatsapp, credito_bonus_trial_whatsapp, meta_phone_number_id, meta_waba_id, meta_access_token, meta_verify_token, url_publica_sistema, ambiente_global, mp_ambiente, mp_public_key, meta_hubi_faturamento, meta_hubi_vendas, meta_hubi_conversao_percentual, meta_hubi_max_nao_renovados, meta_hubi_lojas_ativas, meta_hubi_receita_whatsapp, atualizado_em, atualizado_por';
 
-const COLUNAS_SUPER_ADMIN_COMPLETAS =
-  `${COLUNAS_OPERACIONAIS_LOJISTA}, mp_access_token, mp_webhook_secret`;
+const COLUNAS_SUPER_ADMIN_COMPLETAS = COLUNAS_OPERACIONAIS_LOJISTA;
+
+const COLUNAS_CREDENCIAIS_PRIVADAS =
+  'id, mp_prod_public_key, mp_prod_access_token, mp_prod_webhook_secret, ml_prod_client_id, ml_prod_client_secret, shopee_prod_partner_id, shopee_prod_partner_key, mp_sandbox_public_key, mp_sandbox_access_token, mp_sandbox_webhook_secret, ml_sandbox_client_id, ml_sandbox_client_secret, shopee_sandbox_partner_id, shopee_sandbox_partner_key, uber_sandbox_client_id, uber_sandbox_client_secret, uber_sandbox_customer_id, melhor_envio_sandbox_token, atualizado_em, atualizado_por';
 
 const EMAIL_SUPER_ADMIN_MESTRE = '5585997374372@hubi.app';
+const TELEFONE_FINAL_SUPER_ADMIN = '85997374372';
 
 export interface ResultadoSessaoSuperAdmin {
   autenticado: boolean;
@@ -72,39 +75,48 @@ const toNumberSafe = (val: unknown, fallback: number): number => {
 
 const mapearLinhaPlataforma = (
   data: any,
-  incluirSegredosMp = false
-): ConfiguracoesPlataformaHubi => ({
-  id: data.id,
-  dias_trial: toNumberSafe(data.dias_trial, 7),
-  valor_mensal_anual: toNumberSafe(data.valor_mensal_anual, 49.90),
-  valor_anual_total: toNumberSafe(data.valor_anual_total, 598.80),
-  valor_plano_mensal_avulso: toNumberSafe(data.valor_plano_mensal_avulso, 69.90),
-  desconto_pix_percentual: toNumberSafe(data.desconto_pix_percentual, 5.00),
-  aceita_cartao_debito: Boolean(data.aceita_cartao_debito),
-  max_parcelas_cartao: toNumberSafe(data.max_parcelas_cartao, 12),
-  parcelas_sem_juros: toNumberSafe(data.parcelas_sem_juros, 12),
-  email_super_admin: data.email_super_admin || EMAIL_SUPER_ADMIN_MESTRE,
-  custo_disparo_whatsapp: toNumberSafe(data.custo_disparo_whatsapp, 0.15),
-  valor_minimo_recarga_whatsapp: toNumberSafe(data.valor_minimo_recarga_whatsapp, 10.00),
-  credito_bonus_trial_whatsapp: toNumberSafe(data.credito_bonus_trial_whatsapp, 2.00),
-  meta_phone_number_id: data.meta_phone_number_id || null,
-  meta_waba_id: data.meta_waba_id || null,
-  meta_access_token: data.meta_access_token || null,
-  meta_verify_token: data.meta_verify_token || 'hubi_whatsapp_webhook_token',
-  url_publica_sistema: normalizePublicAppUrl(data.url_publica_sistema),
-  mp_ambiente: data.mp_ambiente === 'producao' ? 'producao' : 'sandbox',
-  mp_public_key: data.mp_public_key || null,
-  mp_access_token: incluirSegredosMp ? (data.mp_access_token || null) : null,
-  mp_webhook_secret: incluirSegredosMp ? (data.mp_webhook_secret || null) : null,
-  meta_hubi_faturamento: toNumberSafe(data.meta_hubi_faturamento, 0.00),
-  meta_hubi_vendas: toNumberSafe(data.meta_hubi_vendas, 0),
-  meta_hubi_conversao_percentual: toNumberSafe(data.meta_hubi_conversao_percentual, 0.00),
-  meta_hubi_max_nao_renovados: toNumberSafe(data.meta_hubi_max_nao_renovados, 0),
-  meta_hubi_lojas_ativas: toNumberSafe(data.meta_hubi_lojas_ativas, 0),
-  meta_hubi_receita_whatsapp: toNumberSafe(data.meta_hubi_receita_whatsapp, 0.00),
-  atualizado_em: data.atualizado_em,
-  atualizado_por: data.atualizado_por,
-});
+  _incluirSegredosMp = false
+): ConfiguracoesPlataformaHubi => {
+  const ambienteGlobal: 'production' | 'sandbox' =
+    data.ambiente_global === 'sandbox' ||
+    (!data.ambiente_global && data.mp_ambiente === 'sandbox')
+      ? 'sandbox'
+      : 'production';
+
+  return {
+    id: data.id,
+    dias_trial: toNumberSafe(data.dias_trial, 7),
+    valor_mensal_anual: toNumberSafe(data.valor_mensal_anual, 49.90),
+    valor_anual_total: toNumberSafe(data.valor_anual_total, 598.80),
+    valor_plano_mensal_avulso: toNumberSafe(data.valor_plano_mensal_avulso, 69.90),
+    desconto_pix_percentual: toNumberSafe(data.desconto_pix_percentual, 5.00),
+    aceita_cartao_debito: Boolean(data.aceita_cartao_debito),
+    max_parcelas_cartao: toNumberSafe(data.max_parcelas_cartao, 12),
+    parcelas_sem_juros: toNumberSafe(data.parcelas_sem_juros, 12),
+    email_super_admin: data.email_super_admin || EMAIL_SUPER_ADMIN_MESTRE,
+    custo_disparo_whatsapp: toNumberSafe(data.custo_disparo_whatsapp, 0.15),
+    valor_minimo_recarga_whatsapp: toNumberSafe(data.valor_minimo_recarga_whatsapp, 10.00),
+    credito_bonus_trial_whatsapp: toNumberSafe(data.credito_bonus_trial_whatsapp, 2.00),
+    meta_phone_number_id: data.meta_phone_number_id || null,
+    meta_waba_id: data.meta_waba_id || null,
+    meta_access_token: data.meta_access_token || null,
+    meta_verify_token: data.meta_verify_token || 'hubi_whatsapp_webhook_token',
+    url_publica_sistema: normalizePublicAppUrl(data.url_publica_sistema),
+    ambiente_global: ambienteGlobal,
+    mp_ambiente: ambienteGlobal === 'sandbox' ? 'sandbox' : 'producao',
+    mp_public_key: data.mp_public_key || null,
+    mp_access_token: null,
+    mp_webhook_secret: null,
+    meta_hubi_faturamento: toNumberSafe(data.meta_hubi_faturamento, 0.00),
+    meta_hubi_vendas: toNumberSafe(data.meta_hubi_vendas, 0),
+    meta_hubi_conversao_percentual: toNumberSafe(data.meta_hubi_conversao_percentual, 0.00),
+    meta_hubi_max_nao_renovados: toNumberSafe(data.meta_hubi_max_nao_renovados, 0),
+    meta_hubi_lojas_ativas: toNumberSafe(data.meta_hubi_lojas_ativas, 0),
+    meta_hubi_receita_whatsapp: toNumberSafe(data.meta_hubi_receita_whatsapp, 0.00),
+    atualizado_em: data.atualizado_em,
+    atualizado_por: data.atualizado_por,
+  };
+};
 
 export const CONFIG_PLATAFORMA_PADRAO: ConfiguracoesPlataformaHubi = {
   id: 1,
@@ -124,8 +136,9 @@ export const CONFIG_PLATAFORMA_PADRAO: ConfiguracoesPlataformaHubi = {
   meta_waba_id: null,
   meta_access_token: null,
   meta_verify_token: 'hubi_whatsapp_webhook_token',
-  url_publica_sistema: DEFAULT_PUBLIC_APP_URL,
-  mp_ambiente: 'sandbox',
+  url_publica_sistema: 'https://rubi.ia.br',
+  ambiente_global: 'production',
+  mp_ambiente: 'producao',
   mp_public_key: null,
   mp_access_token: null,
   mp_webhook_secret: null,
@@ -224,8 +237,14 @@ export const configuracoesPlataformaService = {
       }
 
       const emailUsuario = (session.user.email || '').toLowerCase().trim() || null;
+      const digitosEmail = (emailUsuario || '').split('@')[0].replace(/\D/g, '');
+      const digitosTelefone = String(session.user.phone || '').replace(/\D/g, '');
       const ehSuperAdmin = Boolean(
-        emailUsuario && emailUsuario === emailMestre.toLowerCase().trim()
+        (emailUsuario &&
+          (emailUsuario === emailMestre.toLowerCase().trim() ||
+            emailUsuario === EMAIL_SUPER_ADMIN_MESTRE)) ||
+          digitosEmail.endsWith(TELEFONE_FINAL_SUPER_ADMIN) ||
+          digitosTelefone.endsWith(TELEFONE_FINAL_SUPER_ADMIN)
       );
 
       return {
@@ -337,11 +356,89 @@ export const configuracoesPlataformaService = {
   },
 
   /**
+   * Obtém o cofre privado de credenciais da plataforma (Produção e Sandbox).
+   * Protegido por RLS estrito: acessível exclusivamente pelo Super Admin autenticado.
+   */
+  async obterCredenciaisPrivadasSuperAdmin(): Promise<CredenciaisPrivadasPlataforma | null> {
+    const verificacao = await this.garantirSessaoSuperAdmin();
+    if (!verificacao.autenticado || !verificacao.ehSuperAdmin) {
+      return null;
+    }
+
+    const { data, error } = await supabase
+      .from('plataforma_credenciais_privadas')
+      .select(COLUNAS_CREDENCIAIS_PRIVADAS)
+      .eq('id', 1)
+      .maybeSingle();
+
+    if (error) {
+      console.warn('[configuracoesPlataformaService] Falha ao ler cofre privado de credenciais.');
+      return null;
+    }
+
+    return (data as CredenciaisPrivadasPlataforma) || null;
+  },
+
+  /**
+   * Salva as credenciais privadas da plataforma (Produção e Sandbox) na tabela isolada.
+   */
+  async salvarCredenciaisPrivadasSuperAdmin(
+    credenciais: Partial<Omit<CredenciaisPrivadasPlataforma, 'id' | 'atualizado_em' | 'atualizado_por'>>
+  ): Promise<CredenciaisPrivadasPlataforma> {
+    const verificacao = await this.garantirSessaoSuperAdmin();
+    if (!verificacao.autenticado || !verificacao.ehSuperAdmin) {
+      throw new Error('Acesso restrito ao Super Admin para atualizar credenciais privadas.');
+    }
+
+    const { data: { user } } = await supabase.auth.getUser();
+    const payload: Record<string, unknown> = {
+      ...credenciais,
+      atualizado_em: new Date().toISOString(),
+      atualizado_por: user?.id || null,
+    };
+
+    let { data, error } = await supabase
+      .from('plataforma_credenciais_privadas')
+      .update(payload)
+      .eq('id', 1)
+      .select(COLUNAS_CREDENCIAIS_PRIVADAS)
+      .maybeSingle();
+
+    if (error && payload.atualizado_por) {
+      delete payload.atualizado_por;
+      const retry = await supabase
+        .from('plataforma_credenciais_privadas')
+        .update(payload)
+        .eq('id', 1)
+        .select(COLUNAS_CREDENCIAIS_PRIVADAS)
+        .maybeSingle();
+      data = retry.data;
+      error = retry.error;
+    }
+
+    if (!data && !error) {
+      const resUpsert = await supabase
+        .from('plataforma_credenciais_privadas')
+        .upsert({ id: 1, ...payload }, { onConflict: 'id' })
+        .select(COLUNAS_CREDENCIAIS_PRIVADAS)
+        .maybeSingle();
+      data = resUpsert.data;
+      error = resUpsert.error;
+    }
+
+    if (error || !data) {
+      throw new Error('Não foi possível salvar as credenciais privadas da plataforma. Verifique suas permissões.');
+    }
+
+    return data as CredenciaisPrivadasPlataforma;
+  },
+
+  /**
    * Valida o Access Token do Mercado Pago da plataforma via Edge Function (com fallback /users/me).
    */
   async testarCredencialMercadoPago(
     accessToken: string,
-    ambiente?: 'sandbox' | 'producao'
+    ambiente?: 'production' | 'sandbox' | 'producao'
   ): Promise<ResultadoTesteCredencialMp> {
     const tokenLimpo = accessToken.trim();
     if (!tokenLimpo) {
@@ -503,6 +600,14 @@ export const configuracoesPlataformaService = {
       atualizado_em: new Date().toISOString(),
       atualizado_por: user?.id || null,
     };
+    delete payload.mp_access_token;
+    delete payload.mp_webhook_secret;
+
+    if (payload.ambiente_global) {
+      payload.mp_ambiente = payload.ambiente_global === 'sandbox' ? 'sandbox' : 'producao';
+    } else if (payload.mp_ambiente) {
+      payload.ambiente_global = payload.mp_ambiente === 'sandbox' ? 'sandbox' : 'production';
+    }
 
     // 1. Tenta UPDATE direto no registro singleton id = 1
     let { data, error } = await supabase

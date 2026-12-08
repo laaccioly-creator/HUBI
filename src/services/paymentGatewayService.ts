@@ -168,15 +168,7 @@ class PaymentGatewayService {
       };
     }
 
-    const tokenMascarado = mpConfig.access_token ? `${mpConfig.access_token.slice(0, 14)}...${mpConfig.access_token.slice(-6)}` : 'NÃO CONFIGURADO';
-    const isModoSandbox = mpConfig.ambiente !== 'producao';
-
-    console.group('💳 [Mercado Pago] Criando Link de Pagamento (Preference)');
-    console.info('Ambiente Configurado:', isModoSandbox ? 'TESTE (Sandbox)' : 'PRODUÇÃO (Real)');
-    console.info('Token da Loja:', tokenMascarado);
-    console.info('E-mail do Pagador:', clienteEmail || '(não informado)');
-    console.info('Itens do Pedido:', itens);
-    console.groupEnd();
+    // Checkout Mercado Pago das lojas opera sempre em Produção com as credenciais reais da loja
 
     // 1. Tenta via Supabase RPC (execução server-side, livre de CORS)
     try {
@@ -251,7 +243,7 @@ class PaymentGatewayService {
       return {
         sucesso: true,
         preferenceId: data.id,
-        linkPagamento: (isModoSandbox && data.sandbox_init_point) ? data.sandbox_init_point : data.init_point,
+        linkPagamento: data.init_point,
         mensagem: 'Link de pagamento criado com sucesso!'
       };
     } catch (err: any) {

@@ -4,6 +4,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { resolverCredenciaisPlataforma } from "../_shared/credenciaisPlataforma.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -109,7 +110,6 @@ serve(async (req: Request) => {
     const pedidoId = body.pedidoId || body.pedido_id;
     let lojaId = body.loja_id || body.lojaId;
     const usuarioId = body.usuarioId || body.usuario_id || null;
-    let isSandbox = typeof body.isSandbox === "boolean" ? body.isSandbox : undefined;
     const customPayload = body.payload;
 
     if (!pedidoId && !lojaId) {
@@ -202,14 +202,17 @@ serve(async (req: Request) => {
       }
     }
 
-    // 2. Carregar configurações de frete da loja
+    // 2. Carregar configurações de frete da loja & Chave Mestra Global
+    const credsPlat = await resolverCredenciaisPlataforma(supabaseAdmin);
+    const isSandbox = credsPlat.isSandbox;
+
     const { data: configShipping, error: configErr } = await supabaseAdmin
       .from("loja_shipping_configs")
       .select("*")
       .eq("loja_id", lojaId)
       .maybeSingle();
 
-    if (configErr || !configShipping) {
+    if (configErr || (!configShipping && !isSandbox)) {
       return new Response(
         JSON.stringify({
           error: "Configurações de frete da loja não encontradas.",
@@ -219,7 +222,11 @@ serve(async (req: Request) => {
       );
     }
 
-    const token = (configShipping.melhor_envio_token || "").trim();
+    const tokenLoja = (configShipping?.melhor_envio_token || "").trim();
+    const token = isSandbox
+      ? (credsPlat.melhorEnvioSandbox.token || tokenLoja)
+      : tokenLoja;
+
     if (!token) {
       return new Response(
         JSON.stringify({
@@ -228,10 +235,6 @@ serve(async (req: Request) => {
         }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
-    }
-
-    if (isSandbox === undefined) {
-      isSandbox = Boolean(configShipping.melhor_envio_sandbox_mode);
     }
 
     const baseUrl = isSandbox

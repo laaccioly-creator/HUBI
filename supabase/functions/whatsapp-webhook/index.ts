@@ -2997,7 +2997,7 @@ function obterAppBaseUrl(urlPublicaSistema?: string | null): string {
     (urlPublicaSistema || "").trim() ||
     Deno.env.get("APP_URL") ||
     Deno.env.get("VITE_APP_URL") ||
-    "https://hubi-studio.ai.studio"
+    "https://rubi.ia.br"
   ).trim().replace(/\/+$/, "");
 }
 

@@ -4,6 +4,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { resolverCredenciaisPlataforma } from "../_shared/credenciaisPlataforma.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -209,7 +210,6 @@ serve(async (req: Request) => {
   try {
     const body = await req.json().catch(() => ({}));
     const pedidoId = body.pedidoId || body.pedido_id;
-    let isSandbox = typeof body.isSandbox === "boolean" ? body.isSandbox : undefined;
     let lojaId = body.loja_id || body.lojaId;
     const customPayload = body.payload;
 
@@ -273,16 +273,18 @@ serve(async (req: Request) => {
       if (lojaData) loja = lojaData;
     }
 
-    // 2. Leitura de Credenciais da Uber Direct
+    // 2. Leitura de Credenciais da Uber Direct & Chave Mestra Global
+    const credsPlat = await resolverCredenciaisPlataforma(supabaseAdmin);
+    const isSandbox = credsPlat.isSandbox;
+
     let uberCustomerId = "";
     let uberClientId = "";
     let uberClientSecret = "";
-    let sandboxModeFromDb = true;
 
     if (lojaId) {
       const { data: configLoja } = await supabaseAdmin
         .from("loja_shipping_configs")
-        .select("uber_customer_id, uber_client_id, uber_client_secret, uber_sandbox_mode, uber_ativo")
+        .select("uber_customer_id, uber_client_id, uber_client_secret, uber_ativo")
         .eq("loja_id", lojaId)
         .maybeSingle();
 
@@ -290,19 +292,14 @@ serve(async (req: Request) => {
         uberCustomerId = (configLoja.uber_customer_id || "").trim();
         uberClientId = (configLoja.uber_client_id || "").trim();
         uberClientSecret = (configLoja.uber_client_secret || "").trim();
-        if (configLoja.uber_sandbox_mode !== undefined && configLoja.uber_sandbox_mode !== null) {
-          sandboxModeFromDb = Boolean(configLoja.uber_sandbox_mode);
-        }
       }
     }
 
-    // Fallbacks para variáveis de ambiente seguras se não configurado na loja
-    uberCustomerId = uberCustomerId || Deno.env.get("UBER_CUSTOMER_ID") || "";
-    uberClientId = uberClientId || Deno.env.get("UBER_CLIENT_ID") || "";
-    uberClientSecret = uberClientSecret || Deno.env.get("UBER_CLIENT_SECRET") || "";
-
-    if (isSandbox === undefined) {
-      isSandbox = sandboxModeFromDb;
+    if (isSandbox) {
+      // Em Modo Sandbox Global (Super Admin), utiliza as credenciais sandbox da plataforma com fallback da loja
+      uberCustomerId = credsPlat.uberSandbox.customerId || uberCustomerId;
+      uberClientId = credsPlat.uberSandbox.clientId || uberClientId;
+      uberClientSecret = credsPlat.uberSandbox.clientSecret || uberClientSecret;
     }
 
     if (!uberCustomerId || !uberClientId || !uberClientSecret) {

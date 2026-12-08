@@ -258,6 +258,7 @@ export interface ConfiguracoesPlataformaHubi {
   meta_access_token?: string | null;
   meta_verify_token?: string | null;
   url_publica_sistema?: string | null;
+  ambiente_global?: 'production' | 'sandbox';
   mp_ambiente?: 'sandbox' | 'producao';
   mp_public_key?: string | null;
   mp_access_token?: string | null;
@@ -268,6 +269,32 @@ export interface ConfiguracoesPlataformaHubi {
   meta_hubi_max_nao_renovados?: number;
   meta_hubi_lojas_ativas?: number;
   meta_hubi_receita_whatsapp?: number;
+  atualizado_em?: string;
+  atualizado_por?: string | null;
+}
+
+export interface CredenciaisPrivadasPlataforma {
+  id: number;
+  // Produção
+  mp_prod_public_key?: string | null;
+  mp_prod_access_token?: string | null;
+  mp_prod_webhook_secret?: string | null;
+  ml_prod_client_id?: string | null;
+  ml_prod_client_secret?: string | null;
+  shopee_prod_partner_id?: string | null;
+  shopee_prod_partner_key?: string | null;
+  // Sandbox / Homologação
+  mp_sandbox_public_key?: string | null;
+  mp_sandbox_access_token?: string | null;
+  mp_sandbox_webhook_secret?: string | null;
+  ml_sandbox_client_id?: string | null;
+  ml_sandbox_client_secret?: string | null;
+  shopee_sandbox_partner_id?: string | null;
+  shopee_sandbox_partner_key?: string | null;
+  uber_sandbox_client_id?: string | null;
+  uber_sandbox_client_secret?: string | null;
+  uber_sandbox_customer_id?: string | null;
+  melhor_envio_sandbox_token?: string | null;
   atualizado_em?: string;
   atualizado_por?: string | null;
 }

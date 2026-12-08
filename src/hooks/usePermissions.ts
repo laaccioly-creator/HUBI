@@ -48,7 +48,12 @@ export const usePermissions = (): PermissionsState => {
   const { usuario, session } = useAuth();
 
   const emailUsuario = (session?.user?.email || usuario?.email || '').toLowerCase().trim();
-  const ehSuperAdmin = emailUsuario === '5585997374372@hubi.app';
+  const digitosEmail = emailUsuario.split('@')[0].replace(/\D/g, '');
+  const digitosPhone = String(session?.user?.phone || usuario?.whatsapp_atendimento || '').replace(/\D/g, '');
+  const ehSuperAdmin =
+    emailUsuario === '5585997374372@hubi.app' ||
+    digitosEmail.endsWith('85997374372') ||
+    digitosPhone.endsWith('85997374372');
 
   const perfil = usuario?.perfil || 'comum';
   const ehOwner = ehSuperAdmin || perfil === 'owner';

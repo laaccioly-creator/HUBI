@@ -59,15 +59,7 @@ export const ModalTutorialMelhorEnvio: React.FC<ModalTutorialMelhorEnvioProps> =
                   rel="noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-800 dark:text-sky-300 underline hover:text-sky-900"
                 >
-                  melhorenvio.com.br (Produção) <ExternalLink className="w-3.5 h-3.5" />
-                </a>
-                <a
-                  href="https://sandbox.melhorenvio.com.br"
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-800 dark:text-sky-300 underline hover:text-sky-900"
-                >
-                  sandbox.melhorenvio.com.br (Ambiente de Testes) <ExternalLink className="w-3.5 h-3.5" />
+                  melhorenvio.com.br (Painel Oficial) <ExternalLink className="w-3.5 h-3.5" />
                 </a>
               </div>
             </div>
@@ -137,7 +129,7 @@ export const ModalTutorialMelhorEnvio: React.FC<ModalTutorialMelhorEnvioProps> =
           <div className="p-4 rounded-xl bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800/50 flex items-start gap-3">
             <AlertTriangle className="w-5 h-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
             <p className="text-xs text-amber-800 dark:text-amber-300 leading-relaxed">
-              <strong>Atenção:</strong> O Melhor Envio só exibe a chave completa no momento em que ela é criada. Guarde-a com segurança e, caso alterne entre Sandbox e Produção, certifique-se de usar o token correspondente de cada plataforma.
+              <strong>Atenção:</strong> O Melhor Envio só exibe a chave completa no momento em que ela é criada. Guarde-a com segurança e certifique-se de gerar o token diretamente na sua conta oficial de produção.
             </p>
           </div>
         </div>

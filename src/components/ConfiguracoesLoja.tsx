@@ -279,7 +279,7 @@ const gerarSnapshotConfig = (dados: any) => {
     pagseguroPublicKey: (dados.pagseguroPublicKey || '').trim(),
     googlePayMerchantId: (dados.googlePayMerchantId || '').trim(),
     asaasApiKey: (dados.asaasApiKey || '').trim(),
-    asaasAmbiente: dados.asaasAmbiente || 'producao',
+    asaasAmbiente: 'producao',
     stripePublishableKey: (dados.stripePublishableKey || '').trim(),
     stripeSecretKey: (dados.stripeSecretKey || '').trim(),
     picpayToken: (dados.picpayToken || '').trim(),
@@ -1002,7 +1002,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
 
   const [mpPublicKey, setMpPublicKey] = useState<string>('');
   const [mpAccessToken, setMpAccessToken] = useState<string>('');
-  const [mpAmbiente, setMpAmbiente] = useState<'producao' | 'sandbox'>('sandbox');
+  const mpAmbiente: 'producao' = 'producao';
   const [mpTaxaCredito, setMpTaxaCredito] = useState<number>(2.99);
   const [mpTaxaPix, setMpTaxaPix] = useState<number>(0.99);
   const [mpPrazoDias, setMpPrazoDias] = useState<number>(2);
@@ -1013,7 +1013,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
   const [pagseguroPublicKey, setPagseguroPublicKey] = useState<string>('');
 
   const [asaasApiKey, setAsaasApiKey] = useState<string>('');
-  const [asaasAmbiente, setAsaasAmbiente] = useState<'producao' | 'sandbox'>('producao');
+  const asaasAmbiente: 'producao' = 'producao';
 
   const [stripePublishableKey, setStripePublishableKey] = useState<string>('');
   const [stripeSecretKey, setStripeSecretKey] = useState<string>('');
@@ -1235,7 +1235,6 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
 
       setMpPublicKey(mp.public_key || '');
       setMpAccessToken(mp.access_token || '');
-      setMpAmbiente(mp.ambiente || 'sandbox');
       setMpTaxaCredito(Number(mp.taxa_credito_percentual ?? 2.99));
       setMpTaxaPix(Number(mp.taxa_pix_percentual ?? 0.99));
       setMpPrazoDias(Number(mp.prazo_dias ?? 2));
@@ -1248,7 +1247,6 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
       setGooglePayMerchantId(gpay.merchant_id || '');
 
       setAsaasApiKey(asaas.api_key || '');
-      setAsaasAmbiente(asaas.ambiente || 'producao');
 
       setStripePublishableKey(stripe.publishable_key || '');
       setStripeSecretKey(stripe.secret_key || '');
@@ -1475,7 +1473,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
           pagseguroPublicKey: pagSeg.public_key || '',
           googlePayMerchantId: gpay.merchant_id || '',
           asaasApiKey: asaas.api_key || '',
-          asaasAmbiente: asaas.ambiente || 'producao',
+          asaasAmbiente: 'producao',
           stripePublishableKey: stripe.publishable_key || '',
           stripeSecretKey: stripe.secret_key || '',
           picpayToken: picpay.token || '',
@@ -3729,19 +3727,8 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                       </button>
                     </div>
                     <div className="space-y-1">
-                      <label className="text-sm font-semibold text-black dark:text-slate-200 block">Ambiente</label>
-                      <select
-                        value={mpAmbiente}
-                        onChange={(e) => setMpAmbiente(e.target.value as any)}
-                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-black focus:border-sky-500 focus:bg-white font-semibold"
-                      >
-                        <option value="sandbox">Ambiente de Teste (Sandbox)</option>
-                        <option value="producao">Ambiente Real (Produção)</option>
-                      </select>
-                    </div>
-                    <div className="space-y-1">
                       <label className="text-sm font-semibold text-black dark:text-slate-200 block">
-                        Access Token {mpAmbiente === 'sandbox' ? '(Credenciais de Teste)' : '(Produção)'}
+                        Access Token
                       </label>
                       <input
                         type="password"
@@ -6421,19 +6408,8 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                     </button>
                   </div>
                   <div>
-                    <label className="text-sm font-semibold text-black dark:text-slate-200 block mb-1">Ambiente</label>
-                    <select
-                      value={mpAmbiente}
-                      onChange={(e) => setMpAmbiente(e.target.value as any)}
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 font-semibold focus:border-emerald-500 outline-hidden transition"
-                    >
-                      <option value="sandbox">Ambiente de Teste (Sandbox)</option>
-                      <option value="producao">Ambiente Real (Produção)</option>
-                    </select>
-                  </div>
-                  <div>
                     <label className="text-sm font-semibold text-black dark:text-slate-200 block mb-1">
-                      Access Token {mpAmbiente === 'sandbox' ? '(Credenciais de Teste)' : '(Produção)'}
+                      Access Token
                     </label>
                     <input
                       type="password"
@@ -6522,17 +6498,6 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                       placeholder="$aact_YTU5YTE0M2M6N2Z..."
                       className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition"
                     />
-                  </div>
-                  <div>
-                    <label className="text-sm font-semibold text-black dark:text-slate-200 block mb-1">Ambiente</label>
-                    <select
-                      value={asaasAmbiente}
-                      onChange={(e) => setAsaasAmbiente(e.target.value as any)}
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 font-semibold focus:border-emerald-500 outline-hidden transition"
-                    >
-                      <option value="producao">Produção (Real)</option>
-                      <option value="sandbox">Sandbox (Testes)</option>
-                    </select>
                   </div>
                 </div>
               )}

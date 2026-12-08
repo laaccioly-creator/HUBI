@@ -361,8 +361,7 @@ export class UberDirectService {
             : {}),
           uber_customer_id: config.uber_customer_id,
           uber_client_id: config.uber_client_id,
-          uber_client_secret: config.uber_client_secret,
-          uber_sandbox_mode: config.uber_sandbox_mode
+          uber_client_secret: config.uber_client_secret
         }
       });
 
@@ -385,7 +384,7 @@ export class UberDirectService {
 
         if (edgeRes.sucesso && edgeRes.quote) {
           console.log('[UberDirect] Cotação oficial confirmada pela API Uber Direct:', edgeRes.quote);
-          return this.formatarOpcaoUber(edgeRes.quote, config.uber_sandbox_mode);
+          return this.formatarOpcaoUber(edgeRes.quote, false);
         }
       }
 
@@ -411,9 +410,9 @@ export class UberDirectService {
         if (!rpcErr && rpcRes) {
           if (rpcRes.sucesso && rpcRes.dados) {
             console.log('[UberDirect] Cotação obtida via Supabase RPC com sucesso:', rpcRes.dados);
-            return this.formatarOpcaoUber(rpcRes.dados, config.uber_sandbox_mode);
+            return this.formatarOpcaoUber(rpcRes.dados, false);
           } else if (rpcRes.dados) {
-            return this.formatarOpcaoUber(rpcRes.dados, config.uber_sandbox_mode);
+            return this.formatarOpcaoUber(rpcRes.dados, false);
           }
         }
       }
@@ -426,7 +425,7 @@ export class UberDirectService {
     // -------------------------------------------------------------------------
     try {
       const token = await this.obterTokenAutenticacao(config);
-      const baseUrl = this.getBaseUrl(config.uber_sandbox_mode);
+      const baseUrl = this.getBaseUrl(false);
       const endpoint = `${baseUrl}/v1/customers/${encodeURIComponent(config.uber_customer_id.trim())}/delivery_quotes`;
 
       const proxyQuoteRes = await fetch('/api/shipping/uber-quote', {
@@ -451,7 +450,7 @@ export class UberDirectService {
       if (proxyQuoteRes.ok) {
         const quoteData = await proxyQuoteRes.json() as UberDeliveryQuoteResponse;
         console.log('[UberDirect] Cotação obtida via proxy local com sucesso:', quoteData);
-        return this.formatarOpcaoUber(quoteData, config.uber_sandbox_mode);
+        return this.formatarOpcaoUber(quoteData, false);
       }
     } catch {
       // Proxy local indisponível
@@ -587,7 +586,7 @@ export class UberDirectService {
       }
     }
 
-    const isSandbox = Boolean(config.uber_sandbox_mode);
+    // Ambiente de sandbox na Uber Direct (RoboCourier) é controlado exclusivamente pelo backend via ambiente_global
 
     // Formatação de telefone E.164
     const formatarE164 = (tel?: string | null): string => {
@@ -670,8 +669,7 @@ export class UberDirectService {
       dropoff_phone_number: dropoffPhone,
       manifest_items: manifestItems,
       ...(origemLat && origemLng ? { pickup_latitude: origemLat, pickup_longitude: origemLng } : {}),
-      ...(destinoLat && destinoLng ? { dropoff_latitude: destinoLat, dropoff_longitude: destinoLng } : {}),
-      ...(isSandbox ? { test_specifications: { robo_courier_specification: { mode: 'auto' } } } : {})
+      ...(destinoLat && destinoLng ? { dropoff_latitude: destinoLat, dropoff_longitude: destinoLng } : {})
     };
 
     // Invocação oficial da Supabase Edge Function 'uber-dispatch'
@@ -679,7 +677,6 @@ export class UberDirectService {
       body: {
         pedidoId: pedido.id,
         quote_id: quoteIdFinal,
-        isSandbox,
         loja_id: config.loja_id,
         payload
       }

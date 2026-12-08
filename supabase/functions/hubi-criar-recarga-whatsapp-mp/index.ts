@@ -112,7 +112,7 @@ serve(async (req: Request) => {
     // 4. Identificação do perfil do coletor e ambiente configurado pelo Super Admin
     const perfilColetor = await consultarPerfilColetorMp(tokenFinal);
     const isSandboxMode = configMp.mpAmbiente === "sandbox";
-    const appUrlPadrao = (Deno.env.get("APP_URL") || Deno.env.get("VITE_APP_URL") || "https://rubi.ia.br").trim().replace(/\/+$/, "");
+    const appUrlPadrao = configMp.urlPublicaSistema || "https://rubi.ia.br";
     const backUrlBase = String(body?.back_url || `${appUrlPadrao}/dashboard`).trim().replace(/\/+$/, "");
 
     const externalReference = `whatsapp_wallet:${loja.id}:${transacaoCriada.id}`;

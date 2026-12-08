@@ -103,7 +103,7 @@ async function consultarMelhorRastreioGraphQL(codigoRastreio: string) {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
-        'User-Agent': 'HUBI Sistema (suporte@hubi.app)'
+        'User-Agent': 'Rubi Sistema (suporte@rubi.ia.br)'
       },
       body: JSON.stringify(mrQuery)
     });

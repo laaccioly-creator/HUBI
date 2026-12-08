@@ -3,12 +3,25 @@
 // Utiliza exclusivamente o token da plataforma (public.configuracoes_plataforma.mp_access_token)
 // com fallback para variável de ambiente, nunca utilizando tokens de lojas individuais.
 
+import {
+  AmbienteGlobalPlataforma,
+  obterPrefixoTokenMascarado,
+  resolverCredenciaisPlataforma,
+} from "./credenciaisPlataforma.ts";
+
 export type AmbienteMercadoPago = "sandbox" | "producao";
+export { obterPrefixoTokenMascarado };
 
 export interface MpPlataformaConfig {
+  ambienteGlobal: AmbienteGlobalPlataforma;
+  urlPublicaSistema: string;
   mpAmbiente: AmbienteMercadoPago;
   mpAccessToken: string;
-  mpTokenOrigem: "banco_configuracoes_plataforma" | "secret_env_fallback" | "ausente";
+  mpTokenOrigem:
+    | "plataforma_credenciais_privadas"
+    | "banco_configuracoes_plataforma"
+    | "secret_env_fallback"
+    | "ausente";
   mpTokenPrefixo: string;
   mpPublicKey: string | null;
   mpWebhookSecret: string | null;
@@ -21,14 +34,6 @@ export interface MpPlataformaConfig {
   valorMinimoRecargaWhatsapp: number;
 }
 
-export function obterPrefixoTokenMascarado(token: string): string {
-  const limpo = (token || "").trim();
-  if (!limpo) return "AUSENTE";
-  if (limpo.startsWith("TEST-")) return "TEST-***";
-  if (limpo.startsWith("APP_USR-")) return "APP_USR-***";
-  return `${limpo.slice(0, 6)}***`;
-}
-
 export interface PerfilColetorMp {
   ok: boolean;
   status: number;
@@ -39,95 +44,34 @@ export interface PerfilColetorMp {
   isCollectorTestUser: boolean;
 }
 
-const COLUNAS_CONFIG_MP =
-  "mp_ambiente, mp_access_token, mp_public_key, mp_webhook_secret, valor_anual_total, valor_mensal_anual, max_parcelas_cartao, parcelas_sem_juros, aceita_cartao_debito, desconto_pix_percentual, valor_minimo_recarga_whatsapp";
-
-const COLUNAS_CONFIG_LEGADO =
-  "valor_anual_total, valor_mensal_anual, max_parcelas_cartao, parcelas_sem_juros, aceita_cartao_debito, desconto_pix_percentual, valor_minimo_recarga_whatsapp";
-
 export async function obterConfigMpPlataforma(supabaseAdmin: any): Promise<MpPlataformaConfig> {
-  let { data, error } = await supabaseAdmin
-    .from("configuracoes_plataforma")
-    .select(COLUNAS_CONFIG_MP)
-    .eq("id", 1)
-    .maybeSingle();
+  const resolvidas = await resolverCredenciaisPlataforma(supabaseAdmin);
 
-  if (error) {
-    const fallback = await supabaseAdmin
-      .from("configuracoes_plataforma")
-      .select(COLUNAS_CONFIG_LEGADO)
-      .eq("id", 1)
-      .maybeSingle();
-    data = fallback.data;
-  }
-
-  const envToken = (
-    Deno.env.get("MERCADO_PAGO_ACCESS_TOKEN") ||
-    Deno.env.get("MERCADOPAGO_ACCESS_TOKEN") ||
-    ""
-  ).trim();
-
-  const dbToken = typeof data?.mp_access_token === "string" ? data.mp_access_token.trim() : "";
-  const mpAccessToken = dbToken || envToken;
-  const mpTokenOrigem: MpPlataformaConfig["mpTokenOrigem"] = dbToken
-    ? "banco_configuracoes_plataforma"
-    : envToken
-      ? "secret_env_fallback"
-      : "ausente";
-  const mpTokenPrefixo = obterPrefixoTokenMascarado(mpAccessToken);
-
-  const mpAmbiente: AmbienteMercadoPago =
-    data?.mp_ambiente === "producao" ? "producao" : "sandbox";
-
-  const valorMensalRaw = Number(data?.valor_mensal_anual);
-  const valorMensalAnual = Number.isFinite(valorMensalRaw) && valorMensalRaw > 0
-    ? Number(valorMensalRaw.toFixed(2))
-    : 49.90;
-
-  const valorAnualRaw = Number(data?.valor_anual_total);
-  const valorAnualCalculado = Number((valorMensalAnual * 12).toFixed(2));
-  const valorAnualTotal = Number.isFinite(valorMensalRaw) && valorMensalRaw > 0
-    ? valorAnualCalculado
-    : (Number.isFinite(valorAnualRaw) && valorAnualRaw > 0 ? Number(valorAnualRaw.toFixed(2)) : 598.80);
-
-  const maxParcelasRaw = Number(data?.max_parcelas_cartao);
-  const maxParcelasCartao = Number.isFinite(maxParcelasRaw) && maxParcelasRaw >= 1
-    ? Math.trunc(maxParcelasRaw)
-    : 12;
-
-  const semJurosRaw = Number(data?.parcelas_sem_juros);
-  const parcelasSemJuros = Number.isFinite(semJurosRaw) && semJurosRaw >= 1
-    ? Math.trunc(semJurosRaw)
-    : maxParcelasCartao;
-
-  const descontoPixRaw = Number(data?.desconto_pix_percentual);
-  const descontoPixPercentual = Number.isFinite(descontoPixRaw) && descontoPixRaw >= 0
-    ? Number(descontoPixRaw.toFixed(2))
-    : 5.00;
-
-  const minRecargaRaw = Number(data?.valor_minimo_recarga_whatsapp);
-  const valorMinimoRecargaWhatsapp = Number.isFinite(minRecargaRaw) && minRecargaRaw > 0
-    ? Number(minRecargaRaw.toFixed(2))
-    : 10.00;
+  const mpTokenOrigem: MpPlataformaConfig["mpTokenOrigem"] =
+    resolvidas.mercadoPago.origem === "plataforma_credenciais_privadas"
+      ? "plataforma_credenciais_privadas"
+      : resolvidas.mercadoPago.origem === "configuracoes_plataforma_legado"
+        ? "banco_configuracoes_plataforma"
+        : resolvidas.mercadoPago.origem === "env_fallback"
+          ? "secret_env_fallback"
+          : "ausente";
 
   return {
-    mpAmbiente,
-    mpAccessToken,
+    ambienteGlobal: resolvidas.ambienteGlobal,
+    urlPublicaSistema: resolvidas.urlPublicaSistema,
+    mpAmbiente: resolvidas.mercadoPago.ambienteLegado,
+    mpAccessToken: resolvidas.mercadoPago.accessToken,
     mpTokenOrigem,
-    mpTokenPrefixo,
-    mpPublicKey: typeof data?.mp_public_key === "string" && data.mp_public_key.trim()
-      ? data.mp_public_key.trim()
-      : null,
-    mpWebhookSecret: typeof data?.mp_webhook_secret === "string" && data.mp_webhook_secret.trim()
-      ? data.mp_webhook_secret.trim()
-      : null,
-    valorMensalAnual,
-    valorAnualTotal,
-    maxParcelasCartao,
-    parcelasSemJuros,
-    aceitaCartaoDebito: data?.aceita_cartao_debito !== false,
-    descontoPixPercentual,
-    valorMinimoRecargaWhatsapp,
+    mpTokenPrefixo: resolvidas.mercadoPago.tokenPrefixo,
+    mpPublicKey: resolvidas.mercadoPago.publicKey,
+    mpWebhookSecret: resolvidas.mercadoPago.webhookSecret,
+    valorMensalAnual: resolvidas.comercial.valorMensalAnual,
+    valorAnualTotal: resolvidas.comercial.valorAnualTotal,
+    maxParcelasCartao: resolvidas.comercial.maxParcelasCartao,
+    parcelasSemJuros: resolvidas.comercial.parcelasSemJuros,
+    aceitaCartaoDebito: resolvidas.comercial.aceitaCartaoDebito,
+    descontoPixPercentual: resolvidas.comercial.descontoPixPercentual,
+    valorMinimoRecargaWhatsapp: resolvidas.comercial.valorMinimoRecargaWhatsapp,
   };
 }
 

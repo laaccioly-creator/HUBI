@@ -3,6 +3,7 @@
 
 import { SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { gerarStateHmac, validarStateHmac } from "./mlClient.ts";
+import { resolverCredenciaisPlataforma } from "./credenciaisPlataforma.ts";
 
 export { gerarStateHmac as gerarStateShopeeHmac, validarStateHmac as validarStateShopeeHmac };
 
@@ -116,11 +117,19 @@ function signatureTimingSafeEqual(a: string, b: string): boolean {
 export async function obterCredenciaisAppShopee(
   supabaseAdmin: SupabaseClient,
   lojaId?: string
-): Promise<{ partnerId: string; partnerKey: string }> {
-  let partnerId = (Deno.env.get("SHOPEE_PARTNER_ID") || "").trim();
-  let partnerKey = (Deno.env.get("SHOPEE_PARTNER_KEY") || "").trim();
+): Promise<{
+  partnerId: string;
+  partnerKey: string;
+  apiBase: string;
+  stateHmacSecret: string;
+  isSandbox: boolean;
+}> {
+  const credsPlat = await resolverCredenciaisPlataforma(supabaseAdmin);
+  let partnerId = credsPlat.shopee.partnerId;
+  let partnerKey = credsPlat.shopee.partnerKey;
+  const apiBase = credsPlat.shopee.apiBase;
 
-  if ((!partnerId || !partnerKey) && lojaId) {
+  if (!credsPlat.isSandbox && (!partnerId || !partnerKey) && lojaId) {
     const { data: conta } = await supabaseAdmin
       .from("marketplace_contas")
       .select("shopee_partner_id, shopee_partner_key")
@@ -141,7 +150,18 @@ export async function obterCredenciaisAppShopee(
     );
   }
 
-  return { partnerId, partnerKey };
+  const stateHmacSecret =
+    (Deno.env.get("SHOPEE_STATE_HMAC_SECRET") || "").trim() ||
+    partnerKey ||
+    "hubi-shopee-state-salt";
+
+  return {
+    partnerId,
+    partnerKey,
+    apiBase,
+    stateHmacSecret,
+    isSandbox: credsPlat.isSandbox,
+  };
 }
 
 export async function obterAccessTokenShopeeValido(
@@ -152,6 +172,8 @@ export async function obterAccessTokenShopeeValido(
   shopId: number;
   partnerId: string;
   partnerKey: string;
+  apiBase: string;
+  isSandbox: boolean;
   conta: ShopeeContaCredenciais;
 }> {
   const { data: conta, error: erroConta } = await supabaseAdmin
@@ -171,7 +193,7 @@ export async function obterAccessTokenShopeeValido(
     throw new ShopeeError("A integração com a Shopee está desconectada para esta loja.", 400);
   }
 
-  const { partnerId, partnerKey } = await obterCredenciaisAppShopee(supabaseAdmin, lojaId);
+  const { partnerId, partnerKey, apiBase, isSandbox } = await obterCredenciaisAppShopee(supabaseAdmin, lojaId);
   const shopId = Number(conta.seller_id || conta.ml_user_id);
 
   if (!Number.isFinite(shopId) || shopId <= 0) {
@@ -188,6 +210,8 @@ export async function obterAccessTokenShopeeValido(
       shopId,
       partnerId,
       partnerKey,
+      apiBase,
+      isSandbox,
       conta: conta as ShopeeContaCredenciais,
     };
   }
@@ -199,7 +223,7 @@ export async function obterAccessTokenShopeeValido(
 
   try {
     const respRefresh = await fetch(
-      `${SHOPEE_API_BASE}${apiPath}?partner_id=${encodeURIComponent(partnerId)}&timestamp=${timestamp}&sign=${sign}`,
+      `${apiBase}${apiPath}?partner_id=${encodeURIComponent(partnerId)}&timestamp=${timestamp}&sign=${sign}`,
       {
         method: "POST",
         headers: {
@@ -258,6 +282,8 @@ export async function obterAccessTokenShopeeValido(
       shopId,
       partnerId,
       partnerKey,
+      apiBase,
+      isSandbox,
       conta: conta as ShopeeContaCredenciais,
     };
   } catch (err) {
@@ -276,6 +302,7 @@ export async function chamarApiShopeeLoja<T = any>(params: {
   shopId: number;
   partnerId: string;
   partnerKey: string;
+  apiBase?: string;
   queryParams?: Record<string, string | number | boolean | Array<string | number> | undefined>;
   bodyJson?: Record<string, unknown>;
   bodyFormData?: FormData;
@@ -287,6 +314,7 @@ export async function chamarApiShopeeLoja<T = any>(params: {
     shopId,
     partnerId,
     partnerKey,
+    apiBase,
     queryParams = {},
     bodyJson,
     bodyFormData,
@@ -320,7 +348,8 @@ export async function chamarApiShopeeLoja<T = any>(params: {
     }
   }
 
-  const url = `${SHOPEE_API_BASE}${apiPath}?${search.toString()}`;
+  const baseFinal = (apiBase || SHOPEE_API_BASE).replace(/\/$/, "");
+  const url = `${baseFinal}${apiPath}?${search.toString()}`;
   const headers: Record<string, string> = { "Accept": "application/json" };
   let body: BodyInit | undefined;
 
