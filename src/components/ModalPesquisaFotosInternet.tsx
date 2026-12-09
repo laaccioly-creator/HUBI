@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { X, Search, Check, Image as ImageIcon, AlertCircle, Plus, Globe, Loader2, ExternalLink, Key, RefreshCw } from 'lucide-react';
+import { X, Search, Check, Image as ImageIcon, AlertCircle, Plus, Globe, Loader2, ExternalLink, Key, RefreshCw, Package, Wrench, Tag } from 'lucide-react';
 import {
   pesquisarFotosProdutoNaInternet,
   identificarTermoBuscaPorFotoIA,
@@ -62,10 +62,14 @@ interface ModalPesquisaFotosInternetProps {
   especialidadeLoja?: string;
   loja?: any;
   tipoItem?: 'produto' | 'servico';
+  categoriaId?: string;
   categoriaNome?: string;
+  categoriasDisponiveis?: Array<{ id: string; nome: string }>;
   subcategoriaNome?: string;
   grupoNome?: string;
   trilhaCategoria?: string;
+  onAlterarTipoItem?: (novoTipo: 'produto' | 'servico') => void;
+  onAlterarCategoria?: (novaCategoriaId: string) => void;
   onAbrirConfiguracaoChave?: () => void;
 }
 
@@ -83,10 +87,14 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   especialidadeLoja,
   loja,
   tipoItem = 'produto',
+  categoriaId = '',
   categoriaNome,
+  categoriasDisponiveis = [],
   subcategoriaNome,
   grupoNome,
   trilhaCategoria,
+  onAlterarTipoItem,
+  onAlterarCategoria,
   onAbrirConfiguracaoChave
 }) => {
   const fotoReferenciaBase64Ref = useRef<PayloadBase64IA | null>(fotoReferenciaBase64 ?? null);
@@ -98,8 +106,11 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   const termoSimplificadoIARef = useRef<string>('');
   const usuarioEditouBuscaRef = useRef<boolean>(false);
   const analiseIniciadaRef = useRef<string | null>(null);
+  const trocaInternaEmAndamentoRef = useRef<boolean>(false);
   const modalAbertoRef = useRef<boolean>(isOpen);
   modalAbertoRef.current = isOpen;
+  const [tipoItemLocal, setTipoItemLocal] = useState<'produto' | 'servico'>(tipoItem);
+  const [categoriaIdLocal, setCategoriaIdLocal] = useState<string>(categoriaId || '');
   const [fotosEncontradas, setFotosEncontradas] = useState<FotoResultadoInternet[]>([]);
   const [selecionadas, setSelecionadas] = useState<Set<string>>(new Set());
   const [erro, setErro] = useState<string | null>(null);
@@ -112,25 +123,38 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   const [salvandoGaleria, setSalvandoGaleria] = useState<boolean>(false);
   const [erroSalvamentoGaleria, setErroSalvamentoGaleria] = useState<string | null>(null);
 
+  useEffect(() => {
+    setTipoItemLocal(tipoItem);
+  }, [tipoItem]);
+
+  useEffect(() => {
+    setCategoriaIdLocal(categoriaId || '');
+  }, [categoriaId]);
+
   const vagasDisponiveis = Math.max(0, maxFotos - fotosAtuaisCount);
   const segmentoEfetivo = segmentoLoja || obterNomeSegmentoLoja(loja);
   const ramoCurtoLoja = extrairRamoCurtoLoja(segmentoEfetivo);
-  const ehServico = tipoItem === 'servico';
+  const ehServico = tipoItemLocal === 'servico';
   const codigoBarrasValido =
     !ehServico && /^\d{8,14}$/.test(codigoBarrasInicial.trim())
       ? codigoBarrasInicial.trim()
       : '';
   const especialidadeEfetiva = especialidadeLoja || obterEspecialidadeLoja(loja);
+  const categoriaNomeLocal = categoriaIdLocal
+    ? categoriasDisponiveis.find((c) => c.id === categoriaIdLocal)?.nome || categoriaNome
+    : onAlterarCategoria
+      ? undefined
+      : categoriaNome;
   const contextoCategoriaBusca = obterTermoEspecificoTaxonomia({
-    categoriaNome,
-    subcategoriaNome,
-    grupoNome,
-    trilhaCategoria
+    categoriaNome: categoriaNomeLocal,
+    subcategoriaNome: categoriaIdLocal === (categoriaId || '') ? subcategoriaNome : undefined,
+    grupoNome: categoriaIdLocal === (categoriaId || '') ? grupoNome : undefined,
+    trilhaCategoria: categoriaIdLocal === (categoriaId || '') ? trilhaCategoria : undefined
   });
   const contextoHierarquico: ContextoHierarquicoBuscaFotos = {
-    grupoNome: grupoNome?.trim() || undefined,
-    subcategoriaNome: subcategoriaNome?.trim() || undefined,
-    categoriaNome: categoriaNome?.trim() || undefined,
+    grupoNome: (categoriaIdLocal === (categoriaId || '') ? grupoNome : undefined)?.trim() || undefined,
+    subcategoriaNome: (categoriaIdLocal === (categoriaId || '') ? subcategoriaNome : undefined)?.trim() || undefined,
+    categoriaNome: categoriaNomeLocal?.trim() || undefined,
     segmentoLoja: segmentoEfetivo || undefined,
     especialidadeLoja: especialidadeEfetiva || undefined,
     contextoCategoria: contextoCategoriaBusca || undefined
@@ -195,10 +219,36 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   const realizarBusca = useCallback(
     async (
       termo: string,
-      opcoesBusca?: { termoSimplificadoOpcional?: string; ignorarCache?: boolean } | string
+      opcoesBusca?:
+        | {
+            termoSimplificadoOpcional?: string;
+            ignorarCache?: boolean;
+            tipoItemOverride?: 'produto' | 'servico';
+            categoriaNomeOverride?: string;
+            limparSubtaxonomia?: boolean;
+          }
+        | string
     ): Promise<number> => {
       const termoTratado = termo.trim();
-      const ignorarCache = typeof opcoesBusca === 'object' ? Boolean(opcoesBusca?.ignorarCache) : false;
+      const opts = typeof opcoesBusca === 'object' ? opcoesBusca : undefined;
+      const ignorarCache = Boolean(opts?.ignorarCache);
+      const tipoBusca = opts?.tipoItemOverride ?? tipoItemLocal;
+      const ehServicoBusca = tipoBusca === 'servico';
+      const codigoBarrasBusca =
+        !ehServicoBusca && /^\d{8,14}$/.test(codigoBarrasInicial.trim())
+          ? codigoBarrasInicial.trim()
+          : '';
+      const catNomeBusca =
+        opts && 'categoriaNomeOverride' in opts ? opts.categoriaNomeOverride : categoriaNomeLocal;
+      const subNomeBusca = opts?.limparSubtaxonomia ? undefined : subcategoriaNome;
+      const grpNomeBusca = opts?.limparSubtaxonomia ? undefined : grupoNome;
+      const trilhaBusca = opts?.limparSubtaxonomia ? undefined : trilhaCategoria;
+      const contextoCatBusca = obterTermoEspecificoTaxonomia({
+        categoriaNome: catNomeBusca,
+        subcategoriaNome: subNomeBusca,
+        grupoNome: grpNomeBusca,
+        trilhaCategoria: trilhaBusca
+      });
 
       if (!termoTratado && !fotoReferencia) {
         setErro('Digite o nome do produto ou selecione uma foto para pesquisar.');
@@ -217,23 +267,23 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
         let resultados = (
           await pesquisarFotosProdutoNaInternet(
             termoTratado,
-            codigoBarrasValido,
+            codigoBarrasBusca,
             fotoReferencia,
             segmentoEfetivo,
             loja,
-            tipoItem,
-            contextoCategoriaBusca || undefined,
+            tipoBusca,
+            contextoCatBusca || undefined,
             {
-              grupoNome: grupoNome?.trim() || undefined,
-              subcategoriaNome: subcategoriaNome?.trim() || undefined,
-              categoriaNome: categoriaNome?.trim() || undefined,
+              grupoNome: grpNomeBusca?.trim() || undefined,
+              subcategoriaNome: subNomeBusca?.trim() || undefined,
+              categoriaNome: catNomeBusca?.trim() || undefined,
               especialidadeLoja: especialidadeEfetiva || undefined,
               ignorarCache
             }
           )
         ).filter((f) => !ehFotoDominioBloqueado(f));
 
-        if (tipoItem === 'servico') {
+        if (ehServicoBusca) {
           resultados = ranquearEFiltrarFotosParaServico(resultados);
         }
 
@@ -272,22 +322,23 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
       }
     },
     [
-      categoriaNome,
-      codigoBarrasValido,
-      contextoCategoriaBusca,
+      categoriaNomeLocal,
+      codigoBarrasInicial,
       especialidadeEfetiva,
       fotoReferencia,
       grupoNome,
       loja,
       segmentoEfetivo,
       subcategoriaNome,
-      tipoItem
+      tipoItemLocal,
+      trilhaCategoria
     ]
   );
 
   useEffect(() => {
     if (!isOpen) {
       analiseIniciadaRef.current = null;
+      trocaInternaEmAndamentoRef.current = false;
       setIdentificandoFotoIA(false);
       termoSimplificadoIARef.current = '';
       usuarioEditouBuscaRef.current = false;
@@ -300,6 +351,12 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
         ? nomeLimpo
         : codigoBarrasValido || nomeLimpo;
     const chaveAnalise = `${fotoReferencia || ''}::${tipoItem}::${grupoNome || ''}::${subcategoriaNome || ''}::${categoriaNome || ''}::${especialidadeEfetiva || ''}::${contextoCategoriaBusca}::${termoInicial}`;
+
+    if (trocaInternaEmAndamentoRef.current) {
+      trocaInternaEmAndamentoRef.current = false;
+      analiseIniciadaRef.current = chaveAnalise;
+      return;
+    }
 
     if (analiseIniciadaRef.current === chaveAnalise) {
       return;
@@ -437,6 +494,37 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
     realizarBusca
   ]);
 
+  const handleTrocarTipoItem = (novoTipo: 'produto' | 'servico') => {
+    if (novoTipo === tipoItemLocal) return;
+    setTipoItemLocal(novoTipo);
+    trocaInternaEmAndamentoRef.current = true;
+    onAlterarTipoItem?.(novoTipo);
+    const termoAtual = termoBusca.trim() || nomeInicial.trim();
+    if (termoAtual || fotoReferencia) {
+      void realizarBusca(termoAtual, {
+        ignorarCache: true,
+        tipoItemOverride: novoTipo
+      });
+    }
+  };
+
+  const handleTrocarCategoria = (novaCategoriaId: string) => {
+    setCategoriaIdLocal(novaCategoriaId);
+    trocaInternaEmAndamentoRef.current = true;
+    onAlterarCategoria?.(novaCategoriaId);
+    const novaCatNome = novaCategoriaId
+      ? categoriasDisponiveis.find((c) => c.id === novaCategoriaId)?.nome
+      : undefined;
+    const termoAtual = termoBusca.trim() || nomeInicial.trim();
+    if (termoAtual || fotoReferencia) {
+      void realizarBusca(termoAtual, {
+        ignorarCache: true,
+        categoriaNomeOverride: novaCatNome,
+        limparSubtaxonomia: true
+      });
+    }
+  };
+
   const toggleSelecao = (foto: FotoResultadoInternet) => {
     if (salvandoGaleria) return;
     setErroSalvamentoGaleria(null);
@@ -565,48 +653,93 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
         )}
 
         {/* Header do Modal */}
-        <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between bg-white dark:bg-slate-900/90 shrink-0">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-teal-500 to-indigo-600 flex items-center justify-center text-white shadow-md">
-              <Globe className="w-5 h-5" />
-            </div>
-            <div>
-              <div className="flex flex-wrap items-center gap-2">
-                <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-slate-100">
-                  Pesquisar Fotos na Internet
-                </h3>
-                <span className="text-[10px] bg-teal-50 dark:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-500/30 px-2 py-0.5 rounded-full font-bold">
-                  Galeria Online
-                </span>
-                <span
-                  className={`text-[10px] px-2 py-0.5 rounded-full font-bold border ${
-                    ehServico
-                      ? 'bg-emerald-50 dark:bg-emerald-500/20 text-emerald-700 dark:text-emerald-300 border-emerald-200 dark:border-emerald-500/30'
-                      : 'bg-sky-50 dark:bg-sky-500/20 text-sky-700 dark:text-sky-300 border-sky-200 dark:border-sky-500/30'
-                  }`}
-                >
-                  {ehServico ? 'Serviço' : 'Produto'}
-                </span>
-                {ramoCurtoLoja && (
-                  <span className="text-[10px] bg-indigo-50 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30 px-2 py-0.5 rounded-full font-bold truncate max-w-[130px] sm:max-w-xs" title={`Segmento Ativo: ${segmentoEfetivo}`}>
-                    {ramoCurtoLoja}
-                  </span>
-                )}
+        <div className="p-4 sm:p-5 border-b border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/90 shrink-0 space-y-3">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-2xl bg-gradient-to-tr from-teal-500 to-indigo-600 flex items-center justify-center text-white shadow-md shrink-0">
+                <Globe className="w-5 h-5" />
               </div>
-              <p className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-md mt-0.5">
-                Vagas na galeria: {vagasDisponiveis} de {maxFotos} fotos disponíveis • <span className="text-slate-600 dark:text-slate-300">Suporta colar foto com Ctrl+V</span>
-              </p>
+              <div className="min-w-0">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h3 className="font-bold text-sm sm:text-base text-slate-900 dark:text-slate-100">
+                    Pesquisar Fotos na Internet
+                  </h3>
+                  <span className="text-[10px] bg-teal-50 dark:bg-teal-500/20 text-teal-700 dark:text-teal-300 border border-teal-200 dark:border-teal-500/30 px-2 py-0.5 rounded-full font-bold">
+                    Galeria Online
+                  </span>
+                  {ramoCurtoLoja && (
+                    <span className="text-[10px] bg-indigo-50 dark:bg-indigo-500/20 text-indigo-700 dark:text-indigo-300 border border-indigo-200 dark:border-indigo-500/30 px-2 py-0.5 rounded-full font-bold truncate max-w-[130px] sm:max-w-xs" title={`Segmento Ativo: ${segmentoEfetivo}`}>
+                      {ramoCurtoLoja}
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-400 truncate max-w-md mt-0.5">
+                  Vagas na galeria: {vagasDisponiveis} de {maxFotos} fotos disponíveis • <span className="text-slate-800 dark:text-slate-300">Suporta colar foto com Ctrl+V</span>
+                </p>
+              </div>
             </div>
+
+            <button
+              type="button"
+              disabled={salvandoGaleria}
+              onClick={onClose}
+              className="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed shrink-0"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
 
-          <button
-            type="button"
-            disabled={salvandoGaleria}
-            onClick={onClose}
-            className="p-1.5 rounded-xl hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-400 hover:text-slate-800 dark:hover:text-white transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          {/* Seletor Interativo: Tipo de Item (Produto Físico vs Serviço) + Categoria */}
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-0.5">
+            <div className="inline-flex p-1 rounded-xl bg-slate-100 dark:bg-slate-950 border border-slate-300 dark:border-slate-800 gap-1 self-start">
+              <button
+                type="button"
+                disabled={carregando}
+                onClick={() => handleTrocarTipoItem('produto')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                  !ehServico
+                    ? 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 dark:bg-emerald-600 dark:hover:bg-emerald-500 dark:text-white dark:border-emerald-500 shadow-2xs'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-900 border border-transparent dark:bg-transparent dark:hover:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                <Package className="w-3.5 h-3.5" />
+                <span>Produto Físico</span>
+              </button>
+              <button
+                type="button"
+                disabled={carregando}
+                onClick={() => handleTrocarTipoItem('servico')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 cursor-pointer disabled:opacity-60 ${
+                  ehServico
+                    ? 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 dark:bg-emerald-600 dark:hover:bg-emerald-500 dark:text-white dark:border-emerald-500 shadow-2xs'
+                    : 'bg-slate-100 hover:bg-slate-200 text-slate-900 border border-transparent dark:bg-transparent dark:hover:bg-slate-800 dark:text-slate-300'
+                }`}
+              >
+                <Wrench className="w-3.5 h-3.5" />
+                <span>Serviço</span>
+              </button>
+            </div>
+
+            {categoriasDisponiveis.length > 0 && (
+              <div className="flex items-center gap-1.5 flex-1 min-w-0 sm:max-w-xs">
+                <Tag className="w-3.5 h-3.5 text-slate-700 dark:text-slate-400 shrink-0" />
+                <select
+                  aria-label="Filtrar busca de fotos por categoria"
+                  disabled={carregando}
+                  value={categoriaIdLocal}
+                  onChange={(e) => handleTrocarCategoria(e.target.value)}
+                  className="w-full px-2.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-950 dark:hover:bg-slate-900 border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none transition cursor-pointer disabled:opacity-60 truncate"
+                >
+                  <option value="">Sem filtro / Geral</option>
+                  {categoriasDisponiveis.map((cat) => (
+                    <option key={cat.id} value={cat.id}>
+                      {cat.nome}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Barra de Busca de Fotos */}

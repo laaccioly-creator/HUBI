@@ -1281,7 +1281,8 @@ export const identificarProdutoPorTextoOuEan = async (
   tipo: 'texto' | 'barcode' | 'descricao',
   valor: string,
   segmentoLoja?: string,
-  loja?: any
+  loja?: any,
+  opcoes?: { volumetria?: string; tipoItem?: 'produto' | 'servico' }
 ): Promise<ProdutoSugeridoIA> => {
   let apiKey = getGeminiApiKey(loja);
   if (!apiKey && loja?.id) {
@@ -1291,6 +1292,10 @@ export const identificarProdutoPorTextoOuEan = async (
   if (!apiKey) {
     throw new Error('Chave da API do Google Gemini não configurada. Configure a chave no sistema.');
   }
+
+  const ehServico = opcoes?.tipoItem === 'servico';
+  const volumetriaBruta = !ehServico ? (opcoes?.volumetria?.trim() || extrairVolumetriaTexto(valor) || '') : '';
+  const volumetriaEfetiva = volumetriaBruta && !ehVolumetriaUnidadePadrao(volumetriaBruta) ? volumetriaBruta : '';
 
   const promptInstrucao = tipo === 'barcode' ? `
 Você é um especialista em catálogo de produtos, banco de dados EAN/GS1 e precificação no Brasil.
@@ -1318,6 +1323,10 @@ Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 
 Você é um especialista em catálogo de produtos e inteligência de mercado de varejo e e-commerce no Brasil.
 ${segmentoLoja ? `CONTEXTO DA LOJA - SEGMENTO: "${segmentoLoja}". O item pertence a este segmento comercial.` : ''}
 Com base no nome ou termo informado: "${valor}", estruture a ficha cadastral completa do produto com riqueza de detalhes comerciais.
+${volumetriaEfetiva ? `VOLUMETRIA / TAMANHO EXATO INFORMADO: "${volumetriaEfetiva}".
+REGRA CRÍTICA DE VOLUMETRIA E PREÇO:
+- Considere EXCLUSIVAMENTE anúncios e referências de mercado desta exata volumetria/embalagem ("${volumetriaEfetiva}"), descartando embalagens maiores (ex.: galão 1L quando buscado 250ml), menores, refis ou kits com múltiplos itens.
+- Estime "preco_venda_estimado" com base na mediana realista de varejo no Brasil para essa exata medida e "preco_custo_estimado" coerente e SEMPRE inferior ao preço de venda.` : 'Estime "preco_custo_estimado" coerente e SEMPRE inferior a "preco_venda_estimado".'}
 
 Retorne EXCLUSIVAMENTE um objeto JSON válido (sem tags markdown de código e sem texto adicional):
 {
@@ -1388,11 +1397,17 @@ Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 
       }
     }
 
+    const precoVendaParsed = Number(parsed.preco_venda_estimado) || 0;
+    const precoCustoParsed = garantirCustoInferiorAoVarejo(
+      precoVendaParsed,
+      Number(parsed.preco_custo_estimado) || 0
+    );
+
     return {
       nome: nomeIdentificado,
       categoria_sugerida: parsed.categoria_sugerida || 'Geral',
-      preco_venda_estimado: Number(parsed.preco_venda_estimado) || 0,
-      preco_custo_estimado: Number(parsed.preco_custo_estimado) || 0,
+      preco_venda_estimado: precoVendaParsed,
+      preco_custo_estimado: precoCustoParsed,
       descricao: descricaoIdentificada,
       tipo_unidade: parsed.tipo_unidade || 'un',
       codigo_barras: parsed.codigo_barras || (tipo === 'barcode' ? valor : ''),
@@ -2111,10 +2126,59 @@ export const calcularCustoEstimadoServico = (precoVenda: number): number => {
   return Math.min(Math.max(1, estimado), Math.max(0, Math.floor(precoVenda - 1)));
 };
 
+const calcularMedianaPrecos = (precos: number[]): number => {
+  const ordenados = precos.filter((p) => Number.isFinite(p) && p > 0).sort((a, b) => a - b);
+  if (ordenados.length === 0) return 0;
+  const meio = Math.floor(ordenados.length / 2);
+  return ordenados.length % 2 === 0
+    ? (ordenados[meio - 1] + ordenados[meio]) / 2
+    : ordenados[meio];
+};
+
+const extrairVolumetriaTexto = (texto: string): string | undefined => {
+  const limpo = (texto || '').replace(/\s+/g, ' ').trim();
+  if (!limpo) return undefined;
+  const matchNum = limpo.match(
+    /\b\d+(?:[.,]\d+)?\s*(?:ml|l|lt|lts|litros?|g|gr|gramas?|kg|kilos?|mg|un|und|unid|unidades?|cx|caixas?|pct|pacotes?|pares?|cm|mm|m|metros?|pol|w|watts?|v|volts?|gb|tb|oz)\b/i
+  );
+  if (matchNum?.[0]) return matchNum[0].trim();
+  const matchGrupo = limpo.match(/\b(?:kit|combo|caixa\s+c\/\s*\d+|c\/\s*\d+\s*(?:un|und|unid|unidades?)?)\b/i);
+  return matchGrupo?.[0]?.trim();
+};
+
+const ehVolumetriaUnidadePadrao = (volumetria?: string): boolean => {
+  if (!volumetria) return false;
+  const norm = volumetria
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+  return norm === '1 unidade (padrao)';
+};
+
+const anexarVolumetriaNoTermo = (termo: string, volumetria?: string): string => {
+  const base = (termo || '').trim();
+  const vol = (volumetria || '').trim();
+  if (!vol || ehVolumetriaUnidadePadrao(vol)) return base;
+  if (!base) return vol;
+  if (base.toLowerCase().includes(vol.toLowerCase())) return base;
+  return `${base} ${vol}`;
+};
+
+const garantirCustoInferiorAoVarejo = (precoVenda: number, precoCustoBruto: number): number => {
+  const venda = Math.floor(Number(precoVenda) || 0);
+  if (venda <= 1) return 0;
+  const custo = Math.floor(Number(precoCustoBruto) || 0);
+  if (custo > 0 && custo < venda) return custo;
+  return Math.max(1, Math.min(venda - 1, Math.floor(venda * 0.6)));
+};
+
 export const atualizarProdutoExistenteComIA = async (dados: {
   nome: string;
   tipo?: 'produto' | 'servico';
   tipoItem?: 'produto' | 'servico';
+  volumetria?: string;
   duracaoMinutos?: number;
   localPrestacao?: 'loja' | 'externo' | 'ambos';
   descricao?: string;
@@ -2140,6 +2204,14 @@ export const atualizarProdutoExistenteComIA = async (dados: {
     ? dados.nome.trim()
     : '';
   const termoReferencia = nomeInformadoPeloUsuario || (dados.descricao?.trim() || (ehServico ? 'Serviço' : 'Produto'));
+  const volumetriaBruta = !ehServico
+    ? (dados.volumetria?.trim() || extrairVolumetriaTexto(termoReferencia) || '')
+    : '';
+  const volumetriaEfetiva =
+    volumetriaBruta && !ehVolumetriaUnidadePadrao(volumetriaBruta) ? volumetriaBruta : '';
+  const termoComVolumetria = !ehServico
+    ? anexarVolumetriaNoTermo(termoReferencia, volumetriaEfetiva)
+    : termoReferencia;
   const ramoEfetivo = (dados.segmentoLoja || obterNomeSegmentoLoja(dados.loja) || '').trim();
   const sobreLoja = (dados.loja?.sobre_loja || '').trim();
   const especialidadeEfetiva = (
@@ -2162,11 +2234,12 @@ export const atualizarProdutoExistenteComIA = async (dados: {
     (dados.fotos && dados.fotos.length > 0)
   );
 
-  // Cache híbrido resiliente (Memória + sessionStorage, TTL 15 min) escopado por lojaId, tipo, ramo, taxonomia, localidade e termo normalizado
+  // Cache híbrido resiliente (Memória + sessionStorage, TTL 15 min) escopado por lojaId, tipo, volumetria, ramo, taxonomia, localidade e termo normalizado
   const sufixoLocalCache = ehServico ? `::${locLoja.cidade}::${locLoja.estado}` : '';
+  const sufixoVolumetriaCache = volumetriaEfetiva ? `::vol=${volumetriaEfetiva.toLowerCase()}` : '';
   const chaveCache = criarChaveCacheEscopada(
     'hubi_preencher_ia_sessao_v27',
-    `${tipoEfetivo}::${termoReferencia}::${ramoEfetivo}::${trilhaCompleta}${sufixoLocalCache}`,
+    `${tipoEfetivo}::${termoReferencia}${sufixoVolumetriaCache}::${ramoEfetivo}::${trilhaCompleta}${sufixoLocalCache}`,
     dados.loja?.id
   );
   const emCacheSessao = lerCacheHibridoSessao(cachePreencherIAMemoria, chaveCache);
@@ -2217,9 +2290,9 @@ export const atualizarProdutoExistenteComIA = async (dados: {
             loja: dados.loja
           });
           const precos = itensServico.map((i) => i.preco).filter((p) => p > 0);
-          const mediaRegional =
+          const medianaRegional =
             precos.length > 0
-              ? Math.floor(precos.reduce((a, b) => a + b, 0) / precos.length)
+              ? Math.floor(calcularMedianaPrecos(precos))
               : 0;
           return {
             nomeOriginal: termoReferencia,
@@ -2233,8 +2306,8 @@ export const atualizarProdutoExistenteComIA = async (dados: {
             totalDescartados: 0,
             confiancaMediaPercentual: itensServico.length > 0 ? 95 : 0,
             resumoContextoTexto: '',
-            precoVendaVarejoSugerido: mediaRegional,
-            precoCustoSugerido: calcularCustoEstimadoServico(mediaRegional)
+            precoVendaVarejoSugerido: medianaRegional,
+            precoCustoSugerido: calcularCustoEstimadoServico(medianaRegional)
           };
         } catch {
           return {
@@ -2252,7 +2325,7 @@ export const atualizarProdutoExistenteComIA = async (dados: {
         }
       })()
     : catalogJevService.obterContextoUnificadoProdutoJev({
-        nomeProduto: termoReferencia,
+        nomeProduto: termoComVolumetria,
         categoriaNome: trilhaCompleta || categoriaLimpa || undefined,
         segmentoLoja: ramoEfetivo || undefined,
         especialidadeLoja: especialidadeEfetiva || undefined,
@@ -2295,7 +2368,7 @@ export const atualizarProdutoExistenteComIA = async (dados: {
     if (termoReferencia.length < 2) return null;
     const chaveCacheGemini = criarChaveCacheEscopada(
       'hubi_gemini_texto_v26',
-      `${tipoEfetivo}::${termoReferencia}::${ramoEfetivo}::${trilhaCompleta}`,
+      `${tipoEfetivo}::${termoReferencia}${sufixoVolumetriaCache}::${ramoEfetivo}::${trilhaCompleta}`,
       dados.loja?.id
     );
     const geminiEmCache = lerCacheHibridoSessao(cacheGeminiTextoPreencherMemoria, chaveCacheGemini);
@@ -2329,7 +2402,8 @@ Campos obrigatórios do JSON:
 - "tipo_unidade": "un".
 - "peso_kg", "altura_cm", "largura_cm", "comprimento_cm": 0.`
       : `Retorne EXCLUSIVAMENTE um JSON válido em pt-BR para o produto abaixo${ramoEfetivo ? ` (ramo de atividade da loja: "${ramoEfetivo}")` : ''}:
-PRODUTO: "${termoReferencia}"
+PRODUTO: "${termoComVolumetria}"
+${volumetriaEfetiva ? `VOLUMETRIA / EMBALAGEM EXATA: "${volumetriaEfetiva}" (considere EXCLUSIVAMENTE essa volumetria/embalagem, descartando embalagens maiores como galões 1L ou kits com múltiplos itens).` : ''}
 ${termoLimpoContexto !== termoReferencia ? `NOME COMERCIAL LIMPO (referência): "${termoLimpoContexto}"` : ''}
 ${ramoEfetivo ? `RAMO DE ATIVIDADE DA LOJA: "${ramoEfetivo}"` : ''}
 ${sobreLoja ? `SOBRE A LOJA: "${sobreLoja.slice(0, 220)}"` : ''}
@@ -2398,13 +2472,16 @@ Campos obrigatórios do JSON:
       if (dados.onEstagio1Pronto) {
         const ofertas = ctxJev.ofertasAprovadas || [];
         const precos = ofertas.map(o => o.preco).filter(p => p > 0);
-        const mediaSerp =
-          precos.length > 0 ? Math.floor(precos.reduce((a, b) => a + b, 0) / precos.length) : 0;
-        const precoEst = mediaSerp || Number(dados.precoVendaAtual) || 0;
+        const medianaSerp =
+          precos.length > 0 ? Math.floor(calcularMedianaPrecos(precos)) : 0;
+        const precoEst = medianaSerp || Number(dados.precoVendaAtual) || 0;
         const precoSemCent = precoEst > 0 ? Math.floor(precoEst) : 0;
         const custoEstagio1 = ehServico
           ? calcularCustoEstimadoServico(precoSemCent)
-          : Math.floor(blindarMargemCustoVarejo(precoSemCent, ctxJev.precoCustoSugerido).preco_custo || 0);
+          : garantirCustoInferiorAoVarejo(
+              precoSemCent,
+              blindarMargemCustoVarejo(precoSemCent, ctxJev.precoCustoSugerido).preco_custo || 0
+            );
 
         dados.onEstagio1Pronto({
           nome: nomeInformadoPeloUsuario || ctxJev.termoCanonico || termoReferencia,
@@ -2442,8 +2519,7 @@ Campos obrigatórios do JSON:
   if (ofertasAprovadas && ofertasAprovadas.length > 0) {
     const precosValidos = ofertasAprovadas.map(o => o.preco).filter(p => p > 0);
     if (precosValidos.length > 0) {
-      const soma = precosValidos.reduce((a, b) => a + b, 0);
-      precoMedioSerp = Math.floor(soma / precosValidos.length);
+      precoMedioSerp = Math.floor(calcularMedianaPrecos(precosValidos));
     }
   }
   const dimsFallback = ehServico
@@ -2488,7 +2564,7 @@ Campos obrigatórios do JSON:
           precoSemCentavos,
           contextoJev.precoCustoSugerido
         );
-        return margemBlindada.preco_custo > 0 ? Math.floor(margemBlindada.preco_custo) : 0;
+        return garantirCustoInferiorAoVarejo(precoSemCentavos, margemBlindada.preco_custo || 0);
       })();
 
   const resultadoFinal: ProdutoSugeridoIA = {
@@ -2868,6 +2944,7 @@ const classificarTipoEstabelecimentoServico = (
 export const pesquisarPrecosRadarUnificadoProxy = async (params: {
   nomeItem: string;
   tipoItem: 'produto' | 'servico';
+  volumetria?: string;
   categoriaNome?: string;
   subcategoriaNome?: string;
   grupoNome?: string;
@@ -2916,6 +2993,14 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       : '';
 
   const ehServico = params.tipoItem === 'servico';
+  const volumetriaBruta = !ehServico
+    ? (params.volumetria?.trim() || extrairVolumetriaTexto(nomeItem) || '')
+    : '';
+  const volumetriaEfetiva =
+    volumetriaBruta && !ehVolumetriaUnidadePadrao(volumetriaBruta) ? volumetriaBruta : '';
+  const termoProdutoParaBusca = !ehServico
+    ? anexarVolumetriaNoTermo(nomeItem, volumetriaEfetiva)
+    : nomeItem;
   const perfilPublico = ehServico
     ? detectarPerfilPublicoServico(nomeItem, trilhaCompleta || categoriaLimpa)
     : 'neutro';
@@ -2938,7 +3023,7 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
         .trim();
     }
   } else {
-    querySerper = `"${nomeItem}" ${taxonomiaParaQuery} ${ramoCurto} preco`
+    querySerper = `"${termoProdutoParaBusca}" ${taxonomiaParaQuery} ${ramoCurto} preco`
       .replace(/\s+/g, ' ')
       .trim();
   }
@@ -2956,7 +3041,7 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       ? `${nomeItem} ${taxonomiaParaQuery} preco ${[cidade, estado].filter(Boolean).join(' ')}`
           .replace(/\s+/g, ' ')
           .trim()
-      : `${nomeItem} ${taxonomiaParaQuery} ${ramoCurto} preco`.replace(/\s+/g, ' ').trim();
+      : `${termoProdutoParaBusca} ${taxonomiaParaQuery} ${ramoCurto} preco`.replace(/\s+/g, ' ').trim();
     if (queryAmpla.toLowerCase() !== querySerper.toLowerCase()) {
       const extras = await buscarSnippetsRadarSerper({
         query: queryAmpla,
@@ -3011,12 +3096,18 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
         : perfilPublico === 'masculino'
           ? `PÚBLICO MASCULINO em ${localidadeTexto}: priorize barbearias, salões masculinos/unissex e plataformas de agendamento (AppBarber, Booksy, Trinks). PROIBIDO e-commerces de produtos físicos ou Expatistan/Numbeo.`
           : `SERVIÇOS LOCAIS em ${localidadeTexto}: extraia estabelecimentos locais do segmento "${segmento || 'serviços'}" e plataformas de agendamento. PROIBIDO e-commerces de produtos físicos, barbearias masculinas (se não for barba/corte masculino) ou Expatistan/Numbeo.`)
-    : `PRODUTOS NO BRASIL (segmento "${segmento || 'varejo'}"${especialidade ? `, especialidade "${especialidade}"` : ''}): extraia lojas e marketplaces brasileiros distintos com preço à vista em BRL (R$) para "${nomeItem}", desambiguando para o segmento da loja e ignorando compras internacionais ou acessórios/kits diferentes.`;
+    : `PRODUTOS NO BRASIL (segmento "${segmento || 'varejo'}"${especialidade ? `, especialidade "${especialidade}"` : ''}): extraia lojas e marketplaces brasileiros distintos com preço à vista em BRL (R$) para "${termoProdutoParaBusca}", desambiguando para o segmento da loja e ignorando compras internacionais ou acessórios/kits diferentes.`;
+
+  const regraVolumetria =
+    !ehServico && volumetriaEfetiva
+      ? `\n- REGRA CRÍTICA DE VOLUMETRIA / TAMANHO: considere EXCLUSIVAMENTE anúncios desta exata volumetria/embalagem ("${volumetriaEfetiva}"). Descarte imediatamente anúncios de embalagens maiores (ex.: galão 1L quando buscado 250ml), embalagens menores, refis de outro tamanho ou kits/combos com múltiplos itens.`
+      : '';
 
   const prompt = `Você é um analista de precificação do sistema HUBI.
 Analise os resultados reais coletados da web abaixo e extraia/normalize entre 8 e 10 ${ehServico ? 'estabelecimentos locais ou plataformas de agendamento distintos' : 'lojas ou marketplaces distintos'} com seus respectivos preços em BRL (R$) e links reais.
 
-ITEM PESQUISADO: "${nomeItem}" (${ehServico ? 'Serviço' : 'Produto'})
+ITEM PESQUISADO: "${termoProdutoParaBusca}" (${ehServico ? 'Serviço' : 'Produto'})
+${volumetriaEfetiva ? `VOLUMETRIA / TAMANHO EXATO: "${volumetriaEfetiva}"` : ''}
 ${categoriaLimpa ? `CATEGORIA: "${categoriaLimpa}"` : ''}
 ${subcategoriaLimpa ? `SUBCATEGORIA: "${subcategoriaLimpa}"` : ''}
 ${grupoLimpo ? `GRUPO / SUB-SUBCATEGORIA: "${grupoLimpo}"` : ''}
@@ -3026,7 +3117,7 @@ ${especialidade ? `ESPECIALIDADE: "${especialidade}"` : ''}
 ${ehServico ? `LOCALIDADE: "${localidadeTexto}"` : ''}
 
 REGRAS OBRIGATÓRIAS:
-1. ${regraEspecifica}${taxonomiaEspecifica ? ` ATENÇÃO TAXONÔMICA CRÍTICA: este item pertence especificamente a "${trilhaCompleta || taxonomiaEspecifica}". Descarte imediatamente qualquer estabelecimento, clínica, produto ou preço de outro nicho que não corresponda a "${taxonomiaEspecifica}".` : ''}
+1. ${regraEspecifica}${taxonomiaEspecifica ? ` ATENÇÃO TAXONÔMICA CRÍTICA: este item pertence especificamente a "${trilhaCompleta || taxonomiaEspecifica}". Descarte imediatamente qualquer estabelecimento, clínica, produto ou preço de outro nicho que não corresponda a "${taxonomiaEspecifica}".` : ''}${regraVolumetria}
 2. Retorne no mínimo 8 e no máximo 10 itens com nomes de ${ehServico ? 'estabelecimentos' : 'lojas'} distintos (nunca repita o mesmo nome).
 3. Use os preços e URLs dos snippets abaixo sempre que disponíveis. Caso faltem preços explícitos nos snippets para completar 8 a 10 referências na região, você pode complementar com faixas médias realistas do mercado local brasileiro mantendo preços coerentes e coerência com o segmento.
 4. Responda EXCLUSIVAMENTE JSON válido no formato:

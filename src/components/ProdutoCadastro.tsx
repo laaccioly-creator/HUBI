@@ -94,6 +94,12 @@ import { MoneyInput } from './ui/MoneyInput';
 import { ModalGerenciarCategorias } from './ModalGerenciarCategorias';
 import { ModalPesquisaFotosInternet } from './ModalPesquisaFotosInternet';
 import { ModalConfirmarTipoItemIA } from './ModalConfirmarTipoItemIA';
+import {
+  ModalVolumetriaProduto,
+  aplicarVolumetriaNoNome,
+  extrairVolumetriaDoNome,
+  nomePossuiVolumetriaOuMedida
+} from './ModalVolumetriaProduto';
 import { ModalOnboardingSerpApi } from './ModalOnboardingSerpApi';
 import { SpinnerPesquisandoIA } from './SpinnerPesquisandoIA';
 import { ModalDuvidaProdutoIA } from './ModalDuvidaProdutoIA';
@@ -159,6 +165,7 @@ export interface DadosMercadoIA {
   tipoItem?: 'produto' | 'servico';
   contextoPesquisa?: string;
   chaveCache?: string;
+  volumetriaPesquisada?: string;
 }
 
 export interface ProdutoSugeridoIA {
@@ -348,13 +355,19 @@ const processarListaConcorrentes = (
     maioresPrecos = [...ordenados.slice(qtdMenores)].reverse().slice(0, 5);
   }
 
-  const soma = baseFinal.reduce((acc, c) => acc + c.preco, 0);
-  const mediaCalculada = Number((soma / baseFinal.length).toFixed(2));
+  const meioFinal = Math.floor(ordenados.length / 2);
+  const medianaFinal =
+    ordenados.length === 0
+      ? 0
+      : ordenados.length % 2 === 0
+        ? (ordenados[meioFinal - 1].preco + ordenados[meioFinal].preco) / 2
+        : ordenados[meioFinal].preco;
+  const precoSugeridoMediana = Number(medianaFinal.toFixed(2));
 
   return {
-    precoMedio: mediaCalculada,
-    menorPreco: ordenados.length > 0 ? ordenados[0].preco : mediaCalculada,
-    maiorPreco: ordenados.length > 0 ? ordenados[ordenados.length - 1].preco : mediaCalculada,
+    precoMedio: precoSugeridoMediana,
+    menorPreco: ordenados.length > 0 ? ordenados[0].preco : precoSugeridoMediana,
+    maiorPreco: ordenados.length > 0 ? ordenados[ordenados.length - 1].preco : precoSugeridoMediana,
     totalPesquisados: baseFinal.length,
     concorrentes: baseFinal,
     menoresPrecos,
@@ -370,6 +383,7 @@ export const montarChaveCacheRadar = (
   termo: string,
   contexto?: {
     tipoItem?: 'produto' | 'servico';
+    volumetria?: string;
     segmento?: string;
     especialidade?: string;
     categoriaNome?: string;
@@ -382,6 +396,7 @@ export const montarChaveCacheRadar = (
 ): string => {
   const normalizar = (v?: string) => (v || '').toLowerCase().trim().replace(/\s+/g, ' ');
   const tipo = contexto?.tipoItem === 'servico' ? 'servico' : 'produto';
+  const vol = tipo === 'produto' ? normalizar(contexto?.volumetria) : '';
   const seg = normalizar(contexto?.segmento);
   const esp = normalizar(contexto?.especialidade);
   const tax = normalizar(
@@ -391,13 +406,14 @@ export const montarChaveCacheRadar = (
         .join(' > ')
   );
   const loc = `${normalizar(contexto?.cidade)}_${normalizar(contexto?.estado)}`;
-  return `hubi_radar_precos_cache_radar_v4_${tipo}_${seg}_${esp}_${tax}_${loc}_${normalizar(termo)}`;
+  return `hubi_radar_precos_cache_radar_v4_${tipo}_${vol}_${seg}_${esp}_${tax}_${loc}_${normalizar(termo)}`;
 };
 
 export const obterCacheRadarMercado = (
   termo: string,
   contexto?: {
     tipoItem?: 'produto' | 'servico';
+    volumetria?: string;
     segmento?: string;
     especialidade?: string;
     categoriaNome?: string;
@@ -432,6 +448,7 @@ const salvarCacheRadarMercado = (
   dados: DadosMercadoIA,
   contexto?: {
     tipoItem?: 'produto' | 'servico';
+    volumetria?: string;
     segmento?: string;
     especialidade?: string;
     categoriaNome?: string;
@@ -468,6 +485,7 @@ export const pesquisarPrecosMercadoIA = async (
     tipoUnidade?: string;
     forcarAtualizacao?: boolean;
     tipoItem?: 'produto' | 'servico';
+    volumetria?: string;
     segmento?: string;
     especialidade?: string;
     subcategoriaNome?: string;
@@ -480,6 +498,10 @@ export const pesquisarPrecosMercadoIA = async (
   const tInicioRadar = performance.now();
   const nomeOriginal = (nomeProduto || '').trim();
   const tipoItemAtual: 'produto' | 'servico' = opcoesExtras?.tipoItem === 'servico' ? 'servico' : 'produto';
+  const volumetriaEfetiva =
+    tipoItemAtual === 'produto'
+      ? (opcoesExtras?.volumetria?.trim() || extrairVolumetriaDoNome(nomeOriginal) || undefined)
+      : undefined;
   const segmento = (opcoesExtras?.segmento || segmentoLoja || (loja ? obterNomeSegmentoLoja(loja) : '') || '').trim();
   const especialidade = (opcoesExtras?.especialidade ?? (loja ? obterEspecialidadeLoja(loja) : '')).trim();
   const locLoja = obterLocalizacaoLoja(loja);
@@ -492,6 +514,7 @@ export const pesquisarPrecosMercadoIA = async (
 
   const contextoCache = {
     tipoItem: tipoItemAtual,
+    volumetria: volumetriaEfetiva,
     segmento,
     especialidade,
     categoriaNome: categoriaNome?.trim() || undefined,
@@ -518,7 +541,8 @@ export const pesquisarPrecosMercadoIA = async (
         ...radarEmCache,
         tipoItem: tipoItemAtual,
         contextoPesquisa: radarEmCache.contextoPesquisa || contextoPesquisaTexto,
-        chaveCache: chaveAtual
+        chaveCache: chaveAtual,
+        volumetriaPesquisada: radarEmCache.volumetriaPesquisada || volumetriaEfetiva
       };
     }
   }
@@ -538,6 +562,7 @@ export const pesquisarPrecosMercadoIA = async (
   const itensRadar = await pesquisarPrecosRadarUnificadoProxy({
     nomeItem: nomeOriginal,
     tipoItem: tipoItemAtual,
+    volumetria: volumetriaEfetiva,
     categoriaNome,
     subcategoriaNome: opcoesExtras?.subcategoriaNome,
     grupoNome: opcoesExtras?.grupoNome,
@@ -555,9 +580,18 @@ export const pesquisarPrecosMercadoIA = async (
     'color: #38bdf8;'
   );
 
-  const mediaCalculada = itensRadar.length > 0
-    ? Number((itensRadar.reduce((acc, cur) => acc + cur.preco, 0) / itensRadar.length).toFixed(2))
-    : 0;
+  const precosOrdenadosRadar = itensRadar.map((i) => i.preco).filter((p) => p > 0).sort((a, b) => a - b);
+  const meioRadar = Math.floor(precosOrdenadosRadar.length / 2);
+  const medianaCalculada =
+    precosOrdenadosRadar.length > 0
+      ? Number(
+          (
+            precosOrdenadosRadar.length % 2 === 0
+              ? (precosOrdenadosRadar[meioRadar - 1] + precosOrdenadosRadar[meioRadar]) / 2
+              : precosOrdenadosRadar[meioRadar]
+          ).toFixed(2)
+        )
+      : 0;
 
   const rawList = itensRadar.map((item) => ({
     loja: item.loja,
@@ -569,12 +603,13 @@ export const pesquisarPrecosMercadoIA = async (
   const resultadoProcessado: DadosMercadoIA = {
     ...processarListaConcorrentes(
       rawList,
-      mediaCalculada,
+      medianaCalculada,
       opcoesExtras?.precoCusto
     ),
     tipoItem: tipoItemAtual,
     contextoPesquisa: contextoPesquisaTexto,
-    chaveCache: chaveAtual
+    chaveCache: chaveAtual,
+    volumetriaPesquisada: volumetriaEfetiva
   };
 
   salvarCacheRadarMercado(termoCache, resultadoProcessado, contextoCache);
@@ -649,6 +684,12 @@ export const ProdutoCadastro: React.FC = () => {
   // Confirmação única do Tipo do Item antes da primeira consulta de IA ou pesquisa de fotos
   const [tipoItemDefinidoPeloUsuario, setTipoItemDefinidoPeloUsuario] = useState<boolean>(() => Boolean(id));
   const [acaoPendenteConfirmacaoTipo, setAcaoPendenteConfirmacaoTipo] = useState<'ia' | 'fotos' | null>(null);
+  const [acaoPendenteVolumetria, setAcaoPendenteVolumetria] = useState<
+    | null
+    | { acao: 'radar' }
+    | { acao: 'ia'; modoAcao: 'preencher' | 'atualizar'; tipoItemEfetivo: 'produto' | 'servico' }
+  >(null);
+  const [volumetriaAtivaRadar, setVolumetriaAtivaRadar] = useState<string | undefined>(undefined);
 
   const executarAbrirPesquisaFotos = async () => {
     let chave = obterSerpApiKey(loja);
@@ -1451,7 +1492,8 @@ export const ProdutoCadastro: React.FC = () => {
           modalRadarAberto ||
           Boolean(duplicadoModal) ||
           modalDivergenciaPrecoComboAberto ||
-          acaoPendenteConfirmacaoTipo !== null
+          acaoPendenteConfirmacaoTipo !== null ||
+          acaoPendenteVolumetria !== null
         ) {
           return;
         }
@@ -1474,7 +1516,8 @@ export const ProdutoCadastro: React.FC = () => {
     modalRadarAberto,
     duplicadoModal,
     modalDivergenciaPrecoComboAberto,
-    acaoPendenteConfirmacaoTipo
+    acaoPendenteConfirmacaoTipo,
+    acaoPendenteVolumetria
   ]);
 
   // Salva o rascunho em sessionStorage para que, se o usuário for para Cadastros & Tabelas, volte com tudo preenchido
@@ -2667,14 +2710,15 @@ export const ProdutoCadastro: React.FC = () => {
   // Rotina Unificada de Preenchimento / Atualização com Inteligência Artificial
   const handleExecutarPreenchimentoIA = async (
     modoAcao: 'atualizar' | 'preencher' = 'preencher',
-    tipoItemOverride?: 'produto' | 'servico'
+    tipoItemOverride?: 'produto' | 'servico',
+    opcoesVolumetria?: { nomeOverride?: string; volumetriaOverride?: string }
   ) => {
     if (modoAcao === 'preencher' && !tipoItemDefinidoPeloUsuario && !tipoItemOverride) {
       setAcaoPendenteConfirmacaoTipo('ia');
       return;
     }
 
-    const nomeInformado = nome.trim();
+    const nomeInformado = (opcoesVolumetria?.nomeOverride ?? nome).trim();
     const fotoAlvo = fotoPrincipal || fotosUrls[0];
 
     // 1. Validação / Captura sob demanda:
@@ -2693,6 +2737,22 @@ export const ProdutoCadastro: React.FC = () => {
       return;
     }
 
+    const tipoItemAtual: 'produto' | 'servico' = (tipoItemOverride ?? tipoItem) === 'servico' ? 'servico' : 'produto';
+    if (
+      tipoItemAtual === 'produto' &&
+      nomeInformado &&
+      !opcoesVolumetria?.volumetriaOverride &&
+      !nomePossuiVolumetriaOuMedida(nomeInformado)
+    ) {
+      setAcaoPendenteVolumetria({ acao: 'ia', modoAcao, tipoItemEfetivo: 'produto' });
+      return;
+    }
+
+    const volumetriaEfetiva =
+      tipoItemAtual === 'produto'
+        ? opcoesVolumetria?.volumetriaOverride || extrairVolumetriaDoNome(nomeInformado)
+        : undefined;
+
     try {
       setAnalisandoIA(true);
       setRedigindoDescricaoIA(false);
@@ -2704,7 +2764,6 @@ export const ProdutoCadastro: React.FC = () => {
       // - NUNCA envia as imagens da galeria na requisição para o Gemini (reduz drasticamente a latência)
       // - NUNCA sobrescreve o Nome do Produto digitado pelo usuário
       // - Opera em 2 estágios progressivos: Estágio 1 (Preços/Categoria) destrava a tela; Estágio 2 (Descrição) preenche em background
-      const tipoItemAtual: 'produto' | 'servico' = (tipoItemOverride ?? tipoItem) === 'servico' ? 'servico' : 'produto';
       const devePreservarPrecos = (ehEdicao || modoAcao === 'atualizar') && Number(precoVendaVarejo) > 0;
       const especialidadeLoja =
         loja?.configuracoes_extras?.perfil_negocio?.descricao_especialidade ||
@@ -2713,6 +2772,7 @@ export const ProdutoCadastro: React.FC = () => {
       const dadosAtualizados = await atualizarProdutoExistenteComIA({
         nome: nomeInformado,
         tipo: tipoItemAtual,
+        volumetria: volumetriaEfetiva,
         duracaoMinutos: tipoItemAtual === 'servico' ? duracaoEstimadaMinutos : undefined,
         localPrestacao: tipoItemAtual === 'servico' ? localPrestacaoServico : undefined,
         descricao: descricao.trim(),
@@ -2819,11 +2879,11 @@ export const ProdutoCadastro: React.FC = () => {
   );
 
   // Funções do Radar de Preços de Mercado
-  const handleAbrirRadarPrecos = async () => {
-    setModalRadarAberto(true);
-    setErroMercado(null);
+  const handleAbrirRadarPrecos = async (opcoes?: { nomeOverride?: string; volumetriaOverride?: string }) => {
+    const nomeEfetivo = (opcoes?.nomeOverride ?? nome).trim();
 
-    if (!nome.trim()) {
+    if (!nomeEfetivo) {
+      setModalRadarAberto(true);
       setDadosMercado(null);
       setErroMercado(
         tipoItem === 'servico'
@@ -2833,8 +2893,26 @@ export const ProdutoCadastro: React.FC = () => {
       return;
     }
 
+    if (
+      tipoItem === 'produto' &&
+      !opcoes?.volumetriaOverride &&
+      !nomePossuiVolumetriaOuMedida(nomeEfetivo)
+    ) {
+      setAcaoPendenteVolumetria({ acao: 'radar' });
+      return;
+    }
+
+    const volumetriaEfetiva =
+      tipoItem === 'produto'
+        ? opcoes?.volumetriaOverride || extrairVolumetriaDoNome(nomeEfetivo)
+        : undefined;
+    setVolumetriaAtivaRadar(volumetriaEfetiva);
+    setModalRadarAberto(true);
+    setErroMercado(null);
+
     const contextoCache = {
       tipoItem,
+      volumetria: volumetriaEfetiva,
       segmento: segmentoLoja,
       especialidade: especialidadeLoja,
       categoriaNome: contextoTaxonomia.categoriaNome,
@@ -2844,7 +2922,7 @@ export const ProdutoCadastro: React.FC = () => {
       cidade: localizacaoLoja.cidade,
       estado: localizacaoLoja.estado
     };
-    const chaveAtual = montarChaveCacheRadar(nome.trim(), contextoCache);
+    const chaveAtual = montarChaveCacheRadar(nomeEfetivo, contextoCache);
 
     if (!dadosMercado || dadosMercado.chaveCache !== chaveAtual) {
       setDadosMercado(null);
@@ -2873,10 +2951,10 @@ export const ProdutoCadastro: React.FC = () => {
     }
 
     // Verifica cache instantâneo (Memória / localStorage) para o termo e contexto atuais
-    const emCache = obterCacheRadarMercado(nome.trim(), contextoCache);
+    const emCache = obterCacheRadarMercado(nomeEfetivo, contextoCache);
     if (emCache) {
       console.log(
-        `%c[HUBI SERPAPI ✅]%c ⚡ [CACHE INSTANTÂNEO] Recuperadas ${emCache.totalPesquisados} fontes em 0ms para "${nome.trim()}"`,
+        `%c[HUBI SERPAPI ✅]%c ⚡ [CACHE INSTANTÂNEO] Recuperadas ${emCache.totalPesquisados} fontes em 0ms para "${nomeEfetivo}"`,
         'background: #16a34a; color: #ffffff; font-weight: bold; padding: 2px 6px; border-radius: 4px;',
         'color: #16a34a; font-weight: bold;'
       );
@@ -2884,16 +2962,22 @@ export const ProdutoCadastro: React.FC = () => {
         ...emCache,
         tipoItem,
         contextoPesquisa: emCache.contextoPesquisa || contextoRadarTexto,
-        chaveCache: chaveAtual
+        chaveCache: chaveAtual,
+        volumetriaPesquisada: emCache.volumetriaPesquisada || volumetriaEfetiva
       });
       return;
     }
 
-    await buscarConcorrentesMercado(false);
+    await buscarConcorrentesMercado(false, nomeEfetivo, volumetriaEfetiva);
   };
 
-  const buscarConcorrentesMercado = async (forcarAtualizacao = false) => {
-    if (!nome.trim()) {
+  const buscarConcorrentesMercado = async (
+    forcarAtualizacao = false,
+    nomeOverride?: string,
+    volumetriaOverride?: string
+  ) => {
+    const nomeEfetivo = (nomeOverride ?? nome).trim();
+    if (!nomeEfetivo) {
       setDadosMercado(null);
       setErroMercado(
         tipoItem === 'servico'
@@ -2902,8 +2986,13 @@ export const ProdutoCadastro: React.FC = () => {
       );
       return;
     }
+    const volumetriaEfetiva =
+      tipoItem === 'produto'
+        ? volumetriaOverride ?? volumetriaAtivaRadar ?? extrairVolumetriaDoNome(nomeEfetivo)
+        : undefined;
     const contextoCache = {
       tipoItem,
+      volumetria: volumetriaEfetiva,
       segmento: segmentoLoja,
       especialidade: especialidadeLoja,
       categoriaNome: contextoTaxonomia.categoriaNome,
@@ -2913,7 +3002,7 @@ export const ProdutoCadastro: React.FC = () => {
       cidade: localizacaoLoja.cidade,
       estado: localizacaoLoja.estado
     };
-    const chaveAtual = montarChaveCacheRadar(nome.trim(), contextoCache);
+    const chaveAtual = montarChaveCacheRadar(nomeEfetivo, contextoCache);
     if (forcarAtualizacao || !dadosMercado || dadosMercado.chaveCache !== chaveAtual) {
       setDadosMercado(null);
     }
@@ -2921,7 +3010,7 @@ export const ProdutoCadastro: React.FC = () => {
       setBuscandoMercado(true);
       setErroMercado(null);
       const resultado = await pesquisarPrecosMercadoIA(
-        nome,
+        nomeEfetivo,
         contextoTaxonomia.categoriaNome,
         codigoBarras,
         loja,
@@ -2929,6 +3018,7 @@ export const ProdutoCadastro: React.FC = () => {
         {
           forcarAtualizacao,
           tipoItem,
+          volumetria: volumetriaEfetiva,
           segmento: segmentoLoja,
           especialidade: especialidadeLoja,
           subcategoriaNome: contextoTaxonomia.subcategoriaNome,
@@ -4164,7 +4254,7 @@ export const ProdutoCadastro: React.FC = () => {
               {/* BOTÃO RADAR DE PREÇOS NO LUGAR DO PERCENTUAL DE DESCONTO */}
               <button
                 type="button"
-                onClick={handleAbrirRadarPrecos}
+                onClick={() => void handleAbrirRadarPrecos()}
                 className="hubi-btn-neutral inline-flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 hover:bg-emerald-100 dark:bg-[#000000] dark:text-emerald-400 dark:border-emerald-500/30 dark:hover:bg-[#0D111A] text-xs font-bold transition shadow-xs cursor-pointer group"
                 title="Comparar preços praticados por concorrentes e marketplaces na internet"
               >
@@ -5392,9 +5482,17 @@ export const ProdutoCadastro: React.FC = () => {
                         : `Comparativo de concorrentes para: "${nome}"`
                       : 'Pesquisa de preços na internet'}
                   </p>
-                  <span className="inline-flex items-center text-[11px] bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 px-2 py-0.5 rounded-lg font-medium mt-1.5 max-w-full truncate">
-                    {dadosMercado?.contextoPesquisa || contextoRadarTexto}
-                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
+                    <span className="inline-flex items-center text-[11px] bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 px-2 py-0.5 rounded-lg font-medium max-w-full truncate">
+                      {dadosMercado?.contextoPesquisa || contextoRadarTexto}
+                    </span>
+                    {tipoItem === 'produto' &&
+                      (dadosMercado?.volumetriaPesquisada || volumetriaAtivaRadar || extrairVolumetriaDoNome(nome)) && (
+                        <span className="inline-flex items-center text-[11px] bg-emerald-300 text-black border border-emerald-400 dark:bg-emerald-600 dark:text-white dark:border-emerald-500 px-2 py-0.5 rounded-lg font-bold shrink-0">
+                          Medida: {dadosMercado?.volumetriaPesquisada || volumetriaAtivaRadar || extrairVolumetriaDoNome(nome)}
+                        </span>
+                      )}
+                  </div>
                 </div>
               </div>
 
@@ -5682,10 +5780,18 @@ export const ProdutoCadastro: React.FC = () => {
         especialidadeLoja={especialidadeLoja}
         loja={loja}
         tipoItem={tipoItem}
+        categoriaId={categoriaId}
+        categoriasDisponiveis={categoriasPrincipais}
         categoriaNome={contextoTaxonomia.categoriaNome}
         subcategoriaNome={contextoTaxonomia.subcategoriaNome}
         grupoNome={contextoTaxonomia.grupoNome}
         trilhaCategoria={contextoTaxonomia.trilhaCategoria}
+        onAlterarTipoItem={(novoTipo) => aplicarTipoItemNoFormulario(novoTipo)}
+        onAlterarCategoria={(novaCatId) => {
+          setCategoriaId(novaCatId);
+          setSubcategoriaId('');
+          setSubSubcategoriaId('');
+        }}
         onAbrirConfiguracaoChave={() => setModalOnboardingSerpApiAberto(true)}
         onAdicionarFotos={async (novas) => {
           const urlsValidas: string[] = [];
@@ -5842,6 +5948,42 @@ export const ProdutoCadastro: React.FC = () => {
             void handleExecutarPreenchimentoIA('preencher', tipoEscolhido);
           } else if (acao === 'fotos') {
             void executarAbrirPesquisaFotos();
+          }
+        }}
+      />
+
+      {/* Modal de Volumetria / Tamanho antes do Radar de Preços ou Sugestão IA */}
+      <ModalVolumetriaProduto
+        isOpen={acaoPendenteVolumetria !== null}
+        nomeProduto={nome}
+        categoriaNome={contextoTaxonomia.categoriaNome}
+        acaoDestino={acaoPendenteVolumetria?.acao === 'ia' ? 'ia' : 'radar'}
+        overlayId="modal-volumetria-produto-desktop"
+        onClose={() => setAcaoPendenteVolumetria(null)}
+        onConfirmar={({ medida, ehUnidadePadrao, adicionarAoNome }) => {
+          const pendente = acaoPendenteVolumetria;
+          setAcaoPendenteVolumetria(null);
+          if (!pendente) return;
+
+          const nomeAtualizado =
+            adicionarAoNome && !ehUnidadePadrao
+              ? aplicarVolumetriaNoNome(nome, medida)
+              : nome.trim();
+
+          if (adicionarAoNome && !ehUnidadePadrao && nomeAtualizado !== nome) {
+            setNome(nomeAtualizado);
+          }
+
+          if (pendente.acao === 'radar') {
+            void handleAbrirRadarPrecos({
+              nomeOverride: nomeAtualizado,
+              volumetriaOverride: medida
+            });
+          } else {
+            void handleExecutarPreenchimentoIA(pendente.modoAcao, pendente.tipoItemEfetivo, {
+              nomeOverride: nomeAtualizado,
+              volumetriaOverride: medida
+            });
           }
         }}
       />

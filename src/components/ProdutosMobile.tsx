@@ -1,4 +1,4 @@
-import React, { useState, useMemo, useEffect, useRef } from 'react';
+import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Search,
@@ -127,6 +127,12 @@ import {
 } from '../services/geminiService';
 import { ModalPesquisaFotosInternet } from './ModalPesquisaFotosInternet';
 import { ModalConfirmarTipoItemIA } from './ModalConfirmarTipoItemIA';
+import {
+  ModalVolumetriaProduto,
+  aplicarVolumetriaNoNome,
+  extrairVolumetriaDoNome,
+  nomePossuiVolumetriaOuMedida
+} from './ModalVolumetriaProduto';
 import {
   ehUrlExternaParaEspelhar,
   ehUrlStorageProjeto,
@@ -326,6 +332,29 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const [modalOnboardingSerpApiAberto, setModalOnboardingSerpApiAberto] = useState<boolean>(false); // Onboarding SerpApi
   const [tipoItemDefinidoPeloUsuario, setTipoItemDefinidoPeloUsuario] = useState<boolean>(false);
   const [acaoPendenteConfirmacaoTipo, setAcaoPendenteConfirmacaoTipo] = useState<'ia' | 'fotos' | null>(null);
+  const [acaoPendenteVolumetria, setAcaoPendenteVolumetria] = useState<
+    | null
+    | { acao: 'radar' }
+    | { acao: 'ia_preencher'; tipoItemEfetivo: 'produto' | 'servico' }
+    | { acao: 'ia_atualizar'; tipoItemEfetivo: 'produto' | 'servico' }
+  >(null);
+  const [volumetriaAtivaRadar, setVolumetriaAtivaRadar] = useState<string | undefined>(undefined);
+
+  const aplicarTipoItemMobile = useCallback((novoTipo: 'produto' | 'servico') => {
+    setTipoItemDefinidoPeloUsuario(true);
+    setFormData(prev =>
+      novoTipo === 'servico'
+        ? {
+            ...prev,
+            tipoItem: 'servico',
+            quantidadeEstoque: 0,
+            estoqueMinimo: 0,
+            itensCombo: [],
+            ...(prev.ehCombo ? { requerAgendamento: true } : {})
+          }
+        : { ...prev, tipoItem: 'produto', itensCombo: [] }
+    );
+  }, []);
 
   const executarAbrirPesquisaFotos = async () => {
     let chave = obterSerpApiKey(loja);
@@ -452,6 +481,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const categoriasPrincipaisFiltro = useMemo<CategoriaFiltroConsolidada[]>(() => {
     return obterCategoriasPrincipaisFiltro(categorias, produtos, loja?.id);
   }, [categorias, produtos, loja?.id]);
+
+  const categoriasPrincipaisParaFotos = useMemo(
+    () => obterArvoreCategorias(categorias, loja?.id).map((c) => ({ id: c.id, nome: c.nome })),
+    [categorias, loja?.id]
+  );
 
   const qtdCategoriasFiltroAtivas =
     categoriasPrincipaisFiltro.filter(c =>
@@ -1314,6 +1348,8 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     setProdutoEditando(null);
     setTipoItemDefinidoPeloUsuario(false);
     setAcaoPendenteConfirmacaoTipo(null);
+    setAcaoPendenteVolumetria(null);
+    setVolumetriaAtivaRadar(undefined);
     limparCacheVisaoIA();
     const initialData = {
       nome: '',
@@ -1481,11 +1517,11 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
   );
 
   // Funções do Radar de Preços de Mercado (IA)
-  const handleAbrirRadarPrecos = async () => {
-    setModalRadarAberto(true);
-    setErroMercado(null);
+  const handleAbrirRadarPrecos = async (opcoes?: { nomeOverride?: string; volumetriaOverride?: string }) => {
+    const nomeEfetivo = (opcoes?.nomeOverride ?? formData.nome).trim();
 
-    if (!formData.nome.trim()) {
+    if (!nomeEfetivo) {
+      setModalRadarAberto(true);
       setDadosMercado(null);
       setErroMercado(
         tipoItemAtual === 'servico'
@@ -1495,8 +1531,26 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       return;
     }
 
+    if (
+      tipoItemAtual === 'produto' &&
+      !opcoes?.volumetriaOverride &&
+      !nomePossuiVolumetriaOuMedida(nomeEfetivo)
+    ) {
+      setAcaoPendenteVolumetria({ acao: 'radar' });
+      return;
+    }
+
+    const volumetriaEfetiva =
+      tipoItemAtual === 'produto'
+        ? opcoes?.volumetriaOverride || extrairVolumetriaDoNome(nomeEfetivo)
+        : undefined;
+    setVolumetriaAtivaRadar(volumetriaEfetiva);
+    setModalRadarAberto(true);
+    setErroMercado(null);
+
     const contextoCache = {
       tipoItem: tipoItemAtual,
+      volumetria: volumetriaEfetiva,
       segmento: segmentoLoja,
       especialidade: especialidadeLoja,
       categoriaNome: contextoTaxonomia.categoriaNome,
@@ -1506,7 +1560,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       cidade: localizacaoLoja.cidade,
       estado: localizacaoLoja.estado
     };
-    const chaveAtual = montarChaveCacheRadar(formData.nome.trim(), contextoCache);
+    const chaveAtual = montarChaveCacheRadar(nomeEfetivo, contextoCache);
 
     if (!dadosMercado || dadosMercado.chaveCache !== chaveAtual) {
       setDadosMercado(null);
@@ -1535,23 +1589,29 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       return;
     }
 
-    const emCache = obterCacheRadarMercado(formData.nome.trim(), contextoCache);
+    const emCache = obterCacheRadarMercado(nomeEfetivo, contextoCache);
     if (emCache) {
       setDadosMercado({
         ...emCache,
         tipoItem: tipoItemAtual,
         contextoPesquisa: emCache.contextoPesquisa || contextoRadarTexto,
-        chaveCache: chaveAtual
+        chaveCache: chaveAtual,
+        volumetriaPesquisada: emCache.volumetriaPesquisada || volumetriaEfetiva
       });
       return;
     }
 
     // Executa a pesquisa completa e aprofundada de mercado se ainda não houver dados compatíveis em memória/cache
-    await buscarConcorrentesMercado(false);
+    await buscarConcorrentesMercado(false, nomeEfetivo, volumetriaEfetiva);
   };
 
-  const buscarConcorrentesMercado = async (forcarAtualizacao = false) => {
-    if (!formData.nome.trim()) {
+  const buscarConcorrentesMercado = async (
+    forcarAtualizacao = false,
+    nomeOverride?: string,
+    volumetriaOverride?: string
+  ) => {
+    const nomeEfetivo = (nomeOverride ?? formData.nome).trim();
+    if (!nomeEfetivo) {
       setDadosMercado(null);
       setErroMercado(
         tipoItemAtual === 'servico'
@@ -1560,8 +1620,13 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       );
       return;
     }
+    const volumetriaEfetiva =
+      tipoItemAtual === 'produto'
+        ? volumetriaOverride ?? volumetriaAtivaRadar ?? extrairVolumetriaDoNome(nomeEfetivo)
+        : undefined;
     const contextoCache = {
       tipoItem: tipoItemAtual,
+      volumetria: volumetriaEfetiva,
       segmento: segmentoLoja,
       especialidade: especialidadeLoja,
       categoriaNome: contextoTaxonomia.categoriaNome,
@@ -1571,7 +1636,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       cidade: localizacaoLoja.cidade,
       estado: localizacaoLoja.estado
     };
-    const chaveAtual = montarChaveCacheRadar(formData.nome.trim(), contextoCache);
+    const chaveAtual = montarChaveCacheRadar(nomeEfetivo, contextoCache);
     if (forcarAtualizacao || !dadosMercado || dadosMercado.chaveCache !== chaveAtual) {
       setDadosMercado(null);
     }
@@ -1579,7 +1644,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       setBuscandoMercado(true);
       setErroMercado(null);
       const resultado = await pesquisarPrecosMercadoIA(
-        formData.nome,
+        nomeEfetivo,
         contextoTaxonomia.categoriaNome,
         formData.codigoBarras,
         loja,
@@ -1587,6 +1652,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         {
           forcarAtualizacao,
           tipoItem: tipoItemAtual,
+          volumetria: volumetriaEfetiva,
           segmento: segmentoLoja,
           especialidade: especialidadeLoja,
           subcategoriaNome: contextoTaxonomia.subcategoriaNome,
@@ -1624,11 +1690,31 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
   };
 
   // Atualizar Produto Existente com IA
-  const handleAtualizarProdutoExistenteIA = async () => {
-    if (!formData.nome.trim() && !formData.descricao.trim() && formData.fotos.length === 0) {
+  const handleAtualizarProdutoExistenteIA = async (opcoesVolumetria?: {
+    nomeOverride?: string;
+    volumetriaOverride?: string;
+  }) => {
+    const nomeEfetivo = (opcoesVolumetria?.nomeOverride ?? formData.nome).trim();
+    if (!nomeEfetivo && !formData.descricao.trim() && formData.fotos.length === 0) {
       setMensagemFeedback({ texto: 'Informe ao menos o nome, descrição ou foto do produto.', tipo: 'erro' });
       return;
     }
+
+    const tipoItemAtual: 'produto' | 'servico' = formData.tipoItem === 'servico' ? 'servico' : 'produto';
+    if (
+      tipoItemAtual === 'produto' &&
+      nomeEfetivo &&
+      !opcoesVolumetria?.volumetriaOverride &&
+      !nomePossuiVolumetriaOuMedida(nomeEfetivo)
+    ) {
+      setAcaoPendenteVolumetria({ acao: 'ia_atualizar', tipoItemEfetivo: 'produto' });
+      return;
+    }
+
+    const volumetriaEfetiva =
+      tipoItemAtual === 'produto'
+        ? opcoesVolumetria?.volumetriaOverride || extrairVolumetriaDoNome(nomeEfetivo)
+        : undefined;
 
     setProcessandoIA(true);
     setRedigindoDescricaoIA(false);
@@ -1636,7 +1722,6 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     setSugestaoPrecoIAPendente(null);
     setMensagemStatusIA('Atualizando informações com IA...');
 
-    const tipoItemAtual: 'produto' | 'servico' = formData.tipoItem === 'servico' ? 'servico' : 'produto';
     const precoAtualNum = parseFloat((formData.precoVenda || '').replace(',', '.')) || 0;
     const devePreservarPrecos = Boolean(produtoEditando) && precoAtualNum > 0;
 
@@ -1714,12 +1799,13 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         loja?.sobre_loja ||
         undefined;
       const dadosAtualizados = await atualizarProdutoExistenteComIA({
-        nome: formData.nome || (tipoItemAtual === 'servico' ? 'Serviço' : 'Produto'),
+        nome: nomeEfetivo || (tipoItemAtual === 'servico' ? 'Serviço' : 'Produto'),
         tipo: tipoItemAtual,
+        volumetria: volumetriaEfetiva,
         duracaoMinutos: tipoItemAtual === 'servico' ? formData.duracaoEstimadaMinutos : undefined,
         localPrestacao: tipoItemAtual === 'servico' ? formData.localPrestacaoServico : undefined,
         descricao: formData.descricao,
-        fotoUrl: !formData.nome?.trim() ? formData.fotos[0] : undefined,
+        fotoUrl: !nomeEfetivo ? formData.fotos[0] : undefined,
         fotos: formData.fotos,
         possuiImagens: formData.fotos.length > 0,
         categoriaNome: contextoTaxonomia.categoriaNome,
@@ -1764,6 +1850,8 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     setProdutoEditando(p);
     setTipoItemDefinidoPeloUsuario(true);
     setAcaoPendenteConfirmacaoTipo(null);
+    setAcaoPendenteVolumetria(null);
+    setVolumetriaAtivaRadar(undefined);
     limparCacheVisaoIA();
     setDadosMercado(null);
     setErroMercado(null);
@@ -2583,7 +2671,8 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     tipo: 'foto' | 'texto' | 'codigo',
     valor?: string,
     fotoGaleriaUrl?: string,
-    payloadBase64IA?: PayloadBase64IA | null
+    payloadBase64IA?: PayloadBase64IA | null,
+    opcoesContexto?: { volumetria?: string; tipoItem?: 'produto' | 'servico' }
   ) => {
     try {
       setProcessandoIA(true);
@@ -2598,11 +2687,11 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       } else if (tipo === 'texto') {
         const textoAlvo = (valor || promptTextoIA).trim();
         if (textoAlvo) {
-          sugestao = await identificarProdutoPorTextoOuEan('texto', textoAlvo, segmentoLoja, loja);
+          sugestao = await identificarProdutoPorTextoOuEan('texto', textoAlvo, segmentoLoja, loja, opcoesContexto);
         }
       } else if (tipo === 'codigo' && (valor || promptCodigoIA.trim())) {
         const cod = valor || promptCodigoIA.trim();
-        sugestao = await identificarProdutoPorTextoOuEan('barcode', cod, segmentoLoja, loja);
+        sugestao = await identificarProdutoPorTextoOuEan('barcode', cod, segmentoLoja, loja, opcoesContexto);
       }
 
       if (sugestao) {
@@ -2644,7 +2733,12 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
   };
 
   // Reaproveita foto ou nome já presentes no formulário antes de abrir modal de captura
-  const executarBotaoPreencherComIA = async () => {
+  const executarBotaoPreencherComIA = async (
+    tipoItemOverride?: 'produto' | 'servico',
+    opcoesVolumetria?: { nomeOverride?: string; volumetriaOverride?: string }
+  ) => {
+    const tipoEfetivo: 'produto' | 'servico' =
+      (tipoItemOverride ?? formData.tipoItem) === 'servico' ? 'servico' : 'produto';
     const fotoExistente = formData.fotos[0];
     if (fotoExistente) {
       const payloadPronto = obterPayloadVisaoIAParaUrl(fotoExistente);
@@ -2652,8 +2746,26 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       return;
     }
 
-    if (formData.nome.trim()) {
-      await processarPreenchimentoIA('texto', formData.nome.trim());
+    const nomeEfetivo = (opcoesVolumetria?.nomeOverride ?? formData.nome).trim();
+    if (nomeEfetivo) {
+      if (
+        tipoEfetivo === 'produto' &&
+        !opcoesVolumetria?.volumetriaOverride &&
+        !nomePossuiVolumetriaOuMedida(nomeEfetivo)
+      ) {
+        setAcaoPendenteVolumetria({ acao: 'ia_preencher', tipoItemEfetivo: 'produto' });
+        return;
+      }
+
+      const volumetriaEfetiva =
+        tipoEfetivo === 'produto'
+          ? opcoesVolumetria?.volumetriaOverride || extrairVolumetriaDoNome(nomeEfetivo)
+          : undefined;
+
+      await processarPreenchimentoIA('texto', nomeEfetivo, undefined, undefined, {
+        tipoItem: tipoEfetivo,
+        volumetria: volumetriaEfetiva
+      });
       return;
     }
 
@@ -4843,7 +4955,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                   <button
                     type="button"
                     disabled={processandoIA}
-                    onClick={handleAtualizarProdutoExistenteIA}
+                    onClick={() => void handleAtualizarProdutoExistenteIA()}
                     className="h-9 px-3 rounded-xl text-xs font-medium border flex items-center justify-between transition-all w-full shadow-sm bg-white hover:bg-emerald-500/15 dark:bg-slate-900/90 dark:hover:bg-emerald-500/20 border-slate-200 hover:border-emerald-500/70 dark:border-slate-800 dark:hover:border-emerald-500/70 text-slate-700 hover:text-emerald-950 dark:text-slate-200 dark:hover:text-white cursor-pointer disabled:opacity-50"
                     title="Atualizar o produto com nossa Inteligência Artificial"
                   >
@@ -4986,10 +5098,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
-                    onClick={() => {
-                      setTipoItemDefinidoPeloUsuario(true);
-                      setFormData(prev => ({ ...prev, tipoItem: 'produto', itensCombo: [] }));
-                    }}
+                    onClick={() => aplicarTipoItemMobile('produto')}
                     className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
                       formData.tipoItem !== 'servico'
                         ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
@@ -5002,17 +5111,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                   </button>
                   <button
                     type="button"
-                    onClick={() => {
-                      setTipoItemDefinidoPeloUsuario(true);
-                      setFormData(prev => ({
-                        ...prev,
-                        tipoItem: 'servico',
-                        quantidadeEstoque: 0,
-                        estoqueMinimo: 0,
-                        itensCombo: [],
-                        ...(prev.ehCombo ? { requerAgendamento: true } : {})
-                      }));
-                    }}
+                    onClick={() => aplicarTipoItemMobile('servico')}
                     className={`py-2.5 px-3 rounded-xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
                       formData.tipoItem === 'servico'
                         ? 'bg-emerald-600 text-white border-emerald-600 shadow-sm'
@@ -5069,7 +5168,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                   </label>
                   <button
                     type="button"
-                    onClick={handleAbrirRadarPrecos}
+                    onClick={() => void handleAbrirRadarPrecos()}
                     className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-emerald-600 dark:text-emerald-400 border text-xs font-semibold transition cursor-pointer shadow-2xs"
                     style={{ backgroundColor: temaCores.bgCard, borderColor: temaCores.bordaCard }}
                     title="Pesquisar concorrentes de mercado com IA"
@@ -7067,9 +7166,17 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                           : `Pesquisa para: "${formData.nome}"`
                         : 'Pesquisa de mercado'}
                     </p>
-                    <span className="inline-block text-[10px] bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 px-2 py-0.5 rounded-lg font-medium mt-1 max-w-[280px] truncate">
-                      {dadosMercado?.contextoPesquisa || contextoRadarTexto}
-                    </span>
+                    <div className="flex flex-wrap items-center gap-1 mt-1">
+                      <span className="inline-block text-[10px] bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 px-2 py-0.5 rounded-lg font-medium max-w-[240px] truncate">
+                        {dadosMercado?.contextoPesquisa || contextoRadarTexto}
+                      </span>
+                      {tipoItemAtual === 'produto' &&
+                        (dadosMercado?.volumetriaPesquisada || volumetriaAtivaRadar || extrairVolumetriaDoNome(formData.nome)) && (
+                          <span className="inline-block text-[10px] bg-emerald-300 text-black border border-emerald-400 dark:bg-emerald-600 dark:text-white dark:border-emerald-500 px-2 py-0.5 rounded-lg font-bold shrink-0">
+                            Medida: {dadosMercado?.volumetriaPesquisada || volumetriaAtivaRadar || extrairVolumetriaDoNome(formData.nome)}
+                          </span>
+                        )}
+                    </div>
                   </div>
                 </div>
 
@@ -7474,10 +7581,21 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           especialidadeLoja={especialidadeLoja}
           loja={loja}
           tipoItem={formData.tipoItem}
+          categoriaId={formData.categoriaId}
+          categoriasDisponiveis={categoriasPrincipaisParaFotos}
           categoriaNome={contextoTaxonomia.categoriaNome}
           subcategoriaNome={contextoTaxonomia.subcategoriaNome}
           grupoNome={contextoTaxonomia.grupoNome}
           trilhaCategoria={contextoTaxonomia.trilhaCategoria}
+          onAlterarTipoItem={aplicarTipoItemMobile}
+          onAlterarCategoria={(novaCatId) => {
+            setFormData(prev => ({
+              ...prev,
+              categoriaId: novaCatId,
+              subcategoriaId: '',
+              subSubcategoriaId: ''
+            }));
+          }}
           onAbrirConfiguracaoChave={() => setModalOnboardingSerpApiAberto(true)}
           onAdicionarFotos={async (novasFotos) => {
             const urlsValidas: string[] = [];
@@ -8598,17 +8716,53 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         overlayId="modal-confirmar-tipo-item-ia-mobile"
         onSelecionarTipo={(tipoEscolhido) => {
           const acao = acaoPendenteConfirmacaoTipo;
-          setTipoItemDefinidoPeloUsuario(true);
-          setFormData(prev =>
-            tipoEscolhido === 'servico'
-              ? { ...prev, tipoItem: 'servico', quantidadeEstoque: 0, estoqueMinimo: 0 }
-              : { ...prev, tipoItem: 'produto' }
-          );
+          aplicarTipoItemMobile(tipoEscolhido);
           setAcaoPendenteConfirmacaoTipo(null);
           if (acao === 'ia') {
-            void executarBotaoPreencherComIA();
+            void executarBotaoPreencherComIA(tipoEscolhido);
           } else if (acao === 'fotos') {
             void executarAbrirPesquisaFotos();
+          }
+        }}
+      />
+
+      {/* MODAL VOLUMETRIA / TAMANHO ANTES DO RADAR DE PREÇOS OU SUGESTÃO IA */}
+      <ModalVolumetriaProduto
+        isOpen={acaoPendenteVolumetria !== null}
+        nomeProduto={formData.nome}
+        categoriaNome={contextoTaxonomia.categoriaNome}
+        acaoDestino={acaoPendenteVolumetria?.acao === 'radar' ? 'radar' : 'ia'}
+        overlayId="modal-volumetria-produto-mobile"
+        onClose={() => setAcaoPendenteVolumetria(null)}
+        onConfirmar={({ medida, ehUnidadePadrao, adicionarAoNome }) => {
+          const pendente = acaoPendenteVolumetria;
+          setAcaoPendenteVolumetria(null);
+          if (!pendente) return;
+
+          const nomeAtualizado =
+            adicionarAoNome && !ehUnidadePadrao
+              ? aplicarVolumetriaNoNome(formData.nome, medida)
+              : formData.nome.trim();
+
+          if (adicionarAoNome && !ehUnidadePadrao && nomeAtualizado !== formData.nome) {
+            setFormData(prev => ({ ...prev, nome: nomeAtualizado }));
+          }
+
+          if (pendente.acao === 'radar') {
+            void handleAbrirRadarPrecos({
+              nomeOverride: nomeAtualizado,
+              volumetriaOverride: medida
+            });
+          } else if (pendente.acao === 'ia_atualizar') {
+            void handleAtualizarProdutoExistenteIA({
+              nomeOverride: nomeAtualizado,
+              volumetriaOverride: medida
+            });
+          } else {
+            void executarBotaoPreencherComIA(pendente.tipoItemEfetivo, {
+              nomeOverride: nomeAtualizado,
+              volumetriaOverride: medida
+            });
           }
         }}
       />
