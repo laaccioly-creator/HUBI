@@ -627,6 +627,24 @@ const [comboRetornoMobile, setComboRetornoMobile] = useState<{
 const [recarregarComboChaveMobile, setRecarregarComboChaveMobile] = useState<number>(0);
 const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | null>(null);
 
+  // Modalidades comerciais habilitadas em Configurações -> Tipos de Venda
+  const { atacadoLojaAtivo, distribuidorLojaAtivo } = useMemo(() => {
+    const tiposVendaLoja = (loja as any)?.tipos_venda || (loja as any)?.configuracoes_extras?.tipos_venda_ativos || {};
+    const atacado =
+      tiposVendaLoja.atacado !== undefined
+        ? Boolean(tiposVendaLoja.atacado)
+        : (loja as any)?.permite_atacado !== undefined
+          ? Boolean((loja as any).permite_atacado)
+          : true;
+    const distribuidor =
+      tiposVendaLoja.distribuidor !== undefined
+        ? Boolean(tiposVendaLoja.distribuidor)
+        : (loja as any)?.permite_distribuidor !== undefined
+          ? Boolean((loja as any).permite_distribuidor)
+          : true;
+    return { atacadoLojaAtivo: atacado, distribuidorLojaAtivo: distribuidor };
+  }, [loja]);
+
   // Regras de Precificação ativas da Loja (sincronização Atacado & Distribuidor)
   const regrasPrecificacaoLoja = useMemo(() => {
     let tipoMinAtacado: 'valor' | 'quantidade' | 'minimo_sku' = 'quantidade';
@@ -2158,14 +2176,14 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         preco_promocional: precoPromoNum,
         promocao_ativa: Boolean(precoPromoNum && precoPromoNum > 0 && precoPromoNum < precoVendaNum),
         preco_custo: precoCustoNum,
-        preco_venda_atacado: precoAtacadoNum,
-        tipo_minimo_atacado: isServico ? null : regrasPrecificacaoLoja.tipoMinAtacado,
-        qtd_minima_atacado: qtdMinAtacadoNum,
-        valor_minimo_atacado: valMinAtacadoNum,
-        preco_venda_autoatacado: precoAutoatacadoNum,
-        tipo_minimo_autoatacado: isServico ? null : regrasPrecificacaoLoja.tipoMinDistribuidor,
-        qtd_minima_autoatacado: qtdMinAutoatacadoNum,
-        valor_minimo_autoatacado: valMinAutoatacadoNum,
+        preco_venda_atacado: (!isServico && atacadoLojaAtivo) ? precoAtacadoNum : null,
+        tipo_minimo_atacado: (isServico || !atacadoLojaAtivo) ? null : regrasPrecificacaoLoja.tipoMinAtacado,
+        qtd_minima_atacado: (!isServico && atacadoLojaAtivo) ? qtdMinAtacadoNum : 0,
+        valor_minimo_atacado: (!isServico && atacadoLojaAtivo) ? valMinAtacadoNum : null,
+        preco_venda_autoatacado: (!isServico && distribuidorLojaAtivo) ? precoAutoatacadoNum : null,
+        tipo_minimo_autoatacado: (isServico || !distribuidorLojaAtivo) ? null : regrasPrecificacaoLoja.tipoMinDistribuidor,
+        qtd_minima_autoatacado: (!isServico && distribuidorLojaAtivo) ? qtdMinAutoatacadoNum : 0,
+        valor_minimo_autoatacado: (!isServico && distribuidorLojaAtivo) ? valMinAutoatacadoNum : null,
         descricao: formData.descricao.trim() || null,
         codigo_barras: isServico ? null : (formData.codigoBarras.trim() || null),
         tipo_unidade: (isServico
@@ -2369,8 +2387,8 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
               sku: v.sku || null,
               preco_custo: v.preco_custo != null && Number(v.preco_custo) > 0 ? Number(v.preco_custo) : null,
               preco_venda_varejo: Number(v.preco_venda_varejo) || precoVendaNum,
-              preco_venda_atacado: v.preco_venda_atacado != null && Number(v.preco_venda_atacado) > 0 ? Number(v.preco_venda_atacado) : null,
-              preco_venda_autoatacado: v.preco_venda_autoatacado != null && Number(v.preco_venda_autoatacado) > 0 ? Number(v.preco_venda_autoatacado) : null,
+              preco_venda_atacado: atacadoLojaAtivo && v.preco_venda_atacado != null && Number(v.preco_venda_atacado) > 0 ? Number(v.preco_venda_atacado) : null,
+              preco_venda_autoatacado: distribuidorLojaAtivo && v.preco_venda_autoatacado != null && Number(v.preco_venda_autoatacado) > 0 ? Number(v.preco_venda_autoatacado) : null,
               preco_promocional: v.preco_promocional != null && Number(v.preco_promocional) > 0 ? Number(v.preco_promocional) : null,
               quantidade_estoque: Number(v.quantidade_estoque) || 0,
               estoque_minimo_alerta: Number(v.estoque_minimo_alerta || formData.estoqueMinimo) || 0,
@@ -3959,42 +3977,46 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                       />
                     </div>
                   )}
-                  <div>
-                    <label className="text-[10px] font-semibold text-slate-800 dark:text-slate-400 uppercase block mb-0.5">Atacado (R$)</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={v.preco_venda_atacado ?? ''}
-                      onChange={(e) => {
-                        const pa = e.target.value ? parseFloat(e.target.value) : null;
-                        setFormData(prev => {
-                          const list = [...prev.variacoes];
-                          list[idx] = { ...list[idx], preco_venda_atacado: pa };
-                          return { ...prev, variacoes: list };
-                        });
-                      }}
-                      placeholder="Opcional"
-                      className="w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold text-right bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-800 text-black dark:text-white"
-                    />
-                  </div>
-                  <div>
-                    <label className="text-[10px] font-semibold text-slate-800 dark:text-slate-400 uppercase block mb-0.5">Distribuidor (R$)</label>
-                    <input
-                      type="number"
-                      step="0.01"
-                      value={v.preco_venda_autoatacado ?? ''}
-                      onChange={(e) => {
-                        const pd = e.target.value ? parseFloat(e.target.value) : null;
-                        setFormData(prev => {
-                          const list = [...prev.variacoes];
-                          list[idx] = { ...list[idx], preco_venda_autoatacado: pd };
-                          return { ...prev, variacoes: list };
-                        });
-                      }}
-                      placeholder="Opcional"
-                      className="w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold text-right bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-800 text-black dark:text-white"
-                    />
-                  </div>
+                  {atacadoLojaAtivo && (
+                    <div>
+                      <label className="text-[10px] font-semibold text-slate-800 dark:text-slate-400 uppercase block mb-0.5">Atacado (R$)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={v.preco_venda_atacado ?? ''}
+                        onChange={(e) => {
+                          const pa = e.target.value ? parseFloat(e.target.value) : null;
+                          setFormData(prev => {
+                            const list = [...prev.variacoes];
+                            list[idx] = { ...list[idx], preco_venda_atacado: pa };
+                            return { ...prev, variacoes: list };
+                          });
+                        }}
+                        placeholder="Opcional"
+                        className="w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold text-right bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-800 text-black dark:text-white"
+                      />
+                    </div>
+                  )}
+                  {distribuidorLojaAtivo && (
+                    <div>
+                      <label className="text-[10px] font-semibold text-slate-800 dark:text-slate-400 uppercase block mb-0.5">Distribuidor (R$)</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        value={v.preco_venda_autoatacado ?? ''}
+                        onChange={(e) => {
+                          const pd = e.target.value ? parseFloat(e.target.value) : null;
+                          setFormData(prev => {
+                            const list = [...prev.variacoes];
+                            list[idx] = { ...list[idx], preco_venda_autoatacado: pd };
+                            return { ...prev, variacoes: list };
+                          });
+                        }}
+                        placeholder="Opcional"
+                        className="w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold text-right bg-white dark:bg-slate-900 border-slate-300 dark:border-slate-800 text-black dark:text-white"
+                      />
+                    </div>
+                  )}
                   <div>
                     <label className="text-[10px] font-semibold text-slate-800 dark:text-slate-400 uppercase block mb-0.5">Promoção (R$)</label>
                     <input
@@ -5634,10 +5656,15 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
 
                   {/* Tabelas de Atacado & Distribuidor */}
                   {formData.tipoItem !== 'servico' && (() => {
-                    const tiposVendaLoja = loja?.tipos_venda || (loja as any)?.configuracoes_extras?.tipos_venda_ativos || {};
-                    const atacadoAtivo = tiposVendaLoja.atacado !== false || (loja as any)?.permite_atacado === true;
-                    const distribuidorAtivo = tiposVendaLoja.distribuidor !== false || (loja as any)?.permite_distribuidor === true;
+                    const atacadoAtivo = atacadoLojaAtivo;
+                    const distribuidorAtivo = distribuidorLojaAtivo;
                     if (!atacadoAtivo && !distribuidorAtivo) return null;
+                    const tituloTabelas =
+                      atacadoAtivo && distribuidorAtivo
+                        ? 'Tabelas de Atacado & Distribuidor'
+                        : atacadoAtivo
+                          ? 'Tabela de Atacado'
+                          : 'Tabela de Distribuidor';
                     return (
                   <div
                     className="p-4 border rounded-2xl space-y-3.5 shadow-sm"
@@ -5646,7 +5673,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                     <div>
                       <span className="text-sm font-black uppercase tracking-wider flex items-center gap-1.5" style={{ color: temaCores.textoPrincipal }}>
                         <TrendingUp className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-                        <span>Tabelas de Atacado & Distribuidor</span>
+                        <span>{tituloTabelas}</span>
                       </span>
                       <p className="text-sm leading-relaxed mt-0.5" style={{ color: temaCores.textoSecundario }}>Preços diferenciados ativados por regra da loja no PDV</p>
                     </div>
@@ -6637,48 +6664,52 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                               />
                             </div>
                           )}
-                          <div>
-                            <label className="text-[10px] font-semibold uppercase block mb-0.5" style={{ color: temaCores.textoSecundario }}>
-                              Atacado (R$)
-                            </label>
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={v.preco_venda_atacado ?? ''}
-                              onChange={(e) => {
-                                const pa = e.target.value ? parseFloat(e.target.value) : null;
-                                setFormData(prev => {
-                                  const list = [...prev.variacoes];
-                                  list[idx] = { ...list[idx], preco_venda_atacado: pa };
-                                  return { ...prev, variacoes: list };
-                                });
-                              }}
-                              placeholder="Opcional"
-                              className="w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold text-right"
-                              style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput, color: temaCores.textoInput }}
-                            />
-                          </div>
-                          <div>
-                            <label className="text-[10px] font-semibold uppercase block mb-0.5" style={{ color: temaCores.textoSecundario }}>
-                              Distribuidor (R$)
-                            </label>
-                            <input
-                              type="number"
-                              step="0.01"
-                              value={v.preco_venda_autoatacado ?? ''}
-                              onChange={(e) => {
-                                const pd = e.target.value ? parseFloat(e.target.value) : null;
-                                setFormData(prev => {
-                                  const list = [...prev.variacoes];
-                                  list[idx] = { ...list[idx], preco_venda_autoatacado: pd };
-                                  return { ...prev, variacoes: list };
-                                });
-                              }}
-                              placeholder="Opcional"
-                              className="w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold text-right"
-                              style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput, color: temaCores.textoInput }}
-                            />
-                          </div>
+                          {atacadoLojaAtivo && (
+                            <div>
+                              <label className="text-[10px] font-semibold uppercase block mb-0.5" style={{ color: temaCores.textoSecundario }}>
+                                Atacado (R$)
+                              </label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={v.preco_venda_atacado ?? ''}
+                                onChange={(e) => {
+                                  const pa = e.target.value ? parseFloat(e.target.value) : null;
+                                  setFormData(prev => {
+                                    const list = [...prev.variacoes];
+                                    list[idx] = { ...list[idx], preco_venda_atacado: pa };
+                                    return { ...prev, variacoes: list };
+                                  });
+                                }}
+                                placeholder="Opcional"
+                                className="w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold text-right"
+                                style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput, color: temaCores.textoInput }}
+                              />
+                            </div>
+                          )}
+                          {distribuidorLojaAtivo && (
+                            <div>
+                              <label className="text-[10px] font-semibold uppercase block mb-0.5" style={{ color: temaCores.textoSecundario }}>
+                                Distribuidor (R$)
+                              </label>
+                              <input
+                                type="number"
+                                step="0.01"
+                                value={v.preco_venda_autoatacado ?? ''}
+                                onChange={(e) => {
+                                  const pd = e.target.value ? parseFloat(e.target.value) : null;
+                                  setFormData(prev => {
+                                    const list = [...prev.variacoes];
+                                    list[idx] = { ...list[idx], preco_venda_autoatacado: pd };
+                                    return { ...prev, variacoes: list };
+                                  });
+                                }}
+                                placeholder="Opcional"
+                                className="w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold text-right"
+                                style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput, color: temaCores.textoInput }}
+                              />
+                            </div>
+                          )}
                           <div>
                             <label className="text-[10px] font-semibold uppercase block mb-0.5" style={{ color: temaCores.textoSecundario }}>
                               Promoção (R$)

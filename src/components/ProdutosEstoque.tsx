@@ -95,6 +95,16 @@ export const ProdutosEstoque: React.FC = () => {
   const permissions = usePermissions();
   const { confirmar, mostrarErro, mostrarSucesso, mostrarAviso } = useFeedbackModal();
   const navigate = useNavigate();
+
+  // Modalidade comercial Atacado habilitada em Configurações -> Tipos de Venda
+  const atacadoLojaAtivo = useMemo(() => {
+    const tiposVendaLoja = (loja as any)?.tipos_venda || (loja as any)?.configuracoes_extras?.tipos_venda_ativos || {};
+    return tiposVendaLoja.atacado !== undefined
+      ? Boolean(tiposVendaLoja.atacado)
+      : (loja as any)?.permite_atacado !== undefined
+        ? Boolean((loja as any).permite_atacado)
+        : true;
+  }, [loja]);
   const [produtos, setProdutos] = useState<Produto[]>([]);
   const [produtosComHistoricoIds, setProdutosComHistoricoIds] = useState<Set<string>>(new Set());
   const [produtoParaExcluir, setProdutoParaExcluir] = useState<Produto | null>(null);
@@ -1402,7 +1412,7 @@ export const ProdutosEstoque: React.FC = () => {
                   <th className="p-3.5">Produto</th>
                   <th className="p-3.5">Categoria</th>
                   <th className="p-3.5">Varejo</th>
-                  <th className="p-3.5">Atacado</th>
+                  {atacadoLojaAtivo && <th className="p-3.5">Atacado</th>}
                   <th className="p-3.5">Estoque Atual</th>
                   <th className="p-3.5 text-center">Ativo</th>
                   <th className="p-3.5 text-center">Catálogo</th>
@@ -1611,18 +1621,20 @@ export const ProdutosEstoque: React.FC = () => {
                           {formatarMoeda(produto.preco_venda_varejo)}
                         </td>
 
-                        <td className={`p-3.5 font-bold font-mono ${isDark ? 'text-white' : 'text-black'}`}>
-                          {produto.tipo_item === 'servico' ? (
-                            <span className={isDark ? 'text-slate-500' : 'text-slate-400'}>-</span>
-                          ) : produto.preco_venda_atacado ? (
-                            <span className="font-bold font-mono">
-                              {formatarMoeda(produto.preco_venda_atacado)}{' '}
-                              <span className={`text-sm font-sans ${isDark ? 'text-slate-300' : 'text-black'}`}>({produto.qtd_minima_atacado}+ un)</span>
-                            </span>
-                          ) : (
-                            <span className={isDark ? 'text-slate-500' : 'text-slate-400'}>-</span>
-                          )}
-                        </td>
+                        {atacadoLojaAtivo && (
+                          <td className={`p-3.5 font-bold font-mono ${isDark ? 'text-white' : 'text-black'}`}>
+                            {produto.tipo_item === 'servico' ? (
+                              <span className={isDark ? 'text-slate-500' : 'text-slate-400'}>-</span>
+                            ) : produto.preco_venda_atacado ? (
+                              <span className="font-bold font-mono">
+                                {formatarMoeda(produto.preco_venda_atacado)}{' '}
+                                <span className={`text-sm font-sans ${isDark ? 'text-slate-300' : 'text-black'}`}>({produto.qtd_minima_atacado}+ un)</span>
+                              </span>
+                            ) : (
+                              <span className={isDark ? 'text-slate-500' : 'text-slate-400'}>-</span>
+                            )}
+                          </td>
+                        )}
 
                         {/* Estoque Atual e Botões de Ação Padronizados */}
                         <td className="p-3.5">

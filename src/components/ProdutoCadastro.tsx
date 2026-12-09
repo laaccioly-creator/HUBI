@@ -1048,6 +1048,24 @@ export const ProdutoCadastro: React.FC = () => {
   const [precoPromocional, setPrecoPromocional] = useState<string>(() => rascunhoSalvo?.precoPromocional || '');
   const [promocaoAtiva, setPromocaoAtiva] = useState<boolean>(() => rascunhoSalvo?.promocaoAtiva ?? false);
 
+  // Modalidades comerciais habilitadas em Configurações -> Tipos de Venda
+  const { atacadoLojaAtivo, distribuidorLojaAtivo } = useMemo(() => {
+    const tiposVendaLoja = (loja as any)?.tipos_venda || (loja as any)?.configuracoes_extras?.tipos_venda_ativos || {};
+    const atacado =
+      tiposVendaLoja.atacado !== undefined
+        ? Boolean(tiposVendaLoja.atacado)
+        : (loja as any)?.permite_atacado !== undefined
+          ? Boolean((loja as any).permite_atacado)
+          : true;
+    const distribuidor =
+      tiposVendaLoja.distribuidor !== undefined
+        ? Boolean(tiposVendaLoja.distribuidor)
+        : (loja as any)?.permite_distribuidor !== undefined
+          ? Boolean((loja as any).permite_distribuidor)
+          : true;
+    return { atacadoLojaAtivo: atacado, distribuidorLojaAtivo: distribuidor };
+  }, [loja]);
+
   // Estoque & Visibilidade
   const [quantidadeEstoque, setQuantidadeEstoque] = useState<string>(() => rascunhoSalvo?.quantidadeEstoque || '0');
   const [estoqueMinimoAlerta, setEstoqueMinimoAlerta] = useState<string>(() => rascunhoSalvo?.estoqueMinimoAlerta || '5');
@@ -3360,14 +3378,14 @@ export const ProdutoCadastro: React.FC = () => {
         fotos_urls: fotosEspelhadas.slice(0, 7),
         preco_custo: precoCustoEfetivo,
         preco_venda_varejo: precoVendaEfetivo,
-        preco_venda_atacado: tipoItem === 'servico' ? null : (precoVendaAtacado ? Number(precoVendaAtacado) : null),
-        tipo_minimo_atacado: tipoItem === 'servico' ? null : ((regrasPrecificacao.tipoMinimoAtacado === 'minimo_sku' && atacadoMinimoAtivo && Number(qtdMinimaAtacado) > 0) ? 'minimo_sku' : tipoMinimoAtacado),
-        qtd_minima_atacado: tipoItem === 'servico' ? 0 : ((regrasPrecificacao.tipoMinimoAtacado === 'minimo_sku' && atacadoMinimoAtivo && Number(qtdMinimaAtacado) > 0) ? Number(qtdMinimaAtacado) : 0),
-        valor_minimo_atacado: tipoItem === 'servico' ? null : (tipoMinimoAtacado === 'valor' && regrasPrecificacao.tipoMinimoAtacado !== 'minimo_sku' ? (Number(valorMinimoAtacado) || 0) : null),
-        preco_venda_autoatacado: tipoItem === 'servico' ? null : (precoVendaAutoatacado ? Number(precoVendaAutoatacado) : null),
-        tipo_minimo_autoatacado: tipoItem === 'servico' ? null : ((regrasPrecificacao.tipoMinimoAutoatacado === 'minimo_sku' && distribuidorMinimoAtivo && Number(qtdMinimaAutoatacado) > 0) ? 'minimo_sku' : tipoMinimoAutoatacado),
-        qtd_minima_autoatacado: tipoItem === 'servico' ? 0 : ((regrasPrecificacao.tipoMinimoAutoatacado === 'minimo_sku' && distribuidorMinimoAtivo && Number(qtdMinimaAutoatacado) > 0) ? Number(qtdMinimaAutoatacado) : 0),
-        valor_minimo_autoatacado: tipoItem === 'servico' ? null : (tipoMinimoAutoatacado === 'valor' && regrasPrecificacao.tipoMinimoAutoatacado !== 'minimo_sku' ? (Number(valorMinimoAutoatacado) || 0) : null),
+        preco_venda_atacado: (tipoItem === 'servico' || !atacadoLojaAtivo) ? null : (precoVendaAtacado ? Number(precoVendaAtacado) : null),
+        tipo_minimo_atacado: (tipoItem === 'servico' || !atacadoLojaAtivo) ? null : ((regrasPrecificacao.tipoMinimoAtacado === 'minimo_sku' && atacadoMinimoAtivo && Number(qtdMinimaAtacado) > 0) ? 'minimo_sku' : tipoMinimoAtacado),
+        qtd_minima_atacado: (tipoItem === 'servico' || !atacadoLojaAtivo) ? 0 : ((regrasPrecificacao.tipoMinimoAtacado === 'minimo_sku' && atacadoMinimoAtivo && Number(qtdMinimaAtacado) > 0) ? Number(qtdMinimaAtacado) : 0),
+        valor_minimo_atacado: (tipoItem === 'servico' || !atacadoLojaAtivo) ? null : (tipoMinimoAtacado === 'valor' && regrasPrecificacao.tipoMinimoAtacado !== 'minimo_sku' ? (Number(valorMinimoAtacado) || 0) : null),
+        preco_venda_autoatacado: (tipoItem === 'servico' || !distribuidorLojaAtivo) ? null : (precoVendaAutoatacado ? Number(precoVendaAutoatacado) : null),
+        tipo_minimo_autoatacado: (tipoItem === 'servico' || !distribuidorLojaAtivo) ? null : ((regrasPrecificacao.tipoMinimoAutoatacado === 'minimo_sku' && distribuidorMinimoAtivo && Number(qtdMinimaAutoatacado) > 0) ? 'minimo_sku' : tipoMinimoAutoatacado),
+        qtd_minima_autoatacado: (tipoItem === 'servico' || !distribuidorLojaAtivo) ? 0 : ((regrasPrecificacao.tipoMinimoAutoatacado === 'minimo_sku' && distribuidorMinimoAtivo && Number(qtdMinimaAutoatacado) > 0) ? Number(qtdMinimaAutoatacado) : 0),
+        valor_minimo_autoatacado: (tipoItem === 'servico' || !distribuidorLojaAtivo) ? null : (tipoMinimoAutoatacado === 'valor' && regrasPrecificacao.tipoMinimoAutoatacado !== 'minimo_sku' ? (Number(valorMinimoAutoatacado) || 0) : null),
         preco_promocional: (promocaoAtiva && precoPromocional) ? Number(precoPromocional) : null,
         promocao_ativa: Boolean(promocaoAtiva && precoPromocional && Number(precoPromocional) > 0),
         quantidade_estoque: tipoItem === 'servico' ? 0 : estoqueFinal,
@@ -3499,7 +3517,7 @@ export const ProdutoCadastro: React.FC = () => {
             valor_variacao_2: null,
             codigo_barras: v.barcode || null,
             preco_venda_varejo: Number(v.precoVarejo) || precoVendaEfetivo,
-            preco_venda_atacado: v.precoAtacado ? Number(v.precoAtacado) : null,
+            preco_venda_atacado: atacadoLojaAtivo && v.precoAtacado ? Number(v.precoAtacado) : null,
             quantidade_estoque: Number(v.estoque) || 0,
             estoque_minimo_alerta: Number(estoqueMinimoAlerta) || 0,
             ativo: true
@@ -4421,90 +4439,108 @@ export const ProdutoCadastro: React.FC = () => {
               </button>
             </div>
 
-            <div className={`grid grid-cols-1 sm:grid-cols-2 ${tipoItem === 'servico' ? '' : 'md:grid-cols-4'} gap-4`}>
-              <div className="space-y-1">
-                <label className="text-sm font-semibold text-black dark:text-slate-200">
-                  {tipoItem === 'servico' ? 'Custo Estimado (R$) (Opcional)' : 'Preço de Custo (R$)'}
-                </label>
-                <MoneyInput
-                  value={precoCusto}
-                  onChange={(val) => setPrecoCusto(val > 0 ? val.toFixed(2) : '0.00')}
-                  placeholder="0,00"
-                  className="py-2"
-                />
-                <span className="text-sm leading-relaxed text-black dark:text-slate-300 block">
-                  {tipoItem === 'servico' ? 'Custo com insumos ou execução' : 'Custo de compra/produção'}
-                </span>
-              </div>
+            {(() => {
+              const mostrarCampoAtacado = tipoItem === 'produto' && atacadoLojaAtivo;
+              const mostrarCampoDistribuidor = tipoItem === 'produto' && distribuidorLojaAtivo;
+              const totalColunasPreco = 2 + (mostrarCampoAtacado ? 1 : 0) + (mostrarCampoDistribuidor ? 1 : 0);
+              const gridColunasPrecoCls =
+                totalColunasPreco >= 4
+                  ? 'md:grid-cols-4'
+                  : totalColunasPreco === 3
+                    ? 'md:grid-cols-3'
+                    : 'md:grid-cols-2';
 
-              <div className="space-y-1">
-                <label className="text-sm font-semibold text-emerald-700 dark:text-emerald-400">
-                  {tipoItem === 'servico' ? 'Preço do Serviço (R$) *' : 'Preço Varejo (R$) *'}
-                </label>
-                <MoneyInput
-                  value={precoVendaVarejo}
-                  onChange={(val) => handlePrecoVarejoChange(val > 0 ? val.toFixed(2) : '')}
-                  placeholder="0,00"
-                  className="py-2 border-2 border-emerald-500/70 dark:border-emerald-500/50 text-emerald-700 dark:text-emerald-400"
-                />
-                <span className="text-sm leading-relaxed text-black dark:text-slate-300 block">
-                  {tipoItem === 'servico' ? 'Preço cobrado pelo serviço' : 'Preço base de balcão'}
-                </span>
-              </div>
-
-              {tipoItem === 'produto' && (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <label className="text-sm font-semibold text-black dark:text-slate-200">Preço Atacado (R$)</label>
-                    {precoVendaVarejo && (
-                      <span className="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-[#000000] dark:text-emerald-400 dark:border-emerald-800/40 px-1.5 py-0.5 rounded-lg font-bold">
-                        -{regrasPrecificacao.descontoAtacado}%
-                      </span>
-                    )}
+              return (
+                <div className={`grid grid-cols-1 sm:grid-cols-2 ${gridColunasPrecoCls} gap-4`}>
+                  <div className="space-y-1">
+                    <label className="text-sm font-semibold text-black dark:text-slate-200">
+                      {tipoItem === 'servico' ? 'Custo Estimado (R$) (Opcional)' : 'Preço de Custo (R$)'}
+                    </label>
+                    <MoneyInput
+                      value={precoCusto}
+                      onChange={(val) => setPrecoCusto(val > 0 ? val.toFixed(2) : '0.00')}
+                      placeholder="0,00"
+                      className="py-2"
+                    />
+                    <span className="text-sm leading-relaxed text-black dark:text-slate-300 block">
+                      {tipoItem === 'servico' ? 'Custo com insumos ou execução' : 'Custo de compra/produção'}
+                    </span>
                   </div>
-                  <MoneyInput
-                    value={precoVendaAtacado}
-                    onChange={(val) => setPrecoVendaAtacado(val > 0 ? val.toFixed(2) : '')}
-                    permitirVazio
-                    placeholder="0,00"
-                    className="py-2"
-                  />
-                  <span className="text-sm leading-relaxed text-black dark:text-slate-300 block">Conforme regra da loja</span>
-                </div>
-              )}
 
-              {tipoItem === 'produto' && (
-                <div className="space-y-1">
-                  <div className="flex items-center justify-between">
-                    <label className="text-sm font-semibold text-black dark:text-slate-200">Preço Distribuidor (R$)</label>
-                    {precoVendaVarejo && (
-                      <span className="text-xs bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-[#000000] dark:text-indigo-300 dark:border-indigo-800/40 px-1.5 py-0.5 rounded-lg font-bold">
-                        -{regrasPrecificacao.descontoAutoatacado}%
-                      </span>
-                    )}
+                  <div className="space-y-1">
+                    <label className="text-sm font-semibold text-emerald-700 dark:text-emerald-400">
+                      {tipoItem === 'servico' ? 'Preço do Serviço (R$) *' : 'Preço Varejo (R$) *'}
+                    </label>
+                    <MoneyInput
+                      value={precoVendaVarejo}
+                      onChange={(val) => handlePrecoVarejoChange(val > 0 ? val.toFixed(2) : '')}
+                      placeholder="0,00"
+                      className="py-2 border-2 border-emerald-500/70 dark:border-emerald-500/50 text-emerald-700 dark:text-emerald-400"
+                    />
+                    <span className="text-sm leading-relaxed text-black dark:text-slate-300 block">
+                      {tipoItem === 'servico' ? 'Preço cobrado pelo serviço' : 'Preço base de balcão'}
+                    </span>
                   </div>
-                  <MoneyInput
-                    value={precoVendaAutoatacado}
-                    onChange={(val) => setPrecoVendaAutoatacado(val > 0 ? val.toFixed(2) : '')}
-                    permitirVazio
-                    placeholder="0,00"
-                    className="py-2"
-                  />
-                  <span className="text-sm leading-relaxed text-black dark:text-slate-300 block">Conforme regra da loja</span>
+
+                  {mostrarCampoAtacado && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <label className="text-sm font-semibold text-black dark:text-slate-200">Preço Atacado (R$)</label>
+                        {precoVendaVarejo && (
+                          <span className="text-xs bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-[#000000] dark:text-emerald-400 dark:border-emerald-800/40 px-1.5 py-0.5 rounded-lg font-bold">
+                            -{regrasPrecificacao.descontoAtacado}%
+                          </span>
+                        )}
+                      </div>
+                      <MoneyInput
+                        value={precoVendaAtacado}
+                        onChange={(val) => setPrecoVendaAtacado(val > 0 ? val.toFixed(2) : '')}
+                        permitirVazio
+                        placeholder="0,00"
+                        className="py-2"
+                      />
+                      <span className="text-sm leading-relaxed text-black dark:text-slate-300 block">Conforme regra da loja</span>
+                    </div>
+                  )}
+
+                  {mostrarCampoDistribuidor && (
+                    <div className="space-y-1">
+                      <div className="flex items-center justify-between">
+                        <label className="text-sm font-semibold text-black dark:text-slate-200">Preço Distribuidor (R$)</label>
+                        {precoVendaVarejo && (
+                          <span className="text-xs bg-indigo-50 text-indigo-700 border border-indigo-200 dark:bg-[#000000] dark:text-indigo-300 dark:border-indigo-800/40 px-1.5 py-0.5 rounded-lg font-bold">
+                            -{regrasPrecificacao.descontoAutoatacado}%
+                          </span>
+                        )}
+                      </div>
+                      <MoneyInput
+                        value={precoVendaAutoatacado}
+                        onChange={(val) => setPrecoVendaAutoatacado(val > 0 ? val.toFixed(2) : '')}
+                        permitirVazio
+                        placeholder="0,00"
+                        className="py-2"
+                      />
+                      <span className="text-sm leading-relaxed text-black dark:text-slate-300 block">Conforme regra da loja</span>
+                    </div>
+                  )}
                 </div>
-              )}
-            </div>
+              );
+            })()}
 
             {/* Linha Horizontal de Chaves: Ativar Preço Promocional | Ativar Atacado | Ativar Distribuidor */}
             {(() => {
-              const tiposVendaLoja = loja?.tipos_venda || (loja as any)?.configuracoes_extras?.tipos_venda_ativos || {};
-              const atacadoLojaAtivo = tiposVendaLoja.atacado === true || (loja as any)?.permite_atacado === true;
-              const distribuidorLojaAtivo = tiposVendaLoja.distribuidor === true || (loja as any)?.permite_distribuidor === true;
               const exibirSwitchAtacado = tipoItem === 'produto' && atacadoLojaAtivo && (regrasPrecificacao.tipoMinimoAtacado === 'minimo_sku' || loja?.tipo_minimo_padrao_atacado === 'minimo_sku');
               const exibirSwitchDistribuidor = tipoItem === 'produto' && distribuidorLojaAtivo && (regrasPrecificacao.tipoMinimoAutoatacado === 'minimo_sku' || loja?.tipo_minimo_padrao_autoatacado === 'minimo_sku');
+              const qtdSwitchesVisiveis = 1 + (exibirSwitchAtacado ? 1 : 0) + (exibirSwitchDistribuidor ? 1 : 0);
+              const gridSwitchesCls =
+                qtdSwitchesVisiveis >= 3
+                  ? 'md:grid-cols-3'
+                  : qtdSwitchesVisiveis === 2
+                    ? 'md:grid-cols-2'
+                    : 'max-w-md';
 
               return (
-                <div className={`pt-4 border-t border-slate-200 dark:border-slate-800/80 grid grid-cols-1 ${tipoItem === 'servico' ? 'max-w-md' : 'md:grid-cols-3'} gap-5 items-start`}>
+                <div className={`pt-4 border-t border-slate-200 dark:border-slate-800/80 grid grid-cols-1 ${gridSwitchesCls} gap-5 items-start`}>
                   {/* 1. Ativar Preço Promocional */}
                   <div className="space-y-3">
                     <div className="flex items-center gap-3">
