@@ -4,6 +4,10 @@ import { supabase } from '../lib/supabase';
 import { Loja } from '../types';
 import { obterDataOperacao } from '../utils/dataOperacao';
 import { useSystemBillingConfig } from './useSystemBillingConfig';
+import {
+  ModalidadeAssinatura,
+  resolverPrecoVigenteAssinatura
+} from '../lib/validations';
 
 const detectarParametrosRetornoMp = () => {
   if (typeof window === 'undefined') {
@@ -98,7 +102,7 @@ export interface UseAssinaturaStatusReturn {
   lojasEmAlerta: AlertaLojaConglomerado[];
   lojasBloqueadas: AlertaLojaConglomerado[];
   confirmandoRetornoPagamento: boolean;
-  iniciarCheckoutAssinatura: (lojaAlvoId?: string) => Promise<void>;
+  iniciarCheckoutAssinatura: (lojaAlvoId?: string, modalidade?: ModalidadeAssinatura) => Promise<void>;
   carregandoCheckout: boolean;
   erroCheckout: string | null;
 }
@@ -117,6 +121,10 @@ export function useAssinaturaStatus(): UseAssinaturaStatusReturn {
   });
   const isSyncingRef = useRef<boolean>(false);
   const billingConfig = useSystemBillingConfig();
+  const precoVigente = useMemo(
+    () => resolverPrecoVigenteAssinatura(billingConfig),
+    [billingConfig]
+  );
 
   // Escuta alterações em tempo real via Supabase Realtime para a loja ativa
   useEffect(() => {
@@ -422,7 +430,7 @@ export function useAssinaturaStatus(): UseAssinaturaStatusReturn {
 
   // Função para acionar o checkout do Mercado Pago
   const iniciarCheckoutAssinatura = useCallback(
-    async (lojaAlvoId?: string) => {
+    async (lojaAlvoId?: string, modalidade: ModalidadeAssinatura = 'credito_parcelado') => {
       const idLoja = lojaAlvoId || loja?.id;
       if (!idLoja) {
         setErroCheckout('Nenhuma loja selecionada para faturamento.');
@@ -439,7 +447,7 @@ export function useAssinaturaStatus(): UseAssinaturaStatusReturn {
             ? `${window.location.origin}/dashboard`
             : `${baseAppUrl}/dashboard`;
 
-        const payloadInvoke = { loja_id: idLoja, back_url: backUrl };
+        const payloadInvoke = { loja_id: idLoja, back_url: backUrl, modalidade };
 
         // Chama a Edge Function que gera a preferência do Mercado Pago
         const { data, error } = await supabase.functions.invoke('hubi-criar-assinatura-mp', {
@@ -540,8 +548,8 @@ export function useAssinaturaStatus(): UseAssinaturaStatusReturn {
     estaBloqueada: confirmandoRetornoPagamento ? false : calculoStatusLojaAtiva.estaBloqueada,
     deveExibirBanner: confirmandoRetornoPagamento ? false : calculoStatusLojaAtiva.deveExibirBanner,
     tipoBanner: confirmandoRetornoPagamento ? 'nenhum' : calculoStatusLojaAtiva.tipoBanner,
-    valorMensalReferencia: billingConfig.valorMensalAnual,
-    valorAnualTotal: billingConfig.valorTotalAnual,
+    valorMensalReferencia: precoVigente.valorMensalAnualVigente,
+    valorAnualTotal: precoVigente.valorTotalAnualVigente,
     diasTrialPadrao: billingConfig.diasTrial,
     carregandoConfigCobranca: billingConfig.isLoading,
     lojasEmAlerta,

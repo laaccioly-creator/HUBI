@@ -109,9 +109,109 @@ serve(async (req: Request) => {
     // 2. Parâmetros e Credenciais do Mercado Pago EXCLUSIVOS da plataforma (configuracoes_plataforma)
     const configMp = await obterConfigMpPlataforma(supabaseAdmin);
     const mpAccessToken = configMp.mpAccessToken;
-    const valorAnualTotal = configMp.valorAnualTotal;
-    const valorMensalRef = configMp.valorMensalAnual;
     const parcelasMaximas = configMp.maxParcelasCartao;
+
+    const modalidadeRaw = String(body?.modalidade || "credito_parcelado").trim();
+    const modalidade: "vista_pix_debito" | "credito_parcelado" | "mensal_avulso" =
+      modalidadeRaw === "vista_pix_debito" || modalidadeRaw === "mensal_avulso"
+        ? modalidadeRaw
+        : "credito_parcelado";
+
+    // Valida promoção vigente no servidor no fuso America/Sao_Paulo
+    const hojeBrIso = new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Sao_Paulo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+
+    const promoValidadeFim = configMp.promocaoValidadeFim;
+    const promoDentroValidade = !promoValidadeFim || hojeBrIso <= promoValidadeFim;
+    const promocaoVigente = Boolean(
+      configMp.promocaoAssinaturaAtiva &&
+        configMp.promocaoValorMensalAnual &&
+        configMp.promocaoValorMensalAnual > 0 &&
+        promoDentroValidade
+    );
+
+    const valorMensalVigente =
+      promocaoVigente && configMp.promocaoValorMensalAnual
+        ? configMp.promocaoValorMensalAnual
+        : configMp.valorMensalAnual;
+
+    const valorAnualVigente =
+      promocaoVigente && configMp.promocaoValorMensalAnual
+        ? Number((configMp.promocaoValorMensalAnual * 12).toFixed(2))
+        : configMp.valorAnualTotal;
+
+    const valorMensalAvulsoVigente =
+      promocaoVigente && configMp.promocaoValorMensalAvulso && configMp.promocaoValorMensalAvulso > 0
+        ? configMp.promocaoValorMensalAvulso
+        : configMp.valorPlanoMensalAvulso;
+
+    const descontoVista = Math.max(0, Math.min(100, configMp.descontoPixPercentual || 0));
+    const valorVistaPixDebito = Number((valorAnualVigente * (1 - descontoVista / 100)).toFixed(2));
+
+    if (modalidade === "mensal_avulso" && (!valorMensalAvulsoVigente || valorMensalAvulsoVigente <= 0)) {
+      return new Response(
+        JSON.stringify({ error: "Plano Mensal Avulso não está habilitado nas configurações da plataforma." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    let valorCobradoFinal = valorAnualVigente;
+    let valorMensalAudit = valorMensalVigente;
+    let parcelasAudit = parcelasMaximas;
+    let cicloMesesAudit = 12;
+    let tituloPreferencia = `Rubi PDV - Licenca Anual ${loja.nome_fantasia || ""}`.trim();
+    let paymentMethodsConfig: Record<string, any> = {
+      installments: parcelasMaximas,
+    };
+
+    if (modalidade === "vista_pix_debito") {
+      valorCobradoFinal = valorVistaPixDebito;
+      valorMensalAudit = Number((valorVistaPixDebito / 12).toFixed(2));
+      parcelasAudit = 1;
+      cicloMesesAudit = 12;
+      tituloPreferencia = `Rubi PDV - Licenca Anual a Vista (${configMp.aceitaCartaoDebito ? "PIX/Debito" : "PIX"}) ${loja.nome_fantasia || ""}`.trim();
+      const excludedTypes = [{ id: "credit_card" }, { id: "ticket" }, { id: "atm" }];
+      if (!configMp.aceitaCartaoDebito) {
+        excludedTypes.push({ id: "debit_card" }, { id: "prepaid_card" });
+      }
+      paymentMethodsConfig = {
+        installments: 1,
+        excluded_payment_types: excludedTypes,
+      };
+    } else if (modalidade === "mensal_avulso") {
+      valorCobradoFinal = valorMensalAvulsoVigente;
+      valorMensalAudit = valorMensalAvulsoVigente;
+      parcelasAudit = 1;
+      cicloMesesAudit = 1;
+      tituloPreferencia = `Rubi PDV - Plano Mensal Avulso ${loja.nome_fantasia || ""}`.trim();
+      const excludedTypes: Array<{ id: string }> = [{ id: "ticket" }, { id: "atm" }];
+      if (!configMp.aceitaCartaoDebito) {
+        excludedTypes.push({ id: "debit_card" });
+      }
+      paymentMethodsConfig = {
+        installments: 1,
+        excluded_payment_types: excludedTypes,
+      };
+    } else {
+      valorCobradoFinal = valorAnualVigente;
+      valorMensalAudit = valorMensalVigente;
+      parcelasAudit = parcelasMaximas;
+      cicloMesesAudit = 12;
+      paymentMethodsConfig = {
+        installments: parcelasMaximas,
+        excluded_payment_types: [
+          { id: "debit_card" },
+          { id: "ticket" },
+          { id: "bank_transfer" },
+          { id: "atm" },
+          { id: "prepaid_card" },
+        ],
+      };
+    }
 
     if (!mpAccessToken) {
       console.error("[hubi-criar-assinatura-mp] Access Token do Mercado Pago da plataforma não configurado.");
@@ -128,16 +228,17 @@ serve(async (req: Request) => {
     const appUrlPadrao = configMp.urlPublicaSistema || "https://rubi.ia.br";
     const backUrlBase = String(body?.back_url || `${appUrlPadrao}/dashboard`).trim().replace(/\/+$/, "");
 
-    // 2.2 Payload Canônico da Preferência Checkout Pro (clone estrito de public.criar_link_mercado_pago do Catálogo Online)
+    // 2.2 Payload Canônico da Preferência Checkout Pro (preço e meios restritos calculados no servidor)
     const preferencePayload: Record<string, any> = {
       items: [
         {
-          title: `Rubi PDV - Licenca Anual ${loja.nome_fantasia || ""}`.trim(),
+          title: tituloPreferencia,
           quantity: 1,
           currency_id: "BRL",
-          unit_price: Number(Number(valorAnualTotal).toFixed(2)),
+          unit_price: Number(Number(valorCobradoFinal).toFixed(2)),
         },
       ],
+      payment_methods: paymentMethodsConfig,
       external_reference: String(loja.id),
       back_urls: {
         success: `${backUrlBase}?status=aprovado&assinatura=sucesso&loja_id=${loja.id}`,
@@ -228,10 +329,10 @@ serve(async (req: Request) => {
           organizacao_id: loja.organizacao_id,
           mp_preference_id: prefData.id,
           status_pagamento: "pendente",
-          valor_total: valorAnualTotal,
-          valor_mensal_referencia: valorMensalRef,
-          parcelas: parcelasMaximas,
-          ciclo_meses: 12,
+          valor_total: valorCobradoFinal,
+          valor_mensal_referencia: valorMensalAudit,
+          parcelas: parcelasAudit,
+          ciclo_meses: cicloMesesAudit,
           link_checkout: checkoutUrlFinal,
         });
 

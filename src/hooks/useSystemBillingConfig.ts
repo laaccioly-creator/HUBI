@@ -18,6 +18,12 @@ const VALORES_INICIAIS_VAZIOS: SystemBillingValues = {
   descontoPix: 0,
   aceitaCartaoDebito: false,
   diasTrial: 0,
+  promocaoAssinaturaAtiva: false,
+  promocaoTitulo: null,
+  promocaoValorMensalAnual: null,
+  promocaoValorAnualTotal: null,
+  promocaoValorMensalAvulso: null,
+  promocaoValidadeFim: null,
 };
 
 interface BillingHookState {

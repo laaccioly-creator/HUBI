@@ -26,8 +26,10 @@ import {
   Gauge,
   LogIn,
   RefreshCw,
-  Globe
+  Globe,
+  Sparkles
 } from 'lucide-react';
+import { formatarDataIsoParaBr, obterDataLocalIso } from '../../lib/validations';
 import { supabase } from '../../lib/supabase';
 import { configuracoesPlataformaService } from '../../services/configuracoesPlataformaService';
 import { testarConexaoMeta, salvarConfiguracoesWhatsApp } from '../../services/whatsappIaService';
@@ -87,6 +89,11 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
   const [aceitaDebito, setAceitaDebito] = useState<boolean>(true);
   const [maxParcelas, setMaxParcelas] = useState<number>(12);
   const [parcelasSemJuros, setParcelasSemJuros] = useState<number>(12);
+  const [promocaoAssinaturaAtiva, setPromocaoAssinaturaAtiva] = useState<boolean>(false);
+  const [promocaoTitulo, setPromocaoTitulo] = useState<string>('Oferta Especial de Lançamento');
+  const [promocaoValorMensalAnual, setPromocaoValorMensalAnual] = useState<string>('');
+  const [promocaoValorMensalAvulso, setPromocaoValorMensalAvulso] = useState<string>('');
+  const [promocaoValidadeFim, setPromocaoValidadeFim] = useState<string>('');
   const [emailSuperAdmin, setEmailSuperAdmin] = useState<string>('5585997374372@hubi.app');
   const [custoDisparoWhatsapp, setCustoDisparoWhatsapp] = useState<number>(0.15);
   const [valorMinimoRecargaWhatsapp, setValorMinimoRecargaWhatsapp] = useState<number>(10.0);
@@ -153,6 +160,17 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
 
   // Calcula valor total anual dinâmico (12x mensal anual)
   const valorAnualCalculado = Number((valorMensalAnual * 12).toFixed(2));
+  const promoMensalAnualNum = parseFloat(promocaoValorMensalAnual.replace(',', '.')) || 0;
+  const promoAnualCalculado = promoMensalAnualNum > 0 ? Number((promoMensalAnualNum * 12).toFixed(2)) : 0;
+  const promoMensalAvulsoNum = parseFloat(promocaoValorMensalAvulso.replace(',', '.')) || 0;
+  const descontoVistaFator = Math.max(0, Math.min(100, descontoPixPercentual)) / 100;
+  const promoVistaPixDebitoCalculado =
+    promoAnualCalculado > 0 ? Number((promoAnualCalculado * (1 - descontoVistaFator)).toFixed(2)) : 0;
+  const hojeLocalIso = obterDataLocalIso();
+  const promocaoExpiradaNoPainel = Boolean(
+    promocaoAssinaturaAtiva && promocaoValidadeFim && hojeLocalIso > promocaoValidadeFim
+  );
+  const promocaoValidadeFormatada = formatarDataIsoParaBr(promocaoValidadeFim);
 
   const aplicarCredenciaisPrivadasNoFormulario = useCallback((priv: CredenciaisPrivadasPlataforma | null) => {
     if (!priv) return;
@@ -185,6 +203,19 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
     setAceitaDebito(params.aceita_cartao_debito);
     setMaxParcelas(params.max_parcelas_cartao);
     setParcelasSemJuros(params.parcelas_sem_juros);
+    setPromocaoAssinaturaAtiva(Boolean(params.promocao_assinatura_ativa));
+    setPromocaoTitulo(params.promocao_titulo || 'Oferta Especial de Lançamento');
+    setPromocaoValorMensalAnual(
+      params.promocao_valor_mensal_anual && params.promocao_valor_mensal_anual > 0
+        ? String(params.promocao_valor_mensal_anual)
+        : ''
+    );
+    setPromocaoValorMensalAvulso(
+      params.promocao_valor_mensal_avulso && params.promocao_valor_mensal_avulso > 0
+        ? String(params.promocao_valor_mensal_avulso)
+        : ''
+    );
+    setPromocaoValidadeFim(params.promocao_validade_fim ? String(params.promocao_validade_fim).slice(0, 10) : '');
     setEmailSuperAdmin(params.email_super_admin);
     setCustoDisparoWhatsapp(Number(params.custo_disparo_whatsapp ?? 0.15));
     setValorMinimoRecargaWhatsapp(Number(params.valor_minimo_recarga_whatsapp ?? 10.0));
@@ -353,6 +384,12 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
         aceita_cartao_debito: aceitaDebito,
         max_parcelas_cartao: maxParcelas,
         parcelas_sem_juros: parcelasSemJuros,
+        promocao_assinatura_ativa: promocaoAssinaturaAtiva,
+        promocao_titulo: promocaoTitulo.trim() || 'Oferta Especial de Lançamento',
+        promocao_valor_mensal_anual: promoMensalAnualNum > 0 ? Number(promoMensalAnualNum.toFixed(2)) : null,
+        promocao_valor_anual_total: promoAnualCalculado > 0 ? promoAnualCalculado : null,
+        promocao_valor_mensal_avulso: promoMensalAvulsoNum > 0 ? Number(promoMensalAvulsoNum.toFixed(2)) : null,
+        promocao_validade_fim: promocaoValidadeFim.trim() || null,
         email_super_admin: emailSuperAdmin,
         custo_disparo_whatsapp: custoDisparoWhatsapp,
         valor_minimo_recarga_whatsapp: valorMinimoRecargaWhatsapp,
@@ -793,6 +830,183 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
               </p>
             </div>
           </div>
+
+          {/* Sub-bloco: Campanha Promocional por Tempo Limitado */}
+          <div
+            className={`mt-4 p-4 rounded-2xl border space-y-4 ${
+              isDark
+                ? 'bg-slate-900/90 border-emerald-500/30'
+                : 'bg-emerald-50/40 border-emerald-300'
+            }`}
+          >
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-xl bg-emerald-300 dark:bg-emerald-600 border border-emerald-400 dark:border-emerald-500 flex items-center justify-center shrink-0">
+                  <Sparkles className="w-4 h-4 text-black dark:text-white" />
+                </div>
+                <div>
+                  <h5 className={`text-xs font-black uppercase tracking-wider ${isDark ? 'text-white' : 'text-black'}`}>
+                    Campanha Promocional por Tempo Limitado
+                  </h5>
+                  <p className={`text-xs ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                    Quando ativa e dentro da validade, substitui os valores exibidos e cobrados sem perder a tabela oficial.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2.5 self-start sm:self-auto shrink-0">
+                <span
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-bold border ${
+                    !promocaoAssinaturaAtiva
+                      ? 'bg-slate-200 text-slate-900 border-slate-300 dark:bg-slate-800 dark:text-slate-300 dark:border-slate-700'
+                      : promocaoExpiradaNoPainel
+                        ? 'bg-amber-200 text-black border-amber-400 dark:bg-amber-500/20 dark:text-amber-300 dark:border-amber-500/40'
+                        : 'bg-emerald-300 text-black border-emerald-400 dark:bg-emerald-600 dark:text-white dark:border-emerald-500'
+                  }`}
+                >
+                  {!promocaoAssinaturaAtiva
+                    ? 'Inativa'
+                    : promocaoExpiradaNoPainel
+                      ? 'Expirada — cobrando tabela oficial'
+                      : promocaoValidadeFormatada
+                        ? `Ativa até ${promocaoValidadeFormatada}`
+                        : 'Ativa (sem data limite)'}
+                </span>
+
+                <label className="inline-flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={promocaoAssinaturaAtiva}
+                    onChange={(e) => setPromocaoAssinaturaAtiva(e.target.checked)}
+                    className="sr-only"
+                  />
+                  <span
+                    className={`relative inline-flex h-6 w-11 items-center rounded-full transition-colors border ${
+                      promocaoAssinaturaAtiva
+                        ? 'bg-emerald-500 border-emerald-600'
+                        : 'bg-slate-300 dark:bg-slate-700 border-slate-400 dark:border-slate-600'
+                    }`}
+                  >
+                    <span
+                      className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                        promocaoAssinaturaAtiva ? 'translate-x-6' : 'translate-x-1'
+                      }`}
+                    />
+                  </span>
+                  <span className={`text-xs font-bold ${isDark ? 'text-white' : 'text-black'}`}>
+                    Ativar Preço Promocional
+                  </span>
+                </label>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+              <div
+                className={`p-3 rounded-xl border space-y-1 ${
+                  isDark ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'
+                }`}
+              >
+                <label className={`text-xs font-bold block ${isDark ? 'text-slate-200' : 'text-black'}`}>
+                  Selo / Título da Promoção
+                </label>
+                <input
+                  type="text"
+                  maxLength={100}
+                  value={promocaoTitulo}
+                  onChange={(e) => setPromocaoTitulo(e.target.value)}
+                  placeholder="Oferta Especial de Lançamento"
+                  className={`w-full px-3 py-2 rounded-xl text-xs font-bold outline-hidden border ${
+                    isDark
+                      ? 'bg-slate-950 border-slate-700 text-white focus:border-emerald-500'
+                      : 'bg-white border-slate-300 text-slate-900 focus:border-emerald-500'
+                  }`}
+                />
+              </div>
+
+              <div
+                className={`p-3 rounded-xl border space-y-1 ${
+                  isDark ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'
+                }`}
+              >
+                <label className={`text-xs font-bold block ${isDark ? 'text-slate-200' : 'text-black'}`}>
+                  Plano Anual Promocional (Mensal Ref. R$)
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3 top-2 text-xs text-black dark:text-slate-300 font-bold">R$</span>
+                  <input
+                    type="number"
+                    step="0.10"
+                    min="0"
+                    value={promocaoValorMensalAnual}
+                    onChange={(e) => setPromocaoValorMensalAnual(e.target.value)}
+                    placeholder="Ex: 99.90"
+                    className={`w-full pl-9 pr-3 py-2 rounded-xl text-xs font-bold outline-hidden border ${
+                      isDark
+                        ? 'bg-slate-950 border-slate-700 text-white focus:border-emerald-500'
+                        : 'bg-white border-slate-300 text-slate-900 focus:border-emerald-500'
+                    }`}
+                  />
+                </div>
+                <p className={`text-[11px] font-semibold mt-1 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                  {promoAnualCalculado > 0
+                    ? `Total Anual: R$ ${promoAnualCalculado.toFixed(2)}/ano • À vista PIX${aceitaDebito ? '/Débito' : ''}: R$ ${promoVistaPixDebitoCalculado.toFixed(2)}`
+                    : 'Total Anual Promocional Faturado calculado automaticamente (x 12)'}
+                </p>
+              </div>
+
+              <div
+                className={`p-3 rounded-xl border space-y-1 ${
+                  isDark ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'
+                }`}
+              >
+                <label className={`text-xs font-bold block ${isDark ? 'text-slate-200' : 'text-black'}`}>
+                  Plano Mensal Avulso Promocional (R$)
+                </label>
+                <div className="relative">
+                  <span className="absolute left-3 top-2 text-xs text-black dark:text-slate-300 font-bold">R$</span>
+                  <input
+                    type="number"
+                    step="0.10"
+                    min="0"
+                    value={promocaoValorMensalAvulso}
+                    onChange={(e) => setPromocaoValorMensalAvulso(e.target.value)}
+                    placeholder="Opcional"
+                    className={`w-full pl-9 pr-3 py-2 rounded-xl text-xs font-bold outline-hidden border ${
+                      isDark
+                        ? 'bg-slate-950 border-slate-700 text-white focus:border-emerald-500'
+                        : 'bg-white border-slate-300 text-slate-900 focus:border-emerald-500'
+                    }`}
+                  />
+                </div>
+                <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                  Opcional para o plano mensal sem fidelidade.
+                </p>
+              </div>
+
+              <div
+                className={`p-3 rounded-xl border space-y-1 ${
+                  isDark ? 'bg-slate-800 border-slate-700' : 'bg-white border-slate-200'
+                }`}
+              >
+                <label className={`text-xs font-bold block ${isDark ? 'text-slate-200' : 'text-black'}`}>
+                  Válido até
+                </label>
+                <input
+                  type="date"
+                  value={promocaoValidadeFim}
+                  onChange={(e) => setPromocaoValidadeFim(e.target.value)}
+                  className={`w-full px-3 py-2 rounded-xl text-xs font-bold outline-hidden border ${
+                    isDark
+                      ? 'bg-slate-950 border-slate-700 text-white focus:border-emerald-500'
+                      : 'bg-white border-slate-300 text-slate-900 focus:border-emerald-500'
+                  }`}
+                />
+                <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                  Após esta data o sistema retorna automaticamente à tabela oficial.
+                </p>
+              </div>
+            </div>
+          </div>
         </div>
 
         {/* Bloco 3: Regras de Checkout & Cartão */}
@@ -816,7 +1030,7 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
                   isDark ? 'text-slate-300' : 'text-black'
                 }`}
               >
-                Desconto PIX (%)
+                Desconto à Vista — PIX e Cartão de Débito (%)
               </label>
               <div className="relative">
                 <input
@@ -834,6 +1048,9 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
                 />
                 <Percent className="w-3.5 h-3.5 text-black dark:text-slate-300 absolute right-3 top-2.5" />
               </div>
+              <p className="text-[11px] leading-snug text-slate-700 dark:text-slate-300 mt-1">
+                Aplicado ao PIX e{aceitaDebito ? ' também ao Cartão de Débito' : ' (ative "Aceitar Débito" para incluir Cartão de Débito)'}.
+              </p>
             </div>
 
             <div
@@ -907,7 +1124,9 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
                 >
                   Aceitar Débito
                 </span>
-                <span className="text-sm leading-relaxed text-black dark:text-slate-300 block">Cartão de débito no MP</span>
+                <span className="text-sm leading-relaxed text-black dark:text-slate-300 block">
+                  Cartão de débito à vista no MP (mesmo desconto do PIX)
+                </span>
               </div>
               <input
                 type="checkbox"

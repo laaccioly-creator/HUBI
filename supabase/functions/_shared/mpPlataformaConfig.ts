@@ -27,11 +27,18 @@ export interface MpPlataformaConfig {
   mpWebhookSecret: string | null;
   valorMensalAnual: number;
   valorAnualTotal: number;
+  valorPlanoMensalAvulso: number;
   maxParcelasCartao: number;
   parcelasSemJuros: number;
   aceitaCartaoDebito: boolean;
   descontoPixPercentual: number;
   valorMinimoRecargaWhatsapp: number;
+  promocaoAssinaturaAtiva: boolean;
+  promocaoTitulo: string | null;
+  promocaoValorMensalAnual: number | null;
+  promocaoValorAnualTotal: number | null;
+  promocaoValorMensalAvulso: number | null;
+  promocaoValidadeFim: string | null;
 }
 
 export interface PerfilColetorMp {
@@ -67,11 +74,18 @@ export async function obterConfigMpPlataforma(supabaseAdmin: any): Promise<MpPla
     mpWebhookSecret: resolvidas.mercadoPago.webhookSecret,
     valorMensalAnual: resolvidas.comercial.valorMensalAnual,
     valorAnualTotal: resolvidas.comercial.valorAnualTotal,
+    valorPlanoMensalAvulso: resolvidas.comercial.valorPlanoMensalAvulso,
     maxParcelasCartao: resolvidas.comercial.maxParcelasCartao,
     parcelasSemJuros: resolvidas.comercial.parcelasSemJuros,
     aceitaCartaoDebito: resolvidas.comercial.aceitaCartaoDebito,
     descontoPixPercentual: resolvidas.comercial.descontoPixPercentual,
     valorMinimoRecargaWhatsapp: resolvidas.comercial.valorMinimoRecargaWhatsapp,
+    promocaoAssinaturaAtiva: resolvidas.comercial.promocaoAssinaturaAtiva,
+    promocaoTitulo: resolvidas.comercial.promocaoTitulo,
+    promocaoValorMensalAnual: resolvidas.comercial.promocaoValorMensalAnual,
+    promocaoValorAnualTotal: resolvidas.comercial.promocaoValorAnualTotal,
+    promocaoValorMensalAvulso: resolvidas.comercial.promocaoValorMensalAvulso,
+    promocaoValidadeFim: resolvidas.comercial.promocaoValidadeFim,
   };
 }
 

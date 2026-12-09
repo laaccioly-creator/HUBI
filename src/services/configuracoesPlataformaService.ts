@@ -15,11 +15,14 @@ import {
   setPublicAppUrlCache,
 } from '../utils/appUrl';
 
-const COLUNAS_COBRANCA_PUBLICAS =
+const COLUNAS_COBRANCA_PUBLICAS_BASE =
   'dias_trial, valor_mensal_anual, valor_anual_total, valor_plano_mensal_avulso, desconto_pix_percentual, aceita_cartao_debito, max_parcelas_cartao, parcelas_sem_juros';
 
+const COLUNAS_COBRANCA_PUBLICAS =
+  `${COLUNAS_COBRANCA_PUBLICAS_BASE}, promocao_assinatura_ativa, promocao_titulo, promocao_valor_mensal_anual, promocao_valor_anual_total, promocao_valor_mensal_avulso, promocao_validade_fim`;
+
 const COLUNAS_OPERACIONAIS_LOJISTA =
-  'id, dias_trial, valor_mensal_anual, valor_anual_total, valor_plano_mensal_avulso, desconto_pix_percentual, aceita_cartao_debito, max_parcelas_cartao, parcelas_sem_juros, email_super_admin, custo_disparo_whatsapp, valor_minimo_recarga_whatsapp, credito_bonus_trial_whatsapp, meta_phone_number_id, meta_waba_id, meta_access_token, meta_verify_token, url_publica_sistema, ambiente_global, mp_ambiente, mp_public_key, meta_hubi_faturamento, meta_hubi_vendas, meta_hubi_conversao_percentual, meta_hubi_max_nao_renovados, meta_hubi_lojas_ativas, meta_hubi_receita_whatsapp, atualizado_em, atualizado_por';
+  'id, dias_trial, valor_mensal_anual, valor_anual_total, valor_plano_mensal_avulso, desconto_pix_percentual, aceita_cartao_debito, max_parcelas_cartao, parcelas_sem_juros, promocao_assinatura_ativa, promocao_titulo, promocao_valor_mensal_anual, promocao_valor_anual_total, promocao_valor_mensal_avulso, promocao_validade_fim, email_super_admin, custo_disparo_whatsapp, valor_minimo_recarga_whatsapp, credito_bonus_trial_whatsapp, meta_phone_number_id, meta_waba_id, meta_access_token, meta_verify_token, url_publica_sistema, ambiente_global, mp_ambiente, mp_public_key, meta_hubi_faturamento, meta_hubi_vendas, meta_hubi_conversao_percentual, meta_hubi_max_nao_renovados, meta_hubi_lojas_ativas, meta_hubi_receita_whatsapp, atualizado_em, atualizado_por';
 
 const COLUNAS_SUPER_ADMIN_COMPLETAS = COLUNAS_OPERACIONAIS_LOJISTA;
 
@@ -93,6 +96,21 @@ const mapearLinhaPlataforma = (
     aceita_cartao_debito: Boolean(data.aceita_cartao_debito),
     max_parcelas_cartao: toNumberSafe(data.max_parcelas_cartao, 12),
     parcelas_sem_juros: toNumberSafe(data.parcelas_sem_juros, 12),
+    promocao_assinatura_ativa: Boolean(data.promocao_assinatura_ativa),
+    promocao_titulo: data.promocao_titulo ? String(data.promocao_titulo).trim() : 'Oferta Especial de Lançamento',
+    promocao_valor_mensal_anual:
+      data.promocao_valor_mensal_anual !== null && data.promocao_valor_mensal_anual !== undefined && Number(data.promocao_valor_mensal_anual) > 0
+        ? toNumberSafe(data.promocao_valor_mensal_anual, 0)
+        : null,
+    promocao_valor_anual_total:
+      data.promocao_valor_anual_total !== null && data.promocao_valor_anual_total !== undefined && Number(data.promocao_valor_anual_total) > 0
+        ? toNumberSafe(data.promocao_valor_anual_total, 0)
+        : null,
+    promocao_valor_mensal_avulso:
+      data.promocao_valor_mensal_avulso !== null && data.promocao_valor_mensal_avulso !== undefined && Number(data.promocao_valor_mensal_avulso) > 0
+        ? toNumberSafe(data.promocao_valor_mensal_avulso, 0)
+        : null,
+    promocao_validade_fim: data.promocao_validade_fim ? String(data.promocao_validade_fim).slice(0, 10) : null,
     email_super_admin: data.email_super_admin || EMAIL_SUPER_ADMIN_MESTRE,
     custo_disparo_whatsapp: toNumberSafe(data.custo_disparo_whatsapp, 0.15),
     valor_minimo_recarga_whatsapp: toNumberSafe(data.valor_minimo_recarga_whatsapp, 10.00),
@@ -128,6 +146,12 @@ export const CONFIG_PLATAFORMA_PADRAO: ConfiguracoesPlataformaHubi = {
   aceita_cartao_debito: true,
   max_parcelas_cartao: 12,
   parcelas_sem_juros: 12,
+  promocao_assinatura_ativa: false,
+  promocao_titulo: 'Oferta Especial de Lançamento',
+  promocao_valor_mensal_anual: null,
+  promocao_valor_anual_total: null,
+  promocao_valor_mensal_avulso: null,
+  promocao_validade_fim: null,
   email_super_admin: EMAIL_SUPER_ADMIN_MESTRE,
   custo_disparo_whatsapp: 0.15,
   valor_minimo_recarga_whatsapp: 10.00,
@@ -555,11 +579,21 @@ export const configuracoesPlataformaService = {
 
     const requisicao = (async (): Promise<Result<SystemBillingValues, DomainError>> => {
       try {
-        const { data, error } = await supabase
+        let { data, error } = await supabase
           .from('configuracoes_plataforma')
           .select(COLUNAS_COBRANCA_PUBLICAS)
           .eq('id', 1)
           .maybeSingle();
+
+        if (error && error.message?.includes('column')) {
+          const fallback = await supabase
+            .from('configuracoes_plataforma')
+            .select(COLUNAS_COBRANCA_PUBLICAS_BASE)
+            .eq('id', 1)
+            .maybeSingle();
+          data = fallback.data as any;
+          error = fallback.error;
+        }
 
         if (error || !data) {
           return err({

@@ -54,11 +54,18 @@ export interface CredenciaisPlataformaResolvidas {
   comercial: {
     valorMensalAnual: number;
     valorAnualTotal: number;
+    valorPlanoMensalAvulso: number;
     maxParcelasCartao: number;
     parcelasSemJuros: number;
     aceitaCartaoDebito: boolean;
     descontoPixPercentual: number;
     valorMinimoRecargaWhatsapp: number;
+    promocaoAssinaturaAtiva: boolean;
+    promocaoTitulo: string | null;
+    promocaoValorMensalAnual: number | null;
+    promocaoValorAnualTotal: number | null;
+    promocaoValorMensalAvulso: number | null;
+    promocaoValidadeFim: string | null;
   };
 }
 
@@ -94,10 +101,10 @@ function normalizarUrlPublica(urlRaw: unknown, supabaseEnvUrl?: string): string 
 }
 
 const COLUNAS_CONFIG_PLATAFORMA =
-  "ambiente_global, mp_ambiente, url_publica_sistema, mp_public_key, mp_access_token, mp_webhook_secret, valor_anual_total, valor_mensal_anual, max_parcelas_cartao, parcelas_sem_juros, aceita_cartao_debito, desconto_pix_percentual, valor_minimo_recarga_whatsapp";
+  "ambiente_global, mp_ambiente, url_publica_sistema, mp_public_key, mp_access_token, mp_webhook_secret, valor_anual_total, valor_mensal_anual, valor_plano_mensal_avulso, max_parcelas_cartao, parcelas_sem_juros, aceita_cartao_debito, desconto_pix_percentual, valor_minimo_recarga_whatsapp, promocao_assinatura_ativa, promocao_titulo, promocao_valor_mensal_anual, promocao_valor_anual_total, promocao_valor_mensal_avulso, promocao_validade_fim";
 
 const COLUNAS_CONFIG_LEGADO =
-  "mp_ambiente, mp_access_token, mp_public_key, mp_webhook_secret, valor_anual_total, valor_mensal_anual, max_parcelas_cartao, parcelas_sem_juros, aceita_cartao_debito, desconto_pix_percentual, valor_minimo_recarga_whatsapp";
+  "mp_ambiente, mp_access_token, mp_public_key, mp_webhook_secret, valor_anual_total, valor_mensal_anual, valor_plano_mensal_avulso, max_parcelas_cartao, parcelas_sem_juros, aceita_cartao_debito, desconto_pix_percentual, valor_minimo_recarga_whatsapp";
 
 const COLUNAS_CREDENCIAIS_PRIVADAS =
   "mp_prod_public_key, mp_prod_access_token, mp_prod_webhook_secret, ml_prod_client_id, ml_prod_client_secret, shopee_prod_partner_id, shopee_prod_partner_key, mp_sandbox_public_key, mp_sandbox_access_token, mp_sandbox_webhook_secret, ml_sandbox_client_id, ml_sandbox_client_secret, shopee_sandbox_partner_id, shopee_sandbox_partner_key, uber_sandbox_client_id, uber_sandbox_client_secret, uber_sandbox_customer_id, melhor_envio_sandbox_token";
@@ -347,6 +354,31 @@ export async function resolverCredenciaisPlataforma(
       ? Number(minRecargaRaw.toFixed(2))
       : 10.00;
 
+  const mensalAvulsoRaw = Number(cfg?.valor_plano_mensal_avulso);
+  const valorPlanoMensalAvulso =
+    Number.isFinite(mensalAvulsoRaw) && mensalAvulsoRaw >= 0
+      ? Number(mensalAvulsoRaw.toFixed(2))
+      : 69.90;
+
+  const promoMensalAnualRaw = Number(cfg?.promocao_valor_mensal_anual);
+  const promocaoValorMensalAnual =
+    Number.isFinite(promoMensalAnualRaw) && promoMensalAnualRaw > 0
+      ? Number(promoMensalAnualRaw.toFixed(2))
+      : null;
+
+  const promocaoValorAnualTotal =
+    promocaoValorMensalAnual !== null
+      ? Number((promocaoValorMensalAnual * 12).toFixed(2))
+      : null;
+
+  const promoMensalAvulsoRaw = Number(cfg?.promocao_valor_mensal_avulso);
+  const promocaoValorMensalAvulso =
+    Number.isFinite(promoMensalAvulsoRaw) && promoMensalAvulsoRaw > 0
+      ? Number(promoMensalAvulsoRaw.toFixed(2))
+      : null;
+
+  const promoValidadeStr = limparTexto(cfg?.promocao_validade_fim).slice(0, 10) || null;
+
   return {
     ambienteGlobal,
     isSandbox,
@@ -389,11 +421,18 @@ export async function resolverCredenciaisPlataforma(
     comercial: {
       valorMensalAnual,
       valorAnualTotal,
+      valorPlanoMensalAvulso,
       maxParcelasCartao,
       parcelasSemJuros,
       aceitaCartaoDebito: cfg?.aceita_cartao_debito !== false,
       descontoPixPercentual,
       valorMinimoRecargaWhatsapp,
+      promocaoAssinaturaAtiva: Boolean(cfg?.promocao_assinatura_ativa),
+      promocaoTitulo: limparTexto(cfg?.promocao_titulo) || null,
+      promocaoValorMensalAnual,
+      promocaoValorAnualTotal,
+      promocaoValorMensalAvulso,
+      promocaoValidadeFim: promoValidadeStr,
     },
   };
 }

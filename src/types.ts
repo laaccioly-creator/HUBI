@@ -249,6 +249,12 @@ export interface ConfiguracoesPlataformaHubi {
   aceita_cartao_debito: boolean;
   max_parcelas_cartao: number;
   parcelas_sem_juros: number;
+  promocao_assinatura_ativa?: boolean;
+  promocao_titulo?: string | null;
+  promocao_valor_mensal_anual?: number | null;
+  promocao_valor_anual_total?: number | null;
+  promocao_valor_mensal_avulso?: number | null;
+  promocao_validade_fim?: string | null;
   email_super_admin: string;
   custo_disparo_whatsapp: number;
   valor_minimo_recarga_whatsapp: number;
