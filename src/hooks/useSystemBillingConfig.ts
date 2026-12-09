@@ -46,19 +46,28 @@ export function useSystemBillingConfig(): UseSystemBillingConfigReturn {
   });
 
   const carregar = useCallback(async (forcarAtualizacao = false): Promise<void> => {
-    if (forcarAtualizacao || !configuracoesPlataformaService.obterCacheConfiguracaoCobranca()) {
-      setEstado((prev) => ({ ...prev, isLoading: true, error: null }));
+    const cacheAtual = configuracoesPlataformaService.obterCacheConfiguracaoCobranca();
+    if (!cacheAtual) {
+      setEstado((prev) => ({
+        ...prev,
+        isLoading: prev.values.valorMensalAnual <= 0,
+        error: null,
+      }));
     }
 
     const resultado = await configuracoesPlataformaService.obterConfiguracaoCobranca(forcarAtualizacao);
     if (resultado.ok) {
       setEstado({ values: resultado.data, isLoading: false, error: null });
     } else {
-      setEstado({
-        values: VALORES_INICIAIS_VAZIOS,
-        isLoading: false,
-        error: resultado.error.mensagem,
-      });
+      setEstado((prev) =>
+        prev.values.valorMensalAnual > 0
+          ? { values: prev.values, isLoading: false, error: null }
+          : {
+              values: VALORES_INICIAIS_VAZIOS,
+              isLoading: false,
+              error: resultado.error.mensagem,
+            }
+      );
     }
   }, []);
 
@@ -66,22 +75,30 @@ export function useSystemBillingConfig(): UseSystemBillingConfigReturn {
     let ativo = true;
 
     const executarLeitura = async (forcarAtualizacao: boolean) => {
-      if (forcarAtualizacao || !configuracoesPlataformaService.obterCacheConfiguracaoCobranca()) {
-        if (ativo) {
-          setEstado((prev) => ({ ...prev, isLoading: true, error: null }));
-        }
+      const cacheAtual = configuracoesPlataformaService.obterCacheConfiguracaoCobranca();
+      if (!cacheAtual && ativo) {
+        setEstado((prev) => ({
+          ...prev,
+          isLoading: prev.values.valorMensalAnual <= 0,
+          error: null,
+        }));
       }
+
       const resultado = await configuracoesPlataformaService.obterConfiguracaoCobranca(forcarAtualizacao);
       if (!ativo) return;
 
       if (resultado.ok) {
         setEstado({ values: resultado.data, isLoading: false, error: null });
       } else {
-        setEstado({
-          values: VALORES_INICIAIS_VAZIOS,
-          isLoading: false,
-          error: resultado.error.mensagem,
-        });
+        setEstado((prev) =>
+          prev.values.valorMensalAnual > 0
+            ? { values: prev.values, isLoading: false, error: null }
+            : {
+                values: VALORES_INICIAIS_VAZIOS,
+                isLoading: false,
+                error: resultado.error.mensagem,
+              }
+        );
       }
     };
 

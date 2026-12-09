@@ -56,9 +56,40 @@ export interface ResultadoTesteCredencialMp {
   isTestUser?: boolean;
 }
 
+const BILLING_CONFIG_SESSION_KEY = 'hubi_system_billing_config_v2';
+
 let billingConfigCache: SystemBillingValues | null = null;
 let billingConfigInFlight: Promise<Result<SystemBillingValues, DomainError>> | null = null;
 const billingConfigListeners = new Set<() => void>();
+
+const lerBillingCacheSessionStorage = (): SystemBillingValues | null => {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = window.sessionStorage.getItem(BILLING_CONFIG_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<SystemBillingValues>;
+    if (
+      !parsed ||
+      typeof parsed.valorMensalAnual !== 'number' ||
+      !Number.isFinite(parsed.valorMensalAnual) ||
+      parsed.valorMensalAnual <= 0
+    ) {
+      return null;
+    }
+    return parsed as SystemBillingValues;
+  } catch {
+    return null;
+  }
+};
+
+const salvarBillingCacheSessionStorage = (valores: SystemBillingValues): void => {
+  if (typeof window === 'undefined') return;
+  try {
+    window.sessionStorage.setItem(BILLING_CONFIG_SESSION_KEY, JSON.stringify(valores));
+  } catch {
+    // Silencioso caso sessionStorage esteja indisponível
+  }
+};
 
 const notificarListenersCobranca = () => {
   billingConfigListeners.forEach((listener) => {
@@ -538,18 +569,32 @@ export const configuracoesPlataformaService = {
   },
 
   /**
-   * Retorna o cache em memória já validado das configurações comerciais, caso exista.
+   * Retorna o cache em memória (ou hidratado de sessionStorage) já validado das configurações comerciais.
    */
   obterCacheConfiguracaoCobranca(): SystemBillingValues | null {
+    if (billingConfigCache) {
+      return billingConfigCache;
+    }
+    const doSession = lerBillingCacheSessionStorage();
+    if (doSession) {
+      billingConfigCache = doSession;
+    }
     return billingConfigCache;
   },
 
   /**
-   * Limpa o cache em memória das configurações comerciais (ex.: troca de sessão).
+   * Limpa o cache em memória e sessionStorage das configurações comerciais (ex.: troca de sessão).
    */
   limparCacheConfiguracaoCobranca(): void {
     billingConfigCache = null;
     billingConfigInFlight = null;
+    if (typeof window !== 'undefined') {
+      try {
+        window.sessionStorage.removeItem(BILLING_CONFIG_SESSION_KEY);
+      } catch {
+        // Silencioso
+      }
+    }
   },
 
   /**
@@ -569,8 +614,9 @@ export const configuracoesPlataformaService = {
   async obterConfiguracaoCobranca(
     forcarAtualizacao = false
   ): Promise<Result<SystemBillingValues, DomainError>> {
-    if (!forcarAtualizacao && billingConfigCache) {
-      return { ok: true, data: billingConfigCache };
+    const emCache = !forcarAtualizacao ? this.obterCacheConfiguracaoCobranca() : null;
+    if (emCache) {
+      return { ok: true, data: emCache };
     }
 
     if (!forcarAtualizacao && billingConfigInFlight) {
@@ -605,6 +651,7 @@ export const configuracoesPlataformaService = {
         const validado = validarConfiguracaoCobrancaPlataforma(data);
         if (validado.ok) {
           billingConfigCache = validado.data;
+          salvarBillingCacheSessionStorage(validado.data);
         }
         return validado;
       } catch {
