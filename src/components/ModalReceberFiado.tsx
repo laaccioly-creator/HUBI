@@ -21,6 +21,8 @@ import { dashboardJevService } from '../services/dashboardJevService';
 import { obterDataOperacaoISO } from '../utils/dataOperacao';
 import { whatsappWalletService } from '../services/whatsappWalletService';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
+import { useStatusCaixaAtivo } from '../hooks/useStatusCaixaAtivo';
+import { ModalCaixaFechadoAviso } from './caixa/ModalCaixaFechadoAviso';
 import { normalizarTelefoneComDDI } from '../utils/formatters';
 
 export interface ModalReceberFiadoProps {
@@ -56,6 +58,8 @@ export const ModalReceberFiado: React.FC<ModalReceberFiadoProps> = ({
   const [valorTotalReceber, setValorTotalReceber] = useState<number>(0);
   const [linhasRecebimento, setLinhasRecebimento] = useState<LinhaRecebimentoFiado[]>([]);
   const [processandoRecebimento, setProcessandoRecebimento] = useState<boolean>(false);
+  const [modalCaixaFechadoAberto, setModalCaixaFechadoAberto] = useState<boolean>(false);
+  const { temCaixaAberto, recarregar: recarregarStatusCaixa } = useStatusCaixaAtivo();
 
   useRegisterOverlay(isOpen, onClose, 'modal-receber-fiado', 'modal');
 
@@ -222,6 +226,15 @@ export const ModalReceberFiado: React.FC<ModalReceberFiadoProps> = ({
     if (Math.abs(diferencaRecebimento) > 0.05) {
       mostrarAviso(`A soma dos meios de pagamento (R$ ${totalLinhasRecebimento.toFixed(2)}) difere do valor total a receber (R$ ${valorTotalReceber.toFixed(2)}).`);
       return;
+    }
+
+    if (!temCaixaAberto) {
+      const sessaoAtual = await caixaService.obterQualquerSessaoAtiva(loja.id);
+      if (!sessaoAtual) {
+        setModalCaixaFechadoAberto(true);
+        return;
+      }
+      void recarregarStatusCaixa();
     }
 
     try {
@@ -649,6 +662,15 @@ export const ModalReceberFiado: React.FC<ModalReceberFiadoProps> = ({
             )}
           </button>
         </div>
+
+        <ModalCaixaFechadoAviso
+          isOpen={modalCaixaFechadoAberto}
+          onClose={() => setModalCaixaFechadoAberto(false)}
+          onCaixaAberto={() => {
+            void recarregarStatusCaixa();
+          }}
+          mensagemCustomizada="Caixa Fechado: Não é possível receber pagamentos de fiado sem um caixa aberto."
+        />
       </div>
     </div>
   );

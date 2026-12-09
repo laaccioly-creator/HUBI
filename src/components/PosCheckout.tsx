@@ -47,6 +47,8 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { usePermissions } from '../hooks/usePermissions';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
+import { useStatusCaixaAtivo } from '../hooks/useStatusCaixaAtivo';
+import { ModalCaixaFechadoAviso } from './caixa/ModalCaixaFechadoAviso';
 import { useCart, FORMA_ENTREGA_RETIRADA_PADRAO, CartItem } from '../contexts/CartContext';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -226,6 +228,24 @@ export const PosCheckout: React.FC = () => {
   const isDark = tema === 'dark';
   const permissions = usePermissions();
   const { mostrarSucesso, mostrarAviso, mostrarErro, mostrarToast, setTemAlteracoesNaoSalvas, verificarSaidaComConfirmacao } = useFeedbackModal();
+  const {
+    temCaixaAberto,
+    carregando: carregandoStatusCaixa,
+    recarregar: recarregarStatusCaixa
+  } = useStatusCaixaAtivo();
+  const [modalCaixaFechadoPdvAberto, setModalCaixaFechadoPdvAberto] = useState<boolean>(false);
+  const avisoEntradaCaixaMostradoRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (carregandoStatusCaixa) return;
+    if (!temCaixaAberto && !avisoEntradaCaixaMostradoRef.current) {
+      avisoEntradaCaixaMostradoRef.current = true;
+      setModalCaixaFechadoPdvAberto(true);
+    } else if (temCaixaAberto) {
+      setModalCaixaFechadoPdvAberto(false);
+    }
+  }, [carregandoStatusCaixa, temCaixaAberto]);
+
   const cart = useCart();
   const {
     itens: rawItens,
@@ -2052,6 +2072,14 @@ export const PosCheckout: React.FC = () => {
     if ((itens?.length || 0) === 0) {
       mostrarAviso('O carrinho está vazio. Adicione produtos antes de fechar a venda.');
       return;
+    }
+    if (!temCaixaAberto) {
+      const sessaoAtual = await caixaService.obterQualquerSessaoAtiva(loja.id);
+      if (!sessaoAtual) {
+        setModalCaixaFechadoPdvAberto(true);
+        return;
+      }
+      void recarregarStatusCaixa();
     }
     if (pedidoEmEdicao?.status === 'cancelado') {
       mostrarAviso('Este pedido foi cancelado e não permite modificações.', 'Ação Bloqueada');
@@ -4924,6 +4952,16 @@ export const PosCheckout: React.FC = () => {
           onFeedbackErro={(msg) => mostrarErro(msg)}
         />
       )}
+
+      {/* Modal de Governança: Caixa Fechado no PDV */}
+      <ModalCaixaFechadoAviso
+        isOpen={modalCaixaFechadoPdvAberto}
+        onClose={() => setModalCaixaFechadoPdvAberto(false)}
+        onCaixaAberto={() => {
+          void recarregarStatusCaixa();
+        }}
+        mensagemCustomizada="Caixa Fechado: Não é possível registrar vendas no balcão sem um caixa aberto."
+      />
     </div>
   );
 };

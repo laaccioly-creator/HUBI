@@ -24,6 +24,8 @@ import { PrintService } from '../services/printService';
 import { SyncService } from '../services/syncService';
 import { audioService } from '../services/audioService';
 import { caixaService } from '../services/caixaService';
+import { useStatusCaixaAtivo } from '../hooks/useStatusCaixaAtivo';
+import { ModalCaixaFechadoAviso } from './caixa/ModalCaixaFechadoAviso';
 import { CadernetaService } from '../services/cadernetaService';
 import { dashboardJevService } from '../services/dashboardJevService';
 import { obterDataOperacaoISO } from '../utils/dataOperacao';
@@ -154,6 +156,8 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
   const [pedidoLocal, setPedidoLocal] = useState<Pedido | null>(pedido);
   const [modalDefinirEnvioAberto, setModalDefinirEnvioAberto] = useState<boolean>(false);
   const [agendaPendenteGerenciaDb, setAgendaPendenteGerenciaDb] = useState<boolean>(false);
+  const [modalCaixaFechadoAberto, setModalCaixaFechadoAberto] = useState<boolean>(false);
+  const { temCaixaAberto, recarregar: recarregarStatusCaixa } = useStatusCaixaAtivo();
   const inputPrimeiroValorRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -782,6 +786,15 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
         setErroMsg(`O valor na Caderneta (${formatarMoeda(totalCaderneta)}) excede o limite disponível de ${formatarMoeda(limiteDisponivelCaderneta)}.`);
         return;
       }
+    }
+
+    if (loja?.id && !temCaixaAberto) {
+      const sessaoAtual = await caixaService.obterQualquerSessaoAtiva(loja.id);
+      if (!sessaoAtual) {
+        setModalCaixaFechadoAberto(true);
+        return;
+      }
+      void recarregarStatusCaixa();
     }
 
     setProcessando(true);
@@ -1813,6 +1826,15 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
             }}
           />
         )}
+
+        <ModalCaixaFechadoAviso
+          isOpen={modalCaixaFechadoAberto}
+          onClose={() => setModalCaixaFechadoAberto(false)}
+          onCaixaAberto={() => {
+            void recarregarStatusCaixa();
+          }}
+          mensagemCustomizada="Caixa Fechado: Não é possível concluir recebimentos presenciais sem um caixa aberto."
+        />
       </div>
     </div>
   );

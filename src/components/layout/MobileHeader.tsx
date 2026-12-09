@@ -2,6 +2,7 @@ import React from 'react';
 import { ArrowLeft, Menu } from 'lucide-react';
 import { useMenu } from '../../contexts/MenuContext';
 import { useGlobalNavigation } from '../../hooks/useGlobalNavigation';
+import { BadgeStatusCaixaTopo } from '../caixa/BadgeStatusCaixaTopo';
 
 export interface MobileHeaderProps {
   titulo: React.ReactNode;
@@ -94,12 +95,11 @@ export const MobileHeader: React.FC<MobileHeaderProps> = ({
         </div>
       </div>
 
-      {/* Bloco Direita: Ações Contextuais (Filtros, Novo, Status) */}
-      {acoesDireita && (
-        <div className="flex items-center gap-2 shrink-0">
-          {acoesDireita}
-        </div>
-      )}
+      {/* Bloco Direita: Status do Caixa & Ações Contextuais */}
+      <div className="flex items-center gap-1.5 shrink-0">
+        <BadgeStatusCaixaTopo compacto />
+        {acoesDireita}
+      </div>
     </header>
   );
 };

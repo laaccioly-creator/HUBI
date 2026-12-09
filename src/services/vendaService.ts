@@ -127,6 +127,12 @@ export class VendaService {
       throw new Error('O carrinho não possui itens para fechamento de venda.');
     }
 
+    // Validação defensiva: vendas presenciais do PDV exigem caixa ABERTO na loja
+    const origemEfetiva = (pedidoEmEdicao?.origem || 'pdv_desktop').toLowerCase();
+    if (origemEfetiva.startsWith('pdv')) {
+      await caixaService.exigirSessaoAbertaLoja(lojaId, 'vendas presenciais no balcão');
+    }
+
     // Idempotência preventiva
     if (clientRequestId && !pedidoEmEdicao?.id) {
       // clientRequestId tratado em memória no ciclo de checkout

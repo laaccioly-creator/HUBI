@@ -67,6 +67,7 @@ import {
 } from '../../services/whatsappWalletService';
 import { formatarMoeda as formatCurrency } from '../../utils/formatters';
 import { ModalQuestionarioOnboarding } from '../onboarding/ModalQuestionarioOnboarding';
+import { BadgeStatusCaixaTopo } from '../caixa/BadgeStatusCaixaTopo';
 import {
   avaliarProgressoCompletoOnboarding,
   obterRetornoOnboardingAtivo,
@@ -1003,6 +1004,7 @@ export const AppLayout: React.FC = () => {
 
           {/* LADO DIREITO: MENU DO USUÁRIO & ALTERNADOR DE TEMA */}
           <div className="flex items-center gap-1.5 shrink-0 justify-end">
+            <BadgeStatusCaixaTopo />
             {/* Alternador Rápido de Tema (Sol / Lua) */}
             <button
               type="button"

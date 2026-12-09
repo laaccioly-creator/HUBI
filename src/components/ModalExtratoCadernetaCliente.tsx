@@ -17,6 +17,9 @@ import { Cliente, CadernetaLancamento, Pedido } from '../types';
 import { CadernetaService, ResumoCadernetaCliente } from '../services/cadernetaService';
 import { formatarMoeda, normalizarTelefoneComDDI } from '../utils/formatters';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
+import { useStatusCaixaAtivo } from '../hooks/useStatusCaixaAtivo';
+import { caixaService } from '../services/caixaService';
+import { ModalCaixaFechadoAviso } from './caixa/ModalCaixaFechadoAviso';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
@@ -54,6 +57,8 @@ export const ModalExtratoCadernetaCliente: React.FC<ModalExtratoCadernetaCliente
   const [processandoConferenciaId, setProcessandoConferenciaId] = useState<string | null>(null);
   const [comprovanteVisualizandoUrl, setComprovanteVisualizandoUrl] = useState<string | null>(null);
   const [pedidoReciboModal, setPedidoReciboModal] = useState<Pedido | null>(null);
+  const [modalCaixaFechadoAberto, setModalCaixaFechadoAberto] = useState<boolean>(false);
+  const { temCaixaAberto, recarregar: recarregarStatusCaixa } = useStatusCaixaAtivo();
 
   useRegisterOverlay(isOpen, onClose, 'modal-extrato-caderneta-cliente', 'modal');
   useRegisterOverlay(Boolean(comprovanteVisualizandoUrl), () => setComprovanteVisualizandoUrl(null), 'modal-comprovante-caderneta', 'modal');
@@ -90,6 +95,14 @@ export const ModalExtratoCadernetaCliente: React.FC<ModalExtratoCadernetaCliente
 
   const handleConfirmarRecebimentoPendente = async (lanc: CadernetaLancamento) => {
     if (!loja?.id) return;
+    if (!temCaixaAberto) {
+      const sessaoAtual = await caixaService.obterQualquerSessaoAtiva(loja.id);
+      if (!sessaoAtual) {
+        setModalCaixaFechadoAberto(true);
+        return;
+      }
+      void recarregarStatusCaixa();
+    }
     try {
       setProcessandoConferenciaId(lanc.id);
       const res = await CadernetaService.confirmarLiquidacaoPendente({
@@ -641,6 +654,15 @@ export const ModalExtratoCadernetaCliente: React.FC<ModalExtratoCadernetaCliente
           pedido={pedidoReciboModal}
           loja={loja}
           onClose={() => setPedidoReciboModal(null)}
+        />
+
+        <ModalCaixaFechadoAviso
+          isOpen={modalCaixaFechadoAberto}
+          onClose={() => setModalCaixaFechadoAberto(false)}
+          onCaixaAberto={() => {
+            void recarregarStatusCaixa();
+          }}
+          mensagemCustomizada="Caixa Fechado: Não é possível confirmar recebimento na caderneta sem um caixa aberto."
         />
       </div>
     </div>

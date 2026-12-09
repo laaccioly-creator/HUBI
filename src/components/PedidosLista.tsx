@@ -115,6 +115,8 @@ import {
 
 import { orderGuardJevService, RestricaoOperacionalPedido } from '../services/orderGuardJevService';
 import { caixaService } from '../services/caixaService';
+import { useStatusCaixaAtivo } from '../hooks/useStatusCaixaAtivo';
+import { ModalCaixaFechadoAviso } from './caixa/ModalCaixaFechadoAviso';
 
 type OrdenacaoCampo = 'data' | 'valor' | 'codigo';
 type OrdenacaoDirecao = 'asc' | 'desc';
@@ -579,6 +581,8 @@ export const PedidosLista: React.FC = () => {
   const { carregarPedidoParaEdicao } = useCart();
   const navigate = useNavigate();
   const { mostrarSucesso, mostrarAviso, mostrarErro, mostrarToast } = useFeedbackModal();
+  const { temCaixaAberto, recarregar: recarregarStatusCaixa } = useStatusCaixaAtivo();
+  const [modalCaixaFechadoAberto, setModalCaixaFechadoAberto] = useState<boolean>(false);
 
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
   const pedidosRef = useRef<Pedido[]>([]);
@@ -2866,6 +2870,14 @@ export const PedidosLista: React.FC = () => {
   // Concluir Venda (TELA005)
   const handleConfirmarConcluirVenda = async () => {
     if (!pedidoSelecionado || !loja?.id) return;
+    if (pedidoSelecionado.status_pagamento !== 'pago' && !temCaixaAberto) {
+      const sessaoAtual = await caixaService.obterQualquerSessaoAtiva(loja.id);
+      if (!sessaoAtual) {
+        setModalCaixaFechadoAberto(true);
+        return;
+      }
+      void recarregarStatusCaixa();
+    }
     setSalvandoConclusao(true);
 
     try {
@@ -6274,6 +6286,16 @@ export const PedidosLista: React.FC = () => {
         isOpen={Boolean(pedidoComprovanteModal)}
         pedido={pedidoComprovanteModal}
         onClose={() => setPedidoComprovanteModal(null)}
+      />
+
+      {/* Modal de Governança: Caixa Fechado para Recebimento Presencial */}
+      <ModalCaixaFechadoAviso
+        isOpen={modalCaixaFechadoAberto}
+        onClose={() => setModalCaixaFechadoAberto(false)}
+        onCaixaAberto={() => {
+          void recarregarStatusCaixa();
+        }}
+        mensagemCustomizada="Caixa Fechado: Não é possível receber o pagamento presencial deste pedido sem um caixa aberto."
       />
     </>
   );

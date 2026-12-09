@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   DollarSign,
   Plus,
@@ -62,6 +62,7 @@ import { PrintService } from '../services/printService';
 import { caixaService } from '../services/caixaService';
 import { financeExportService } from '../services/financeExportService';
 import { FinancasMobile } from './FinancasMobile';
+import { ModalCaixaFechadoAviso } from './caixa/ModalCaixaFechadoAviso';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { obterDataOperacao, obterDataOperacaoISO, obterDataOperacaoYMD, formatarDataLocalYMD } from '../utils/dataOperacao';
 import { formatarDataLocal, formatarHoraLocal, formatarDataHoraLocal, obterDataLocalYYYYMMDD } from '../utils/dateTime';
@@ -213,6 +214,22 @@ export const FinancasCaixa: React.FC = () => {
   const [modalAberturaCaixa, setModalAberturaCaixa] = useState<boolean>(false);
   const [fundoTroco, setFundoTroco] = useState<string>('');
   const [abrindoCaixa, setAbrindoCaixa] = useState<boolean>(false);
+  const [searchParams, setSearchParams] = useSearchParams();
+  const [modalCaixaFechadoFinancas, setModalCaixaFechadoFinancas] = useState<{
+    aberto: boolean;
+    mensagem: string;
+  }>({ aberto: false, mensagem: '' });
+
+  const exigirCaixaAbertoParaMovimentacao = (acaoNome: string): boolean => {
+    if (sessaoAtiva?.id && sessaoAtiva.status === 'ABERTO') {
+      return true;
+    }
+    setModalCaixaFechadoFinancas({
+      aberto: true,
+      mensagem: `Caixa Fechado: Não é possível registrar ${acaoNome} sem um caixa aberto.`
+    });
+    return false;
+  };
 
   const abrirModalAberturaCaixa = () => {
     setFundoTroco('');
@@ -401,7 +418,7 @@ export const FinancasCaixa: React.FC = () => {
       }
 
       if (sessaoRes.status === 'fulfilled') {
-        const sessao = sessaoRes.value;
+        const sessao = sessaoRes.value || (await caixaService.obterQualquerSessaoAtiva(loja.id));
         setSessaoAtiva(sessao);
         if (sessao) {
           if (sessao.terminal_id && sessao.terminal_id !== terminalId) {
@@ -436,6 +453,33 @@ export const FinancasCaixa: React.FC = () => {
   useEffect(() => {
     carregarFinanceiro();
   }, [loja?.id, terminalId, filtrosHistorico.dataInicio, filtrosHistorico.dataFim, filtrosHistorico.usuarioId, filtrosHistorico.statusDiferenca]);
+
+  // Processa atalhos de URL (?acao=abrir_caixa ou ?acao=fechar_caixa) acionados pelo badge do cabeçalho
+  useEffect(() => {
+    const acao = searchParams.get('acao');
+    if (!acao || carregando) return;
+
+    const proximoParams = new URLSearchParams(searchParams);
+    proximoParams.delete('acao');
+
+    if (acao === 'fechar_caixa') {
+      setSearchParams(proximoParams, { replace: true });
+      if (sessaoAtiva?.id) {
+        setModalFechamentoCego(true);
+      } else {
+        mostrarAviso('Não há nenhuma sessão de caixa aberta para fechar no momento.');
+      }
+    } else if (acao === 'abrir_caixa') {
+      setSearchParams(proximoParams, { replace: true });
+      if (!sessaoAtiva?.id) {
+        if (permissions.podeAbrirFecharCaixa) {
+          abrirModalAberturaCaixa();
+        } else {
+          mostrarAviso('Você não possui permissão para abrir o caixa.', 'Acesso Restrito');
+        }
+      }
+    }
+  }, [searchParams, carregando, sessaoAtiva?.id, permissions.podeAbrirFecharCaixa]);
 
   // Abrir Modal de Nova Despesa (Paga)
   const abrirModalNovaDespesa = () => {
@@ -512,6 +556,15 @@ export const FinancasCaixa: React.FC = () => {
       }
 
       const ehPendente = statusLancamento === 'pendente';
+
+      if (!ehPendente && formaPagamentoDespesa === 'dinheiro' && !sessaoAtiva?.id) {
+        setSalvandoDespesa(false);
+        setModalCaixaFechadoFinancas({
+          aberto: true,
+          mensagem: 'Caixa Fechado: Não é possível lançar despesa paga com dinheiro da gaveta sem um caixa aberto.'
+        });
+        return;
+      }
 
       if (transacaoEditando && transacaoEditando.id) {
         // MODO ATUALIZAÇÃO (UPDATE)
@@ -648,8 +701,16 @@ export const FinancasCaixa: React.FC = () => {
     if (!tr?.id || !loja?.id) return;
 
     try {
-      setModalBaixarConta(prev => ({ ...prev, processando: true }));
       const forma = modalBaixarConta.formaPagamento || 'dinheiro';
+      if (forma === 'dinheiro' && !sessaoAtiva?.id) {
+        setModalCaixaFechadoFinancas({
+          aberto: true,
+          mensagem: 'Caixa Fechado: Não é possível baixar uma conta paga com dinheiro da gaveta sem um caixa aberto.'
+        });
+        return;
+      }
+
+      setModalBaixarConta(prev => ({ ...prev, processando: true }));
       const dataIso = modalBaixarConta.dataPagamento
         ? gerarDataIsoOperacional(modalBaixarConta.dataPagamento)
         : obterDataOperacaoISO();
@@ -1722,9 +1783,15 @@ export const FinancasCaixa: React.FC = () => {
           filtrosHistorico={filtrosHistorico}
           setFiltrosHistorico={setFiltrosHistorico}
           onAbrirCaixa={abrirModalAberturaCaixa}
-          onSuprimento={() => setModalSuprimento(true)}
-          onSangria={() => setModalSangria(true)}
-          onDespesaGaveta={() => setModalDespesaRapida(true)}
+          onSuprimento={() => {
+            if (exigirCaixaAbertoParaMovimentacao('suprimento de caixa')) setModalSuprimento(true);
+          }}
+          onSangria={() => {
+            if (exigirCaixaAbertoParaMovimentacao('sangria de caixa')) setModalSangria(true);
+          }}
+          onDespesaGaveta={() => {
+            if (exigirCaixaAbertoParaMovimentacao('despesa de gaveta')) setModalDespesaRapida(true);
+          }}
           onFechamentoCego={() => setModalFechamentoCego(true)}
           onNovaDespesa={abrirModalNovaDespesa}
           onNovaContaPagar={abrirModalNovaContaPagar}
@@ -1781,7 +1848,9 @@ export const FinancasCaixa: React.FC = () => {
                     <>
                       <button
                         type="button"
-                        onClick={() => setModalSuprimento(true)}
+                        onClick={() => {
+                          if (exigirCaixaAbertoParaMovimentacao('suprimento de caixa')) setModalSuprimento(true);
+                        }}
                         className={`px-3.5 py-2 rounded-xl text-sm flex items-center gap-1.5 transition cursor-pointer shadow-xs ${classeBotaoNeutroClaro}`}
                         title="Adicionar Troco Extra na Gaveta"
                       >
@@ -1791,7 +1860,9 @@ export const FinancasCaixa: React.FC = () => {
 
                       <button
                         type="button"
-                        onClick={() => setModalSangria(true)}
+                        onClick={() => {
+                          if (exigirCaixaAbertoParaMovimentacao('sangria de caixa')) setModalSangria(true);
+                        }}
                         className={`px-3.5 py-2 rounded-xl text-sm flex items-center gap-1.5 transition cursor-pointer shadow-xs ${classeBotaoNeutroClaro}`}
                         title="Retirar Dinheiro para o Cofre"
                       >
@@ -1801,7 +1872,9 @@ export const FinancasCaixa: React.FC = () => {
 
                       <button
                         type="button"
-                        onClick={() => setModalDespesaRapida(true)}
+                        onClick={() => {
+                          if (exigirCaixaAbertoParaMovimentacao('despesa de gaveta')) setModalDespesaRapida(true);
+                        }}
                         className={`px-3.5 py-2 rounded-xl text-sm flex items-center gap-1.5 transition cursor-pointer shadow-xs ${classeBotaoNeutroClaro}`}
                         title="Despesa Paga com Dinheiro da Gaveta"
                       >
@@ -2480,21 +2553,27 @@ export const FinancasCaixa: React.FC = () => {
                               <div className="flex items-center gap-2">
                                 <button
                                   type="button"
-                                  onClick={() => setModalSuprimento(true)}
+                                  onClick={() => {
+                                    if (exigirCaixaAbertoParaMovimentacao('suprimento de caixa')) setModalSuprimento(true);
+                                  }}
                                   className={`px-3 py-1.5 text-xs rounded-xl cursor-pointer shadow-xs transition ${classeBotaoNeutroClaro}`}
                                 >
                                   + Suprimento
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setModalSangria(true)}
+                                  onClick={() => {
+                                    if (exigirCaixaAbertoParaMovimentacao('sangria de caixa')) setModalSangria(true);
+                                  }}
                                   className={`px-3 py-1.5 text-xs rounded-xl cursor-pointer shadow-xs transition ${classeBotaoNeutroClaro}`}
                                 >
                                   - Sangria
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => setModalDespesaRapida(true)}
+                                  onClick={() => {
+                                    if (exigirCaixaAbertoParaMovimentacao('despesa de gaveta')) setModalDespesaRapida(true);
+                                  }}
                                   className={`px-3 py-1.5 text-xs rounded-xl cursor-pointer shadow-xs transition ${classeBotaoNeutroClaro}`}
                                 >
                                   - Despesa
@@ -4775,6 +4854,15 @@ export const FinancasCaixa: React.FC = () => {
             </div>
           </div>
         )}
+
+      <ModalCaixaFechadoAviso
+        isOpen={modalCaixaFechadoFinancas.aberto}
+        onClose={() => setModalCaixaFechadoFinancas({ aberto: false, mensagem: '' })}
+        onCaixaAberto={() => {
+          void carregarFinanceiro();
+        }}
+        mensagemCustomizada={modalCaixaFechadoFinancas.mensagem}
+      />
     </div>
   );
 };

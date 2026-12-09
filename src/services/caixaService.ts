@@ -22,6 +22,14 @@ import {
 } from '../utils/dateTime';
 import { obterDataRecebimentoPedidoISO } from '../utils/regimeCaixa';
 
+export const EVENTO_CAIXA_STATUS_ALTERADO = 'hubi:caixa-status-alterado';
+
+export function notificarAlteracaoStatusCaixa(): void {
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(EVENTO_CAIXA_STATUS_ALTERADO));
+  }
+}
+
 export const caixaService = {
   /**
    * Obtém o identificador do terminal físico/navegador ativo
@@ -181,6 +189,23 @@ export const caixaService = {
   },
 
   /**
+   * Valida defensivamente se existe ao menos uma sessão ABERTO para a loja ativa.
+   * Lança erro amigável em pt-BR caso contrário.
+   */
+  async exigirSessaoAbertaLoja(lojaId: string, contextoOperacao = 'esta operação'): Promise<SessaoCaixa> {
+    if (!lojaId) {
+      throw new Error('Estabelecimento não identificado para validar o status do caixa.');
+    }
+    const sessao = await this.obterQualquerSessaoAtiva(lojaId);
+    if (!sessao || sessao.status !== 'ABERTO') {
+      throw new Error(
+        `Caixa Fechado: Não é possível concluir ${contextoOperacao} sem um caixa aberto. Abra o caixa antes de continuar.`
+      );
+    }
+    return sessao;
+  },
+
+  /**
    * Bloqueio de Concorrência e Abertura formal de Sessão de Caixa
    */
   async abrirSessao(
@@ -228,6 +253,7 @@ export const caixaService = {
       }
       throw error;
     }
+    notificarAlteracaoStatusCaixa();
     return data as SessaoCaixa;
   },
 
@@ -246,6 +272,25 @@ export const caixaService = {
     criadoEm?: string;
   }): Promise<MovimentacaoCaixa> {
     const { lojaId, sessaoId, tipo, metodoPagamento, valor, descricao, usuarioId, pedidoId, criadoEm } = params;
+
+    if (!sessaoId) {
+      throw new Error('Caixa Fechado: Não é possível registrar movimentação sem uma sessão de caixa aberta.');
+    }
+
+    const { data: sessaoValidada, error: errSessao } = await supabase
+      .from('sessoes_caixa')
+      .select('id, status')
+      .eq('loja_id', lojaId)
+      .eq('id', sessaoId)
+      .eq('status', 'ABERTO')
+      .maybeSingle();
+
+    if (errSessao) {
+      throw new Error('Não foi possível validar o status do caixa para esta movimentação.');
+    }
+    if (!sessaoValidada) {
+      throw new Error('Caixa Fechado: A sessão informada não está aberta para registrar movimentações.');
+    }
 
     const valNum = Number(valor);
     if (isNaN(valNum) || valNum <= 0) {
@@ -729,6 +774,8 @@ export const caixaService = {
       saldo_declarado_dinheiro: data.saldo_declarado_dinheiro != null ? Number(data.saldo_declarado_dinheiro) : valorDeclaradoDinheiro,
       saldo_dinheiro_declarado: data.saldo_declarado_dinheiro != null ? Number(data.saldo_declarado_dinheiro) : valorDeclaradoDinheiro
     };
+
+    notificarAlteracaoStatusCaixa();
 
     return {
       sessao: sessaoAtualizada,
