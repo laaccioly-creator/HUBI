@@ -691,11 +691,51 @@ export const ProdutoCadastro: React.FC = () => {
   const [acaoPendenteVolumetria, setAcaoPendenteVolumetria] = useState<
     | null
     | { acao: 'radar' }
-    | { acao: 'ia'; modoAcao: 'preencher' | 'atualizar'; tipoItemEfetivo: 'produto' | 'servico' }
+    | { acao: 'fotos' }
+    | { acao: 'preencher_ia'; modoAcao: 'preencher' | 'atualizar'; tipoItemEfetivo: 'produto' | 'servico' }
   >(null);
   const [volumetriaAtivaRadar, setVolumetriaAtivaRadar] = useState<string | undefined>(undefined);
+  const [nomeBuscaFotosOverride, setNomeBuscaFotosOverride] = useState<string | null>(null);
 
-  const executarAbrirPesquisaFotos = async () => {
+  const verificarVolumetriaAntesDeAcaoIA = useCallback(
+    (
+      acaoPendente:
+        | { acao: 'radar' }
+        | { acao: 'fotos' }
+        | { acao: 'preencher_ia'; modoAcao: 'preencher' | 'atualizar'; tipoItemEfetivo: 'produto' | 'servico' },
+      opcoes?: {
+        tipoItemOverride?: 'produto' | 'servico';
+        nomeOverride?: string;
+        pularVolumetria?: boolean;
+      }
+    ): boolean => {
+      const tipoEfetivo: 'produto' | 'servico' =
+        (opcoes?.tipoItemOverride ?? tipoItem) === 'servico' ? 'servico' : 'produto';
+      const nomeEfetivo = (opcoes?.nomeOverride ?? nome).trim();
+
+      if (
+        tipoEfetivo === 'produto' &&
+        nomeEfetivo &&
+        !opcoes?.pularVolumetria &&
+        !nomePossuiVolumetriaOuMedida(nomeEfetivo)
+      ) {
+        setAcaoPendenteVolumetria(acaoPendente);
+        return true;
+      }
+      return false;
+    },
+    [tipoItem, nome]
+  );
+
+  const executarAbrirPesquisaFotos = async (opcoes?: {
+    tipoItemOverride?: 'produto' | 'servico';
+    nomeOverride?: string;
+    pularVolumetria?: boolean;
+  }) => {
+    if (verificarVolumetriaAntesDeAcaoIA({ acao: 'fotos' }, opcoes)) {
+      return;
+    }
+
     let chave = obterSerpApiKey(loja);
     if (!chave && loja?.id) {
       chave = await obterOuBuscarSerpApiKey(loja);
@@ -711,6 +751,7 @@ export const ProdutoCadastro: React.FC = () => {
       );
       setModalOnboardingSerpApiAberto(true);
     } else {
+      setNomeBuscaFotosOverride(opcoes?.nomeOverride || null);
       setModalFotosInternetAberto(true);
     }
   };
@@ -2743,12 +2784,15 @@ export const ProdutoCadastro: React.FC = () => {
 
     const tipoItemAtual: 'produto' | 'servico' = (tipoItemOverride ?? tipoItem) === 'servico' ? 'servico' : 'produto';
     if (
-      tipoItemAtual === 'produto' &&
-      nomeInformado &&
-      !opcoesVolumetria?.volumetriaOverride &&
-      !nomePossuiVolumetriaOuMedida(nomeInformado)
+      verificarVolumetriaAntesDeAcaoIA(
+        { acao: 'preencher_ia', modoAcao, tipoItemEfetivo: tipoItemAtual },
+        {
+          tipoItemOverride: tipoItemAtual,
+          nomeOverride: nomeInformado,
+          pularVolumetria: Boolean(opcoesVolumetria?.volumetriaOverride)
+        }
+      )
     ) {
-      setAcaoPendenteVolumetria({ acao: 'ia', modoAcao, tipoItemEfetivo: 'produto' });
       return;
     }
 
@@ -2898,11 +2942,14 @@ export const ProdutoCadastro: React.FC = () => {
     }
 
     if (
-      tipoItem === 'produto' &&
-      !opcoes?.volumetriaOverride &&
-      !nomePossuiVolumetriaOuMedida(nomeEfetivo)
+      verificarVolumetriaAntesDeAcaoIA(
+        { acao: 'radar' },
+        {
+          nomeOverride: nomeEfetivo,
+          pularVolumetria: Boolean(opcoes?.volumetriaOverride)
+        }
+      )
     ) {
-      setAcaoPendenteVolumetria({ acao: 'radar' });
       return;
     }
 
@@ -5783,8 +5830,11 @@ export const ProdutoCadastro: React.FC = () => {
       {/* Modal Pesquisa de Fotos na Internet */}
       <ModalPesquisaFotosInternet
         isOpen={modalFotosInternetAberto}
-        onClose={() => setModalFotosInternetAberto(false)}
-        nomeInicial={nome}
+        onClose={() => {
+          setModalFotosInternetAberto(false);
+          setNomeBuscaFotosOverride(null);
+        }}
+        nomeInicial={nomeBuscaFotosOverride || nome}
         codigoBarrasInicial={tipoItem === 'produto' ? codigoBarras : ''}
         fotosAtuaisCount={fotosUrls.length}
         maxFotos={7}
@@ -5961,17 +6011,17 @@ export const ProdutoCadastro: React.FC = () => {
           if (acao === 'ia') {
             void handleExecutarPreenchimentoIA('preencher', tipoEscolhido);
           } else if (acao === 'fotos') {
-            void executarAbrirPesquisaFotos();
+            void executarAbrirPesquisaFotos({ tipoItemOverride: tipoEscolhido });
           }
         }}
       />
 
-      {/* Modal de Volumetria / Tamanho antes do Radar de Preços ou Sugestão IA */}
+      {/* Modal de Volumetria / Tamanho antes do Radar de Preços, Fotos ou Sugestão IA */}
       <ModalVolumetriaProduto
         isOpen={acaoPendenteVolumetria !== null}
         nomeProduto={nome}
         categoriaNome={contextoTaxonomia.categoriaNome}
-        acaoDestino={acaoPendenteVolumetria?.acao === 'ia' ? 'ia' : 'radar'}
+        acaoDestino={acaoPendenteVolumetria?.acao || 'radar'}
         overlayId="modal-volumetria-produto-desktop"
         onClose={() => setAcaoPendenteVolumetria(null)}
         onConfirmar={({ medida, ehUnidadePadrao, adicionarAoNome }) => {
@@ -5992,6 +6042,14 @@ export const ProdutoCadastro: React.FC = () => {
             void handleAbrirRadarPrecos({
               nomeOverride: nomeAtualizado,
               volumetriaOverride: medida
+            });
+          } else if (pendente.acao === 'fotos') {
+            const nomeParaFotos = !ehUnidadePadrao
+              ? aplicarVolumetriaNoNome(nome, medida)
+              : nome.trim();
+            void executarAbrirPesquisaFotos({
+              nomeOverride: nomeParaFotos,
+              pularVolumetria: true
             });
           } else {
             void handleExecutarPreenchimentoIA(pendente.modoAcao, pendente.tipoItemEfetivo, {

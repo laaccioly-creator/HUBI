@@ -94,7 +94,7 @@ interface ModalVolumetriaProdutoProps {
   isOpen: boolean;
   nomeProduto: string;
   categoriaNome?: string;
-  acaoDestino?: 'radar' | 'ia';
+  acaoDestino?: 'radar' | 'ia' | 'preencher_ia' | 'fotos';
   overlayId?: string;
   onConfirmar: (resultado: ResultadoVolumetriaProduto) => void;
   onClose: () => void;
@@ -174,7 +174,7 @@ export const ModalVolumetriaProduto: React.FC<ModalVolumetriaProdutoProps> = ({
         <div className="flex items-start justify-between gap-3 px-5 pt-5 pb-3.5 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-xl bg-emerald-300 dark:bg-emerald-600 border border-emerald-400 dark:border-emerald-500 flex items-center justify-center shrink-0">
-              {acaoDestino === 'ia' ? (
+              {acaoDestino === 'ia' || acaoDestino === 'preencher_ia' ? (
                 <Sparkles className="w-4 h-4 text-black dark:text-white" />
               ) : (
                 <Ruler className="w-4 h-4 text-black dark:text-white" />
@@ -188,9 +188,11 @@ export const ModalVolumetriaProduto: React.FC<ModalVolumetriaProdutoProps> = ({
                 Informe o tamanho ou volumetria
               </h2>
               <p className="text-xs text-slate-700 dark:text-slate-300 mt-0.5 truncate">
-                {acaoDestino === 'ia'
+                {acaoDestino === 'ia' || acaoDestino === 'preencher_ia'
                   ? 'Para a IA sugerir preço e ficha técnica da embalagem exata'
-                  : 'Para o Radar comparar apenas anúncios da mesma embalagem'}
+                  : acaoDestino === 'fotos'
+                    ? 'Para buscar fotos da embalagem exata na internet'
+                    : 'Para o Radar comparar apenas anúncios da mesma embalagem'}
               </p>
             </div>
           </div>
@@ -312,9 +314,7 @@ export const ModalVolumetriaProduto: React.FC<ModalVolumetriaProdutoProps> = ({
             className="px-4 py-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 dark:bg-emerald-600 dark:hover:bg-emerald-500 dark:text-white dark:border-emerald-500 text-xs font-extrabold transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed flex items-center gap-1.5"
           >
             <Check className="w-3.5 h-3.5" />
-            <span>
-              {acaoDestino === 'ia' ? 'Continuar com IA' : 'Consultar Radar'}
-            </span>
+            <span>Confirmar e Continuar</span>
           </button>
         </div>
       </div>

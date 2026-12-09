@@ -37,7 +37,7 @@ import { ModalGerenciarCategorias } from './ModalGerenciarCategorias';
 import { ModalEntradaEstoque } from './ModalEntradaEstoque';
 import { ModalDetalhesProduto } from './ModalDetalhesProduto';
 import { ModalConfirmacaoExclusao } from './ModalConfirmacaoExclusao';
-import { ProdutoService } from '../services/produtoService';
+import { ProdutoService, normalizarSiglaUnidade } from '../services/produtoService';
 import { ModalVincularAnuncioMl } from './mercadolivre/ModalVincularAnuncioMl';
 import { ModalConectarMercadoLivre } from './mercadolivre/ModalConectarMercadoLivre';
 import { ModalVincularAnuncioShopee } from './shopee/ModalVincularAnuncioShopee';
@@ -1652,7 +1652,7 @@ export const ProdutosEstoque: React.FC = () => {
                                 }`}
                               >
                                 {estoqueBaixo && <AlertTriangle className="w-3 h-3 text-amber-400" />}
-                                <span>{estoqueQtd} {produto.tipo_unidade || 'un'}</span>
+                                <span>{estoqueQtd} {normalizarSiglaUnidade(produto.tipo_unidade, 'lower')}</span>
                               </span>
 
                               {/* 1. Botão de Entrada Rápida de Estoque (Sempre primeiro) */}

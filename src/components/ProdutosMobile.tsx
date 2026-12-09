@@ -339,10 +339,41 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const [acaoPendenteVolumetria, setAcaoPendenteVolumetria] = useState<
     | null
     | { acao: 'radar' }
-    | { acao: 'ia_preencher'; tipoItemEfetivo: 'produto' | 'servico' }
-    | { acao: 'ia_atualizar'; tipoItemEfetivo: 'produto' | 'servico' }
+    | { acao: 'fotos' }
+    | { acao: 'preencher_ia'; modoAcao: 'preencher' | 'atualizar'; tipoItemEfetivo: 'produto' | 'servico' }
   >(null);
   const [volumetriaAtivaRadar, setVolumetriaAtivaRadar] = useState<string | undefined>(undefined);
+  const [nomeBuscaFotosOverride, setNomeBuscaFotosOverride] = useState<string | null>(null);
+
+  const verificarVolumetriaAntesDeAcaoIA = useCallback(
+    (
+      acaoPendente:
+        | { acao: 'radar' }
+        | { acao: 'fotos' }
+        | { acao: 'preencher_ia'; modoAcao: 'preencher' | 'atualizar'; tipoItemEfetivo: 'produto' | 'servico' },
+      opcoes?: {
+        tipoItemOverride?: 'produto' | 'servico';
+        nomeOverride?: string;
+        pularVolumetria?: boolean;
+      }
+    ): boolean => {
+      const tipoEfetivo: 'produto' | 'servico' =
+        (opcoes?.tipoItemOverride ?? formData.tipoItem) === 'servico' ? 'servico' : 'produto';
+      const nomeEfetivo = (opcoes?.nomeOverride ?? formData.nome).trim();
+
+      if (
+        tipoEfetivo === 'produto' &&
+        nomeEfetivo &&
+        !opcoes?.pularVolumetria &&
+        !nomePossuiVolumetriaOuMedida(nomeEfetivo)
+      ) {
+        setAcaoPendenteVolumetria(acaoPendente);
+        return true;
+      }
+      return false;
+    },
+    [formData.tipoItem, formData.nome]
+  );
 
   const aplicarTipoItemMobile = useCallback((novoTipo: 'produto' | 'servico') => {
     setTipoItemDefinidoPeloUsuario(true);
@@ -360,7 +391,15 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     );
   }, []);
 
-  const executarAbrirPesquisaFotos = async () => {
+  const executarAbrirPesquisaFotos = async (opcoes?: {
+    tipoItemOverride?: 'produto' | 'servico';
+    nomeOverride?: string;
+    pularVolumetria?: boolean;
+  }) => {
+    if (verificarVolumetriaAntesDeAcaoIA({ acao: 'fotos' }, opcoes)) {
+      return;
+    }
+
     let chave = obterSerpApiKey(loja);
     if (!chave && loja?.id) {
       chave = await obterOuBuscarSerpApiKey(loja);
@@ -376,6 +415,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       );
       setModalOnboardingSerpApiAberto(true);
     } else {
+      setNomeBuscaFotosOverride(opcoes?.nomeOverride || null);
       setModalFotosInternetAberto(true);
     }
   };
@@ -1354,6 +1394,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     setAcaoPendenteConfirmacaoTipo(null);
     setAcaoPendenteVolumetria(null);
     setVolumetriaAtivaRadar(undefined);
+    setNomeBuscaFotosOverride(null);
     limparCacheVisaoIA();
     const initialData = {
       nome: '',
@@ -1536,11 +1577,15 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     }
 
     if (
-      tipoItemAtual === 'produto' &&
-      !opcoes?.volumetriaOverride &&
-      !nomePossuiVolumetriaOuMedida(nomeEfetivo)
+      verificarVolumetriaAntesDeAcaoIA(
+        { acao: 'radar' },
+        {
+          tipoItemOverride: tipoItemAtual,
+          nomeOverride: nomeEfetivo,
+          pularVolumetria: Boolean(opcoes?.volumetriaOverride)
+        }
+      )
     ) {
-      setAcaoPendenteVolumetria({ acao: 'radar' });
       return;
     }
 
@@ -1706,12 +1751,15 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
 
     const tipoItemAtual: 'produto' | 'servico' = formData.tipoItem === 'servico' ? 'servico' : 'produto';
     if (
-      tipoItemAtual === 'produto' &&
-      nomeEfetivo &&
-      !opcoesVolumetria?.volumetriaOverride &&
-      !nomePossuiVolumetriaOuMedida(nomeEfetivo)
+      verificarVolumetriaAntesDeAcaoIA(
+        { acao: 'preencher_ia', modoAcao: 'atualizar', tipoItemEfetivo: tipoItemAtual },
+        {
+          tipoItemOverride: tipoItemAtual,
+          nomeOverride: nomeEfetivo,
+          pularVolumetria: Boolean(opcoesVolumetria?.volumetriaOverride)
+        }
+      )
     ) {
-      setAcaoPendenteVolumetria({ acao: 'ia_atualizar', tipoItemEfetivo: 'produto' });
       return;
     }
 
@@ -1861,6 +1909,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     setAcaoPendenteConfirmacaoTipo(null);
     setAcaoPendenteVolumetria(null);
     setVolumetriaAtivaRadar(undefined);
+    setNomeBuscaFotosOverride(null);
     limparCacheVisaoIA();
     setDadosMercado(null);
     setErroMercado(null);
@@ -1889,7 +1938,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       subSubcategoriaId: obterSubSubcategoriaIdProduto(p, loja?.id) || '',
       descricao: p.descricao || '',
       codigoBarras: p.codigo_barras || '',
-      tipoUnidade: p.tipo_unidade || 'un',
+      tipoUnidade: normalizarSiglaUnidade(p.tipo_unidade, 'lower') as TipoUnidade,
       unidadeMedida: (p as any).unidade_medida || p.tipo_unidade || 'un',
       vendaPorPeso: Boolean(p.venda_por_peso || p.permite_fracionado || ['kg', 'g', 'l', 'ml', 'm'].includes((p.tipo_unidade || '').toLowerCase())),
       codigoBalanca: p.codigo_balanca != null ? String(p.codigo_balanca) : '',
@@ -2757,6 +2806,21 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
   ) => {
     const tipoEfetivo: 'produto' | 'servico' =
       (tipoItemOverride ?? formData.tipoItem) === 'servico' ? 'servico' : 'produto';
+    const nomeEfetivo = (opcoesVolumetria?.nomeOverride ?? formData.nome).trim();
+
+    if (
+      verificarVolumetriaAntesDeAcaoIA(
+        { acao: 'preencher_ia', modoAcao: 'preencher', tipoItemEfetivo: tipoEfetivo },
+        {
+          tipoItemOverride: tipoEfetivo,
+          nomeOverride: nomeEfetivo,
+          pularVolumetria: Boolean(opcoesVolumetria?.volumetriaOverride)
+        }
+      )
+    ) {
+      return;
+    }
+
     const fotoExistente = formData.fotos[0];
     if (fotoExistente) {
       const payloadPronto = obterPayloadVisaoIAParaUrl(fotoExistente);
@@ -2764,17 +2828,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       return;
     }
 
-    const nomeEfetivo = (opcoesVolumetria?.nomeOverride ?? formData.nome).trim();
     if (nomeEfetivo) {
-      if (
-        tipoEfetivo === 'produto' &&
-        !opcoesVolumetria?.volumetriaOverride &&
-        !nomePossuiVolumetriaOuMedida(nomeEfetivo)
-      ) {
-        setAcaoPendenteVolumetria({ acao: 'ia_preencher', tipoItemEfetivo: 'produto' });
-        return;
-      }
-
       const volumetriaEfetiva =
         tipoEfetivo === 'produto'
           ? opcoesVolumetria?.volumetriaOverride || extrairVolumetriaDoNome(nomeEfetivo)
@@ -7593,8 +7647,11 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         {/* MODAL DE PESQUISA DE FOTOS NA INTERNET */}
         <ModalPesquisaFotosInternet
           isOpen={modalFotosInternetAberto}
-          onClose={() => setModalFotosInternetAberto(false)}
-          nomeInicial={formData.nome}
+          onClose={() => {
+            setModalFotosInternetAberto(false);
+            setNomeBuscaFotosOverride(null);
+          }}
+          nomeInicial={nomeBuscaFotosOverride || formData.nome}
           codigoBarrasInicial={formData.tipoItem === 'produto' ? formData.codigoBarras : ''}
           fotosAtuaisCount={formData.fotos.length}
           maxFotos={7}
@@ -8537,7 +8594,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                       ? 'bg-amber-50 dark:bg-[#000000] text-amber-800 dark:text-amber-400 border-2 border-amber-300 dark:border-amber-500/40'
                       : 'bg-white dark:bg-[#000000] text-black dark:text-white border-2 border-slate-300 dark:border-slate-700'
                   }`}>
-                    {estoque}
+                    {estoque} {normalizarSiglaUnidade(p.tipo_unidade, 'lower')}
                   </span>
                   {permissions.podeGerenciarEstoque && (
                     <button
@@ -8744,17 +8801,17 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           if (acao === 'ia') {
             void executarBotaoPreencherComIA(tipoEscolhido);
           } else if (acao === 'fotos') {
-            void executarAbrirPesquisaFotos();
+            void executarAbrirPesquisaFotos({ tipoItemOverride: tipoEscolhido });
           }
         }}
       />
 
-      {/* MODAL VOLUMETRIA / TAMANHO ANTES DO RADAR DE PREÇOS OU SUGESTÃO IA */}
+      {/* MODAL VOLUMETRIA / TAMANHO ANTES DO RADAR DE PREÇOS, FOTOS OU SUGESTÃO IA */}
       <ModalVolumetriaProduto
         isOpen={acaoPendenteVolumetria !== null}
         nomeProduto={formData.nome}
         categoriaNome={contextoTaxonomia.categoriaNome}
-        acaoDestino={acaoPendenteVolumetria?.acao === 'radar' ? 'radar' : 'ia'}
+        acaoDestino={acaoPendenteVolumetria?.acao || 'preencher_ia'}
         overlayId="modal-volumetria-produto-mobile"
         onClose={() => setAcaoPendenteVolumetria(null)}
         onConfirmar={({ medida, ehUnidadePadrao, adicionarAoNome }) => {
@@ -8776,7 +8833,15 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
               nomeOverride: nomeAtualizado,
               volumetriaOverride: medida
             });
-          } else if (pendente.acao === 'ia_atualizar') {
+          } else if (pendente.acao === 'fotos') {
+            const nomeParaFotos = !ehUnidadePadrao
+              ? aplicarVolumetriaNoNome(formData.nome, medida)
+              : formData.nome.trim();
+            void executarAbrirPesquisaFotos({
+              nomeOverride: nomeParaFotos,
+              pularVolumetria: true
+            });
+          } else if (pendente.modoAcao === 'atualizar') {
             void handleAtualizarProdutoExistenteIA({
               nomeOverride: nomeAtualizado,
               volumetriaOverride: medida
