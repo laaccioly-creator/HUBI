@@ -697,35 +697,32 @@ export const ProdutoCadastro: React.FC = () => {
   const [volumetriaAtivaRadar, setVolumetriaAtivaRadar] = useState<string | undefined>(undefined);
   const [nomeBuscaFotosOverride, setNomeBuscaFotosOverride] = useState<string | null>(null);
 
-  const verificarVolumetriaAntesDeAcaoIA = useCallback(
-    (
-      acaoPendente:
-        | { acao: 'radar' }
-        | { acao: 'fotos' }
-        | { acao: 'preencher_ia'; modoAcao: 'preencher' | 'atualizar'; tipoItemEfetivo: 'produto' | 'servico' },
-      opcoes?: {
-        tipoItemOverride?: 'produto' | 'servico';
-        nomeOverride?: string;
-        pularVolumetria?: boolean;
-      }
-    ): boolean => {
-      const tipoEfetivo: 'produto' | 'servico' =
-        (opcoes?.tipoItemOverride ?? tipoItem) === 'servico' ? 'servico' : 'produto';
-      const nomeEfetivo = (opcoes?.nomeOverride ?? nome).trim();
+  const verificarVolumetriaAntesDeAcaoIA = (
+    acaoPendente:
+      | { acao: 'radar' }
+      | { acao: 'fotos' }
+      | { acao: 'preencher_ia'; modoAcao: 'preencher' | 'atualizar'; tipoItemEfetivo: 'produto' | 'servico' },
+    opcoes?: {
+      tipoItemOverride?: 'produto' | 'servico';
+      nomeOverride?: string;
+      pularVolumetria?: boolean;
+    }
+  ): boolean => {
+    const tipoEfetivo: 'produto' | 'servico' =
+      (opcoes?.tipoItemOverride ?? tipoItem) === 'servico' ? 'servico' : 'produto';
+    const nomeEfetivo = (opcoes?.nomeOverride ?? nome).trim();
 
-      if (
-        tipoEfetivo === 'produto' &&
-        nomeEfetivo &&
-        !opcoes?.pularVolumetria &&
-        !nomePossuiVolumetriaOuMedida(nomeEfetivo)
-      ) {
-        setAcaoPendenteVolumetria(acaoPendente);
-        return true;
-      }
-      return false;
-    },
-    [tipoItem, nome]
-  );
+    if (
+      tipoEfetivo === 'produto' &&
+      nomeEfetivo &&
+      !opcoes?.pularVolumetria &&
+      !nomePossuiVolumetriaOuMedida(nomeEfetivo)
+    ) {
+      setAcaoPendenteVolumetria(acaoPendente);
+      return true;
+    }
+    return false;
+  };
 
   const executarAbrirPesquisaFotos = async (opcoes?: {
     tipoItemOverride?: 'produto' | 'servico';

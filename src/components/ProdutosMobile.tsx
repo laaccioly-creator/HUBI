@@ -345,35 +345,32 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const [volumetriaAtivaRadar, setVolumetriaAtivaRadar] = useState<string | undefined>(undefined);
   const [nomeBuscaFotosOverride, setNomeBuscaFotosOverride] = useState<string | null>(null);
 
-  const verificarVolumetriaAntesDeAcaoIA = useCallback(
-    (
-      acaoPendente:
-        | { acao: 'radar' }
-        | { acao: 'fotos' }
-        | { acao: 'preencher_ia'; modoAcao: 'preencher' | 'atualizar'; tipoItemEfetivo: 'produto' | 'servico' },
-      opcoes?: {
-        tipoItemOverride?: 'produto' | 'servico';
-        nomeOverride?: string;
-        pularVolumetria?: boolean;
-      }
-    ): boolean => {
-      const tipoEfetivo: 'produto' | 'servico' =
-        (opcoes?.tipoItemOverride ?? formData.tipoItem) === 'servico' ? 'servico' : 'produto';
-      const nomeEfetivo = (opcoes?.nomeOverride ?? formData.nome).trim();
+  const verificarVolumetriaAntesDeAcaoIA = (
+    acaoPendente:
+      | { acao: 'radar' }
+      | { acao: 'fotos' }
+      | { acao: 'preencher_ia'; modoAcao: 'preencher' | 'atualizar'; tipoItemEfetivo: 'produto' | 'servico' },
+    opcoes?: {
+      tipoItemOverride?: 'produto' | 'servico';
+      nomeOverride?: string;
+      pularVolumetria?: boolean;
+    }
+  ): boolean => {
+    const tipoEfetivo: 'produto' | 'servico' =
+      (opcoes?.tipoItemOverride ?? formData.tipoItem) === 'servico' ? 'servico' : 'produto';
+    const nomeEfetivo = (opcoes?.nomeOverride ?? formData.nome).trim();
 
-      if (
-        tipoEfetivo === 'produto' &&
-        nomeEfetivo &&
-        !opcoes?.pularVolumetria &&
-        !nomePossuiVolumetriaOuMedida(nomeEfetivo)
-      ) {
-        setAcaoPendenteVolumetria(acaoPendente);
-        return true;
-      }
-      return false;
-    },
-    [formData.tipoItem, formData.nome]
-  );
+    if (
+      tipoEfetivo === 'produto' &&
+      nomeEfetivo &&
+      !opcoes?.pularVolumetria &&
+      !nomePossuiVolumetriaOuMedida(nomeEfetivo)
+    ) {
+      setAcaoPendenteVolumetria(acaoPendente);
+      return true;
+    }
+    return false;
+  };
 
   const aplicarTipoItemMobile = useCallback((novoTipo: 'produto' | 'servico') => {
     setTipoItemDefinidoPeloUsuario(true);
