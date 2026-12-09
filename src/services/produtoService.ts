@@ -18,7 +18,118 @@ export interface VariacaoDeltaInput {
   ativo?: boolean;
 }
 
+const SIGLAS_UNIDADE_MAPA: Array<{ regex: RegExp; sigla: string }> = [
+  { regex: /\b(?:ml|mililitros?)\b/i, sigla: 'ML' },
+  { regex: /\b(?:kg|kilos?|quilogramas?|quilos?)\b/i, sigla: 'KG' },
+  { regex: /\b(?:gramas?|gr)\b/i, sigla: 'G' },
+  { regex: /\b(?:litros?|lt|lts)\b/i, sigla: 'L' },
+  { regex: /\b(?:cm|centimetros?)\b/i, sigla: 'CM' },
+  { regex: /\b(?:metros?|mt|mts)\b/i, sigla: 'M' },
+  { regex: /\b(?:caixas?|cx|cxs)\b/i, sigla: 'CX' },
+  { regex: /\b(?:pacotes?|pct|pcts)\b/i, sigla: 'PCT' },
+  { regex: /\b(?:kit|kits|combo|combos)\b/i, sigla: 'KIT' },
+  { regex: /\b(?:par|pares)\b/i, sigla: 'PAR' },
+  { regex: /\b(?:un|und|unid|unidades?|frasco|frascos|bisnaga|pote|potes|ampola|ampolas|tubo|lata|latas|garrafa|garrafas|sache|saches|peca|pecas|pc|pcs)\b/i, sigla: 'UN' },
+];
+
+/**
+ * Normaliza retornos descritivos de unidade (ex.: "Frasco 250ml", "Unidade (250ml)")
+ * para siglas comerciais curtas e garante estritamente o limite de 10 caracteres do banco (`varchar(10)`).
+ */
+export function normalizarSiglaUnidade(
+  valor?: string | null,
+  formato: 'lower' | 'upper' = 'lower'
+): string {
+  const formatar = (sigla: string) => {
+    const limpa = sigla.trim().slice(0, 10);
+    return formato === 'upper' ? limpa.toUpperCase() : limpa.toLowerCase();
+  };
+
+  const bruto = (valor || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (!bruto) {
+    return formatar('UN');
+  }
+
+  // Se já for uma sigla curta válida sem espaços nem parênteses (ex.: UN, KG, FD, DZ, SC), preserva
+  if (/^[a-zA-Z0-9]{1,5}$/.test(bruto)) {
+    const siglaDireta = bruto.toUpperCase();
+    const mapeada = SIGLAS_UNIDADE_MAPA.find((item) => item.regex.test(siglaDireta));
+    return formatar(mapeada ? mapeada.sigla : siglaDireta);
+  }
+
+  // Para textos longos ou descritivos da IA (ex.: "Frasco 250ml", "Unidade (250ml)"), prioriza unidade padrão
+  if (/^unid(?:ade)?\b/i.test(bruto) || /\b(?:frasco|pote|bisnaga|ampola|tubo|lata|garrafa|sache)\b/i.test(bruto)) {
+    return formatar('UN');
+  }
+
+  for (const item of SIGLAS_UNIDADE_MAPA) {
+    if (item.regex.test(bruto)) {
+      return formatar(item.sigla);
+    }
+  }
+
+  const apenasAlfanum = bruto.replace(/[^a-zA-Z0-9]/g, '').slice(0, 4);
+  return formatar(apenasAlfanum || 'UN');
+}
+
+/**
+ * Converte erros do Supabase/PostgREST ou validações de formulário em mensagem amigável e detalhada em pt-BR,
+ * sem expor SQLSTATE técnico bruto, nomes de tabelas internas ou stack traces.
+ */
+export function formatarErroSalvamentoProduto(err: unknown): string {
+  if (!err) return 'Não foi possível salvar o cadastro. Verifique os dados informados.';
+
+  const errObj = err as { code?: string; message?: string; details?: string; hint?: string };
+  const codigo = String(errObj?.code || '').trim();
+  const msgBruta = err instanceof Error ? err.message : String(errObj?.message || '');
+  const detalhes = String(errObj?.details || '');
+  const textoCombinado = `${msgBruta} ${detalhes}`.toLowerCase();
+
+  if (codigo === '22001' || textoCombinado.includes('value too long for type character varying')) {
+    return 'Um dos campos curtos (como Unidade de Medida, Código Interno ou Código de Barras) excedeu o tamanho máximo permitido. Verifique a sigla da unidade (ex.: UN, KG, ML) e tente salvar novamente.';
+  }
+
+  if (codigo === '23505' || textoCombinado.includes('duplicate key')) {
+    if (textoCombinado.includes('codigo_barras')) {
+      return 'Já existe outro produto cadastrado com este mesmo Código de Barras.';
+    }
+    if (textoCombinado.includes('codigo_interno')) {
+      return 'Já existe outro produto cadastrado com este mesmo Código Interno / SKU.';
+    }
+    return 'Já existe um registro com os mesmos dados únicos informados.';
+  }
+
+  if (codigo === '23502' || textoCombinado.includes('null value in column')) {
+    return 'Preencha todos os campos obrigatórios (Nome e Preço de Venda) antes de salvar.';
+  }
+
+  if (codigo === '23503' || textoCombinado.includes('foreign key constraint')) {
+    return 'A categoria, subcategoria ou fornecedor selecionado não está mais disponível. Selecione novamente e salve.';
+  }
+
+  if (codigo === '22P02' || textoCombinado.includes('invalid input syntax')) {
+    return 'Um dos valores numéricos ou datas informados está em formato inválido. Confira os preços, quantidades e dimensões.';
+  }
+
+  if (codigo === '42501' || textoCombinado.includes('permission denied') || textoCombinado.includes('row-level security')) {
+    return 'Você não possui permissão para gravar alterações nesta loja. Atualize sua sessão e tente novamente.';
+  }
+
+  if (msgBruta && !/sqlstate|postgres|pgrst|public\./i.test(msgBruta)) {
+    return msgBruta;
+  }
+
+  return 'Não foi possível concluir o salvamento. Confira os campos preenchidos e tente novamente.';
+}
+
 export class ProdutoService {
+  static normalizarSiglaUnidade = normalizarSiglaUnidade;
+  static formatarErroSalvamentoProduto = formatarErroSalvamentoProduto;
   /**
    * Realiza upload de Data URL base64 para o bucket `produtos` no Supabase Storage.
    * Mantém fallback seguro para a URL original caso o bucket não esteja acessível.

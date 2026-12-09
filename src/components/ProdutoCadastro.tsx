@@ -51,7 +51,11 @@ import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { usePermissions } from '../hooks/usePermissions';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
-import { ProdutoService } from '../services/produtoService';
+import {
+  ProdutoService,
+  normalizarSiglaUnidade,
+  formatarErroSalvamentoProduto
+} from '../services/produtoService';
 import { overlayStackService } from '../services/overlayStackService';
 import {
   ehUrlExternaParaEspelhar,
@@ -2566,7 +2570,7 @@ export const ProdutoCadastro: React.FC = () => {
       }
     }
     if (dadosSugeridos.tipo_unidade) {
-      setTipoUnidade(dadosSugeridos.tipo_unidade.toLowerCase());
+      setTipoUnidade(normalizarSiglaUnidade(dadosSugeridos.tipo_unidade, 'lower'));
     }
     if (dadosSugeridos.codigo_barras && !codigoBarras.trim()) {
       setCodigoBarras(dadosSugeridos.codigo_barras);
@@ -3196,8 +3200,8 @@ export const ProdutoCadastro: React.FC = () => {
         sub_subcategoria_id: subSubcategoriaId || null,
         fornecedor_id: tipoItem === 'servico' ? null : (fornecedorId || null),
         descricao,
-        tipo_unidade: tipoItem === 'servico' ? 'un' : tipoUnidade,
-        unidade_medida: tipoItem === 'servico' ? 'UN' : tipoUnidade.toUpperCase(),
+        tipo_unidade: tipoItem === 'servico' ? 'un' : normalizarSiglaUnidade(tipoUnidade, 'lower').trim().slice(0, 10),
+        unidade_medida: tipoItem === 'servico' ? 'UN' : normalizarSiglaUnidade(tipoUnidade, 'upper').trim().slice(0, 10),
         venda_por_peso: tipoItem === 'servico' ? false : vendaPorPeso,
         permite_fracionado: tipoItem === 'servico' ? false : vendaPorPeso,
         codigo_balanca: tipoItem === 'servico' ? null : (codigoBalanca ? parseInt(codigoBalanca, 10) : null),
@@ -3462,7 +3466,7 @@ export const ProdutoCadastro: React.FC = () => {
       );
       voltarParaOrigem();
     } catch (err: unknown) {
-      const mensagemErro = err instanceof Error ? err.message : 'Tente novamente.';
+      const mensagemErro = formatarErroSalvamentoProduto(err);
       logger.error('ProdutoCadastro', 'salvarProduto', err, {
         loja_id: loja?.id ?? null
       });
@@ -5605,6 +5609,11 @@ export const ProdutoCadastro: React.FC = () => {
                                 <div className="flex items-center gap-1.5 min-w-0">
                                   <Store className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                                   <h5 className="font-semibold text-xs text-slate-800 dark:text-slate-200 truncate">{item.loja}</h5>
+                                  {/loja oficial da marca/i.test(item.tipo || '') && (
+                                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30 shrink-0">
+                                      Fabricante / Oficial
+                                    </span>
+                                  )}
                                   {item.url && (
                                     <a
                                       href={item.url}
@@ -5668,6 +5677,11 @@ export const ProdutoCadastro: React.FC = () => {
                                 <div className="flex items-center gap-1.5 min-w-0">
                                   <Building2 className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400 shrink-0" />
                                   <h5 className="font-semibold text-xs text-slate-800 dark:text-slate-200 truncate">{item.loja}</h5>
+                                  {/loja oficial da marca/i.test(item.tipo || '') && (
+                                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30 shrink-0">
+                                      Fabricante / Oficial
+                                    </span>
+                                  )}
                                   {item.url && (
                                     <a
                                       href={item.url}

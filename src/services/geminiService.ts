@@ -51,6 +51,7 @@ import {
   gerarDescricaoComercialProfissional,
   sanitizarDescricaoPlainText
 } from './descricaoComercialService';
+import { normalizarSiglaUnidade } from './produtoService';
 
 export {
   SerpApiQuotaError,
@@ -1183,7 +1184,7 @@ export const identificarProdutoPorFoto = async (
               preco_venda_estimado: p > 0 ? Math.floor(p) : 0,
               preco_custo_estimado: Number(op.preco_custo_estimado) || 0,
               descricao: op.descricao || '',
-              tipo_unidade: op.tipo_unidade || 'un',
+              tipo_unidade: normalizarSiglaUnidade(op.tipo_unidade, 'lower'),
               codigo_barras: op.codigo_barras || '',
               diferencial: op.diferencial || '',
               peso_kg: Number(op.peso_kg) > 0 ? Number(op.peso_kg) : undefined,
@@ -1254,7 +1255,7 @@ export const identificarProdutoPorFoto = async (
           preco_venda_estimado: semCentavos,
           preco_custo_estimado: Number(parsed.preco_custo_estimado) || 0,
           descricao: descricaoIdentificada,
-          tipo_unidade: parsed.unidade || parsed.tipo_unidade || 'un',
+          tipo_unidade: normalizarSiglaUnidade(parsed.unidade || parsed.tipo_unidade, 'lower'),
           codigo_barras: parsed.codigo_barras || '',
           diferencial: parsed.diferencial || '',
           peso_kg: pesoKgFinal,
@@ -1310,7 +1311,7 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido (sem tags markdown de código e se
   "preco_venda_estimado": 0.00,
   "preco_custo_estimado": 0.00,
   "descricao": "Descrição comercial de alta conversão destacando benefícios reais, especificações e modo de uso",
-  "tipo_unidade": "un",
+  "tipo_unidade": "UN",
   "codigo_barras": "${valor}",
   "peso_kg": 0.35,
   "altura_cm": 10,
@@ -1335,13 +1336,15 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido (sem tags markdown de código e se
   "preco_venda_estimado": 0.00,
   "preco_custo_estimado": 0.00,
   "descricao": "Descrição comercial persuasiva e detalhada destacando benefícios, modo de uso e diferenciais para catálogo e WhatsApp",
-  "tipo_unidade": "un",
+  "tipo_unidade": "UN",
   "codigo_barras": "",
   "peso_kg": 0.35,
   "altura_cm": 10,
   "largura_cm": 15,
   "comprimento_cm": 20
 }
+IMPORTANTE SOBRE UNIDADE DE MEDIDA ("tipo_unidade"):
+Retorne APENAS a sigla curta de até 4 caracteres (ex.: "UN", "KG", "G", "L", "ML", "M", "CM", "CX", "PCT", "KIT", "PAR"). NUNCA retorne descrição da embalagem ou volumetria (proibido "Frasco 250ml" ou "Unidade (250ml)").
 IMPORTANTE SOBRE PESO E DIMENSÕES PARA FRETE:
 Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 0.35 para 350g, 1.2 para 1.2kg) e as dimensões da embalagem para envio em centímetros ('altura_cm', 'largura_cm', 'comprimento_cm') para cálculo de frete nos Correios e Jadlog.
 `;
@@ -1409,7 +1412,7 @@ Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 
       preco_venda_estimado: precoVendaParsed,
       preco_custo_estimado: precoCustoParsed,
       descricao: descricaoIdentificada,
-      tipo_unidade: parsed.tipo_unidade || 'un',
+      tipo_unidade: normalizarSiglaUnidade(parsed.tipo_unidade, 'lower'),
       codigo_barras: parsed.codigo_barras || (tipo === 'barcode' ? valor : ''),
       peso_kg: pesoKgFinal,
       altura_cm: alturaFinal,
@@ -2417,7 +2420,7 @@ Campos obrigatórios do JSON:
 - "nome_padronizado": string limpa e comercial do modelo exato "${termoReferencia}" (sem inventar versões como Plus/Pro/Combo).
 - "descricao_curta": texto comercial objetivo e assertivo estritamente dentro do segmento da loja${ramoEfetivo ? ` ("${ramoEfetivo}")` : ''}, em 3 a 4 bullet points curtos destacando características reais e benefícios (máximo absoluto de 400 caracteres).
 - "categoria_sugerida": categoria comercial em pt-BR compatível com o ramo da loja.
-- "tipo_unidade": "un" | "kg" | "cx" | "pct" | "par" | "m".
+- "tipo_unidade": apenas a sigla curta de até 4 caracteres ("UN" | "KG" | "G" | "L" | "ML" | "M" | "CM" | "CX" | "PCT" | "KIT" | "PAR"), NUNCA descrição de embalagem ou volumetria (proibido "Frasco 250ml" ou "Unidade (250ml)").
 - "peso_kg", "altura_cm", "largura_cm", "comprimento_cm": números reais estimados da embalagem.`;
 
     try {
@@ -2489,7 +2492,7 @@ Campos obrigatórios do JSON:
           preco_venda_estimado: precoSemCent,
           preco_custo_estimado: custoEstagio1 > 0 ? custoEstagio1 : 0,
           descricao: '',
-          tipo_unidade: unidJev || 'un',
+          tipo_unidade: normalizarSiglaUnidade(unidJev, 'lower'),
           codigo_barras: ehServico ? '' : (dados.codigoBarras || '')
         });
       }
@@ -2575,7 +2578,7 @@ Campos obrigatórios do JSON:
     preco_venda_estimado: precoSemCentavos,
     preco_custo_estimado: precoCustoFinal,
     descricao: descricaoFinal,
-    tipo_unidade: parsedIA?.tipo_unidade || unidadeJev || 'un',
+    tipo_unidade: normalizarSiglaUnidade(parsedIA?.tipo_unidade || unidadeJev, 'lower'),
     codigo_barras: ehServico ? '' : codigoBarrasFinal,
     peso_kg: ehServico ? 0 : (Number(parsedIA?.peso_kg) > 0 ? Number(Number(parsedIA?.peso_kg).toFixed(3)) : (dimsFallback.peso_kg || 0.35)),
     altura_cm: ehServico ? 0 : (Number(parsedIA?.altura_cm) > 0 ? Math.max(4, Math.round(Number(parsedIA?.altura_cm))) : (dimsFallback.altura_cm || 10)),
@@ -2941,6 +2944,133 @@ const classificarTipoEstabelecimentoServico = (
  * 2) Única chamada Zero-Trust à Edge Function `gemini-proxy` (`gemini-3.5-flash-lite`)
  *    para extrair e normalizar de 8 a 10 estabelecimentos/lojas distintas com preços e links.
  */
+const REGEX_TERMOS_GENERICOS_PRODUTO =
+  /^(?:shampoo|xampu|condicionador|mascara|m[aá]scara|creme|oleo|[oó]leo|serum|s[eé]rum|ampola|tonico|t[oô]nico|perfume|colonia|col[oô]nia|hidratante|sabonete|gel|spray|mousse|leave.?in|protetor|locao|lo[cç][aã]o|agua|[aá]gua|suco|refrigerante|bebida|vinho|cerveja|leite|escova|secador|chapinha|prancha|modelador|tenis|t[eê]nis|camiseta|camisa|calca|cal[cç]a|celular|smartphone|fone|carregador|cabo|kit|combo|caixa|pacote|geral|cosmeticos|cosm[eé]ticos|cabelo|cabelos|capilar|estetica|est[eé]tica|beleza|higiene|limpeza|alimentos|bebidas|eletronicos|eletr[oô]nicos|para|com|sem|de|da|do|dos|das|e|em)$/i;
+
+const MARCAS_COMPOSTAS_CONHECIDAS: string[] = [
+  'Wella Professionals',
+  "L'Oréal Professionnel",
+  'Loreal Professionnel',
+  'La Roche-Posay',
+  'Bio Extratus',
+  'Lola Cosmetics',
+  'Ruby Rose',
+  'Bruna Tavares',
+  'Mari Maria',
+  'Boca Rosa',
+  'Gama Italy',
+  'O Boticário',
+  'O Boticario',
+  'Truss Professional',
+  'Cadiveu Professional',
+  'Joico',
+  'Kérastase',
+  'Kerastase',
+  'Redken',
+  'Schwarzkopf',
+  'Braé',
+  'Brae',
+  'Senscience',
+  'Amend',
+  'Eudora',
+  'Natura',
+  'Vichy',
+  'Bioderma',
+  'CeraVe',
+  'Cetaphil',
+  'Eucerin',
+  'Neutrogena',
+  'Nivea',
+  'Dove',
+  'Pantene',
+  'Elseve',
+  'Garnier',
+  'Haskell',
+  'Embelleze',
+  'Salon Line',
+  'Taiff',
+  'Babyliss',
+  'Philips',
+  'Samsung',
+  'Apple',
+  'Xiaomi',
+  'Motorola',
+  'Nike',
+  'Adidas',
+  'Puma',
+];
+
+const DOMINIOS_MULTIMARCA_EXCLUIDOS =
+  /(?:^|[./])(mercadolivre|mercadolibre|amazon|shopee|magazineluiza|magalu|americanas|casasbahia|submarino|shoptime|belezanaweb|epocacosmeticos|sephora|drogaraia|drogasil|paguemenos|panvel|carrefour|extra|ponto|pontofrio|netshoes|dafiti|elo7|aliexpress|shein|temu|google|youtube|instagram|facebook|tiktok|kabum|pichau|terabyte|olx|enjoei|zattini|centauro|lojasrenner|riachuelo|cea)\./i;
+
+const normalizarSemAcentoMin = (texto: string): string =>
+  texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+
+const extrairMarcaFabricanteProduto = (nomeItem: string, grupoNome?: string): string => {
+  const grupoLimpo = (grupoNome || '').trim();
+  if (grupoLimpo && !REGEX_TERMOS_GENERICOS_PRODUTO.test(grupoLimpo)) {
+    return grupoLimpo;
+  }
+
+  const nomeLimpo = (nomeItem || '').replace(/\s+/g, ' ').trim();
+  if (!nomeLimpo) return '';
+
+  const nomeNorm = normalizarSemAcentoMin(nomeLimpo);
+  for (const marca of MARCAS_COMPOSTAS_CONHECIDAS) {
+    const marcaNorm = normalizarSemAcentoMin(marca);
+    if (nomeNorm.includes(marcaNorm)) {
+      return marca;
+    }
+  }
+
+  const palavras = nomeLimpo.split(/\s+/);
+  const candidatas: string[] = [];
+  for (const palavra of palavras) {
+    const limpa = palavra.replace(/[^\p{L}\p{N}'-]/gu, '').trim();
+    if (!limpa || limpa.length < 2) continue;
+    if (/^\d/.test(limpa)) break;
+    if (REGEX_TERMOS_GENERICOS_PRODUTO.test(limpa)) {
+      if (candidatas.length > 0) break;
+      continue;
+    }
+    candidatas.push(limpa);
+    if (candidatas.length >= 2) break;
+  }
+
+  return candidatas.join(' ').trim();
+};
+
+const ehDominioLojaOficialMarca = (url: string, marca: string): boolean => {
+  const urlLimpa = (url || '').trim();
+  const marcaLimpa = normalizarSemAcentoMin(marca);
+  if (!urlLimpa || !marcaLimpa) return false;
+
+  let hostname = '';
+  try {
+    hostname = new URL(urlLimpa).hostname.toLowerCase();
+  } catch {
+    return false;
+  }
+
+  if (!hostname || DOMINIOS_MULTIMARCA_EXCLUIDOS.test(hostname)) {
+    return false;
+  }
+
+  const tokensMarca = marcaLimpa
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((t) => t.length >= 4 && !/^(?:professionals?|cosmetics?|oficial|brasil|italy)$/i.test(t));
+
+  if (tokensMarca.length === 0) return false;
+
+  const hostSemPonto = hostname.replace(/^www\./, '');
+  return tokensMarca.some((token) => hostSemPonto.includes(token));
+};
+
 export const pesquisarPrecosRadarUnificadoProxy = async (params: {
   nomeItem: string;
   tipoItem: 'produto' | 'servico';
@@ -3001,11 +3131,14 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
   const termoProdutoParaBusca = !ehServico
     ? anexarVolumetriaNoTermo(nomeItem, volumetriaEfetiva)
     : nomeItem;
+  const marcaDetectada = !ehServico
+    ? extrairMarcaFabricanteProduto(nomeItem, grupoLimpo)
+    : '';
   const perfilPublico = ehServico
     ? detectarPerfilPublicoServico(nomeItem, trilhaCompleta || categoriaLimpa)
     : 'neutro';
 
-  // 1. Query contextualizada na Serper.dev (~300ms)
+  // 1. Query contextualizada na Serper.dev (~300ms) + busca paralela da loja oficial da marca
   let querySerper = '';
   if (ehServico) {
     const localQuery = [cidade, estado].filter(Boolean).join(' ').trim();
@@ -3028,12 +3161,38 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       .trim();
   }
 
-  let snippetsBrutos: SnippetRadarSerper[] = await buscarSnippetsRadarSerper({
-    query: querySerper,
-    incluirShopping: !ehServico,
-    loja: params.loja,
-    num: 20
-  });
+  const queryLojaOficial = !ehServico
+    ? `"${termoProdutoParaBusca}" ${marcaDetectada ? `"${marcaDetectada}"` : ''} loja oficial site oficial preco`
+        .replace(/\s+/g, ' ')
+        .trim()
+    : '';
+
+  const [snippetsPrincipais, snippetsOficialMarca] = await Promise.all([
+    buscarSnippetsRadarSerper({
+      query: querySerper,
+      incluirShopping: !ehServico,
+      loja: params.loja,
+      num: 20
+    }),
+    queryLojaOficial
+      ? buscarSnippetsRadarSerper({
+          query: queryLojaOficial,
+          incluirShopping: false,
+          loja: params.loja,
+          num: 8
+        }).catch(() => [] as SnippetRadarSerper[])
+      : Promise.resolve([] as SnippetRadarSerper[])
+  ]);
+
+  const vistosIniciais = new Set<string>();
+  const snippetsBrutos: SnippetRadarSerper[] = [];
+  for (const s of [...snippetsOficialMarca, ...snippetsPrincipais]) {
+    const k = `${s.url}|${s.titulo}`.toLowerCase();
+    if (!vistosIniciais.has(k)) {
+      vistosIniciais.add(k);
+      snippetsBrutos.push(s);
+    }
+  }
 
   // Fallback rápido se a query estrita com aspas vier vazia
   if (snippetsBrutos.length < 4) {
@@ -3079,7 +3238,7 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       }
       return true;
     })
-    .slice(0, 20);
+    .slice(0, 24);
 
   const blocoSnippets = snippetsFiltrados.length > 0
     ? snippetsFiltrados
@@ -3096,7 +3255,7 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
         : perfilPublico === 'masculino'
           ? `PÚBLICO MASCULINO em ${localidadeTexto}: priorize barbearias, salões masculinos/unissex e plataformas de agendamento (AppBarber, Booksy, Trinks). PROIBIDO e-commerces de produtos físicos ou Expatistan/Numbeo.`
           : `SERVIÇOS LOCAIS em ${localidadeTexto}: extraia estabelecimentos locais do segmento "${segmento || 'serviços'}" e plataformas de agendamento. PROIBIDO e-commerces de produtos físicos, barbearias masculinas (se não for barba/corte masculino) ou Expatistan/Numbeo.`)
-    : `PRODUTOS NO BRASIL (segmento "${segmento || 'varejo'}"${especialidade ? `, especialidade "${especialidade}"` : ''}): extraia lojas e marketplaces brasileiros distintos com preço à vista em BRL (R$) para "${termoProdutoParaBusca}", desambiguando para o segmento da loja e ignorando compras internacionais ou acessórios/kits diferentes.`;
+    : `PRODUTOS NO BRASIL (segmento "${segmento || 'varejo'}"${especialidade ? `, especialidade "${especialidade}"` : ''}): extraia lojas e marketplaces brasileiros distintos com preço à vista em BRL (R$) para "${termoProdutoParaBusca}", desambiguando para o segmento da loja e ignorando compras internacionais ou acessórios/kits diferentes. Além dos marketplaces e varejistas concorrentes, consulte e inclua também a LOJA OFICIAL DA MARCA / FABRICANTE no Brasil (ex.: loja.wella.com.br, kerastase.com.br, redken.com.br, etc.) para essa exata volumetria/embalagem sempre que disponível, classificando esse item com "tipo": "Loja Oficial da Marca".`;
 
   const regraVolumetria =
     !ehServico && volumetriaEfetiva
@@ -3107,6 +3266,7 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
 Analise os resultados reais coletados da web abaixo e extraia/normalize entre 8 e 10 ${ehServico ? 'estabelecimentos locais ou plataformas de agendamento distintos' : 'lojas ou marketplaces distintos'} com seus respectivos preços em BRL (R$) e links reais.
 
 ITEM PESQUISADO: "${termoProdutoParaBusca}" (${ehServico ? 'Serviço' : 'Produto'})
+${!ehServico && marcaDetectada ? `MARCA / FABRICANTE IDENTIFICADA: "${marcaDetectada}"` : ''}
 ${volumetriaEfetiva ? `VOLUMETRIA / TAMANHO EXATO: "${volumetriaEfetiva}"` : ''}
 ${categoriaLimpa ? `CATEGORIA: "${categoriaLimpa}"` : ''}
 ${subcategoriaLimpa ? `SUBCATEGORIA: "${subcategoriaLimpa}"` : ''}
@@ -3196,6 +3356,17 @@ ${blocoSnippets}`;
           ? `https://www.google.com/search?q=${encodeURIComponent(`${nomeEstabelecimento} ${nomeItem} ${localidadeTexto}`.trim())}`
           : `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(`${nomeEstabelecimento} ${nomeItem}`.trim())}`;
 
+    const tipoClassificadoProduto = (() => {
+      const rawLimpo = tipoRaw ? tipoRaw.trim() : '';
+      if (
+        /loja oficial|oficial da marca|fabricante/i.test(rawLimpo) ||
+        ehDominioLojaOficialMarca(urlFinal, marcaDetectada)
+      ) {
+        return 'Loja Oficial da Marca';
+      }
+      return rawLimpo || classificarTipoLojaShopping(nomeEstabelecimento);
+    })();
+
     resultados.push({
       titulo: tituloItem || nomeItem,
       loja: nomeEstabelecimento,
@@ -3210,7 +3381,7 @@ ${blocoSnippets}`;
             `${segmento} ${especialidade}`,
             perfilPublico
           )
-        : (tipoRaw && tipoRaw.trim()) || classificarTipoLojaShopping(nomeEstabelecimento)
+        : tipoClassificadoProduto
     });
   };
 

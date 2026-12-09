@@ -152,7 +152,11 @@ import {
   type PayloadBase64IA
 } from '../utils/imageCompressor';
 import { formatarMoeda } from '../utils/formatters';
-import { ProdutoService } from '../services/produtoService';
+import {
+  ProdutoService,
+  normalizarSiglaUnidade,
+  formatarErroSalvamentoProduto
+} from '../services/produtoService';
 import { ModalCameraCapturaMobile } from './ui/ModalCameraCapturaMobile';
 import { ModalProdutoDuplicado } from './ModalProdutoDuplicado';
 import { ModalConfirmacaoExclusao } from './ModalConfirmacaoExclusao';
@@ -1789,7 +1793,12 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         codigoBarras: tipoItemAtual === 'servico'
           ? prev.codigoBarras
           : (!prev.codigoBarras.trim() && parcial.codigo_barras ? parcial.codigo_barras : prev.codigoBarras),
-        tipoUnidade: (parcial.tipo_unidade as TipoUnidade) || prev.tipoUnidade
+        tipoUnidade: parcial.tipo_unidade
+          ? (normalizarSiglaUnidade(parcial.tipo_unidade, 'lower') as TipoUnidade)
+          : prev.tipoUnidade,
+        unidadeMedida: parcial.tipo_unidade
+          ? normalizarSiglaUnidade(parcial.tipo_unidade, 'upper')
+          : prev.unidadeMedida
       }));
     };
 
@@ -2089,8 +2098,12 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         valor_minimo_autoatacado: valMinAutoatacadoNum,
         descricao: formData.descricao.trim() || null,
         codigo_barras: isServico ? null : (formData.codigoBarras.trim() || null),
-        tipo_unidade: isServico ? 'un' : formData.tipoUnidade,
-        unidade_medida: isServico ? 'UN' : (formData.unidadeMedida || formData.tipoUnidade || 'UN').toUpperCase(),
+        tipo_unidade: (isServico
+          ? 'un'
+          : normalizarSiglaUnidade(formData.tipoUnidade, 'lower').trim().slice(0, 10)) as TipoUnidade,
+        unidade_medida: isServico
+          ? 'UN'
+          : normalizarSiglaUnidade(formData.unidadeMedida || formData.tipoUnidade, 'upper').trim().slice(0, 10),
         venda_por_peso: isServico ? false : Boolean(formData.vendaPorPeso),
         permite_fracionado: isServico ? false : Boolean(formData.vendaPorPeso),
         codigo_balanca: isServico ? null : (formData.codigoBalanca.trim() ? parseInt(formData.codigoBalanca.trim(), 10) : null),
@@ -2337,7 +2350,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       }
     } catch (err: any) {
       console.error('Erro ao salvar produto:', err);
-      setMensagemFeedback({ texto: 'Não foi possível salvar o produto. Verifique os campos e tente novamente.', tipo: 'erro' });
+      setMensagemFeedback({ texto: formatarErroSalvamentoProduto(err), tipo: 'erro' });
     } finally {
       setSalvandoProduto(false);
     }
@@ -2645,7 +2658,12 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       precoAutoatacado: prev.precoAutoatacado || autoSugerido || '',
       descricao: (sugestao as any).descricao_completa || sugestao.descricao || prev.descricao,
       codigoBarras: sugestao.codigo_barras || prev.codigoBarras,
-      tipoUnidade: (sugestao.tipo_unidade as TipoUnidade) || prev.tipoUnidade,
+      tipoUnidade: sugestao.tipo_unidade
+        ? (normalizarSiglaUnidade(sugestao.tipo_unidade, 'lower') as TipoUnidade)
+        : prev.tipoUnidade,
+      unidadeMedida: sugestao.tipo_unidade
+        ? normalizarSiglaUnidade(sugestao.tipo_unidade, 'upper')
+        : prev.unidadeMedida,
       fotos: fotoIaOriginal ? [fotoIaOriginal, ...prev.fotos.filter((f: string) => f !== fotoIaOriginal)].slice(0, 7) : prev.fotos,
       pesoKg: sugestao.peso_kg ? String(sugestao.peso_kg) : prev.pesoKg,
       alturaCm: sugestao.altura_cm ? String(sugestao.altura_cm) : prev.alturaCm,
@@ -7268,8 +7286,13 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                           className="p-2.5 bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-[#1E293B] rounded-xl flex items-center justify-between hover:bg-slate-100 dark:hover:bg-[#0D111A] transition"
                         >
                           <div className="min-w-0 flex-1 mr-2">
-                            <div className="flex items-center gap-1.5">
+                            <div className="flex items-center gap-1.5 min-w-0">
                               <span className="font-bold text-xs text-slate-800 dark:text-slate-200 truncate">{conc.loja}</span>
+                              {/loja oficial da marca/i.test(conc.tipo || '') && (
+                                <span className="text-[9px] font-bold px-1.5 py-0.5 rounded-md bg-emerald-50 text-emerald-800 border border-emerald-200 dark:bg-emerald-500/15 dark:text-emerald-300 dark:border-emerald-500/30 shrink-0">
+                                  Fabricante / Oficial
+                                </span>
+                              )}
                               {conc.url && (
                                 <a
                                   href={conc.url}
