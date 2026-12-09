@@ -14,6 +14,7 @@ export interface StatusCaixaAtivoResult {
 }
 
 const LIMITE_HORAS_CAIXA_PROLONGADO = 20;
+let contadorCanalCaixa = 0;
 
 export function useStatusCaixaAtivo(): StatusCaixaAtivoResult {
   const { loja, usuario } = useAuth();
@@ -56,8 +57,15 @@ export function useStatusCaixaAtivo(): StatusCaixaAtivoResult {
 
     void recarregar();
 
+    contadorCanalCaixa += 1;
+    const sufixoUnico =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now()}-${contadorCanalCaixa}`;
+    const channelName = `status-caixa-ativo-${lojaId}-${sufixoUnico}`;
+
     const canal = supabase
-      .channel(`status-caixa-ativo-${lojaId}`)
+      .channel(channelName)
       .on(
         'postgres_changes',
         {
