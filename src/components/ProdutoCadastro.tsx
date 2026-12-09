@@ -122,6 +122,7 @@ import {
   montarTextoContextoRadar,
   pesquisarPrecosRadarUnificadoProxy,
   calcularCustoEstimadoServico,
+  calcularCustoConservadorPorRadar,
   getGeminiApiKey,
   salvarGeminiApiKey,
   obterOuBuscarGeminiApiKey,
@@ -182,6 +183,7 @@ export interface ProdutoSugeridoIA {
   tipo_unidade?: string;
   codigo_barras?: string;
   dados_mercado?: DadosMercadoIA;
+  itens_radar?: any[];
   duvida?: boolean;
   diferencial?: string;
   opcoes_sugeridas?: ProdutoSugeridoIA[];
@@ -447,7 +449,7 @@ export const obterCacheRadarMercado = (
   return null;
 };
 
-const salvarCacheRadarMercado = (
+export const salvarCacheRadarMercado = (
   termo: string,
   dados: DadosMercadoIA,
   contexto?: {
@@ -618,6 +620,87 @@ export const pesquisarPrecosMercadoIA = async (
 
   salvarCacheRadarMercado(termoCache, resultadoProcessado, contextoCache);
   return resultadoProcessado;
+};
+
+export const construirDadosMercadoDeItensRadar = (params: {
+  nomeItem: string;
+  itensRadar: Array<{ loja: string; preco: number; tipo?: string; url?: string }>;
+  tipoItem: 'produto' | 'servico';
+  volumetria?: string;
+  categoriaNome?: string;
+  subcategoriaNome?: string;
+  grupoNome?: string;
+  trilhaCategoria?: string;
+  segmento?: string;
+  especialidade?: string;
+  cidade?: string;
+  estado?: string;
+}): DadosMercadoIA | null => {
+  const nomeLimpo = (params.nomeItem || '').trim();
+  if (!nomeLimpo || !Array.isArray(params.itensRadar) || params.itensRadar.length === 0) {
+    return null;
+  }
+
+  const tipoItemAtual: 'produto' | 'servico' = params.tipoItem === 'servico' ? 'servico' : 'produto';
+  const volumetriaEfetiva =
+    tipoItemAtual === 'produto' ? params.volumetria?.trim() || undefined : undefined;
+  const trilhaCategoria = (
+    params.trilhaCategoria ||
+    [params.categoriaNome, params.subcategoriaNome, params.grupoNome].filter(Boolean).join(' > ')
+  ).trim();
+
+  const contextoCache = {
+    tipoItem: tipoItemAtual,
+    volumetria: volumetriaEfetiva,
+    segmento: (params.segmento || '').trim(),
+    especialidade: (params.especialidade || '').trim(),
+    categoriaNome: params.categoriaNome?.trim() || undefined,
+    subcategoriaNome: params.subcategoriaNome?.trim() || undefined,
+    grupoNome: params.grupoNome?.trim() || undefined,
+    trilhaCategoria: trilhaCategoria || undefined,
+    cidade: (params.cidade || '').trim(),
+    estado: (params.estado || '').trim().toUpperCase()
+  };
+
+  const contextoPesquisaTexto = montarTextoContextoRadar(contextoCache);
+  const termoCache = nomeLimpo.toLowerCase();
+  const chaveAtual = montarChaveCacheRadar(termoCache, contextoCache);
+
+  const precosOrdenados = params.itensRadar
+    .map((i) => Number(i.preco) || 0)
+    .filter((p) => p > 0)
+    .sort((a, b) => a - b);
+  const meio = Math.floor(precosOrdenados.length / 2);
+  const medianaCalculada =
+    precosOrdenados.length > 0
+      ? Number(
+          (
+            precosOrdenados.length % 2 === 0
+              ? (precosOrdenados[meio - 1] + precosOrdenados[meio]) / 2
+              : precosOrdenados[meio]
+          ).toFixed(2)
+        )
+      : 0;
+
+  const rawList = params.itensRadar.map((item) => ({
+    loja: item.loja,
+    preco: item.preco,
+    tipo: item.tipo || (tipoItemAtual === 'servico' ? 'Estabelecimento Local' : 'Marketplace'),
+    url: item.url
+  }));
+
+  const resultado: DadosMercadoIA = {
+    ...processarListaConcorrentes(rawList, medianaCalculada),
+    tipoItem: tipoItemAtual,
+    contextoPesquisa: contextoPesquisaTexto,
+    chaveCache: chaveAtual,
+    volumetriaPesquisada: volumetriaEfetiva
+  };
+
+  if (resultado.totalPesquisados > 0) {
+    salvarCacheRadarMercado(termoCache, resultado, contextoCache);
+  }
+  return resultado;
 };
 
 
@@ -2562,9 +2645,9 @@ export const ProdutoCadastro: React.FC = () => {
       setDescricao(dadosSugeridos.descricao);
     }
 
-    // Regra padrão: Preço médio sugerido sem os centavos (ex: R$ 37,40 vira R$ 37,00)
+    // Regra padrão: Mediana exata do Radar de Preços (com até 2 casas decimais)
     const precoSugerido = dadosSugeridos.dados_mercado?.precoMedio || dadosSugeridos.preco_venda_estimado;
-    const precoSugeridoSemCentavos = precoSugerido && precoSugerido > 0 ? Math.floor(precoSugerido) : 0;
+    const precoSugeridoFinal = precoSugerido && precoSugerido > 0 ? Number(Number(precoSugerido).toFixed(2)) : 0;
     const precoVendaAtualNum = Number(precoVendaVarejo) || 0;
     const ehServicoAtual = tipoItem === 'servico';
 
@@ -2576,28 +2659,31 @@ export const ProdutoCadastro: React.FC = () => {
         }
         return calcularCustoEstimadoServico(valorVenda);
       }
-      if (custoIa > 0 && custoIa < valorVenda) {
-        return custoIa;
+      const menorRadar = Number(dadosSugeridos.dados_mercado?.menorPreco) || 0;
+      const tetoPermitido =
+        menorRadar > 0 ? Math.min(valorVenda * 0.6, menorRadar * 0.85) : valorVenda * 0.6;
+      if (custoIa > 0 && custoIa < valorVenda && custoIa <= tetoPermitido) {
+        return Number(custoIa.toFixed(2));
       }
-      return valorVenda > 0 ? Number((valorVenda * 0.70).toFixed(2)) : 0;
+      return calcularCustoConservadorPorRadar(valorVenda, menorRadar > 0 ? menorRadar : undefined);
     };
 
     if (opcoes?.preservarPrecos && precoVendaAtualNum > 0) {
       if (
-        precoSugeridoSemCentavos > 0 &&
-        precoSugeridoSemCentavos !== Math.floor(precoVendaAtualNum)
+        precoSugeridoFinal > 0 &&
+        Math.abs(precoSugeridoFinal - precoVendaAtualNum) >= 0.01
       ) {
         setSugestaoPrecoIAPendente({
-          precoVenda: precoSugeridoSemCentavos,
-          precoCusto: calcularCustoSeguro(precoSugeridoSemCentavos),
+          precoVenda: precoSugeridoFinal,
+          precoCusto: calcularCustoSeguro(precoSugeridoFinal),
           precoAtual: precoVendaAtualNum
         });
       }
     } else {
-      const precoVarejoFinal = precoSugeridoSemCentavos > 0
-        ? precoSugeridoSemCentavos
+      const precoVarejoFinal = precoSugeridoFinal > 0
+        ? precoSugeridoFinal
         : precoVendaAtualNum;
-      if (precoSugeridoSemCentavos > 0) {
+      if (precoSugeridoFinal > 0) {
         handlePrecoVarejoChange(precoVarejoFinal.toFixed(2));
       }
       const precoCustoFinal = precoVarejoFinal > 0 ? calcularCustoSeguro(precoVarejoFinal) : 0;
@@ -2844,6 +2930,27 @@ export const ProdutoCadastro: React.FC = () => {
       });
 
       if (dadosAtualizados) {
+        if (Array.isArray(dadosAtualizados.itens_radar) && dadosAtualizados.itens_radar.length > 0) {
+          const dadosRadarCache = construirDadosMercadoDeItensRadar({
+            nomeItem: nomeInformado,
+            itensRadar: dadosAtualizados.itens_radar,
+            tipoItem: tipoItemAtual,
+            volumetria: volumetriaEfetiva,
+            categoriaNome: contextoTaxonomia.categoriaNome,
+            subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+            grupoNome: contextoTaxonomia.grupoNome,
+            trilhaCategoria: contextoTaxonomia.trilhaCategoria,
+            segmento: segmentoLoja,
+            especialidade: especialidadeLoja,
+            cidade: localizacaoLoja.cidade,
+            estado: localizacaoLoja.estado
+          });
+          if (dadosRadarCache && dadosRadarCache.totalPesquisados > 0) {
+            setDadosMercado(dadosRadarCache);
+            setVolumetriaAtivaRadar(volumetriaEfetiva);
+            dadosAtualizados.dados_mercado = dadosRadarCache;
+          }
+        }
         await aplicarDadosSugeridosIA(dadosAtualizados, {
           preservarNome: true,
           preservarDescricao: descricaoEditadaManualRef.current,

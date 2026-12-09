@@ -24,7 +24,6 @@ import {
 } from './serpApiService';
 import {
   catalogJevService,
-  blindarMargemCustoVarejo,
   type EntradaCacheSessao,
   criarChaveCacheEscopada,
   lerCacheHibridoSessao,
@@ -73,6 +72,7 @@ export interface ProdutoSugeridoIA {
   tipo_unidade?: string;
   codigo_barras?: string;
   dados_mercado?: any;
+  itens_radar?: ItemShoppingSerpApi[];
   duvida?: boolean;
   diferencial?: string;
   opcoes_sugeridas?: ProdutoSugeridoIA[];
@@ -1297,6 +1297,18 @@ export const identificarProdutoPorTextoOuEan = async (
   const ehServico = opcoes?.tipoItem === 'servico';
   const volumetriaBruta = !ehServico ? (opcoes?.volumetria?.trim() || extrairVolumetriaTexto(valor) || '') : '';
   const volumetriaEfetiva = volumetriaBruta && !ehVolumetriaUnidadePadrao(volumetriaBruta) ? volumetriaBruta : '';
+  const termoRadarTexto = !ehServico ? anexarVolumetriaNoTermo(valor, volumetriaEfetiva) : valor;
+
+  const radarPromise: Promise<ItemShoppingSerpApi[]> =
+    tipo === 'texto' && loja?.id
+      ? pesquisarPrecosRadarUnificadoProxy({
+          nomeItem: termoRadarTexto,
+          tipoItem: ehServico ? 'servico' : 'produto',
+          volumetria: volumetriaEfetiva || undefined,
+          segmento: segmentoLoja || undefined,
+          loja
+        }).catch(() => [] as ItemShoppingSerpApi[])
+      : Promise.resolve([] as ItemShoppingSerpApi[]);
 
   const promptInstrucao = tipo === 'barcode' ? `
 Você é um especialista em catálogo de produtos, banco de dados EAN/GS1 e precificação no Brasil.
@@ -1360,7 +1372,10 @@ Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 
     }
   };
 
-  const resData = await executarRequisicaoGemini(apiKey, requestBody, loja?.id);
+  const [resData, itensRadar] = await Promise.all([
+    executarRequisicaoGemini(apiKey, requestBody, loja?.id),
+    radarPromise
+  ]);
   const rawText = resData?.candidates?.[0]?.content?.parts?.[0]?.text;
 
   if (rawText) {
@@ -1400,11 +1415,17 @@ Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 
       }
     }
 
-    const precoVendaParsed = Number(parsed.preco_venda_estimado) || 0;
-    const precoCustoParsed = garantirCustoInferiorAoVarejo(
-      precoVendaParsed,
-      Number(parsed.preco_custo_estimado) || 0
-    );
+    const resumoRadar = calcularResumoPrecosRadar(itensRadar, valor);
+    const precoVendaParsed =
+      resumoRadar.mediana > 0
+        ? resumoRadar.mediana
+        : Number(parsed.preco_venda_estimado) || 0;
+    const precoCustoParsed = ehServico
+      ? calcularCustoEstimadoServico(precoVendaParsed)
+      : calcularCustoConservadorPorRadar(
+          precoVendaParsed,
+          resumoRadar.menorPreco > 0 ? resumoRadar.menorPreco : undefined
+        );
 
     return {
       nome: nomeIdentificado,
@@ -1414,6 +1435,7 @@ Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 
       descricao: descricaoIdentificada,
       tipo_unidade: normalizarSiglaUnidade(parsed.tipo_unidade, 'lower'),
       codigo_barras: parsed.codigo_barras || (tipo === 'barcode' ? valor : ''),
+      itens_radar: itensRadar.length > 0 ? itensRadar : undefined,
       peso_kg: pesoKgFinal,
       altura_cm: alturaFinal,
       largura_cm: larguraFinal,
@@ -2169,12 +2191,74 @@ const anexarVolumetriaNoTermo = (termo: string, volumetria?: string): string => 
   return `${base} ${vol}`;
 };
 
-const garantirCustoInferiorAoVarejo = (precoVenda: number, precoCustoBruto: number): number => {
-  const venda = Math.floor(Number(precoVenda) || 0);
-  if (venda <= 1) return 0;
-  const custo = Math.floor(Number(precoCustoBruto) || 0);
-  if (custo > 0 && custo < venda) return custo;
-  return Math.max(1, Math.min(venda - 1, Math.floor(venda * 0.6)));
+/**
+ * Calcula custo conservador e realista a partir do preço sugerido de varejo (~55%)
+ * com trava matemática obrigatória garantindo custo estritamente menor que `menorPrecoRadar`.
+ */
+export const calcularCustoConservadorPorRadar = (
+  precoVendaVarejo: number,
+  menorPrecoRadar?: number
+): number => {
+  const venda = Number(precoVendaVarejo) || 0;
+  if (venda <= 0) return 0;
+  const base = venda * 0.55;
+  const menor = Number(menorPrecoRadar) || 0;
+  const teto = menor > 0 ? Math.min(venda * 0.6, menor * 0.85) : venda * 0.6;
+  const resultado = Number(Math.min(base, teto).toFixed(2));
+  if (resultado >= venda) {
+    return Number(Math.max(0.01, venda * 0.55).toFixed(2));
+  }
+  return resultado > 0 ? resultado : 0;
+};
+
+const calcularResumoPrecosRadar = (
+  itens: ItemShoppingSerpApi[],
+  nomeReferencia: string = ''
+): {
+  mediana: number;
+  menorPreco: number;
+  maiorPreco: number;
+  itensValidos: ItemShoppingSerpApi[];
+} => {
+  const brutos = (Array.isArray(itens) ? itens : []).filter((it) => Number(it?.preco) > 0);
+  if (brutos.length === 0) {
+    return { mediana: 0, menorPreco: 0, maiorPreco: 0, itensValidos: [] };
+  }
+
+  const nacionais = !ehCompraInternacional(nomeReferencia)
+    ? brutos.filter((c) => !ehCompraInternacional(`${c.loja} ${c.url || ''}`))
+    : brutos;
+  const baseCalculo = nacionais.length > 0 ? nacionais : brutos;
+
+  const medianaInicial = calcularMedianaPrecos(baseCalculo.map((c) => c.preco));
+  const filtrados =
+    baseCalculo.length >= 4 && medianaInicial > 0
+      ? baseCalculo.filter((c) => c.preco >= medianaInicial * 0.45 && c.preco <= medianaInicial * 1.75)
+      : baseCalculo;
+  const baseFiltrada = filtrados.length >= Math.min(4, baseCalculo.length) ? filtrados : baseCalculo;
+
+  const mapaLojas = new Map<string, ItemShoppingSerpApi>();
+  for (const item of baseFiltrada) {
+    const chave = (item.loja || '').trim().toLowerCase();
+    if (!chave) continue;
+    const existente = mapaLojas.get(chave);
+    if (!existente || item.preco < existente.preco) {
+      mapaLojas.set(chave, item);
+    }
+  }
+
+  const ordenados = Array.from(mapaLojas.values()).sort((a, b) => a.preco - b.preco);
+  if (ordenados.length === 0) {
+    return { mediana: 0, menorPreco: 0, maiorPreco: 0, itensValidos: [] };
+  }
+
+  const mediana = Number(calcularMedianaPrecos(ordenados.map((o) => o.preco)).toFixed(2));
+  return {
+    mediana,
+    menorPreco: Number(ordenados[0].preco.toFixed(2)),
+    maiorPreco: Number(ordenados[ordenados.length - 1].preco.toFixed(2)),
+    itensValidos: ordenados
+  };
 };
 
 export const atualizarProdutoExistenteComIA = async (dados: {
@@ -2276,12 +2360,13 @@ export const atualizarProdutoExistenteComIA = async (dados: {
   const unidadeJevPromise = ehServico
     ? Promise.resolve('un')
     : catalogJevService.classificarUnidadeVenda({ nome: termoReferencia, descricao: dados.descricao }).catch(() => 'un');
-  const contextoUnificadoPromise = ehServico
-    ? (async () => {
-        try {
-          const itensServico = await pesquisarPrecosRadarUnificadoProxy({
+  const contextoUnificadoPromise = (async () => {
+    try {
+      const itensRadar = dados.loja?.id
+        ? await pesquisarPrecosRadarUnificadoProxy({
             nomeItem: termoReferencia,
-            tipoItem: 'servico',
+            tipoItem: tipoEfetivo,
+            volumetria: !ehServico ? volumetriaEfetiva || undefined : undefined,
             categoriaNome: categoriaLimpa || undefined,
             subcategoriaNome: subcategoriaLimpa || undefined,
             grupoNome: grupoLimpo || undefined,
@@ -2291,51 +2376,48 @@ export const atualizarProdutoExistenteComIA = async (dados: {
             cidade: locLoja.cidade || undefined,
             estado: locLoja.estado || undefined,
             loja: dados.loja
-          });
-          const precos = itensServico.map((i) => i.preco).filter((p) => p > 0);
-          const medianaRegional =
-            precos.length > 0
-              ? Math.floor(calcularMedianaPrecos(precos))
-              : 0;
-          return {
-            nomeOriginal: termoReferencia,
-            termoCanonico: termoReferencia,
-            ofertasAprovadas: itensServico.map((it) => ({
-              ...it,
-              scoreJev: 1
-            })),
-            totalAvaliados: itensServico.length,
-            totalAprovados: itensServico.length,
-            totalDescartados: 0,
-            confiancaMediaPercentual: itensServico.length > 0 ? 95 : 0,
-            resumoContextoTexto: '',
-            precoVendaVarejoSugerido: medianaRegional,
-            precoCustoSugerido: calcularCustoEstimadoServico(medianaRegional)
-          };
-        } catch {
-          return {
-            nomeOriginal: termoReferencia,
-            termoCanonico: termoReferencia,
-            ofertasAprovadas: [],
-            totalAvaliados: 0,
-            totalAprovados: 0,
-            totalDescartados: 0,
-            confiancaMediaPercentual: 0,
-            resumoContextoTexto: '',
-            precoVendaVarejoSugerido: 0,
-            precoCustoSugerido: 0
-          };
-        }
-      })()
-    : catalogJevService.obterContextoUnificadoProdutoJev({
-        nomeProduto: termoComVolumetria,
-        categoriaNome: trilhaCompleta || categoriaLimpa || undefined,
-        segmentoLoja: ramoEfetivo || undefined,
-        especialidadeLoja: especialidadeEfetiva || undefined,
-        loja: dados.loja ?? undefined,
-        etapa: 'PREENCHER_IA',
-        permitirComplementoGemini: false
-      });
+          })
+        : [];
+      const resumo = calcularResumoPrecosRadar(itensRadar, termoComVolumetria);
+      const precoVendaSug = resumo.mediana;
+      const precoCustoSug = ehServico
+        ? calcularCustoEstimadoServico(precoVendaSug)
+        : calcularCustoConservadorPorRadar(precoVendaSug, resumo.menorPreco);
+
+      return {
+        nomeOriginal: termoReferencia,
+        termoCanonico: termoComVolumetria,
+        itensRadar,
+        ofertasAprovadas: resumo.itensValidos.map((it) => ({
+          ...it,
+          scoreJev: 1
+        })),
+        menorPrecoRadar: resumo.menorPreco,
+        totalAvaliados: itensRadar.length,
+        totalAprovados: resumo.itensValidos.length,
+        totalDescartados: Math.max(0, itensRadar.length - resumo.itensValidos.length),
+        confiancaMediaPercentual: resumo.itensValidos.length > 0 ? 95 : 0,
+        resumoContextoTexto: '',
+        precoVendaVarejoSugerido: precoVendaSug,
+        precoCustoSugerido: precoCustoSug
+      };
+    } catch {
+      return {
+        nomeOriginal: termoReferencia,
+        termoCanonico: termoComVolumetria,
+        itensRadar: [] as ItemShoppingSerpApi[],
+        ofertasAprovadas: [],
+        menorPrecoRadar: 0,
+        totalAvaliados: 0,
+        totalAprovados: 0,
+        totalDescartados: 0,
+        confiancaMediaPercentual: 0,
+        resumoContextoTexto: '',
+        precoVendaVarejoSugerido: 0,
+        precoCustoSugerido: 0
+      };
+    }
+  })();
   const eanSerperJevPromise =
     ehServico || eanAtualValido
       ? Promise.resolve(null)
@@ -2473,27 +2555,24 @@ Campos obrigatórios do JSON:
   const estagio1Promise = Promise.all([contextoUnificadoPromise, unidadeJevPromise]).then(
     ([ctxJev, unidJev]) => {
       if (dados.onEstagio1Pronto) {
-        const ofertas = ctxJev.ofertasAprovadas || [];
-        const precos = ofertas.map(o => o.preco).filter(p => p > 0);
-        const medianaSerp =
-          precos.length > 0 ? Math.floor(calcularMedianaPrecos(precos)) : 0;
-        const precoEst = medianaSerp || Number(dados.precoVendaAtual) || 0;
-        const precoSemCent = precoEst > 0 ? Math.floor(precoEst) : 0;
+        const precoEst = ctxJev.precoVendaVarejoSugerido || Number(dados.precoVendaAtual) || 0;
+        const precoVendaEstagio1 = precoEst > 0 ? Number(precoEst.toFixed(2)) : 0;
         const custoEstagio1 = ehServico
-          ? calcularCustoEstimadoServico(precoSemCent)
-          : garantirCustoInferiorAoVarejo(
-              precoSemCent,
-              blindarMargemCustoVarejo(precoSemCent, ctxJev.precoCustoSugerido).preco_custo || 0
+          ? calcularCustoEstimadoServico(precoVendaEstagio1)
+          : calcularCustoConservadorPorRadar(
+              precoVendaEstagio1,
+              ctxJev.menorPrecoRadar > 0 ? ctxJev.menorPrecoRadar : undefined
             );
 
         dados.onEstagio1Pronto({
           nome: nomeInformadoPeloUsuario || ctxJev.termoCanonico || termoReferencia,
           categoria_sugerida: dados.categoriaNome || '',
-          preco_venda_estimado: precoSemCent,
+          preco_venda_estimado: precoVendaEstagio1,
           preco_custo_estimado: custoEstagio1 > 0 ? custoEstagio1 : 0,
           descricao: '',
           tipo_unidade: normalizarSiglaUnidade(unidJev, 'lower'),
-          codigo_barras: ehServico ? '' : (dados.codigoBarras || '')
+          codigo_barras: ehServico ? '' : (dados.codigoBarras || ''),
+          itens_radar: ctxJev.itensRadar.length > 0 ? ctxJev.itensRadar : undefined
         });
       }
       return [ctxJev, unidJev] as const;
@@ -2517,29 +2596,22 @@ Campos obrigatórios do JSON:
     : eanAprovadoSerperJev || (dados.codigoBarras || '').trim();
 
   const ofertasAprovadas = contextoJev.ofertasAprovadas;
-  let precoMedioSerp = 0;
-
-  if (ofertasAprovadas && ofertasAprovadas.length > 0) {
-    const precosValidos = ofertasAprovadas.map(o => o.preco).filter(p => p > 0);
-    if (precosValidos.length > 0) {
-      precoMedioSerp = Math.floor(calcularMedianaPrecos(precosValidos));
-    }
-  }
+  const precoMedianaRadar = contextoJev.precoVendaVarejoSugerido || 0;
   const dimsFallback = ehServico
     ? { peso_kg: 0, altura_cm: 0, largura_cm: 0, comprimento_cm: 0 }
     : !parsedIA?.peso_kg || !parsedIA?.altura_cm
       ? await catalogJevService.estimarDimensoesComJev(termoReferencia, dados.categoriaNome, dados.descricao).catch(() => extrairDimensoesEPesoTexto(`${termoReferencia} ${dados.descricao || ''}`))
       : { peso_kg: 0.35, altura_cm: 10, largura_cm: 15, comprimento_cm: 20 };
 
-  // Nunca chutar preços inventados pelo Gemini quando Serper = 0 lojas (mantém apenas preço real da Serper ou atual da loja)
+  // Fonte única de precificação: Mediana do Radar de Preços (nunca chute separado do LLM)
   const precoEstimado =
-    precoMedioSerp ||
+    precoMedianaRadar ||
     Number(dados.precoVendaAtual) ||
     0;
-  const precoSemCentavos = precoEstimado > 0 ? Math.floor(precoEstimado) : 0;
+  const precoVendaFinal = precoEstimado > 0 ? Number(precoEstimado.toFixed(2)) : 0;
 
   console.log(
-    `%c[HUBI PERF ⏱️]%c [PREENCHER_IA] Concluído em ${Math.round(performance.now() - tInicioPerf)}ms (Serper: ${ofertasAprovadas.length} lojas | Preço sugerido: R$ ${precoSemCentavos})`,
+    `%c[HUBI PERF ⏱️]%c [PREENCHER_IA] Concluído em ${Math.round(performance.now() - tInicioPerf)}ms (Radar: ${ofertasAprovadas.length} fontes | Preço sugerido: R$ ${precoVendaFinal})`,
     'color: #0ea5e9; font-weight: bold;',
     'color: #38bdf8;'
   );
@@ -2561,32 +2633,30 @@ Campos obrigatórios do JSON:
       : descricaoExistenteLimpa || textoDescricaoIA;
 
   const precoCustoFinal = ehServico
-    ? calcularCustoEstimadoServico(precoSemCentavos)
-    : (() => {
-        const margemBlindada = blindarMargemCustoVarejo(
-          precoSemCentavos,
-          contextoJev.precoCustoSugerido
-        );
-        return garantirCustoInferiorAoVarejo(precoSemCentavos, margemBlindada.preco_custo || 0);
-      })();
+    ? calcularCustoEstimadoServico(precoVendaFinal)
+    : calcularCustoConservadorPorRadar(
+        precoVendaFinal,
+        contextoJev.menorPrecoRadar > 0 ? contextoJev.menorPrecoRadar : undefined
+      );
 
   const resultadoFinal: ProdutoSugeridoIA = {
     // NUNCA sobrescreve o nome se o usuário já o informou
     nome: nomeInformadoPeloUsuario || parsedIA?.nome_padronizado?.trim() || parsedIA?.nome?.trim() || termoReferencia,
     categoria_sugerida: parsedIA?.categoria_sugerida || dados.categoriaNome || 'Geral',
     subcategoria_sugerida: parsedIA?.subcategoria_sugerida || undefined,
-    preco_venda_estimado: precoSemCentavos,
+    preco_venda_estimado: precoVendaFinal,
     preco_custo_estimado: precoCustoFinal,
     descricao: descricaoFinal,
     tipo_unidade: normalizarSiglaUnidade(parsedIA?.tipo_unidade || unidadeJev, 'lower'),
     codigo_barras: ehServico ? '' : codigoBarrasFinal,
+    itens_radar: contextoJev.itensRadar.length > 0 ? contextoJev.itensRadar : undefined,
     peso_kg: ehServico ? 0 : (Number(parsedIA?.peso_kg) > 0 ? Number(Number(parsedIA?.peso_kg).toFixed(3)) : (dimsFallback.peso_kg || 0.35)),
     altura_cm: ehServico ? 0 : (Number(parsedIA?.altura_cm) > 0 ? Math.max(4, Math.round(Number(parsedIA?.altura_cm))) : (dimsFallback.altura_cm || 10)),
     largura_cm: ehServico ? 0 : (Number(parsedIA?.largura_cm) > 0 ? Math.max(10, Math.round(Number(parsedIA?.largura_cm))) : (dimsFallback.largura_cm || 15)),
     comprimento_cm: ehServico ? 0 : (Number(parsedIA?.comprimento_cm) > 0 ? Math.max(15, Math.round(Number(parsedIA?.comprimento_cm))) : (dimsFallback.comprimento_cm || 20))
   };
 
-  if (precoSemCentavos > 0 || descricaoFinal.length > 15) {
+  if (precoVendaFinal > 0 || descricaoFinal.length > 15) {
     salvarCacheHibridoSessao(cachePreencherIAMemoria, chaveCache, resultadoFinal);
     if (contextoJev.termoCanonico) {
       const chaveCanonico = criarChaveCacheEscopada(

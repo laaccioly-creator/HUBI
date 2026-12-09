@@ -105,6 +105,7 @@ import {
   pesquisarPrecosMercadoIA,
   montarChaveCacheRadar,
   obterCacheRadarMercado,
+  construirDadosMercadoDeItensRadar,
   DadosMercadoIA,
   promoverFotoParaCapa
 } from './ProdutoCadastro';
@@ -123,7 +124,8 @@ import {
   obterEspecialidadeLoja,
   obterLocalizacaoLoja,
   montarTextoContextoRadar,
-  calcularCustoEstimadoServico
+  calcularCustoEstimadoServico,
+  calcularCustoConservadorPorRadar
 } from '../services/geminiService';
 import { ModalPesquisaFotosInternet } from './ModalPesquisaFotosInternet';
 import { ModalConfirmarTipoItemIA } from './ModalConfirmarTipoItemIA';
@@ -1788,32 +1790,34 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       let precoCustoFmt = formData.precoCusto;
 
       if (parcial.preco_venda_estimado && parcial.preco_venda_estimado > 0) {
-        const semCentavos = Math.floor(parcial.preco_venda_estimado);
+        const precoVarejoExato = Number(Number(parcial.preco_venda_estimado).toFixed(2));
         const custoIa = Number(parcial.preco_custo_estimado) || 0;
         const custoSeguro =
           tipoItemAtual === 'servico'
-            ? (custoIa > 0 && custoIa < semCentavos && custoIa <= Math.ceil(semCentavos * 0.35)
+            ? (custoIa > 0 && custoIa < precoVarejoExato && custoIa <= Math.ceil(precoVarejoExato * 0.35)
                 ? custoIa
-                : calcularCustoEstimadoServico(semCentavos))
-            : (custoIa > 0 && custoIa < semCentavos ? custoIa : 0);
+                : calcularCustoEstimadoServico(precoVarejoExato))
+            : (custoIa > 0 && custoIa < precoVarejoExato && custoIa <= precoVarejoExato * 0.6
+                ? Number(custoIa.toFixed(2))
+                : calcularCustoConservadorPorRadar(precoVarejoExato));
 
         if (devePreservarPrecos) {
-          if (semCentavos !== Math.floor(precoAtualNum)) {
+          if (Math.abs(precoVarejoExato - precoAtualNum) >= 0.01) {
             setSugestaoPrecoIAPendente({
-              precoVenda: semCentavos,
+              precoVenda: precoVarejoExato,
               precoCusto: custoSeguro,
               precoAtual: precoAtualNum
             });
           }
         } else {
-          precoVendaFmt = semCentavos.toFixed(2).replace('.', ',');
+          precoVendaFmt = precoVarejoExato.toFixed(2).replace('.', ',');
           if (tipoItemAtual !== 'servico') {
             const descAtacado = Number(regrasPrecificacaoLoja.descontoAtacado) || 20;
             const descAuto = Number(regrasPrecificacaoLoja.descontoAutoatacado) || 25;
-            atacadoSugerido = (semCentavos * (1 - descAtacado / 100)).toFixed(2).replace('.', ',');
-            autoSugerido = (semCentavos * (1 - descAuto / 100)).toFixed(2).replace('.', ',');
+            atacadoSugerido = (precoVarejoExato * (1 - descAtacado / 100)).toFixed(2).replace('.', ',');
+            autoSugerido = (precoVarejoExato * (1 - descAuto / 100)).toFixed(2).replace('.', ',');
           }
-          if (custoSeguro > 0 && custoSeguro < semCentavos) {
+          if (custoSeguro > 0 && custoSeguro < precoVarejoExato) {
             precoCustoFmt = custoSeguro.toFixed(2).replace('.', ',');
           }
         }
@@ -1880,6 +1884,26 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       });
 
       if (dadosAtualizados) {
+        if (Array.isArray(dadosAtualizados.itens_radar) && dadosAtualizados.itens_radar.length > 0) {
+          const dadosRadarCache = construirDadosMercadoDeItensRadar({
+            nomeItem: nomeEfetivo,
+            itensRadar: dadosAtualizados.itens_radar,
+            tipoItem: tipoItemAtual,
+            volumetria: volumetriaEfetiva,
+            categoriaNome: contextoTaxonomia.categoriaNome,
+            subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+            grupoNome: contextoTaxonomia.grupoNome,
+            trilhaCategoria: contextoTaxonomia.trilhaCategoria,
+            segmento: segmentoLoja,
+            especialidade: especialidadeLoja,
+            cidade: localizacaoLoja.cidade,
+            estado: localizacaoLoja.estado
+          });
+          if (dadosRadarCache && dadosRadarCache.totalPesquisados > 0) {
+            setDadosMercado(dadosRadarCache);
+            setVolumetriaAtivaRadar(volumetriaEfetiva);
+          }
+        }
         aplicarCamposEstagio1(dadosAtualizados);
         if (dadosAtualizados.descricao && !descricaoEditadaManualRef.current) {
           setFormData(prev => ({
@@ -2680,16 +2704,60 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       console.log(`[IA-Produto] Etapa 3: Jev TypeSafe em ${Math.round(performance.now() - tEtapa3)}ms`);
     }
 
+    let dadosRadarSugestao: DadosMercadoIA | null = null;
+    const nomeParaCacheRadar = ((sugestao as any).nome_identificado || sugestao.nome || formData.nome || '').trim();
+    const volumetriaSugestao =
+      tipoItemAtual === 'produto' ? extrairVolumetriaDoNome(nomeParaCacheRadar) : undefined;
+    if (Array.isArray(sugestao.itens_radar) && sugestao.itens_radar.length > 0 && nomeParaCacheRadar) {
+      dadosRadarSugestao = construirDadosMercadoDeItensRadar({
+        nomeItem: nomeParaCacheRadar,
+        itensRadar: sugestao.itens_radar,
+        tipoItem: tipoItemAtual,
+        volumetria: volumetriaSugestao,
+        categoriaNome: contextoTaxonomia.categoriaNome,
+        subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+        grupoNome: contextoTaxonomia.grupoNome,
+        trilhaCategoria: contextoTaxonomia.trilhaCategoria,
+        segmento: segmentoLoja,
+        especialidade: especialidadeLoja,
+        cidade: localizacaoLoja.cidade,
+        estado: localizacaoLoja.estado
+      });
+      if (dadosRadarSugestao && dadosRadarSugestao.totalPesquisados > 0) {
+        setDadosMercado(dadosRadarSugestao);
+        setVolumetriaAtivaRadar(volumetriaSugestao);
+      }
+    }
+
     let atacadoSugerido: string | undefined = undefined;
     let autoSugerido: string | undefined = undefined;
     let precoVendaFmt: string | undefined = undefined;
-    if (sugestao.preco_venda_estimado) {
-      const num = Number(sugestao.preco_venda_estimado);
+    let precoCustoFmt: string | undefined = undefined;
+    const precoBase = dadosRadarSugestao?.precoMedio || sugestao.preco_venda_estimado;
+    if (precoBase) {
+      const num = Number(Number(precoBase).toFixed(2));
       if (!isNaN(num) && num > 0) {
         precoVendaFmt = num.toFixed(2).replace('.', ',');
-        // Auto-calcular atacado e auto-atacado sugeridos com margens inteligentes se não preenchidos
-        atacadoSugerido = (num * 0.90).toFixed(2).replace('.', ',');
-        autoSugerido = (num * 0.82).toFixed(2).replace('.', ',');
+        const descAtacado = Number(regrasPrecificacaoLoja.descontoAtacado) || 20;
+        const descAuto = Number(regrasPrecificacaoLoja.descontoAutoatacado) || 25;
+        if (tipoItemAtual !== 'servico') {
+          atacadoSugerido = (num * (1 - descAtacado / 100)).toFixed(2).replace('.', ',');
+          autoSugerido = (num * (1 - descAuto / 100)).toFixed(2).replace('.', ',');
+        }
+        const custoIa = Number(sugestao.preco_custo_estimado) || 0;
+        const menorRadar = dadosRadarSugestao?.menorPreco || 0;
+        const tetoCusto = menorRadar > 0 ? Math.min(num * 0.6, menorRadar * 0.85) : num * 0.6;
+        const custoFinal =
+          tipoItemAtual === 'servico'
+            ? (custoIa > 0 && custoIa < num && custoIa <= Math.ceil(num * 0.35)
+                ? custoIa
+                : calcularCustoEstimadoServico(num))
+            : custoIa > 0 && custoIa < num && custoIa <= tetoCusto
+              ? Number(custoIa.toFixed(2))
+              : calcularCustoConservadorPorRadar(num, menorRadar > 0 ? menorRadar : undefined);
+        if (custoFinal > 0 && custoFinal < num) {
+          precoCustoFmt = custoFinal.toFixed(2).replace('.', ',');
+        }
       }
     }
 
@@ -2700,8 +2768,9 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       nome: (sugestao as any).nome_identificado || sugestao.nome || prev.nome,
       categoriaId: categoriaMatchId,
       precoVenda: precoVendaFmt || prev.precoVenda,
-      precoAtacado: prev.precoAtacado || atacadoSugerido || '',
-      precoAutoatacado: prev.precoAutoatacado || autoSugerido || '',
+      precoCusto: precoCustoFmt || prev.precoCusto,
+      precoAtacado: atacadoSugerido !== undefined ? atacadoSugerido : prev.precoAtacado,
+      precoAutoatacado: autoSugerido !== undefined ? autoSugerido : prev.precoAutoatacado,
       descricao: (sugestao as any).descricao_completa || sugestao.descricao || prev.descricao,
       codigoBarras: sugestao.codigo_barras || prev.codigoBarras,
       tipoUnidade: sugestao.tipo_unidade
