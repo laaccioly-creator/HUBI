@@ -3921,9 +3921,28 @@ Fico no aguardo da confirmação! ✨`;
                 categoriasOrdenadas,
                 loja?.id
               );
-              const subgruposFolha = agruparPorSubcategoria
+              const subgruposFolhaBrutos = agruparPorSubcategoria // 🔴 [ALTERAÇÃO]
                 ? agruparItensPorCategoriaFolha(bloco.produtos, categoriasOrdenadas, loja?.id)
                 : [{ categoriaId: bloco.categoriaId, categoriaNome: '', itens: bloco.produtos }];
+              // 🔴 [INCLUSÃO] Ordena seções alfabeticamente pelo título exibido (mantendo Outros/Geral ao final) e ordena itens internamente (pt-BR)
+              const subgruposFolha = subgruposFolhaBrutos
+                .map((subgrupo) => ({
+                  ...subgrupo,
+                  tituloExibicao: subgrupo.categoriaNome
+                    ? obterTituloSecaoCatalogo(subgrupo, categoriasOrdenadas, loja?.id)
+                    : '',
+                  itens: [...subgrupo.itens].sort((a, b) =>
+                    (a.nome || '').localeCompare(b.nome || '', 'pt-BR', { sensitivity: 'base' })
+                  ),
+                }))
+                .sort((a, b) => {
+                  const ehOutrosA =
+                    !a.categoriaId || /^(outros|geral(\s*\/\s*outros)?)$/i.test(a.tituloExibicao.trim());
+                  const ehOutrosB =
+                    !b.categoriaId || /^(outros|geral(\s*\/\s*outros)?)$/i.test(b.tituloExibicao.trim());
+                  if (ehOutrosA !== ehOutrosB) return ehOutrosA ? 1 : -1;
+                  return a.tituloExibicao.localeCompare(b.tituloExibicao, 'pt-BR', { sensitivity: 'base' });
+                });
               const ocultarCabecalhoSubgrupoUnico =
                 Boolean(bloco.categoriaNome) &&
                 subgruposFolha.length === 1 &&
@@ -3953,8 +3972,8 @@ Fico no aguardo da confirmação! ✨`;
                         !ocultarCabecalhoSubgrupoUnico && (
                           <div className="flex items-center gap-2 pl-2.5 border-l-4 border-emerald-500 py-0.5">
                             <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
-                              {/* 🔴 [ALTERAÇÃO] Exibe Subcategoria + Grupo no cabeçalho quando o agrupamento for Nível 3 */}
-                              {obterTituloSecaoCatalogo(subgrupo, categoriasOrdenadas, loja?.id)}
+                              {/* 🔴 [ALTERAÇÃO] Exibe o título pré-resolvido e ordenado (Subcategoria + Grupo quando Nível 3) */}
+                              {subgrupo.tituloExibicao}
                             </h3>
                             <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                               {subgrupo.itens.length}
