@@ -10,8 +10,9 @@ import {
 import { ConfiguracoesPlataformaHubi, CredenciaisPrivadasPlataforma } from '../types';
 import { DomainError, Result, err } from '../types/domain-contracts';
 import {
-  DEFAULT_PUBLIC_APP_URL,
-  normalizePublicAppUrl,
+  clearPublicAppUrlCache, // 🔴 [INCLUSÃO]
+  getFallbackPublicAppUrl, // 🔴 [INCLUSÃO]
+  normalizeOptionalPublicAppUrl, // 🔴 [INCLUSÃO]
   setPublicAppUrlCache,
 } from '../utils/appUrl';
 
@@ -150,7 +151,7 @@ const mapearLinhaPlataforma = (
     meta_waba_id: data.meta_waba_id || null,
     meta_access_token: data.meta_access_token || null,
     meta_verify_token: data.meta_verify_token || 'hubi_whatsapp_webhook_token',
-    url_publica_sistema: normalizePublicAppUrl(data.url_publica_sistema),
+    url_publica_sistema: normalizeOptionalPublicAppUrl(data.url_publica_sistema), // 🔴 [ALTERAÇÃO] Preserva null/vazio para usar fallback dinâmico window.location.origin
     ambiente_global: ambienteGlobal,
     mp_ambiente: ambienteGlobal === 'sandbox' ? 'sandbox' : 'producao',
     mp_public_key: data.mp_public_key || null,
@@ -191,7 +192,7 @@ export const CONFIG_PLATAFORMA_PADRAO: ConfiguracoesPlataformaHubi = {
   meta_waba_id: null,
   meta_access_token: null,
   meta_verify_token: 'hubi_whatsapp_webhook_token',
-  url_publica_sistema: 'https://rubi.ia.br',
+  url_publica_sistema: getFallbackPublicAppUrl() || null, // 🔴 [ALTERAÇÃO] Remove domínio rubi.ia.br hardcoded
   ambiente_global: 'production',
   mp_ambiente: 'producao',
   mp_public_key: null,
@@ -681,6 +682,9 @@ export const configuracoesPlataformaService = {
       atualizado_em: new Date().toISOString(),
       atualizado_por: user?.id || null,
     };
+    if ('url_publica_sistema' in parametros) { // 🔴 [INCLUSÃO] Normaliza URL pública opcional antes de persistir
+      payload.url_publica_sistema = normalizeOptionalPublicAppUrl(parametros.url_publica_sistema);
+    }
     delete payload.mp_access_token;
     delete payload.mp_webhook_secret;
 
@@ -728,6 +732,7 @@ export const configuracoesPlataformaService = {
     }
 
     this.limparCacheConfiguracaoCobranca();
+    clearPublicAppUrlCache(); // 🔴 [INCLUSÃO] Invalida imediatamente o cache de URL pública após salvar no banco
     notificarListenersCobranca();
 
     if (!data) {
@@ -735,7 +740,7 @@ export const configuracoesPlataformaService = {
     }
 
     const mapeado = mapearLinhaPlataforma(data, true);
-    setPublicAppUrlCache(mapeado.url_publica_sistema);
+    setPublicAppUrlCache(mapeado.url_publica_sistema); // 🔴 [ALTERAÇÃO] Sincroniza cache imediato com valor persistido
     return mapeado;
   },
 };

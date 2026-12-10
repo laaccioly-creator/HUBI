@@ -66,6 +66,7 @@ import {
   whatsappWalletService,
 } from '../../services/whatsappWalletService';
 import { formatarMoeda as formatCurrency } from '../../utils/formatters';
+import { usePublicAppUrl } from '../../utils/appUrl'; // 🔴 [INCLUSÃO]
 import { ModalQuestionarioOnboarding } from '../onboarding/ModalQuestionarioOnboarding';
 import { BadgeStatusCaixaTopo } from '../caixa/BadgeStatusCaixaTopo';
 import {
@@ -88,6 +89,7 @@ const formatadorBRL = new Intl.NumberFormat('pt-BR', {
 export const AppLayout: React.FC = () => {
   const location = useLocation();
   const navigate = useNavigate();
+  const publicAppUrl = usePublicAppUrl(); // 🔴 [INCLUSÃO] URL pública reativa (1ª banco, 2ª window.location.origin)
   const searchParams = new URLSearchParams(location.search);
   const origemVendas = searchParams.get('origem') === 'sales';
   const { loja, usuario, usuarioLogado, session, carregando, desconectarPdv, selecionarUsuario, lojasDisponiveis, selecionarLoja, recarregarDadosLoja, setLoja } = useAuth();
@@ -552,7 +554,8 @@ export const AppLayout: React.FC = () => {
     );
   }
 
-  const catalogUrl = loja?.slug_catalogo ? `/catalog/${loja.slug_catalogo}` : '/catalog';
+  const catalogPath = loja?.slug_catalogo ? `/catalog/${loja.slug_catalogo}` : '/catalog'; // 🔴 [ALTERAÇÃO]
+  const catalogUrl = `${publicAppUrl}${catalogPath}`; // 🔴 [ALTERAÇÃO]
 
   // 12 BOTÕES DISTRIBUÍDOS EM 2 FILEIRAS DE 6 BOTÕES CADA (ALINHADOS E COM FONTE BRANCA)
   const ehGestor = permissions.ehOwner || permissions.ehAdmin || permissions.ehGerente;
@@ -1130,9 +1133,10 @@ export const AppLayout: React.FC = () => {
                     </Link>
                   )}
 
-                  <Link
-                    to={catalogUrl}
+                  <a // 🔴 [ALTERAÇÃO] Usa URL pública configurada (ou window.location.origin) ao abrir catálogo em nova aba
+                    href={catalogUrl} // 🔴 [ALTERAÇÃO]
                     target="_blank"
+                    rel="noopener noreferrer" // 🔴 [INCLUSÃO]
                     onClick={() => setUserMenuOpen(false)}
                     className={`flex items-center justify-between px-3 py-2 rounded-xl text-xs transition ${
                       isDark ? 'text-slate-300 hover:bg-slate-800 hover:text-white' : 'text-slate-800 hover:bg-slate-100 hover:text-slate-900 font-medium'
@@ -1143,7 +1147,7 @@ export const AppLayout: React.FC = () => {
                       <span>Catálogo Online</span>
                     </div>
                     <ExternalLink className={`w-3 h-3 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
-                  </Link>
+                  </a> // 🔴 [ALTERAÇÃO]
 
                   {podeAlternarOuCriarLoja && (
                     <div className="pt-2 pb-1 border-t border-slate-700/50">

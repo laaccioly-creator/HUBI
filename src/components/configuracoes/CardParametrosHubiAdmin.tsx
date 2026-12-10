@@ -40,7 +40,10 @@ import { useFeedbackModal } from '../../contexts/FeedbackContext';
 import { usePermissions } from '../../hooks/usePermissions';
 import { formatarDataHoraLocal } from '../../utils/dateTime';
 import {
-  DEFAULT_PUBLIC_APP_URL,
+  clearPublicAppUrlCache, // 🔴 [INCLUSÃO]
+  getFallbackPublicAppUrl, // 🔴 [INCLUSÃO]
+  getPublicAppUrl, // 🔴 [INCLUSÃO]
+  normalizeOptionalPublicAppUrl, // 🔴 [INCLUSÃO]
   normalizePublicAppUrl,
   setPublicAppUrlCache
 } from '../../utils/appUrl';
@@ -110,7 +113,7 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
   const [statusMeta, setStatusMeta] = useState<{ sucesso: boolean; mensagem: string } | null>(null);
   const [copiadoUrl, setCopiadoUrl] = useState<boolean>(false);
   const [copiadoToken, setCopiadoToken] = useState<boolean>(false);
-  const [urlPublicaSistema, setUrlPublicaSistema] = useState<string>(DEFAULT_PUBLIC_APP_URL);
+  const [urlPublicaSistema, setUrlPublicaSistema] = useState<string>(() => getFallbackPublicAppUrl()); // 🔴 [ALTERAÇÃO]
   const [copiadoUrlPublica, setCopiadoUrlPublica] = useState<boolean>(false);
 
   // Chave Mestra Única Global (production | sandbox)
@@ -224,7 +227,7 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
     setMetaWabaId(params.meta_waba_id || '');
     setMetaAccessToken(params.meta_access_token || '');
     setMetaVerifyToken(params.meta_verify_token || 'hubi_whatsapp_webhook_token');
-    setUrlPublicaSistema(normalizePublicAppUrl(params.url_publica_sistema));
+    setUrlPublicaSistema(normalizeOptionalPublicAppUrl(params.url_publica_sistema) || ''); // 🔴 [ALTERAÇÃO] Preserva vazio quando não definido para usar fallback local
     const amb: 'production' | 'sandbox' =
       params.ambiente_global === 'sandbox' ||
       (!params.ambiente_global && params.mp_ambiente === 'sandbox')
@@ -371,7 +374,7 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
     }
     try {
       setSalvando(true);
-      const urlPublicaNormalizada = normalizePublicAppUrl(urlPublicaSistema);
+      const urlPublicaNormalizada = normalizeOptionalPublicAppUrl(urlPublicaSistema); // 🔴 [ALTERAÇÃO] Permite limpar para usar fallback local ou forçar URL explícita
       const publicKeyAtiva =
         (ambienteGlobal === 'sandbox' ? mpSandboxPublicKey : mpProdPublicKey).trim() || null;
 
@@ -428,8 +431,9 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
         aplicarCredenciaisPrivadasNoFormulario(privAtualizada);
       }
 
-      setUrlPublicaSistema(urlPublicaNormalizada);
-      setPublicAppUrlCache(urlPublicaNormalizada);
+      clearPublicAppUrlCache(); // 🔴 [INCLUSÃO] Invalida cache anterior imediatamente ao salvar
+      setUrlPublicaSistema(urlPublicaNormalizada || ''); // 🔴 [ALTERAÇÃO]
+      setPublicAppUrlCache(atualizado.url_publica_sistema ?? urlPublicaNormalizada); // 🔴 [ALTERAÇÃO]
 
       if (lojaId) {
         await salvarConfiguracoesWhatsApp(lojaId, {
@@ -2058,7 +2062,7 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
                       type="url"
                       value={urlPublicaSistema}
                       onChange={(e) => setUrlPublicaSistema(e.target.value)}
-                      placeholder="https://rubi.ia.br"
+                      placeholder={getFallbackPublicAppUrl() || 'https://seu-dominio.com'} // 🔴 [ALTERAÇÃO] Remove placeholder fixo rubi.ia.br
                       className={`min-w-0 flex-1 px-3 py-2 sm:py-1.5 text-xs rounded-lg border font-mono focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 ${
                         isDark
                           ? 'bg-slate-900 border-slate-700 text-white placeholder:text-slate-500'
@@ -2080,7 +2084,7 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
                   <span className={`text-[11px] font-medium ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
                     Atalhos rápidos:
                   </span>
-                  {['https://rubi.ia.br', 'http://localhost:3000'].map((urlAtalho) => (
+                  {Array.from(new Set([getFallbackPublicAppUrl(), 'http://localhost:3000'].filter(Boolean))).map((urlAtalho) => ( // 🔴 [ALTERAÇÃO] Atalhos dinâmicos sem domínio hardcoded rubi.ia.br
                     <button
                       key={urlAtalho}
                       type="button"
@@ -2100,7 +2104,8 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
               </div>
 
               <p className="text-xs sm:text-sm text-black dark:text-slate-300 leading-relaxed">
-                Todos os links enviados via WhatsApp (confirmação de agendamento, cronograma de combos, recibos e catálogo) usarão este endereço base oficial (<code>https://rubi.ia.br</code>).
+                {/* 🔴 [ALTERAÇÃO] Exibe URL resolvida dinamicamente (banco ou fallback local) */}
+                Todos os links enviados via WhatsApp (confirmação de agendamento, cronograma de combos, recibos e catálogo) usarão este endereço base oficial (<code>{getPublicAppUrl()}</code>).
               </p>
             </div>
           </div>

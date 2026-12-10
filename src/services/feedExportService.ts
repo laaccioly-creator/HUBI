@@ -5,16 +5,14 @@
 
 import { Loja, Produto, Pedido, Cliente, ItemPedido } from '../types';
 import { obterDataLocalYYYYMMDD } from '../utils/dateTime';
+import { getPublicAppUrl } from '../utils/appUrl'; // 🔴 [INCLUSÃO]
 
 class FeedExportService {
   /**
    * Gera Feed XML no padrão Google Merchant Center (Google Shopping)
    */
   gerarGoogleMerchantXml(loja: Loja, produtos: Produto[]): string {
-    const baseUrl =
-      typeof window !== 'undefined'
-        ? window.location.origin
-        : (import.meta.env?.VITE_APP_URL || 'https://rubi.ia.br');
+    const baseUrl = getPublicAppUrl(); // 🔴 [ALTERAÇÃO] Usa resolução unificada (1ª banco, 2ª window.location.origin) sem fallback fixo rubi.ia.br
     const catalogoUrl = `${baseUrl}/catalog/${loja.slug_catalogo || loja.id}`;
 
     const itemsXml = produtos

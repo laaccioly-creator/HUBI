@@ -48,7 +48,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import { notificarConfiguracaoSalvaParaOnboarding } from '../services/onboardingSetupService';
 import { comprimirLogoComTransparencia } from '../utils/imageCompressor';
-import { getPublicAppUrl } from '../utils/appUrl';
+import { usePublicAppUrl } from '../utils/appUrl'; // 🔴 [ALTERAÇÃO] Usa hook reativo da URL pública
 
 type SubTelaCatalogoMobile =
   | 'hub'                  // TELA001
@@ -94,6 +94,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
   const { tema } = useTheme();
   const isDark = tema === 'dark';
   const navigate = useNavigate();
+  const publicAppUrl = usePublicAppUrl(); // 🔴 [INCLUSÃO] URL pública reativa (1ª banco, 2ª window.location.origin)
 
   // Tokens de Layout alinhados ao PDV
   const telaContainerClass = `flex flex-col h-full ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'}`;
@@ -309,8 +310,8 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
   };
 
   const catalogoUrl = useMemo(() => {
-    return `${getPublicAppUrl()}/catalog/${slugCatalogo || loja?.id || ''}`;
-  }, [slugCatalogo, loja?.id]);
+    return `${publicAppUrl}/catalog/${slugCatalogo || loja?.id || ''}`; // 🔴 [ALTERAÇÃO]
+  }, [publicAppUrl, slugCatalogo, loja?.id]); // 🔴 [ALTERAÇÃO]
 
   const feedInstagramUrl = `${catalogoUrl}/feed/instagram`;
   const feedGoogleUrl = `${catalogoUrl}/feed/google`;
@@ -663,7 +664,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               <div>
                 <span className={`text-sm font-black block ${isDark ? 'text-white' : 'text-black'}`}>Publicar Catálogo Online</span>
                 <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className={`text-sm font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>rubi.ia.br/catalog/{slugCatalogo || 'minhaloja'}</span>
+                  <span className={`text-sm font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>{publicAppUrl.replace(/^https?:\/\//i, '')}/catalog/{slugCatalogo || 'minhaloja'}</span> {/* 🔴 [ALTERAÇÃO] Remove domínio hardcoded rubi.ia.br */}
                   <button
                     type="button"
                     onClick={() => {

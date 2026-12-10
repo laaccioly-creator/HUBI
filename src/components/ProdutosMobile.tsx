@@ -93,7 +93,7 @@ import { ModalEntradaEstoque } from './ModalEntradaEstoque';
 import { ModalGerenciarCategorias } from './ModalGerenciarCategorias';
 import { ModalEditorDescricaoComercial } from './ModalEditorDescricaoComercial';
 import { ModalVincularAnuncioMl } from './mercadolivre/ModalVincularAnuncioMl';
-import { getPublicAppUrl } from '../utils/appUrl';
+import { usePublicAppUrl } from '../utils/appUrl'; // 🔴 [ALTERAÇÃO] Usa hook reativo da URL pública
 import { ModalConectarMercadoLivre } from './mercadolivre/ModalConectarMercadoLivre';
 import { ModalVincularAnuncioShopee } from './shopee/ModalVincularAnuncioShopee';
 import { ModalConectarShopee } from './shopee/ModalConectarShopee';
@@ -216,6 +216,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
 }) => {
   const navigate = useNavigate();
   const { loja, usuario, setLoja } = useAuth();
+  const publicAppUrl = usePublicAppUrl(); // 🔴 [INCLUSÃO] URL pública reativa (1ª banco, 2ª window.location.origin)
   const { isDark: themeIsDark } = useTheme();
   const isDark = themeIsDark ?? (typeof document !== 'undefined' && document.documentElement.classList.contains('dark'));
 
@@ -3063,7 +3064,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     }
   };
 
-  const catalogUrl = `${getPublicAppUrl()}/catalog/${loja?.slug_catalogo || ''}`;
+  const catalogUrl = `${publicAppUrl}/catalog/${loja?.slug_catalogo || ''}`; // 🔴 [ALTERAÇÃO]
 
   // =========================================================================
   // RENDERIZAÇÃO DE TOAST

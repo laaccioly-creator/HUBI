@@ -95,7 +95,8 @@ import {
   obterTextoBadgeCategoriaProduto,
   obterSubSubcategorias,
   obterCategoriaPaiId,
-  obterNivelCategoria
+  obterNivelCategoria,
+  obterTituloSecaoCatalogo // 🔴 [INCLUSÃO]
 } from '../utils/categoriasHierarquia';
 
 interface ItemCarrinhoPublico {
@@ -3952,7 +3953,8 @@ Fico no aguardo da confirmação! ✨`;
                         !ocultarCabecalhoSubgrupoUnico && (
                           <div className="flex items-center gap-2 pl-2.5 border-l-4 border-emerald-500 py-0.5">
                             <h3 className="text-sm sm:text-base font-bold tracking-tight text-slate-900 dark:text-slate-100">
-                              {subgrupo.categoriaNome}
+                              {/* 🔴 [ALTERAÇÃO] Exibe Subcategoria + Grupo no cabeçalho quando o agrupamento for Nível 3 */}
+                              {obterTituloSecaoCatalogo(subgrupo, categoriasOrdenadas, loja?.id)}
                             </h3>
                             <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
                               {subgrupo.itens.length}

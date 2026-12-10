@@ -40,7 +40,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import { notificarConfiguracaoSalvaParaOnboarding } from '../services/onboardingSetupService';
-import { getPublicAppUrl } from '../utils/appUrl';
+import { usePublicAppUrl } from '../utils/appUrl'; // 🔴 [ALTERAÇÃO] Usa hook reativo da URL pública
 
 const CORES_PALETA = [
   { hex: '#F59E0B', nome: 'Amarelo Ouro' },
@@ -59,6 +59,7 @@ export const ConfiguracaoCatalogo: React.FC = () => {
   const { isDark } = useTheme();
   const { mostrarErro } = useFeedbackModal();
   const navigate = useNavigate();
+  const publicAppUrl = usePublicAppUrl(); // 🔴 [INCLUSÃO] URL pública reativa (1ª banco, 2ª window.location.origin)
 
   // Estados do Catálogo
   const [salvando, setSalvando] = useState<boolean>(false);
@@ -184,7 +185,7 @@ export const ConfiguracaoCatalogo: React.FC = () => {
   }, [loja]);
 
   // URL pública do catálogo
-  const catalogoUrl = `${getPublicAppUrl()}/catalog/${slugCatalogo || loja?.id || ''}`;
+  const catalogoUrl = `${publicAppUrl}/catalog/${slugCatalogo || loja?.id || ''}`; // 🔴 [ALTERAÇÃO]
 
 
 
@@ -1127,7 +1128,7 @@ export const ConfiguracaoCatalogo: React.FC = () => {
               <div className={`flex items-center border rounded-xl px-3 py-2 text-xs font-mono ${
                 isDark ? 'bg-[#08131A] border-slate-700 text-white' : 'bg-slate-50 border-2 border-slate-300 text-black'
               }`}>
-                <span className={isDark ? 'text-slate-500' : 'text-slate-400'}>{window.location.origin}/catalog/</span>
+                <span className={isDark ? 'text-slate-500' : 'text-slate-400'}>{publicAppUrl}/catalog/</span> {/* 🔴 [ALTERAÇÃO] Respeita URL pública configurada */}
                 <input
                   type="text"
                   value={novoSlug}

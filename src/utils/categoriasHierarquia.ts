@@ -806,3 +806,80 @@ export function agruparItensPorCategoriaFolha<
 
   return gruposCategorizados;
 }
+
+// 🔴 [INCLUSÃO] Monta o título exibido no cabeçalho de seção/agrupamento do Catálogo Online (Subcategoria + Grupo)
+export function obterTituloSecaoCatalogo<
+  T extends Pick<
+    Produto,
+    | 'id'
+    | 'categoria_id'
+    | 'subcategoria_id'
+    | 'sub_subcategoria_id'
+    | 'categoria_nome'
+    | 'subcategoria_nome'
+    | 'categoria'
+    | 'subcategoria'
+    | 'loja_id'
+  >
+>(
+  subgrupo: { categoriaId: string | null; categoriaNome: string; itens?: T[] },
+  categorias: Categoria[],
+  lojaId?: string | null
+): string {
+  if (!subgrupo.categoriaId) {
+    return subgrupo.categoriaNome || 'Outros';
+  }
+
+  const lojaRef = lojaId || subgrupo.itens?.[0]?.loja_id || categorias[0]?.loja_id;
+  const normalizadas = normalizarCategoriasComHierarquia(categorias, lojaRef);
+  const mapaCat = new Map<string, Categoria>();
+  normalizadas.forEach((c) => mapaCat.set(c.id, c));
+
+  const catFolha = mapaCat.get(subgrupo.categoriaId);
+  const nivel = obterNivelCategoria(subgrupo.categoriaId, categorias, lojaRef);
+  const itemRef = subgrupo.itens?.[0];
+  const subSubIdItem = itemRef
+    ? itemRef.sub_subcategoria_id || lerMapaSubSubcategoriaProdutoLocal(lojaRef)[itemRef.id] || null
+    : null;
+  const ehGrupo = nivel === 3 || Boolean(subSubIdItem && subSubIdItem === subgrupo.categoriaId);
+
+  if (!ehGrupo) {
+    return subgrupo.categoriaNome;
+  }
+
+  const nomeGrupo = (catFolha?.nome || subgrupo.categoriaNome || '').trim();
+  if (!nomeGrupo) {
+    return subgrupo.categoriaNome;
+  }
+
+  const subIdItem = itemRef
+    ? itemRef.subcategoria_id || lerMapaSubcategoriaProdutoLocal(lojaRef)[itemRef.id] || null
+    : null;
+  const subPaiIdHierarquia = nivel === 3 ? catFolha?.categoria_pai_id : null;
+  const nomeSubcategoria = (
+    (subPaiIdHierarquia ? mapaCat.get(subPaiIdHierarquia)?.nome : undefined) ||
+    (subIdItem ? mapaCat.get(subIdItem)?.nome : undefined) ||
+    itemRef?.subcategoria_nome ||
+    itemRef?.subcategoria?.nome ||
+    ''
+  ).trim();
+
+  if (nomeSubcategoria && nomeSubcategoria.toLowerCase() !== nomeGrupo.toLowerCase()) {
+    return `${nomeSubcategoria} — ${nomeGrupo}`;
+  }
+
+  const catPaiIdFallback = nivel !== 3 ? catFolha?.categoria_pai_id : undefined;
+  const nomeCategoriaPai = (
+    (catPaiIdFallback ? mapaCat.get(catPaiIdFallback)?.nome : undefined) ||
+    (itemRef?.categoria_id ? mapaCat.get(itemRef.categoria_id)?.nome : undefined) ||
+    itemRef?.categoria_nome ||
+    itemRef?.categoria?.nome ||
+    ''
+  ).trim();
+
+  if (nomeCategoriaPai && nomeCategoriaPai.toLowerCase() !== nomeGrupo.toLowerCase()) {
+    return `${nomeCategoriaPai} — ${nomeGrupo}`;
+  }
+
+  return nomeGrupo;
+}
