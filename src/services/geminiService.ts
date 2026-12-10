@@ -1415,7 +1415,7 @@ Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 
       }
     }
 
-    const resumoRadar = calcularResumoPrecosRadar(itensRadar, valor);
+    const resumoRadar = calcularResumoPrecosRadar(itensRadar, termoRadarTexto, volumetriaEfetiva);
     const precoVendaParsed =
       resumoRadar.mediana > 0
         ? resumoRadar.mediana
@@ -1435,7 +1435,7 @@ Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 
       descricao: descricaoIdentificada,
       tipo_unidade: normalizarSiglaUnidade(parsed.tipo_unidade, 'lower'),
       codigo_barras: parsed.codigo_barras || (tipo === 'barcode' ? valor : ''),
-      itens_radar: itensRadar.length > 0 ? itensRadar : undefined,
+      itens_radar: resumoRadar.itensValidos.length > 0 ? resumoRadar.itensValidos : undefined,
       peso_kg: pesoKgFinal,
       altura_cm: alturaFinal,
       largura_cm: larguraFinal,
@@ -2211,34 +2211,110 @@ export const calcularCustoConservadorPorRadar = (
   return resultado > 0 ? resultado : 0;
 };
 
-const calcularResumoPrecosRadar = (
-  itens: ItemShoppingSerpApi[],
-  nomeReferencia: string = ''
-): {
-  mediana: number;
-  menorPreco: number;
-  maiorPreco: number;
-  itensValidos: ItemShoppingSerpApi[];
-} => {
-  const brutos = (Array.isArray(itens) ? itens : []).filter((it) => Number(it?.preco) > 0);
-  if (brutos.length === 0) {
-    return { mediana: 0, menorPreco: 0, maiorPreco: 0, itensValidos: [] };
+const normalizarTextoFiltroRadar = (texto: string): string =>
+  (texto || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const ehProdutoPesquisadoUnitario = (nomeProduto: string): boolean => {
+  const norm = normalizarTextoFiltroRadar(nomeProduto);
+  if (!norm) return true;
+  return !/\b(kit|combo|duo|trio|cronograma|conjunto)\b/i.test(norm);
+};
+
+const ehTituloKitOuCombo = (titulo: string): boolean => {
+  const norm = normalizarTextoFiltroRadar(titulo);
+  if (!norm) return false;
+  if (/\b(kit|combo|duo|trio|cronograma|conjunto|pack|2x|3x|4x)\b/i.test(norm)) {
+    return true;
   }
+  if (
+    /[a-z0-9]{2,}\s*\+\s*[a-z]{3,}/i.test(norm) ||
+    /\+\s*(?:shampoo|condicionador|mascara|oleo|serum|leave|creme|ampola|tratamento|refil|brinde|un|itens)\b/i.test(
+      norm
+    )
+  ) {
+    return true;
+  }
+  return false;
+};
+
+const extrairMedidaNormalizada = (
+  texto: string
+): { dimensao: 'vol' | 'peso'; valorBase: number } | null => {
+  const norm = normalizarTextoFiltroRadar(texto);
+  const m = norm.match(/\b(\d+(?:[.,]\d+)?)\s*(ml|l|lt|lts|litros?|g|gr|gramas?|kg|kilos?)\b/i);
+  if (!m) return null;
+  const num = parseFloat(m[1].replace(',', '.'));
+  if (!Number.isFinite(num) || num <= 0) return null;
+  const un = m[2].toLowerCase();
+  if (un === 'ml') return { dimensao: 'vol', valorBase: num };
+  if (un === 'l' || un === 'lt' || un === 'lts' || un.startsWith('litro')) {
+    return { dimensao: 'vol', valorBase: num * 1000 };
+  }
+  if (un === 'g' || un === 'gr' || un.startsWith('grama')) {
+    return { dimensao: 'peso', valorBase: num };
+  }
+  if (un === 'kg' || un.startsWith('kilo')) {
+    return { dimensao: 'peso', valorBase: num * 1000 };
+  }
+  return null;
+};
+
+const possuiMedidaMaiorIncompativel = (titulo: string, volumetriaAlvo?: string): boolean => {
+  if (!volumetriaAlvo || ehVolumetriaUnidadePadrao(volumetriaAlvo)) return false;
+  const alvo = extrairMedidaNormalizada(volumetriaAlvo);
+  if (!alvo) return false;
+
+  const normTitulo = normalizarTextoFiltroRadar(titulo);
+  const regex = /\b(\d+(?:[.,]\d+)?)\s*(ml|l|lt|lts|litros?|g|gr|gramas?|kg|kilos?)\b/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(normTitulo)) !== null) {
+    const medidaItem = extrairMedidaNormalizada(match[0]);
+    if (medidaItem && medidaItem.dimensao === alvo.dimensao) {
+      if (medidaItem.valorBase > alvo.valorBase * 1.15) {
+        return true;
+      }
+    }
+  }
+  return false;
+};
+
+const filtrarOfertasRadarLimpas = (
+  itens: ItemShoppingSerpApi[],
+  nomeReferencia: string = '',
+  volumetriaAlvo?: string
+): ItemShoppingSerpApi[] => {
+  const brutos = (Array.isArray(itens) ? itens : []).filter((it) => Number(it?.preco) > 0);
+  if (brutos.length === 0) return [];
 
   const nacionais = !ehCompraInternacional(nomeReferencia)
     ? brutos.filter((c) => !ehCompraInternacional(`${c.loja} ${c.url || ''}`))
     : brutos;
-  const baseCalculo = nacionais.length > 0 ? nacionais : brutos;
+  const baseNacional = nacionais.length > 0 ? nacionais : brutos;
 
-  const medianaInicial = calcularMedianaPrecos(baseCalculo.map((c) => c.preco));
-  const filtrados =
-    baseCalculo.length >= 4 && medianaInicial > 0
-      ? baseCalculo.filter((c) => c.preco >= medianaInicial * 0.45 && c.preco <= medianaInicial * 1.75)
-      : baseCalculo;
-  const baseFiltrada = filtrados.length >= Math.min(4, baseCalculo.length) ? filtrados : baseCalculo;
+  const produtoUnitario = ehProdutoPesquisadoUnitario(nomeReferencia);
+  const volAlvo = (volumetriaAlvo?.trim() || extrairVolumetriaTexto(nomeReferencia) || '').trim();
+  const filtrarPorMedida = Boolean(volAlvo && !ehVolumetriaUnidadePadrao(volAlvo));
+
+  const compativeis = baseNacional.filter((item) => {
+    const tituloItem = item?.titulo || '';
+    if (produtoUnitario && ehTituloKitOuCombo(tituloItem)) {
+      return false;
+    }
+    if (filtrarPorMedida && possuiMedidaMaiorIncompativel(tituloItem, volAlvo)) {
+      return false;
+    }
+    return true;
+  });
+
+  if (compativeis.length === 0) return [];
 
   const mapaLojas = new Map<string, ItemShoppingSerpApi>();
-  for (const item of baseFiltrada) {
+  for (const item of compativeis) {
     const chave = (item.loja || '').trim().toLowerCase();
     if (!chave) continue;
     const existente = mapaLojas.get(chave);
@@ -2248,6 +2324,24 @@ const calcularResumoPrecosRadar = (
   }
 
   const ordenados = Array.from(mapaLojas.values()).sort((a, b) => a.preco - b.preco);
+  if (ordenados.length === 0) return [];
+
+  const menorPrecoValido = ordenados[0].preco;
+  const semOutliers = ordenados.filter((o) => o.preco <= menorPrecoValido * 2.2);
+  return semOutliers.length > 0 ? semOutliers : ordenados;
+};
+
+const calcularResumoPrecosRadar = (
+  itens: ItemShoppingSerpApi[],
+  nomeReferencia: string = '',
+  volumetriaAlvo?: string
+): {
+  mediana: number;
+  menorPreco: number;
+  maiorPreco: number;
+  itensValidos: ItemShoppingSerpApi[];
+} => {
+  const ordenados = filtrarOfertasRadarLimpas(itens, nomeReferencia, volumetriaAlvo);
   if (ordenados.length === 0) {
     return { mediana: 0, menorPreco: 0, maiorPreco: 0, itensValidos: [] };
   }
@@ -2378,7 +2472,7 @@ export const atualizarProdutoExistenteComIA = async (dados: {
             loja: dados.loja
           })
         : [];
-      const resumo = calcularResumoPrecosRadar(itensRadar, termoComVolumetria);
+      const resumo = calcularResumoPrecosRadar(itensRadar, termoComVolumetria, volumetriaEfetiva);
       const precoVendaSug = resumo.mediana;
       const precoCustoSug = ehServico
         ? calcularCustoEstimadoServico(precoVendaSug)
@@ -3290,6 +3384,7 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
   }
 
   // Pré-filtragem determinística antes de enviar para o gemini-proxy
+  const ehUnitario = !ehServico && ehProdutoPesquisadoUnitario(termoProdutoParaBusca);
   const snippetsFiltrados = snippetsBrutos
     .filter((s) => {
       const combinado = `${s.fonte} ${s.titulo} ${s.snippet} ${s.url}`;
@@ -3304,6 +3399,12 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
         return true;
       }
       if (!ehCompraInternacional(nomeItem) && ehCompraInternacional(combinado)) {
+        return false;
+      }
+      if (ehUnitario && ehTituloKitOuCombo(s.titulo)) {
+        return false;
+      }
+      if (volumetriaEfetiva && possuiMedidaMaiorIncompativel(s.titulo, volumetriaEfetiva)) {
         return false;
       }
       return true;
@@ -3410,6 +3511,8 @@ ${blocoSnippets}`;
       }
     } else {
       if (!ehCompraInternacional(nomeItem) && ehCompraInternacional(textoVerif)) return;
+      if (ehUnitario && ehTituloKitOuCombo(tituloItem)) return;
+      if (volumetriaEfetiva && possuiMedidaMaiorIncompativel(tituloItem, volumetriaEfetiva)) return;
     }
 
     const chaveNome = nomeEstabelecimento.toLowerCase().trim();
@@ -3476,7 +3579,10 @@ ${blocoSnippets}`;
     }
   }
 
-  return resultados.slice(0, 10);
+  if (ehServico) {
+    return resultados.slice(0, 10);
+  }
+  return filtrarOfertasRadarLimpas(resultados, termoProdutoParaBusca, volumetriaEfetiva).slice(0, 10);
 };
 
 /**
