@@ -68,6 +68,7 @@ import { usePermissions } from '../hooks/usePermissions';
 import { Produto, Categoria, VariacaoProduto, TipoUnidade, UsuarioLoja, LocalPrestacaoServico, Fornecedor, ItemComboInput } from '../types';
 import { ConstrutorKitCombo } from './combos/ConstrutorKitCombo';
 import { ModalDivergenciaPrecoCombo } from './combos/ModalDivergenciaPrecoCombo';
+import { SeletorFotoVariacao } from './produtos/SeletorFotoVariacao';
 import { agendamentoService } from '../services/agendamentoService';
 import { comboService } from '../services/comboService';
 import {
@@ -2442,6 +2443,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
               combinacao_nome: combNome || null,
               codigo_barras: v.codigo_barras || null,
               sku: v.sku || null,
+              imagem_url: (v.imagem_url || '').trim() || null,
               preco_custo: v.preco_custo != null && Number(v.preco_custo) > 0 ? Number(v.preco_custo) : null,
               preco_venda_varejo: Number(v.preco_venda_varejo) || precoVendaNum,
               preco_venda_atacado: atacadoLojaAtivo && v.preco_venda_atacado != null && Number(v.preco_venda_atacado) > 0 ? Number(v.preco_venda_atacado) : null,
@@ -2552,6 +2554,15 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       }
 
       const precoPadrao = parseFloat(prev.precoVenda.replace(',', '.')) || 0;
+      const fotoPorCor = new Map<string, string>();
+      for (const item of prev.variacoes) {
+        const chaveCor = normalizarChaveVariacao(item.valor_variacao_2 || '');
+        const url = (item.imagem_url || '').trim();
+        if (chaveCor && url && !fotoPorCor.has(chaveCor)) {
+          fotoPorCor.set(chaveCor, url);
+        }
+      }
+
       const matriz = gerarMatrizCartesiana<Partial<VariacaoProduto>>(
         chips1,
         chips2,
@@ -2571,7 +2582,8 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           quantidade_estoque: 0,
           preco_venda_varejo: precoPadrao,
           codigo_barras: '',
-          sku: ''
+          sku: '',
+          imagem_url: fotoPorCor.get(normalizarChaveVariacao(v2)) || null
         })
       );
 
@@ -2581,6 +2593,28 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         variacoes: matriz,
         quantidadeEstoque: somaEstoque
       };
+    });
+  };
+
+  const handleAtualizarFotoVariacaoMobile = (idx: number, novaUrl: string) => {
+    const urlLimpa = novaUrl.trim() || null;
+    setFormData(prev => {
+      const alvo = prev.variacoes[idx];
+      if (!alvo) return prev;
+      const chaveCor = temSegundoNivelVariacaoMobile && alvo.valor_variacao_2
+        ? normalizarChaveVariacao(alvo.valor_variacao_2)
+        : '';
+
+      const atualizadas = prev.variacoes.map((item, i) => {
+        if (chaveCor) {
+          if (normalizarChaveVariacao(item.valor_variacao_2 || '') === chaveCor) {
+            return { ...item, imagem_url: urlLimpa };
+          }
+          return item;
+        }
+        return i === idx ? { ...item, imagem_url: urlLimpa } : item;
+      });
+      return { ...prev, variacoes: atualizadas };
     });
   };
 
@@ -6846,6 +6880,17 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                         style={{ backgroundColor: temaCores.bgCard, borderColor: temaCores.bordaCard }}
                       >
                         <div className="flex items-center justify-between gap-2">
+                          <SeletorFotoVariacao
+                            valorUrl={v.imagem_url}
+                            fotosGaleria={formData.fotos}
+                            lojaId={loja?.id}
+                            rotuloContexto={
+                              temSegundoNivelVariacaoMobile
+                                ? (v.valor_variacao_2 || v.combinacao_nome || v.valor_variacao_1 || '')
+                                : (v.valor_variacao_1 || '')
+                            }
+                            onChange={(novaUrl) => handleAtualizarFotoVariacaoMobile(idx, novaUrl)}
+                          />
                           {temSegundoNivelVariacaoMobile ? (
                             <div className="flex-1 flex flex-wrap items-center gap-1.5">
                               <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>

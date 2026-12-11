@@ -418,8 +418,10 @@ erDiagram
 | `produto_id` | UUID | FK -> produtos(id) ON DELETE CASCADE | Produto pai ao qual pertence |
 | `valor_variacao_1` | VARCHAR(80) | NOT NULL | Ex: 'P', 'M', 'G', '110V' |
 | `valor_variacao_2` | VARCHAR(80) | NULL | Ex: 'Preto', 'Vermelho', 'Morango' |
+| `combinacao_nome` | VARCHAR(180) | NULL | Nome legível da combinação (ex: 'P - Preto') |
 | `sku` | VARCHAR(50) | NULL | SKU próprio da variação |
 | `codigo_barras` | VARCHAR(50) | NULL | Código de barras exclusivo da variação |
+| `imagem_url` | TEXT | NULL | URL da foto específica desta variação (ex: foto da peça na cor correspondente) |
 | `preco_custo` | NUMERIC(12,2) | NULL | Custo individual (se diferente do pai) |
 | `preco_venda_varejo` | NUMERIC(12,2) | NOT NULL DEFAULT 0.00 | Preço de varejo da variação |
 | `preco_venda_atacado` | NUMERIC(12,2) | NULL | Preço atacado da variação |
@@ -1221,7 +1223,12 @@ A edição de pedidos pendentes permite corrigir quantidades, trocar variações
 ### 4.3 Fluxo do Catálogo Online Integrado
 O catálogo online (`CatalogoPublico.tsx`) é a frente de vendas digital pública:
 1. **Identificação da Loja:** A aplicação lê o parâmetro da rota (`/catalog/:slug`) e realiza a busca pública na tabela `lojas` filtrando por `slug_catalogo` e `aceita_pedidos_online = true`. Carrega as configurações logísticas relacionais (`loja_shipping_configs`) contendo as flags `retirada_balcao_ativa`, `frete_gratis_ativo` e `frete_gratis_valor_minimo`.
-2. **Navegação e Filtros:** Os produtos com `exibir_catalogo = true` e `ativo = true` são carregados. O cliente final pode navegar por categorias, pesquisar termos ou abrir os detalhes do produto para ver fotos e variações.
+2. **Navegação, Enquadramento 3:4 e Visão Dedicada de Produto (Estilo E-Commerce Salvatore):**
+   - Os produtos com `exibir_catalogo = true` e `ativo = true` são carregados via projeções explícitas seguras (`SELECT_PRODUTO_CATALOGO_COM_VARIACOES` / `rpc_listar_catalogo_protegido`).
+   - Os cards da vitrine principal e listagens por categoria utilizam contêiner `aspect-[3/4]` com `object-contain` e fundo neutro (`bg-slate-100` / `bg-slate-900/60`), exibindo peças verticais inteiras sem cortes.
+   - **Visão Focada do Produto (`ModalDetalhesProdutoCatalogo.tsx` em modo página dedicada):** Ao clicar em um produto, o catálogo exibe uma visão dedicada mantendo o cabeçalho da loja no topo e botão claro para voltar à vitrine (integrado ao `useRegisterOverlay` para suporte ao botão Voltar do navegador).
+     - **Desktop (2 colunas) & Mobile (empilhado):** Galeria com coluna vertical de miniaturas à esquerda e imagem principal `aspect-[3/4]` com `object-contain` à direita.
+     - **Variações Separadas por Eixo e Foto por Variação (`variacoes_produto.imagem_url`):** No cadastro (`ProdutoCadastro.tsx` e `ProdutosMobile.tsx`), cada variação/cor permite selecionar 1 foto da galeria do produto em 1 clique, fazer upload ou colar URL — propagando automaticamente a foto para todas as combinações daquela mesma cor em grades 2D. Na visão do catálogo, o **Eixo 1** (ex: Tamanho) exibe botões quadrados limpos desabilitando tamanhos esgotados na cor ativa, enquanto o **Eixo 2** (ex: Cores) exibe miniaturas visuais (`w-16 h-20`) com a foto de cada cor que troca instantaneamente a imagem principal da galeria ao ser clicada.
 3. **Carrinho Persistente e Termômetro de Frete Grátis:**
    - Os itens do carrinho são sincronizados no `sessionStorage` do navegador para garantir que o cliente não perca suas escolhas em caso de recarregamento.
    - Na gaveta lateral (`CartDrawer.tsx`), se `frete_gratis_ativo = true` e `frete_gratis_valor_minimo > 0`, é renderizada a barra de progresso dinâmica em tempo real:

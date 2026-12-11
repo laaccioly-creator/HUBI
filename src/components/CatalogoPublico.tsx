@@ -93,6 +93,9 @@ import {
   agruparItensPorCategoriaFolha,
   deveAgruparPorSubcategoria,
   obterTextoBadgeCategoriaProduto,
+  obterCaminhoCompletoCategoria,
+  obterSubcategoriaIdProduto,
+  obterSubSubcategoriaIdProduto,
   obterSubSubcategorias,
   obterCategoriaPaiId,
   obterNivelCategoria,
@@ -1146,12 +1149,20 @@ export const CatalogoPublico: React.FC = () => {
             .eq('ativo', true)
             .or('exclusivo_combo.is.null,exclusivo_combo.eq.false');
 
-          if (resProds.error && resProds.error.message?.includes('exclusivo_combo')) {
+          if (
+            resProds.error &&
+            (resProds.error.message?.includes('exclusivo_combo') ||
+              resProds.error.message?.includes('imagem_url'))
+          ) {
+            const selectProdFallback = resProds.error.message?.includes('exclusivo_combo')
+              ? SELECT_PRODUTO_PUBLICO.replace(', exclusivo_combo', '')
+              : SELECT_PRODUTO_PUBLICO;
+            const selectVarFallback = resProds.error.message?.includes('imagem_url')
+              ? SELECT_VARIACAO_PUBLICA.replace(', imagem_url', '')
+              : SELECT_VARIACAO_PUBLICA;
             const resFallback = await supabase
               .from('produtos')
-              .select(
-                `${SELECT_PRODUTO_PUBLICO.replace(', exclusivo_combo', '')}, variacoes:variacoes_produto(${SELECT_VARIACAO_PUBLICA})`
-              )
+              .select(`${selectProdFallback}, variacoes:variacoes_produto(${selectVarFallback})`)
               .eq('loja_id', l.id)
               .eq('exibir_catalogo', true)
               .eq('ativo', true);
@@ -3677,8 +3688,51 @@ Fico no aguardo da confirmação! ✨`;
         </header>
       )}
 
-      {/* CONTEÚDO PRINCIPAL: PÁGINA DE APRESENTAÇÃO OPCIONAL OU VITRINE PADRÃO */}
-      {exibindoPaginaApresentacao ? (
+      {/* CONTEÚDO PRINCIPAL: VISÃO DEDICADA DO PRODUTO, PÁGINA DE APRESENTAÇÃO OU VITRINE PADRÃO */}
+      {produtoDetalhesModal ? (
+        <ModalDetalhesProdutoCatalogo
+          isOpen={Boolean(produtoDetalhesModal)}
+          onClose={() => setProdutoDetalhesModal(null)}
+          produto={produtoDetalhesModal}
+          itensCombo={itensComboPorProduto.get(produtoDetalhesModal.id) || []}
+          categoriaNome={
+            produtoDetalhesModal.categoria_id
+              ? mapaCategorias.get(produtoDetalhesModal.categoria_id)?.nome
+              : (produtoDetalhesModal as any).categoria?.nome || 'Geral'
+          }
+          breadcrumbCaminho={
+            obterCaminhoCompletoCategoria(
+              categoriasOrdenadas,
+              produtoDetalhesModal.categoria_id,
+              obterSubcategoriaIdProduto(produtoDetalhesModal, loja?.id),
+              obterSubSubcategoriaIdProduto(produtoDetalhesModal, loja?.id),
+              loja?.id
+            ) || undefined
+          }
+          corTema={corTema}
+          modoPaginaCompleta={true}
+          onAdicionarAoCarrinho={adicionarAoCarrinho}
+          onAbrirModalVariacao={(prod) => setProdutoModalVariacao(prod)}
+          onPerguntarRubi={(prod) => {
+            setMensagemRubiExterna({
+              id: Date.now(),
+              texto: `Olá Rubi! Gostaria de tirar uma dúvida sobre o produto "${prod.nome}". Pode me dar mais informações sobre ele?`,
+              produto: prod
+            });
+            setRubiAbertaExterna(true);
+          }}
+          onVerCarrinho={() => setDrawerCarrinhoAberto(true)}
+          totalItensCarrinho={totalItens}
+          valorTotalCarrinho={total}
+          isEsgotado={isProdutoEsgotado(produtoDetalhesModal)}
+          isFavorito={Boolean(produtoDetalhesModal && favoritosIds.has(produtoDetalhesModal.id))}
+          onToggleFavorito={handleToggleFavorito}
+          onAgendarServico={(prod) => {
+            setProdutoDetalhesModal(null);
+            setServicoParaAgendamento(prod);
+          }}
+        />
+      ) : exibindoPaginaApresentacao ? (
         <PaginaApresentacaoCatalogo
           loja={loja}
           categorias={categoriasOrdenadas}
@@ -3997,7 +4051,7 @@ Fico no aguardo da confirmação! ✨`;
                                 <div className="flex items-center gap-3 min-w-0">
                                   <div
                                     onClick={() => setProdutoDetalhesModal(produto)}
-                                    className="relative w-16 h-16 rounded-xl overflow-hidden bg-slate-100/80 dark:bg-white/5 shrink-0 cursor-pointer hover:opacity-90 transition group/photo"
+                                    className="relative w-14 aspect-[3/4] rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-900/60 shrink-0 cursor-pointer hover:opacity-90 transition group/photo"
                                     title="Clique para ver fotos e detalhes"
                                   >
                                     {/* 🔴 [ALTERAÇÃO] Exibe foto inteira sem corte (object-contain) no modo Lista */}
@@ -4125,7 +4179,7 @@ Fico no aguardo da confirmação! ✨`;
                               >
                                 <div
                                   onClick={() => setProdutoDetalhesModal(produto)}
-                                  className="relative aspect-square w-full bg-slate-100/80 dark:bg-white/5 cursor-pointer hover:opacity-95 transition group/photo"
+                                  className="relative aspect-[3/4] w-full bg-slate-100 dark:bg-slate-900/60 cursor-pointer hover:opacity-95 transition group/photo"
                                   title="Clique para ver fotos e detalhes"
                                 >
                                   {/* 🔴 [ALTERAÇÃO] Exibe foto inteira sem corte (object-contain) no modo Grade */}
@@ -4259,7 +4313,7 @@ Fico no aguardo da confirmação! ✨`;
                                 <div>
                                   <div
                                     onClick={() => setProdutoDetalhesModal(produto)}
-                                    className="relative aspect-square rounded-xl overflow-hidden bg-slate-100/80 dark:bg-white/5 mb-2.5 cursor-pointer hover:opacity-95 transition group/photo"
+                                    className="relative aspect-[3/4] rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-900/60 mb-2.5 cursor-pointer hover:opacity-95 transition group/photo"
                                     title="Clique para ver fotos e detalhes"
                                   >
                                     {/* 🔴 [ALTERAÇÃO] Exibe foto inteira sem corte (object-contain) no modo Destaque/Cartão */}
@@ -5458,42 +5512,6 @@ Fico no aguardo da confirmação! ✨`;
             setClienteSelecionado(novoCli);
             setNomeCliente(novoCli.nome || '');
             setWhatsappCliente(novoCli.whatsapp || novoCli.telefone || '');
-          }}
-        />
-      )}
-
-      {/* MODAL DETALHES DO PRODUTO NO CATÁLOGO */}
-      {produtoDetalhesModal && (
-        <ModalDetalhesProdutoCatalogo
-          isOpen={Boolean(produtoDetalhesModal)}
-          onClose={() => setProdutoDetalhesModal(null)}
-          produto={produtoDetalhesModal}
-          itensCombo={itensComboPorProduto.get(produtoDetalhesModal.id) || []}
-          categoriaNome={
-            produtoDetalhesModal.categoria_id
-              ? mapaCategorias.get(produtoDetalhesModal.categoria_id)?.nome
-              : (produtoDetalhesModal as any).categoria?.nome || 'Geral'
-          }
-          corTema={corTema}
-          onAdicionarAoCarrinho={adicionarAoCarrinho}
-          onAbrirModalVariacao={(prod) => setProdutoModalVariacao(prod)}
-          onPerguntarRubi={(prod) => {
-            setMensagemRubiExterna({
-              id: Date.now(),
-              texto: `Olá Rubi! Gostaria de tirar uma dúvida sobre o produto "${prod.nome}". Pode me dar mais informações sobre ele?`,
-              produto: prod
-            });
-            setRubiAbertaExterna(true);
-          }}
-          onVerCarrinho={() => setDrawerCarrinhoAberto(true)}
-          totalItensCarrinho={totalItens}
-          valorTotalCarrinho={total}
-          isEsgotado={isProdutoEsgotado(produtoDetalhesModal)}
-          isFavorito={Boolean(produtoDetalhesModal && favoritosIds.has(produtoDetalhesModal.id))}
-          onToggleFavorito={handleToggleFavorito}
-          onAgendarServico={(prod) => {
-            setProdutoDetalhesModal(null);
-            setServicoParaAgendamento(prod);
           }}
         />
       )}

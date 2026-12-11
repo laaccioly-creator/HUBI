@@ -1,21 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
-  X,
+  Calendar,
+  Check,
   ChevronLeft,
   ChevronRight,
-  Plus,
+  FileText,
+  Layers,
   Minus,
+  Plus,
   ShoppingBag,
   Sparkles,
-  Layers,
-  Check,
-  Tag,
-  FileText,
   Star,
-  Calendar
+  Tag,
+  X
 } from 'lucide-react';
 import { DescricaoFormatadaProduto } from './DescricaoFormatadaProduto';
 import { ItemCombo, Produto, VariacaoProduto } from '../types';
+import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
+import { extrairChipsNivel, normalizarChaveVariacao } from '../utils/variacoesMatriz';
 
 interface ModalDetalhesProdutoCatalogoProps {
   isOpen: boolean;
@@ -23,7 +25,9 @@ interface ModalDetalhesProdutoCatalogoProps {
   produto: Produto | null;
   itensCombo?: ItemCombo[];
   categoriaNome?: string;
+  breadcrumbCaminho?: string;
   corTema?: string;
+  modoPaginaCompleta?: boolean;
   onAdicionarAoCarrinho: (produto: Produto, variacao?: VariacaoProduto | null, quantidade?: number) => void;
   onAgendarServico?: (produto: Produto) => void;
   onAbrirModalVariacao?: (produto: Produto) => void;
@@ -42,6 +46,8 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
   produto,
   itensCombo = [],
   categoriaNome,
+  breadcrumbCaminho,
+  modoPaginaCompleta = false,
   onAdicionarAoCarrinho,
   onAgendarServico,
   onAbrirModalVariacao,
@@ -56,53 +62,207 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
   const [fotoIdx, setFotoIdx] = useState<number>(0);
   const [quantidade, setQuantidade] = useState<number>(1);
   const [adicionadoSucesso, setAdicionadoSucesso] = useState<boolean>(false);
+  const [eixo1Selecionado, setEixo1Selecionado] = useState<string>('');
+  const [eixo2Selecionado, setEixo2Selecionado] = useState<string>('');
   const [variacaoSelecionada, setVariacaoSelecionada] = useState<VariacaoProduto | null>(null);
 
+  useRegisterOverlay(Boolean(isOpen && produto), onClose, 'catalogo-detalhes-produto', 'modal');
+
+  const variacoesAtivas = useMemo(() => {
+    if (!produto?.tem_variacoes || !Array.isArray(produto.variacoes)) return [];
+    return produto.variacoes.filter((v) => v.ativo !== false);
+  }, [produto]);
+
+  const temDoisNiveis = useMemo(() => {
+    if (!produto || variacoesAtivas.length === 0) return false;
+    return Boolean(
+      (produto.rotulo_variacao_2 && produto.rotulo_variacao_2.trim()) ||
+      variacoesAtivas.some((v) => (v.valor_variacao_2 || '').trim().length > 0)
+    );
+  }, [produto, variacoesAtivas]);
+
+  const opcoesEixo1 = useMemo(
+    () => extrairChipsNivel(variacoesAtivas.map((v) => v.valor_variacao_1)),
+    [variacoesAtivas]
+  );
+
+  const opcoesEixo2 = useMemo(
+    () => extrairChipsNivel(variacoesAtivas.map((v) => v.valor_variacao_2)),
+    [variacoesAtivas]
+  );
+
+  // Galeria combinada: fotos principais do produto + fotos únicas por variação
+  const fotos = useMemo(() => {
+    const lista: string[] = [];
+    const vistas = new Set<string>();
+    const addFoto = (url?: string | null) => {
+      const limpa = (url || '').trim();
+      if (!limpa || vistas.has(limpa)) return;
+      vistas.add(limpa);
+      lista.push(limpa);
+    };
+    (produto?.fotos_urls || []).forEach((u) => addFoto(u));
+    variacoesAtivas.forEach((v) => addFoto(v.imagem_url));
+    return lista;
+  }, [produto, variacoesAtivas]);
+
   useEffect(() => {
-    if (isOpen) {
-      setFotoIdx(0);
-      setQuantidade(1);
-      setAdicionadoSucesso(false);
-      if (produto?.tem_variacoes && produto.variacoes && produto.variacoes.length > 0) {
-        setVariacaoSelecionada(produto.variacoes[0]);
-      } else {
-        setVariacaoSelecionada(null);
-      }
+    if (!isOpen || !produto) return;
+    setQuantidade(1);
+    setAdicionadoSucesso(false);
+    if (modoPaginaCompleta) {
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     }
-  }, [isOpen, produto]);
+
+    if (variacoesAtivas.length > 0) {
+      const primeiraDisponivel =
+        variacoesAtivas.find((v) => Number(v.quantidade_estoque || 0) > 0) || variacoesAtivas[0];
+      setVariacaoSelecionada(primeiraDisponivel);
+      setEixo1Selecionado((primeiraDisponivel.valor_variacao_1 || '').trim());
+      setEixo2Selecionado((primeiraDisponivel.valor_variacao_2 || '').trim());
+
+      const fotoVar = (primeiraDisponivel.imagem_url || '').trim();
+      if (fotoVar) {
+        const idx = fotos.indexOf(fotoVar);
+        setFotoIdx(idx >= 0 ? idx : 0);
+      } else {
+        setFotoIdx(0);
+      }
+    } else {
+      setVariacaoSelecionada(null);
+      setEixo1Selecionado('');
+      setEixo2Selecionado('');
+      setFotoIdx(0);
+    }
+  }, [isOpen, produto?.id]);
 
   if (!isOpen || !produto) return null;
 
-  const fotos = produto.fotos_urls && produto.fotos_urls.length > 0 && produto.fotos_urls[0]
-    ? produto.fotos_urls
-    : [];
-
+  const fotoAtiva = fotos[fotoIdx] || fotos[0] || '';
   const temMaisDeUmaFoto = fotos.length > 1;
+
+  const focarFotoUrl = (url?: string | null) => {
+    const limpa = (url || '').trim();
+    if (!limpa) return;
+    const idx = fotos.indexOf(limpa);
+    if (idx >= 0) {
+      setFotoIdx(idx);
+    }
+  };
+
+  const buscarVariacaoPorEixos = (v1: string, v2: string): VariacaoProduto | null => {
+    const c1 = normalizarChaveVariacao(v1);
+    const c2 = normalizarChaveVariacao(v2);
+    return (
+      variacoesAtivas.find(
+        (v) =>
+          normalizarChaveVariacao(v.valor_variacao_1 || '') === c1 &&
+          normalizarChaveVariacao(v.valor_variacao_2 || '') === c2
+      ) || null
+    );
+  };
+
+  const obterFotoPorCor = (cor: string): string => {
+    const c2 = normalizarChaveVariacao(cor);
+    const comFoto = variacoesAtivas.find(
+      (v) => normalizarChaveVariacao(v.valor_variacao_2 || '') === c2 && (v.imagem_url || '').trim()
+    );
+    return (comFoto?.imagem_url || '').trim() || produto.fotos_urls?.[0] || '';
+  };
+
+  const handleSelecionarEixo1 = (novoTam: string) => {
+    setEixo1Selecionado(novoTam);
+    if (temDoisNiveis) {
+      const exata = buscarVariacaoPorEixos(novoTam, eixo2Selecionado);
+      if (exata) {
+        setVariacaoSelecionada(exata);
+        if (exata.imagem_url) focarFotoUrl(exata.imagem_url);
+      } else {
+        const alternativa =
+          variacoesAtivas.find(
+            (v) => normalizarChaveVariacao(v.valor_variacao_1 || '') === normalizarChaveVariacao(novoTam)
+          ) || null;
+        setVariacaoSelecionada(alternativa);
+        if (alternativa?.valor_variacao_2) {
+          setEixo2Selecionado(alternativa.valor_variacao_2);
+        }
+        if (alternativa?.imagem_url) focarFotoUrl(alternativa.imagem_url);
+      }
+    } else {
+      const encontrada =
+        variacoesAtivas.find(
+          (v) => normalizarChaveVariacao(v.valor_variacao_1 || '') === normalizarChaveVariacao(novoTam)
+        ) || null;
+      setVariacaoSelecionada(encontrada);
+      if (encontrada?.imagem_url) focarFotoUrl(encontrada.imagem_url);
+    }
+  };
+
+  const handleSelecionarEixo2 = (novaCor: string) => {
+    setEixo2Selecionado(novaCor);
+    const c2 = normalizarChaveVariacao(novaCor);
+    const fotoCor = obterFotoPorCor(novaCor);
+    if (fotoCor) focarFotoUrl(fotoCor);
+
+    const exata = buscarVariacaoPorEixos(eixo1Selecionado, novaCor);
+    if (exata && Number(exata.quantidade_estoque || 0) > 0) {
+      setVariacaoSelecionada(exata);
+      return;
+    }
+
+    const disponivelNaCor = variacoesAtivas.find(
+      (v) => normalizarChaveVariacao(v.valor_variacao_2 || '') === c2 && Number(v.quantidade_estoque || 0) > 0
+    );
+    const primeiraNaCor =
+      disponivelNaCor ||
+      exata ||
+      variacoesAtivas.find((v) => normalizarChaveVariacao(v.valor_variacao_2 || '') === c2) ||
+      null;
+
+    setVariacaoSelecionada(primeiraNaCor);
+    if (primeiraNaCor?.valor_variacao_1) {
+      setEixo1Selecionado(primeiraNaCor.valor_variacao_1);
+    }
+  };
 
   const handleFotoAnterior = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setFotoIdx(prev => (prev === 0 ? fotos.length - 1 : prev - 1));
+    setFotoIdx((prev) => (prev === 0 ? fotos.length - 1 : prev - 1));
   };
 
   const handleProximaFoto = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setFotoIdx(prev => (prev === fotos.length - 1 ? 0 : prev + 1));
+    setFotoIdx((prev) => (prev === fotos.length - 1 ? 0 : prev + 1));
   };
 
   const precoNormal = Number(variacaoSelecionada?.preco_venda_varejo || produto.preco_venda_varejo || 0);
   const precoPromoCandidato = Number(
-    (variacaoSelecionada?.preco_promocional && Number(variacaoSelecionada.preco_promocional) > 0)
+    variacaoSelecionada?.preco_promocional && Number(variacaoSelecionada.preco_promocional) > 0
       ? variacaoSelecionada.preco_promocional
-      : (produto.promocao_ativa && produto.preco_promocional ? produto.preco_promocional : 0)
+      : produto.promocao_ativa && produto.preco_promocional
+      ? produto.preco_promocional
+      : 0
   );
-  const temPromocao = Boolean(
-    (variacaoSelecionada?.preco_promocional && Number(variacaoSelecionada.preco_promocional) > 0) ||
-    (produto.promocao_ativa && produto.preco_promocional && Number(produto.preco_promocional) > 0)
-  ) && precoPromoCandidato > 0 && precoPromoCandidato < precoNormal;
+  const temPromocao =
+    Boolean(
+      (variacaoSelecionada?.preco_promocional && Number(variacaoSelecionada.preco_promocional) > 0) ||
+        (produto.promocao_ativa && produto.preco_promocional && Number(produto.preco_promocional) > 0)
+    ) &&
+    precoPromoCandidato > 0 &&
+    precoPromoCandidato < precoNormal;
   const precoFinal = temPromocao ? precoPromoCandidato : precoNormal;
 
+  const variacaoAtualEsgotada =
+    variacoesAtivas.length > 0 && variacaoSelecionada
+      ? Number(variacaoSelecionada.quantidade_estoque || 0) <= 0
+      : false;
+  const bloqueadoCompra = isEsgotado || variacaoAtualEsgotada;
+
+  const codigoExibicao = (variacaoSelecionada?.sku || produto.codigo_interno || '').trim();
+  const breadcrumbTexto = (breadcrumbCaminho || categoriaNome || 'Catálogo').trim();
+
   const handleAdicionar = () => {
-    if (isEsgotado) return;
+    if (bloqueadoCompra) return;
 
     if (produto.tipo_item === 'servico' && produto.requer_agendamento && onAgendarServico) {
       onClose();
@@ -110,7 +270,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
       return;
     }
 
-    if (produto.tem_variacoes && (!variacaoSelecionada || !produto.variacoes?.length)) {
+    if (produto.tem_variacoes && (!variacaoSelecionada || variacoesAtivas.length === 0)) {
       if (onAbrirModalVariacao) {
         onClose();
         onAbrirModalVariacao(produto);
@@ -119,74 +279,109 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
     }
 
     onAdicionarAoCarrinho(produto, variacaoSelecionada, quantidade);
-    onClose();
+    setAdicionadoSucesso(true);
+    setTimeout(() => setAdicionadoSucesso(false), 1800);
+    if (!modoPaginaCompleta) {
+      onClose();
+    }
   };
 
-  return (
-    <div className="fixed inset-0 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-4 z-50 animate-in fade-in">
-      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-lg overflow-hidden shadow-2xl flex flex-col max-h-[92vh] animate-in zoom-in-95 duration-150">
-        
-        {/* CABEÇALHO DO MODAL: CATEGORIA E BOTÃO FECHAR */}
-        <div className="p-4 sm:px-6 border-b border-slate-150 dark:border-slate-800/80 flex items-center justify-between bg-white/95 dark:bg-slate-900/95 sticky top-0 z-10">
-          <div className="flex items-center gap-2 min-w-0">
-            {categoriaNome ? (
-              <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold tracking-wider uppercase bg-emerald-50 dark:bg-slate-800 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-slate-700/80 truncate">
-                <Tag className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>{categoriaNome}</span>
-              </span>
-            ) : (
-              <span className="text-xs text-slate-500 dark:text-slate-400 font-semibold">Detalhes do Produto</span>
-            )}
-          </div>
+  const conteudoPrincipal = (
+    <div className="space-y-6">
+      {/* Barra superior da visão focada: Voltar + Breadcrumb + Favorito + Carrinho */}
+      <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-slate-100 transition cursor-pointer shadow-xs shrink-0"
+          >
+            <ChevronLeft className="w-4 h-4" />
+            <span>Voltar à vitrine</span>
+          </button>
 
-          <div className="flex items-center gap-1.5">
-            {onToggleFavorito && (
-              <button
-                type="button"
-                onClick={() => onToggleFavorito(produto.id)}
-                className="p-1.5 rounded-full text-slate-400 hover:text-amber-500 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                title={isFavorito ? 'Remover dos favoritos' : 'Favoritar produto'}
-              >
-                <Star className={`w-5 h-5 ${isFavorito ? 'text-amber-400 fill-amber-400' : 'text-slate-400'}`} />
-              </button>
-            )}
+          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold tracking-wide uppercase bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 truncate">
+            <Tag className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <span className="truncate">{breadcrumbTexto}</span>
+          </span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          {onToggleFavorito && (
+            <button
+              type="button"
+              onClick={() => onToggleFavorito(produto.id)}
+              className="p-2 rounded-xl bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 transition cursor-pointer"
+              title={isFavorito ? 'Remover dos favoritos' : 'Favoritar produto'}
+            >
+              <Star className={`w-4 h-4 ${isFavorito ? 'text-amber-500 fill-amber-500' : 'text-slate-400'}`} />
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onVerCarrinho}
+            className="px-3 py-2 rounded-xl bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-200 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-slate-100 flex items-center gap-2 transition cursor-pointer shadow-xs"
+          >
+            <ShoppingBag className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+            <span>
+              {totalItensCarrinho} {totalItensCarrinho === 1 ? 'item' : 'itens'}
+            </span>
+            <span className="text-emerald-700 dark:text-emerald-400 font-black">
+              R$ {valorTotalCarrinho.toFixed(2)}
+            </span>
+          </button>
+          {!modoPaginaCompleta && (
             <button
               type="button"
               onClick={onClose}
-              className="p-1.5 rounded-full text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+              className="p-2 rounded-xl text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
               title="Fechar"
             >
               <X className="w-5 h-5" />
             </button>
-          </div>
+          )}
         </div>
+      </div>
 
-        {/* CORPO DO MODAL ROLÁVEL */}
-        <div className="p-4 sm:p-6 overflow-y-auto space-y-4 flex-1 custom-scrollbar">
+      {/* Layout Salvatore: 2 colunas no Desktop, empilhado no Mobile */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
+        {/* COLUNA ESQUERDA: Galeria (Miniaturas verticais + Foto principal 3:4 sem cortes) */}
+        <div className="lg:col-span-7 flex flex-col md:flex-row gap-3.5">
+          {/* Miniaturas Verticais Desktop */}
+          {temMaisDeUmaFoto && (
+            <div className="hidden md:flex flex-col gap-2.5 w-20 shrink-0 max-h-[640px] overflow-y-auto pr-1 custom-scrollbar">
+              {fotos.map((url, idx) => (
+                <button
+                  key={`${url}-${idx}`}
+                  type="button"
+                  onClick={() => setFotoIdx(idx)}
+                  className={`aspect-[3/4] w-full rounded-xl overflow-hidden border-2 bg-slate-100 dark:bg-slate-900/60 transition cursor-pointer shrink-0 ${
+                    fotoIdx === idx
+                      ? 'border-emerald-500 ring-2 ring-emerald-400/30'
+                      : 'border-slate-200 dark:border-slate-800 opacity-75 hover:opacity-100'
+                  }`}
+                  title={`Foto ${idx + 1}`}
+                >
+                  <img src={url} alt={`${produto.nome} miniatura ${idx + 1}`} className="w-full h-full object-contain p-1" />
+                </button>
+              ))}
+            </div>
+          )}
 
-          {/* CONTAINER DA IMAGEM COM FUNDO AMBIENTE DESFOCADO (AMBIENT BLUR) */}
-          <div className="relative h-72 sm:h-80 w-full rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 select-none shadow-xs group flex items-center justify-center">
-            {fotos.length > 0 && fotos[fotoIdx] ? (
-              <>
-                <img
-                  src={fotos[fotoIdx]}
-                  alt=""
-                  aria-hidden="true"
-                  className="absolute inset-0 w-full h-full object-cover scale-110 blur-xl opacity-35 pointer-events-none"
-                />
-                <img
-                  src={fotos[fotoIdx]}
-                  alt={`${produto.nome} - Foto ${fotoIdx + 1}`}
-                  className="relative z-10 h-full w-auto max-w-full object-contain mx-auto transition duration-300"
-                />
-              </>
+          {/* Foto Principal 3:4 */}
+          <div className="relative flex-1 aspect-[3/4] w-full rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 select-none shadow-xs flex items-center justify-center">
+            {fotoAtiva ? (
+              <img
+                src={fotoAtiva}
+                alt={`${produto.nome} - Foto ${fotoIdx + 1}`}
+                className="w-full h-full object-contain p-2 transition duration-300"
+              />
             ) : (
-              <div className="w-full h-full flex items-center justify-center p-2 text-center select-none bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500">
-                <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
+              <div className="w-full h-full flex items-center justify-center p-4 text-slate-400 dark:text-slate-500">
+                <span className="text-xs font-medium">Sem foto cadastrada</span>
               </div>
             )}
 
-            {/* TAG DE ESGOTADO OU PROMOÇÃO */}
             {isEsgotado ? (
               <div className="absolute inset-0 z-20 bg-black/75 flex items-center justify-center pointer-events-none">
                 <span className="bg-rose-600 text-white font-black text-xs px-4 py-1.5 rounded-full shadow-lg">
@@ -199,187 +394,319 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
               </span>
             ) : null}
 
-            {/* NAVEGAÇÃO DO CARROSSEL: SETAS */}
             {temMaisDeUmaFoto && (
               <>
                 <button
                   type="button"
                   onClick={handleFotoAnterior}
                   aria-label="Foto anterior"
-                  className="absolute left-2.5 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/70 hover:bg-black/85 border border-white/25 text-white flex items-center justify-center transition shadow-lg cursor-pointer opacity-90 hover:opacity-100 hover:scale-105 backdrop-blur-xs"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/70 hover:bg-black/85 border border-white/25 text-white flex items-center justify-center transition shadow-lg cursor-pointer"
                 >
-                  <ChevronLeft className="w-4 h-4" />
+                  <ChevronLeft className="w-5 h-5" />
                 </button>
-
                 <button
                   type="button"
                   onClick={handleProximaFoto}
                   aria-label="Próxima foto"
-                  className="absolute right-2.5 top-1/2 -translate-y-1/2 z-20 w-8 h-8 rounded-full bg-black/70 hover:bg-black/85 border border-white/25 text-white flex items-center justify-center transition shadow-lg cursor-pointer opacity-90 hover:opacity-100 hover:scale-105 backdrop-blur-xs"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-black/70 hover:bg-black/85 border border-white/25 text-white flex items-center justify-center transition shadow-lg cursor-pointer"
                 >
-                  <ChevronRight className="w-4 h-4" />
+                  <ChevronRight className="w-5 h-5" />
                 </button>
-
-                {/* INDICADOR DE FOTOS (1 / N) */}
-                <div className="absolute bottom-2.5 right-2.5 z-20 bg-black/75 backdrop-blur-sm border border-white/20 text-white text-[10px] font-bold px-2.5 py-0.5 rounded-full shadow">
+                <div className="absolute bottom-3 right-3 z-20 bg-black/75 backdrop-blur-sm border border-white/20 text-white text-[11px] font-bold px-2.5 py-0.5 rounded-full shadow">
                   {fotoIdx + 1} / {fotos.length}
-                </div>
-
-                {/* MINIATURAS OU PONTOS ABAIXO DA IMAGEM */}
-                <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 z-20 flex items-center gap-1.5 bg-black/65 backdrop-blur-sm px-2.5 py-1 rounded-full border border-white/15">
-                  {fotos.map((_, idx) => (
-                    <button
-                      key={idx}
-                      type="button"
-                      onClick={() => setFotoIdx(idx)}
-                      className={`h-1.5 rounded-full transition-all cursor-pointer ${
-                        fotoIdx === idx
-                          ? 'w-4 bg-emerald-400'
-                          : 'w-1.5 bg-white/55 hover:bg-white/90'
-                      }`}
-                      title={`Ir para foto ${idx + 1}`}
-                    />
-                  ))}
                 </div>
               </>
             )}
           </div>
 
-          {/* NOME DO PRODUTO (TIPOGRAFIA EQUILIBRADA) */}
-          <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h2 className="text-sm sm:text-base font-bold text-slate-900 dark:text-slate-100 leading-snug">
+          {/* Miniaturas Horizontais Mobile */}
+          {temMaisDeUmaFoto && (
+            <div className="flex md:hidden gap-2 overflow-x-auto pb-1 no-scrollbar">
+              {fotos.map((url, idx) => (
+                <button
+                  key={`mob-${url}-${idx}`}
+                  type="button"
+                  onClick={() => setFotoIdx(idx)}
+                  className={`w-16 aspect-[3/4] rounded-xl overflow-hidden border-2 bg-slate-100 dark:bg-slate-900/60 shrink-0 cursor-pointer ${
+                    fotoIdx === idx
+                      ? 'border-emerald-500 ring-2 ring-emerald-400/30'
+                      : 'border-slate-200 dark:border-slate-800 opacity-75'
+                  }`}
+                >
+                  <img src={url} alt={`Miniatura ${idx + 1}`} className="w-full h-full object-contain p-0.5" />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* COLUNA DIREITA: Informações, Variações Separadas por Eixo e Compra */}
+        <div className="lg:col-span-5 space-y-5 lg:sticky lg:top-24">
+          <div className="space-y-1.5">
+            <div className="flex items-start justify-between gap-2">
+              <h1 className="text-lg sm:text-xl font-black text-slate-950 dark:text-white leading-snug">
                 {produto.nome}
-              </h2>
+              </h1>
               {produto.eh_combo && (
-                <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-300 text-black border border-emerald-400">
+                <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-300 text-black border border-emerald-400 shrink-0">
                   <Layers className="w-3 h-3" />
                   Kit / Combo
                 </span>
               )}
             </div>
-            {produto.codigo_interno && (
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 block">
-                Ref: {produto.codigo_interno}
-              </span>
+            {codigoExibicao && (
+              <p className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                Código / SKU: <span className="font-bold text-slate-700 dark:text-slate-300">{codigoExibicao}</span>
+              </p>
             )}
           </div>
 
-          {/* VALOR DO PRODUTO: PROMOÇÃO RISCADO VS NORMAL EM DESTAQUE VERDE */}
-          <div className="p-3 bg-slate-50 dark:bg-slate-950/80 rounded-2xl border border-slate-200 dark:border-slate-800/80 flex items-center justify-between">
-            <div>
-              <span className="text-[11px] text-slate-500 dark:text-slate-400 font-medium block">Preço</span>
+          {/* Preço Destacado */}
+          <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-800 space-y-1">
+            {temPromocao && (
+              <span className="text-xs text-slate-400 dark:text-slate-500 line-through font-semibold block">
+                R$ {precoNormal.toFixed(2)}
+              </span>
+            )}
+            <div className="flex items-baseline gap-2.5 flex-wrap">
+              <span className="text-2xl font-black text-emerald-700 dark:text-emerald-400">
+                R$ {precoFinal.toFixed(2)}
+              </span>
               {temPromocao && (
-                <span className="text-xs text-slate-400 dark:text-slate-500 line-through font-semibold leading-none">
-                  R$ {precoNormal.toFixed(2)}
+                <span className="text-[11px] font-bold text-rose-600 dark:text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded border border-rose-500/20">
+                  Oferta Especial
                 </span>
               )}
-              <div className="flex items-baseline gap-2 mt-0.5">
-                <span className="text-lg sm:text-xl font-black text-emerald-600 dark:text-emerald-400">
-                  R$ {precoFinal.toFixed(2)}
-                </span>
-                {temPromocao && (
-                  <span className="text-[10px] font-bold text-rose-500 dark:text-rose-400 bg-rose-500/10 px-2 py-0.5 rounded border border-rose-500/20">
-                    Desconto Especial
-                  </span>
-                )}
-              </div>
             </div>
+          </div>
 
-            {/* SELETOR DE QUANTIDADE */}
-            {!isEsgotado && (
-              <div className="flex items-center gap-1.5 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700/80 rounded-xl p-1 shrink-0 shadow-xs">
+          {/* VARIAÇÕES SEPARADAS POR EIXO (ESTILO SALVATORE) */}
+          {produto.tem_variacoes && variacoesAtivas.length > 0 && (
+            <div className="space-y-4">
+              {temDoisNiveis ? (
+                <>
+                  {/* EIXO 1 (ex: TAMANHO) - Botões quadrados limpos */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold uppercase tracking-wide text-slate-800 dark:text-slate-200">
+                        {produto.rotulo_variacao_1 || 'Tamanho'}:{' '}
+                        <strong className="text-emerald-700 dark:text-emerald-400">{eixo1Selecionado}</strong>
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {opcoesEixo1.map((valor1) => {
+                        const par = buscarVariacaoPorEixos(valor1, eixo2Selecionado);
+                        const esgotadaNaCor = !par || Number(par.quantidade_estoque || 0) <= 0;
+                        const selecionado =
+                          normalizarChaveVariacao(eixo1Selecionado) === normalizarChaveVariacao(valor1);
+
+                        return (
+                          <button
+                            key={valor1}
+                            type="button"
+                            disabled={esgotadaNaCor}
+                            onClick={() => handleSelecionarEixo1(valor1)}
+                            className={`min-w-[44px] h-11 px-3 rounded-xl text-xs font-extrabold transition border ${
+                              selecionado
+                                ? 'bg-emerald-300 text-black border-emerald-500 ring-2 ring-emerald-400/40 cursor-pointer'
+                                : esgotadaNaCor
+                                ? 'bg-slate-100 dark:bg-slate-900 text-slate-400 dark:text-slate-600 border-slate-200 dark:border-slate-800 line-through opacity-60 cursor-not-allowed'
+                                : 'bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100 border-slate-300 dark:border-slate-700 cursor-pointer'
+                            }`}
+                            title={esgotadaNaCor ? `${valor1} esgotado nesta cor` : `Selecionar ${valor1}`}
+                          >
+                            {valor1}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* EIXO 2 (ex: CORES / OUTRAS CORES) - Miniaturas visuais com foto de cada cor */}
+                  <div className="space-y-2">
+                    <div className="flex items-center justify-between text-xs">
+                      <span className="font-bold uppercase tracking-wide text-slate-800 dark:text-slate-200">
+                        {produto.rotulo_variacao_2 || 'Cores'}:{' '}
+                        <strong className="text-emerald-700 dark:text-emerald-400">{eixo2Selecionado}</strong>
+                      </span>
+                    </div>
+                    <div className="flex flex-wrap gap-2.5">
+                      {opcoesEixo2.map((cor) => {
+                        const fotoCor = obterFotoPorCor(cor);
+                        const selecionada =
+                          normalizarChaveVariacao(eixo2Selecionado) === normalizarChaveVariacao(cor);
+                        const temEstoqueNaCor = variacoesAtivas.some(
+                          (v) =>
+                            normalizarChaveVariacao(v.valor_variacao_2 || '') === normalizarChaveVariacao(cor) &&
+                            Number(v.quantidade_estoque || 0) > 0
+                        );
+
+                        return (
+                          <button
+                            key={cor}
+                            type="button"
+                            onClick={() => handleSelecionarEixo2(cor)}
+                            className={`flex flex-col items-center gap-1 p-1 rounded-xl border-2 transition cursor-pointer ${
+                              selecionada
+                                ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 ring-2 ring-emerald-400/30'
+                                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-400'
+                            } ${!temEstoqueNaCor ? 'opacity-60' : ''}`}
+                            title={cor}
+                          >
+                            <div className="w-16 h-20 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-950 flex items-center justify-center">
+                              {fotoCor ? (
+                                <img src={fotoCor} alt={cor} className="w-full h-full object-contain p-0.5" />
+                              ) : (
+                                <span className="text-[10px] font-bold text-slate-500 px-1 text-center">{cor}</span>
+                              )}
+                            </div>
+                            <span className="text-[11px] font-bold text-slate-900 dark:text-slate-100 max-w-[68px] truncate">
+                              {cor}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </>
+              ) : (
+                /* 1 EIXO: se houver fotos nas variações, mostra miniaturas visuais; caso contrário, botões limpos */
+                <div className="space-y-2">
+                  <span className="text-xs font-bold uppercase tracking-wide text-slate-800 dark:text-slate-200 block">
+                    {produto.rotulo_variacao_1 || 'Opção'}:{' '}
+                    <strong className="text-emerald-700 dark:text-emerald-400">
+                      {variacaoSelecionada?.valor_variacao_1 || ''}
+                    </strong>
+                  </span>
+                  <div className="flex flex-wrap gap-2">
+                    {variacoesAtivas.map((v) => {
+                      const esgotada = Number(v.quantidade_estoque || 0) <= 0;
+                      const isSelected = variacaoSelecionada?.id === v.id;
+                      const fotoVar = (v.imagem_url || '').trim();
+                      const usaMiniatura = variacoesAtivas.some((item) => (item.imagem_url || '').trim());
+
+                      if (usaMiniatura) {
+                        return (
+                          <button
+                            key={v.id}
+                            type="button"
+                            disabled={esgotada}
+                            onClick={() => {
+                              setVariacaoSelecionada(v);
+                              setEixo1Selecionado(v.valor_variacao_1);
+                              if (fotoVar) focarFotoUrl(fotoVar);
+                            }}
+                            className={`flex flex-col items-center gap-1 p-1 rounded-xl border-2 transition ${
+                              isSelected
+                                ? 'border-emerald-500 bg-emerald-50/70 dark:bg-emerald-950/30 ring-2 ring-emerald-400/30 cursor-pointer'
+                                : esgotada
+                                ? 'border-slate-200 dark:border-slate-800 opacity-50 cursor-not-allowed'
+                                : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-400 cursor-pointer'
+                            }`}
+                          >
+                            <div className="w-16 h-20 rounded-lg overflow-hidden bg-slate-100 dark:bg-slate-950 flex items-center justify-center">
+                              {fotoVar || produto.fotos_urls?.[0] ? (
+                                <img
+                                  src={fotoVar || produto.fotos_urls?.[0]}
+                                  alt={v.valor_variacao_1}
+                                  className="w-full h-full object-contain p-0.5"
+                                />
+                              ) : (
+                                <span className="text-[10px] font-bold text-slate-500 px-1">{v.valor_variacao_1}</span>
+                              )}
+                            </div>
+                            <span className={`text-[11px] font-bold max-w-[68px] truncate ${esgotada ? 'line-through text-slate-400' : 'text-slate-900 dark:text-slate-100'}`}>
+                              {v.valor_variacao_1}
+                            </span>
+                          </button>
+                        );
+                      }
+
+                      return (
+                        <button
+                          key={v.id}
+                          type="button"
+                          disabled={esgotada}
+                          onClick={() => {
+                            setVariacaoSelecionada(v);
+                            setEixo1Selecionado(v.valor_variacao_1);
+                          }}
+                          className={`min-w-[44px] h-11 px-3.5 rounded-xl text-xs font-extrabold transition border ${
+                            isSelected
+                              ? 'bg-emerald-300 text-black border-emerald-500 ring-2 ring-emerald-400/40 cursor-pointer'
+                              : esgotada
+                              ? 'bg-slate-100 dark:bg-slate-900 text-slate-400 dark:text-slate-600 border-slate-200 dark:border-slate-800 line-through opacity-60 cursor-not-allowed'
+                              : 'bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100 border-slate-300 dark:border-slate-700 cursor-pointer'
+                          }`}
+                        >
+                          {v.valor_variacao_1}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Quantidade + Botão Principal de Compra */}
+          <div className="flex flex-col sm:flex-row items-stretch gap-3 pt-1">
+            {!bloqueadoCompra && (
+              <div className="flex items-center justify-between sm:justify-center gap-2 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-2xl px-2 py-1.5 shrink-0 shadow-xs">
                 <button
                   type="button"
-                  onClick={() => setQuantidade(prev => Math.max(1, prev - 1))}
-                  className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center font-bold text-xs transition cursor-pointer"
+                  onClick={() => setQuantidade((prev) => Math.max(1, prev - 1))}
+                  className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 flex items-center justify-center font-bold transition cursor-pointer"
                   title="Diminuir quantidade"
                 >
-                  <Minus className="w-3.5 h-3.5" />
+                  <Minus className="w-4 h-4" />
                 </button>
-                <span className="w-7 text-center text-xs font-black text-slate-900 dark:text-white">
+                <span className="w-8 text-center text-sm font-black text-slate-950 dark:text-white">
                   {quantidade}
                 </span>
                 <button
                   type="button"
-                  onClick={() => setQuantidade(prev => prev + 1)}
-                  className="w-7 h-7 rounded-lg bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-700 dark:text-slate-200 flex items-center justify-center font-bold text-xs transition cursor-pointer"
+                  onClick={() => setQuantidade((prev) => prev + 1)}
+                  className="w-9 h-9 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-200 flex items-center justify-center font-bold transition cursor-pointer"
                   title="Aumentar quantidade"
                 >
-                  <Plus className="w-3.5 h-3.5" />
+                  <Plus className="w-4 h-4" />
                 </button>
               </div>
             )}
+
+            <button
+              type="button"
+              disabled={bloqueadoCompra}
+              onClick={handleAdicionar}
+              className={`flex-1 py-3.5 px-5 rounded-2xl font-black text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition active:scale-98 ${
+                bloqueadoCompra
+                  ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 border border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-65'
+                  : adicionadoSucesso
+                  ? 'bg-emerald-700 text-white cursor-pointer'
+                  : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 cursor-pointer'
+              }`}
+            >
+              {bloqueadoCompra ? (
+                <span>{isEsgotado ? 'Produto Esgotado' : 'Opção Esgotada'}</span>
+              ) : produto.tipo_item === 'servico' && produto.requer_agendamento ? (
+                <>
+                  <Calendar className="w-4 h-4" />
+                  <span>Agendar Horário • R$ {(precoFinal * quantidade).toFixed(2)}</span>
+                </>
+              ) : adicionadoSucesso ? (
+                <>
+                  <Check className="w-4 h-4" />
+                  <span>Adicionado ao Carrinho!</span>
+                </>
+              ) : (
+                <>
+                  <ShoppingBag className="w-4 h-4" />
+                  <span>Adicionar ao Carrinho • R$ {(precoFinal * quantidade).toFixed(2)}</span>
+                </>
+              )}
+            </button>
           </div>
-
-          {/* SE POSSUIR VARIAÇÕES (GRADE) */}
-          {produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0 && (
-            <div className="space-y-2">
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-300 flex items-center gap-1.5">
-                <Layers className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>Escolha a Variação:</span>
-              </label>
-              <div className="flex flex-wrap gap-2">
-                {produto.variacoes.map((v) => {
-                  const esgotada = Number(v.quantidade_estoque || 0) <= 0;
-                  const isSelected = variacaoSelecionada?.id === v.id;
-                  const label = `${v.valor_variacao_1}${v.valor_variacao_2 ? ` / ${v.valor_variacao_2}` : ''}`;
-
-                  return (
-                    <button
-                      key={v.id}
-                      type="button"
-                      disabled={esgotada}
-                      onClick={() => setVariacaoSelecionada(v)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 cursor-pointer border ${
-                        isSelected
-                          ? 'border-emerald-500 bg-emerald-50 dark:bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 ring-2 ring-emerald-500/30'
-                          : esgotada
-                          ? 'border-slate-200 dark:border-slate-800 bg-slate-100 dark:bg-slate-900/50 text-slate-400 dark:text-slate-600 line-through cursor-not-allowed'
-                          : 'border-slate-200 dark:border-slate-700 bg-white hover:bg-slate-50 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300 dark:hover:bg-slate-700 shadow-xs'
-                      }`}
-                    >
-                      <span>{label}</span>
-                      {esgotada && <span className="text-[10px] text-rose-500 dark:text-rose-400 ml-1">(Esgotado)</span>}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* BOTÃO ADICIONAR NO CARRINHO (PADRONIZADO VERDE COM TEXTO BRANCO) */}
-          <button
-            type="button"
-            disabled={isEsgotado}
-            onClick={handleAdicionar}
-            className={`w-full py-3.5 rounded-2xl font-bold text-xs sm:text-sm flex items-center justify-center gap-2 shadow-md transition cursor-pointer active:scale-98 ${
-              isEsgotado
-                ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 border border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-60'
-                : adicionadoSucesso
-                ? 'bg-emerald-700 text-white'
-                : 'bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-600/20'
-            }`}
-          >
-            {isEsgotado ? (
-              <span>Produto Esgotado</span>
-            ) : produto.tipo_item === 'servico' && produto.requer_agendamento ? (
-              <>
-                <Calendar className="w-4 h-4" />
-                <span>Agendar Horário • R$ {(precoFinal * quantidade).toFixed(2)}</span>
-              </>
-            ) : adicionadoSucesso ? (
-              <>
-                <Check className="w-4 h-4" />
-                <span>Adicionado ao Carrinho! ✓</span>
-              </>
-            ) : (
-              <>
-                <ShoppingBag className="w-4 h-4" />
-                <span>Adicionar ao Carrinho • R$ {(precoFinal * quantidade).toFixed(2)}</span>
-              </>
-            )}
-          </button>
 
           {/* ITENS / SERVIÇOS INCLUSOS NO KIT OU COMBO */}
           {produto.eh_combo && itensCombo.length > 0 && (
@@ -387,9 +714,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
               <div className="flex items-center gap-1.5 text-xs font-bold text-black">
                 <Layers className="w-4 h-4 text-emerald-700 shrink-0" />
                 <span>
-                  {produto.tipo_item === 'servico'
-                    ? 'Serviços Inclusos no Combo'
-                    : 'Itens Inclusos no Kit'}
+                  {produto.tipo_item === 'servico' ? 'Serviços Inclusos no Combo' : 'Itens Inclusos no Kit'}
                 </span>
               </div>
               <ul className="space-y-1.5 text-xs">
@@ -416,9 +741,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
                           : `${Number(ic.quantidade || 1)}x ${nomeFilho}${varNome ? ` (${varNome})` : ''}`}
                       </span>
                       {produto.tipo_item === 'servico' && durMin && (
-                        <span className="text-[11px] font-bold text-slate-700 shrink-0">
-                          {durMin} min
-                        </span>
+                        <span className="text-[11px] font-bold text-slate-700 shrink-0">{durMin} min</span>
                       )}
                     </li>
                   );
@@ -427,8 +750,8 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
             </div>
           )}
 
-          {/* DESCRIÇÃO COMPLETA DO PRODUTO */}
-          <div className="space-y-2 pt-1 border-t border-slate-200 dark:border-slate-800/80">
+          {/* DESCRIÇÃO FORMATADA DO PRODUTO */}
+          <div className="space-y-2 pt-3 border-t border-slate-200 dark:border-slate-800">
             <div className="flex items-center gap-1.5">
               <FileText className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
               <h4 className="text-xs font-bold uppercase tracking-wider text-slate-700 dark:text-slate-300">
@@ -438,61 +761,46 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
             <DescricaoFormatadaProduto descricao={produto.descricao} />
           </div>
 
-          {/* FRASE / BOTÃO INTERATIVO DA RUBI IA */}
-          <div className="pt-1">
-            <button
-              type="button"
-              onClick={() => {
-                onPerguntarRubi(produto);
-              }}
-              className="w-full p-3.5 rounded-2xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/20 hover:bg-indigo-100/80 dark:hover:bg-indigo-950/40 text-left flex items-center justify-between gap-3 group transition cursor-pointer shadow-xs"
-            >
-              <div className="flex items-center gap-3">
-                <div className="w-9 h-9 rounded-xl bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
-                  <Sparkles className="w-5 h-5" />
-                </div>
-                <div>
-                  <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200 block group-hover:text-indigo-950 dark:group-hover:text-indigo-100">
-                    Dúvida sobre o produto? Pergunte para a Rubi
-                  </span>
-                  <span className="text-[11px] text-indigo-600 dark:text-indigo-400/80 block">
-                    Nossa IA responde dúvidas sobre tamanhos, fotos e detalhes
-                  </span>
-                </div>
-              </div>
-              <span className="text-xs font-black text-indigo-600 dark:text-indigo-400 group-hover:translate-x-0.5 transition shrink-0">
-                Perguntar &rarr;
-              </span>
-            </button>
-          </div>
-
-        </div>
-
-        {/* RODAPÉ DO MODAL: BOTÃO PARA VER O CARRINHO */}
-        <div className="p-3.5 sm:px-6 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 sticky bottom-0 z-10">
+          {/* BOTÃO INTERATIVO DA RUBI IA */}
           <button
             type="button"
-            onClick={() => {
-              onClose();
-              onVerCarrinho();
-            }}
-            className="w-full py-3 rounded-2xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-750 border border-slate-200 dark:border-slate-700 text-slate-800 hover:text-slate-950 dark:text-slate-200 dark:hover:text-white font-bold text-xs sm:text-sm flex items-center justify-between px-4 transition cursor-pointer shadow-xs"
+            onClick={() => onPerguntarRubi(produto)}
+            className="w-full p-3.5 rounded-2xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/20 hover:bg-indigo-100/80 dark:hover:bg-indigo-950/40 text-left flex items-center justify-between gap-3 group transition cursor-pointer shadow-xs"
           >
-            <div className="flex items-center gap-2">
-              <ShoppingBag className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
-              <span>Ver Carrinho</span>
+            <div className="flex items-center gap-3">
+              <div className="w-9 h-9 rounded-xl bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div>
+                <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200 block">
+                  Dúvida sobre o produto? Pergunte para a Rubi
+                </span>
+                <span className="text-[11px] text-indigo-600 dark:text-indigo-400/80 block">
+                  Nossa IA responde dúvidas sobre tamanhos, fotos e detalhes
+                </span>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <span className="px-2 py-0.5 rounded-lg bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 text-[11px] font-semibold border border-slate-200 dark:border-transparent">
-                {totalItensCarrinho} {totalItensCarrinho === 1 ? 'item' : 'itens'}
-              </span>
-              <span className="text-emerald-600 dark:text-emerald-400 font-black text-xs sm:text-sm">
-                R$ {valorTotalCarrinho.toFixed(2)}
-              </span>
-            </div>
+            <span className="text-xs font-black text-indigo-600 dark:text-indigo-400 group-hover:translate-x-0.5 transition shrink-0">
+              Perguntar &rarr;
+            </span>
           </button>
         </div>
+      </div>
+    </div>
+  );
 
+  if (modoPaginaCompleta) {
+    return (
+      <main className="max-w-6xl mx-auto px-4 py-5 sm:py-8 animate-in fade-in duration-150">
+        {conteudoPrincipal}
+      </main>
+    );
+  }
+
+  return (
+    <div className="fixed inset-0 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 z-50 animate-in fade-in">
+      <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-5xl max-h-[92vh] overflow-y-auto p-4 sm:p-6 shadow-2xl custom-scrollbar">
+        {conteudoPrincipal}
       </div>
     </div>
   );

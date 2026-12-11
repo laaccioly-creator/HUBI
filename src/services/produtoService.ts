@@ -8,6 +8,7 @@ export interface VariacaoDeltaInput {
   combinacao_nome?: string | null;
   codigo_barras?: string | null;
   sku?: string | null;
+  imagem_url?: string | null;
   preco_custo?: number | null;
   preco_venda_varejo: number;
   preco_venda_atacado?: number | null;
@@ -252,6 +253,7 @@ export class ProdutoService {
       const estMinimo = Number(v.estoque_minimo_alerta) || 0;
       const ean = (v.codigo_barras || '').trim() || null;
       const sku = (v.sku || '').trim() || null;
+      const imagemUrl = (v.imagem_url || '').trim() || null;
       const ativo = v.ativo !== false;
 
       const idValido = v.id && SyncService.isUuidValido(v.id) ? v.id : null;
@@ -266,6 +268,7 @@ export class ProdutoService {
           combinacao_nome: comb,
           codigo_barras: ean,
           sku: sku,
+          imagem_url: imagemUrl,
           preco_custo: precoCusto,
           preco_venda_varejo: precoVarejo,
           preco_venda_atacado: precoAtacado,
@@ -285,6 +288,7 @@ export class ProdutoService {
           combinacao_nome: comb,
           codigo_barras: ean,
           sku: sku,
+          imagem_url: imagemUrl,
           preco_custo: precoCusto,
           preco_venda_varejo: precoVarejo,
           preco_venda_atacado: precoAtacado,
@@ -306,25 +310,37 @@ export class ProdutoService {
         Promise.all(
           paraAtualizar.map(async (vUp) => {
             if (!vUp.id) return;
-            const { error: erroUpdate } = await supabase
+            const payloadUpdate = {
+              valor_variacao_1: vUp.valor_variacao_1,
+              valor_variacao_2: vUp.valor_variacao_2,
+              combinacao_nome: vUp.combinacao_nome,
+              codigo_barras: vUp.codigo_barras,
+              sku: vUp.sku,
+              imagem_url: vUp.imagem_url ?? null,
+              preco_custo: vUp.preco_custo,
+              preco_venda_varejo: vUp.preco_venda_varejo,
+              preco_venda_atacado: vUp.preco_venda_atacado,
+              preco_venda_autoatacado: vUp.preco_venda_autoatacado,
+              preco_promocional: vUp.preco_promocional,
+              quantidade_estoque: vUp.quantidade_estoque,
+              estoque_minimo_alerta: vUp.estoque_minimo_alerta,
+              ativo: vUp.ativo
+            };
+            let { error: erroUpdate } = await supabase
               .from('variacoes_produto')
-              .update({
-                valor_variacao_1: vUp.valor_variacao_1,
-                valor_variacao_2: vUp.valor_variacao_2,
-                combinacao_nome: vUp.combinacao_nome,
-                codigo_barras: vUp.codigo_barras,
-                sku: vUp.sku,
-                preco_custo: vUp.preco_custo,
-                preco_venda_varejo: vUp.preco_venda_varejo,
-                preco_venda_atacado: vUp.preco_venda_atacado,
-                preco_venda_autoatacado: vUp.preco_venda_autoatacado,
-                preco_promocional: vUp.preco_promocional,
-                quantidade_estoque: vUp.quantidade_estoque,
-                estoque_minimo_alerta: vUp.estoque_minimo_alerta,
-                ativo: vUp.ativo
-              })
+              .update(payloadUpdate)
               .eq('id', vUp.id)
               .eq('loja_id', lojaId);
+
+            if (erroUpdate && erroUpdate.message?.includes('imagem_url')) {
+              const { imagem_url: _omit, ...semImagem } = payloadUpdate;
+              const retry = await supabase
+                .from('variacoes_produto')
+                .update(semImagem)
+                .eq('id', vUp.id)
+                .eq('loja_id', lojaId);
+              erroUpdate = retry.error;
+            }
 
             if (erroUpdate) {
               console.warn(`[ProdutoService] Aviso ao atualizar variação ${vUp.id}:`, erroUpdate);
@@ -337,9 +353,17 @@ export class ProdutoService {
     if (paraInserir.length > 0) {
       tarefasVariacoes.push(
         (async () => {
-          const { error: erroInsert } = await supabase
+          let { error: erroInsert } = await supabase
             .from('variacoes_produto')
             .insert(paraInserir);
+
+          if (erroInsert && erroInsert.message?.includes('imagem_url')) {
+            const semImagem = paraInserir.map(({ imagem_url: _omit, ...rest }) => rest);
+            const retry = await supabase
+              .from('variacoes_produto')
+              .insert(semImagem);
+            erroInsert = retry.error;
+          }
 
           if (erroInsert) {
             console.error('[ProdutoService] Erro ao inserir novas variações:', erroInsert);

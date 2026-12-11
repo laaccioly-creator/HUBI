@@ -88,6 +88,7 @@ import {
 } from '../types';
 import { ConstrutorKitCombo } from './combos/ConstrutorKitCombo';
 import { ModalDivergenciaPrecoCombo } from './combos/ModalDivergenciaPrecoCombo';
+import { SeletorFotoVariacao } from './produtos/SeletorFotoVariacao';
 import {
   obterArvoreCategorias,
   obterSubcategoriasDe,
@@ -1118,6 +1119,7 @@ export const ProdutoCadastro: React.FC = () => {
     precoAtacado: string;
     sku?: string;
     barcode: string;
+    imagemUrl?: string;
   }>>(() => rascunhoSalvo?.opcoesVariacao || []);
   const [opcoesNivel1Chips, setOpcoesNivel1Chips] = useState<string[]>(() => rascunhoSalvo?.opcoesNivel1Chips || []);
   const [opcoesNivel2Chips, setOpcoesNivel2Chips] = useState<string[]>(() => rascunhoSalvo?.opcoesNivel2Chips || []);
@@ -1210,7 +1212,8 @@ export const ProdutoCadastro: React.FC = () => {
         precoVarejo: v.precoVarejo ? Number(v.precoVarejo).toFixed(2) : '',
         precoAtacado: v.precoAtacado ? Number(v.precoAtacado).toFixed(2) : '',
         sku: (v.sku || '').trim(),
-        barcode: v.barcode || ''
+        barcode: v.barcode || '',
+        imagemUrl: (v.imagemUrl || '').trim()
       }))
     });
   }, []);
@@ -2174,7 +2177,8 @@ export const ProdutoCadastro: React.FC = () => {
               precoVarejo: v.preco_venda_varejo ? Number(v.preco_venda_varejo).toFixed(2) : '',
               precoAtacado: v.preco_venda_atacado ? Number(v.preco_venda_atacado).toFixed(2) : '',
               sku: v.sku || '',
-              barcode: v.codigo_barras || ''
+              barcode: v.codigo_barras || '',
+              imagemUrl: v.imagem_url || ''
             };
           });
 
@@ -2426,7 +2430,8 @@ export const ProdutoCadastro: React.FC = () => {
                   precoVarejo: v.preco_venda_varejo ? Number(v.preco_venda_varejo).toFixed(2) : '',
                   precoAtacado: v.preco_venda_atacado ? Number(v.preco_venda_atacado).toFixed(2) : '',
                   sku: '',
-                  barcode: ''
+                  barcode: '',
+                  imagemUrl: v.imagem_url || ''
                 };
               })
             : [];
@@ -3388,6 +3393,15 @@ export const ProdutoCadastro: React.FC = () => {
       return;
     }
 
+    const fotoPorCor = new Map<string, string>();
+    for (const opc of opcoesVariacao) {
+      const chaveCor = normalizarChaveVariacao(opc.valor2 || '');
+      const url = (opc.imagemUrl || '').trim();
+      if (chaveCor && url && !fotoPorCor.has(chaveCor)) {
+        fotoPorCor.set(chaveCor, url);
+      }
+    }
+
     const matriz = gerarMatrizCartesiana(
       chips1,
       chips2,
@@ -3408,13 +3422,32 @@ export const ProdutoCadastro: React.FC = () => {
         precoVarejo: precoVendaVarejo || '0.00',
         precoAtacado: precoVendaAtacado || '',
         sku: '',
-        barcode: ''
+        barcode: '',
+        imagemUrl: fotoPorCor.get(normalizarChaveVariacao(v2)) || ''
       })
     );
 
     setOpcoesVariacao(matriz);
     const somaTotal = matriz.reduce((acc, o) => acc + (Number(o.estoque) || 0), 0);
     setQuantidadeEstoque(somaTotal.toString());
+  };
+
+  const handleAtualizarFotoOpcao = (id: string, novaUrl: string) => {
+    const urlLimpa = novaUrl.trim();
+    const alvo = opcoesVariacao.find(o => o.id === id);
+    const chaveCor = temSegundoNivelVariacao && alvo?.valor2
+      ? normalizarChaveVariacao(alvo.valor2)
+      : '';
+
+    setOpcoesVariacao(prev => prev.map(o => {
+      if (chaveCor) {
+        if (normalizarChaveVariacao(o.valor2 || '') === chaveCor) {
+          return { ...o, imagemUrl: urlLimpa };
+        }
+        return o;
+      }
+      return o.id === id ? { ...o, imagemUrl: urlLimpa } : o;
+    }));
   };
 
   const handleAtivarSegundoNivel = () => {
@@ -3780,6 +3813,7 @@ export const ProdutoCadastro: React.FC = () => {
               combinacao_nome: combNome,
               sku: (v.sku || '').trim() || null,
               codigo_barras: (v.barcode || '').trim() || null,
+              imagem_url: (v.imagemUrl || '').trim() || null,
               preco_venda_varejo: Number(v.precoVarejo) || precoVendaEfetivo,
               preco_venda_atacado: atacadoLojaAtivo && v.precoAtacado ? Number(v.precoAtacado) : null,
               quantidade_estoque: Number(v.estoque) || 0,
@@ -5676,6 +5710,7 @@ export const ProdutoCadastro: React.FC = () => {
                             <thead>
                               <tr className="bg-slate-100 dark:bg-slate-900/90 text-black dark:text-slate-200 border-b border-slate-200 dark:border-slate-800">
                                 <th className="py-2.5 px-3 font-bold">Combinação</th>
+                                <th className="py-2.5 px-2 font-bold text-center">Foto</th>
                                 <th className="py-2.5 px-2 font-bold text-center">Estoque</th>
                                 <th className="py-2.5 px-2 font-bold text-right">Preço Varejo (R$)</th>
                                 <th className="py-2.5 px-2 font-bold">SKU</th>
@@ -5692,6 +5727,17 @@ export const ProdutoCadastro: React.FC = () => {
                                       <span className="font-bold text-black dark:text-slate-100">
                                         {opc.combinacaoNome || gerarCombinacaoNome(opc.nome, opc.valor2)}
                                       </span>
+                                    </div>
+                                  </td>
+                                  <td className="py-2 px-2">
+                                    <div className="flex justify-center">
+                                      <SeletorFotoVariacao
+                                        valorUrl={opc.imagemUrl}
+                                        fotosGaleria={fotosUrls}
+                                        lojaId={loja?.id}
+                                        rotuloContexto={opc.valor2 || opc.combinacaoNome || opc.nome}
+                                        onChange={(novaUrl) => handleAtualizarFotoOpcao(opc.id, novaUrl)}
+                                      />
                                     </div>
                                   </td>
                                   <td className="py-2 px-2 text-center">
@@ -5914,7 +5960,13 @@ export const ProdutoCadastro: React.FC = () => {
                               className="flex items-center justify-between bg-slate-50 dark:bg-[#000000] p-3 rounded-xl border border-slate-200 dark:border-slate-800 gap-3"
                             >
                               <div className="flex items-center gap-2.5">
-                                <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
+                                <SeletorFotoVariacao
+                                  valorUrl={opc.imagemUrl}
+                                  fotosGaleria={fotosUrls}
+                                  lojaId={loja?.id}
+                                  rotuloContexto={opc.nome}
+                                  onChange={(novaUrl) => handleAtualizarFotoOpcao(opc.id, novaUrl)}
+                                />
                                 <span className="text-sm font-bold text-black dark:text-slate-100">{opc.nome}</span>
                               </div>
 

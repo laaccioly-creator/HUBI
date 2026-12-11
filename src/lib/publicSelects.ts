@@ -14,7 +14,7 @@ export const SELECT_PRODUTO_PUBLICO =
   'id, loja_id, categoria_id, subcategoria_id, sub_subcategoria_id, nome, codigo_interno, codigo_barras, descricao, fotos_urls, tipo_unidade, unidade_medida, permite_fracionado, venda_por_peso, tipo_item, preco_venda_varejo, preco_venda_atacado, tipo_minimo_atacado, qtd_minima_atacado, valor_minimo_atacado, preco_venda_autoatacado, tipo_minimo_autoatacado, qtd_minima_autoatacado, valor_minimo_autoatacado, preco_promocional, promocao_ativa, quantidade_estoque, tem_variacoes, rotulo_variacao_1, rotulo_variacao_2, eh_combo, exclusivo_combo, data_validade, exibir_catalogo, destaque, ativo, peso_kg, altura_cm, largura_cm, comprimento_cm, requer_agendamento, modo_atendimento, permite_escalonamento_gerencia, duracao_estimada_minutos, dias_antecedencia_padrao, requer_data_evento, local_prestacao_servico, taxa_deslocamento_domicilio, abater_taxa_domicilio_ao_fechar, criado_em, atualizado_em';
 
 export const SELECT_VARIACAO_PUBLICA =
-  'id, loja_id, produto_id, valor_variacao_1, valor_variacao_2, combinacao_nome, sku, codigo_barras, preco_venda_varejo, preco_venda_atacado, preco_venda_autoatacado, preco_promocional, quantidade_estoque, ativo, criado_em';
+  'id, loja_id, produto_id, valor_variacao_1, valor_variacao_2, combinacao_nome, sku, codigo_barras, imagem_url, preco_venda_varejo, preco_venda_atacado, preco_venda_autoatacado, preco_promocional, quantidade_estoque, ativo, criado_em';
 
 export const SELECT_ITEM_COMBO_PUBLICO =
   'id, loja_id, produto_combo_id, produto_filho_id, variacao_filho_id, quantidade, ordem, offset_minutos, duracao_override_minutos, dias_antecedencia, criado_em';

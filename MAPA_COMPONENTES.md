@@ -103,7 +103,7 @@
 
 | Nome Visual / Elemento | Caminho do Arquivo | Resumo da Responsabilidade |
 | :--- | :--- | :--- |
-| **Vitrine Pública do Catálogo** | `src/components/CatalogoPublico.tsx` | E-commerce PWA (`/catalog/:slug`) com carrossel de destaques, busca, categorias e carrinho com termômetro de frete grátis. |
+| **Vitrine Pública do Catálogo** | `src/components/CatalogoPublico.tsx` | E-commerce PWA (`/catalog/:slug`) com cards `aspect-[3/4]` (`object-contain`), busca, categorias em árvore, visão dedicada de produto e carrinho com termômetro de frete grátis. |
 | **Área do Cliente: Login & Onboarding** | `src/components/ModalOnboardingCliente.tsx` | Modal de identificação, cadastro e autenticação por WhatsApp e senha com Web Crypto SHA-256. |
 | **Área do Cliente: Histórico de Pedidos** | `src/components/ModalPedidosCliente.tsx` | Visualização dos pedidos anteriores do cliente, status em tempo real e reordenação com 1 clique. |
 | **Área do Cliente: Favoritos** | `src/components/ModalFavoritosCliente.tsx` | Gerenciamento de produtos favoritados persistidos na tabela `cliente_favoritos`. |
@@ -114,7 +114,7 @@
 | **Escolha de Meio de Pagamento Online** | `src/components/catalogo/ModalEscolhaPagamento.tsx` | Seletor e roteador de modalidades de pagamento exclusivo do Catálogo Online. |
 | **Meus Dados e Endereços (Catálogo)** | `src/components/catalogo/ModalMeusDadosCliente.tsx` | Painel de autoatendimento para edição de dados pessoais e gestão de múltiplos endereços pelo cliente final. |
 | **Busca Inteligente no Catálogo** | `src/components/ModalBuscaClienteCatalogo.tsx` | Modal de busca instantânea com filtros e sugestões semânticas. |
-| **Detalhes do Produto no Catálogo** | `src/components/ModalDetalhesProdutoCatalogo.tsx` | Modal completo com galeria de fotos, grade de variações, preços por volume e botão de sacola. |
+| **Detalhes do Produto no Catálogo** | `src/components/ModalDetalhesProdutoCatalogo.tsx` | Visão dedicada estilo e-commerce (Salvatore) com galeria vertical + principal `aspect-[3/4]`, variações separadas por eixo (botões de tamanho + miniaturas visuais de cor por `imagem_url`), navegação via `useRegisterOverlay` e compra direta. |
 | **Dúvidas de Produto com IA** | `src/components/ModalDuvidaProdutoIA.tsx` | Esclarecimento de dúvidas técnicas sobre o item usando IA sem alucinação. |
 | **Assistente Rubi no Catálogo** | `src/components/ChatRubiCatalogo.tsx` | Chat flutuante de atendimento e recomendação de produtos com tecnologia Jev / System One. |
 | **Contato e Informações da Loja** | `src/components/ModalContatoClienteCatalogo.tsx` | Dados de contato, WhatsApp de suporte, mapa e horários de funcionamento da loja. |
@@ -128,8 +128,9 @@
 | Nome Visual / Elemento | Caminho do Arquivo | Resumo da Responsabilidade |
 | :--- | :--- | :--- |
 | **Estoque de Produtos Desktop** | `src/components/ProdutosEstoque.tsx` | Catálogo geral desktop com filtros por categoria, saldo de estoque, custo, margens e ações em lote. |
-| **Gestão de Produtos Mobile** | `src/components/ProdutosMobile.tsx` | Gestão completa e fluida de produtos no celular com cards responsivos e edição rápida. |
-| **Cadastro e Edição de Produto** | `src/components/ProdutoCadastro.tsx` | Formulário completo com grade de até 2 eixos de variação, preços progressivos (Atacado/Autoatacado) e fotos. |
+| **Gestão de Produtos Mobile** | `src/components/ProdutosMobile.tsx` | Gestão completa no celular com cards responsivos, grade cartesiana de 2 níveis de variação e seletor de foto por variação/cor (`imagem_url`). |
+| **Cadastro e Edição de Produto** | `src/components/ProdutoCadastro.tsx` | Formulário completo com grade de até 2 eixos (matriz cartesiana), seletor de foto por variação com propagação por cor, preços progressivos e fotos. |
+| **Seletor de Foto por Variação** | `src/components/produtos/SeletorFotoVariacao.tsx` | Seletor compacto de foto específica por variação/cor (1 clique da galeria do produto, upload para Storage ou URL manual). |
 | **Alerta de Produto Duplicado** | `src/components/ModalProdutoDuplicado.tsx` | Modal preventivo exibido ao detectar produto com mesmo EAN ou nome similar no cadastro, evitando duplicidade de catálogo. |
 | **Construtor Unificado de Kit / Combo** | `src/components/combos/ConstrutorKitCombo.tsx` | Montagem de kits de produtos e combos de serviços com cálculo automático de estoque virtual, custo, duração e soma de preços avulsos. |
 | **Alerta de Divergência de Preço do Combo** | `src/components/combos/ModalDivergenciaPrecoCombo.tsx` | Modal comparativo preventivo exibido ao salvar Kit/Combo com preço zerado ou divergência >= 20% frente à soma dos componentes. |

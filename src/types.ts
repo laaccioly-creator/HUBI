@@ -694,6 +694,7 @@ export interface VariacaoProduto {
   combinacao_nome?: string | null;
   sku?: string | null;
   codigo_barras?: string | null;
+  imagem_url?: string | null;
   preco_custo?: number | null;
   preco_venda_varejo: number;
   preco_venda_atacado?: number | null;
