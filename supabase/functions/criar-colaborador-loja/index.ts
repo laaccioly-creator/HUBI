@@ -117,7 +117,7 @@ serve(async (req: Request) => {
     const nomeLimpo = String(body.nome_completo || "").trim();
     const emailLimpo = String(body.email || "").trim().toLowerCase();
     const senhaLimpa = String(body.senha || "").trim();
-    const perfil = String(body.perfil || "vendedor").trim() || "vendedor";
+    const perfil = String(body.perfil || "vendedor").trim().toLowerCase() || "vendedor"; // 🔴 [ALTERAÇÃO] Normaliza perfil para evitar divergência de caixa
     const registroId = body.id ? String(body.id).trim() : null;
 
     if (!lojaId || !nomeLimpo) {
@@ -127,24 +127,45 @@ serve(async (req: Request) => {
       );
     }
 
-    // 3. Validar autorização multi-tenant (owner, admin ou gerente da loja ou admin de conglomerado)
+    // 3. Validar autorização multi-tenant (Super Admin, owner, admin, gerente da loja ou dono/gestor da organização)
     let autorizado = false;
+    const callerEmail = (caller.email || "").trim().toLowerCase(); // 🔴 [ALTERAÇÃO]
 
-    const { data: perfisNaLoja } = await supabaseAdmin
-      .from("usuarios_loja")
-      .select("id, perfil, ativo, usuario_auth_id, email")
-      .eq("loja_id", lojaId)
-      .eq("ativo", true);
+    // 3.1. Verificar se o operador é Super Admin da plataforma (bypass global autorizado)
+    const { data: configGlobal } = await supabaseAdmin // 🔴 [INCLUSÃO]
+      .from("configuracoes_plataforma") // 🔴 [INCLUSÃO]
+      .select("email_super_admin") // 🔴 [INCLUSÃO]
+      .eq("id", 1) // 🔴 [INCLUSÃO]
+      .maybeSingle(); // 🔴 [INCLUSÃO]
 
-    const callerEmail = (caller.email || "").trim().toLowerCase();
-    if (Array.isArray(perfisNaLoja)) {
-      autorizado = perfisNaLoja.some((u) => {
-        const mesmoAuth = u.usuario_auth_id === caller.id;
-        const mesmoEmail = Boolean(callerEmail) && (u.email || "").trim().toLowerCase() === callerEmail;
-        const ehGestor = ["owner", "admin", "gerente"].includes(String(u.perfil || "").toLowerCase());
-        return (mesmoAuth || mesmoEmail) && ehGestor;
-      });
-    }
+    const emailSuperAdmin = String(configGlobal?.email_super_admin || "5585997374372@hubi.app").trim().toLowerCase(); // 🔴 [INCLUSÃO]
+    const digitosEmailCaller = (callerEmail.split("@")[0] || "").replace(/\D/g, ""); // 🔴 [INCLUSÃO]
+    const digitosPhoneCaller = String(caller.phone || "").replace(/\D/g, ""); // 🔴 [INCLUSÃO]
+    const ehSuperAdmin = // 🔴 [INCLUSÃO]
+      (Boolean(callerEmail) && (callerEmail === emailSuperAdmin || callerEmail === "5585997374372@hubi.app")) || // 🔴 [INCLUSÃO]
+      digitosEmailCaller.endsWith("85997374372") || // 🔴 [INCLUSÃO]
+      digitosPhoneCaller.endsWith("85997374372"); // 🔴 [INCLUSÃO]
+
+    if (ehSuperAdmin) { // 🔴 [INCLUSÃO]
+      autorizado = true; // 🔴 [INCLUSÃO]
+    } // 🔴 [INCLUSÃO]
+
+    if (!autorizado) { // 🔴 [INCLUSÃO]
+      const { data: perfisNaLoja } = await supabaseAdmin
+        .from("usuarios_loja")
+        .select("id, perfil, ativo, usuario_auth_id, email")
+        .eq("loja_id", lojaId)
+        .eq("ativo", true);
+
+      if (Array.isArray(perfisNaLoja)) {
+        autorizado = perfisNaLoja.some((u) => {
+          const mesmoAuth = u.usuario_auth_id === caller.id;
+          const mesmoEmail = Boolean(callerEmail) && (u.email || "").trim().toLowerCase() === callerEmail;
+          const ehGestor = ["owner", "admin", "gerente"].includes(String(u.perfil || "").trim().toLowerCase()); // 🔴 [ALTERAÇÃO]
+          return (mesmoAuth || mesmoEmail) && ehGestor;
+        });
+      }
+    } // 🔴 [INCLUSÃO]
 
     if (!autorizado) {
       const { data: lojaAlvo } = await supabaseAdmin
@@ -180,7 +201,7 @@ serve(async (req: Request) => {
               autorizado = gestorOrg.some((u) => {
                 const mesmoAuth = u.usuario_auth_id === caller.id;
                 const mesmoEmail = Boolean(callerEmail) && (u.email || "").trim().toLowerCase() === callerEmail;
-                const p = String(u.perfil || "").toLowerCase();
+                const p = String(u.perfil || "").trim().toLowerCase(); // 🔴 [ALTERAÇÃO]
                 const podeMulti = p === "owner" || ((p === "admin" || p === "gerente") && Boolean(u.pode_trocar_loja));
                 return (mesmoAuth || mesmoEmail) && podeMulti;
               });

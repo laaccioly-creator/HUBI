@@ -51,7 +51,7 @@ const CORES_PALETA = [
 
 function renderBadgePerfilColaborador(usuario: UsuarioLoja) {
   const especialidade = usuario.especialidade_cargo?.trim() || '';
-  const perfil = usuario.perfil;
+  const perfil = String(usuario.perfil || '').trim().toLowerCase(); // 🔴 [ALTERAÇÃO] Normaliza perfil para exibição do badge
 
   let classesCor = 'bg-teal-500/15 text-teal-800 dark:text-teal-400 border border-teal-500/30 font-bold';
   let fallback = 'PROFISSIONAL';
@@ -371,7 +371,8 @@ export const UsuariosGestao: React.FC = () => {
   };
 
   const handleExcluirColaborador = (u: UsuarioLoja) => {
-    if (!loja?.id || u.perfil === 'owner') return;
+    const perfilColaborador = String(u.perfil || '').trim().toLowerCase(); // 🔴 [INCLUSÃO]
+    if (!loja?.id || perfilColaborador === 'owner') return; // 🔴 [ALTERAÇÃO]
     confirmar({
       titulo: 'Excluir Colaborador?',
       mensagem: `Tem certeza que deseja remover "${u.nome_completo}" da equipe desta loja?`,
@@ -575,7 +576,8 @@ export const UsuariosGestao: React.FC = () => {
               <div className={`text-center py-12 text-sm font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>Carregando equipe...</div>
             ) : (
               usuarios.map((u) => {
-                const isAdmin = u.perfil === 'admin' || u.perfil === 'owner';
+                const perfilNormalizado = String(u.perfil || '').trim().toLowerCase(); // 🔴 [INCLUSÃO]
+                const isAdmin = perfilNormalizado === 'admin' || perfilNormalizado === 'owner'; // 🔴 [ALTERAÇÃO]
                 const fat = Number(u.faturamento_30d) || 0;
                 const cor = dadosGraficoUsuarios.find(d => d.id === u.id)?.cor || '#10B981';
 
@@ -621,7 +623,7 @@ export const UsuariosGestao: React.FC = () => {
                         </div>
                         <div className="flex items-center flex-wrap gap-1.5 mt-1 min-w-0">
                           {renderBadgePerfilColaborador(u)}
-                          {(u.perfil === 'owner' || u.perfil === 'admin' || u.perfil === 'gerente' || u.pode_gerenciar_agenda_equipe) && (
+                          {(perfilNormalizado === 'owner' || perfilNormalizado === 'admin' || perfilNormalizado === 'gerente' || u.pode_gerenciar_agenda_equipe) && ( // 🔴 [ALTERAÇÃO]
                             <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${isDark ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-emerald-50 text-black border-emerald-300'}`}>
                               Gerencia Agenda / Combos
                             </span>
@@ -996,7 +998,7 @@ export const UsuariosGestao: React.FC = () => {
                               <Edit2 className="w-3.5 h-3.5" />
                             </button>
 
-                            {user.perfil !== 'owner' && (
+                            {String(user.perfil || '').trim().toLowerCase() !== 'owner' && ( // 🔴 [ALTERAÇÃO]
                               <button
                                 type="button"
                                 disabled={excluindoId === user.id}
@@ -1025,7 +1027,7 @@ export const UsuariosGestao: React.FC = () => {
                         <div className="flex items-center justify-between gap-4">
                           <div className="flex items-center flex-wrap gap-2.5 min-w-0">
                             {renderBadgePerfilColaborador(user)}
-                            {(user.perfil === 'owner' || user.perfil === 'admin' || user.perfil === 'gerente' || user.pode_gerenciar_agenda_equipe) && (
+                            {(['owner', 'admin', 'gerente'].includes(String(user.perfil || '').trim().toLowerCase()) || user.pode_gerenciar_agenda_equipe) && ( // 🔴 [ALTERAÇÃO]
                               <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold border whitespace-nowrap ${isDark ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-emerald-50 text-black border-emerald-300'}`}>
                                 Gerencia Agenda / Combos
                               </span>

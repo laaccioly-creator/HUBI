@@ -137,17 +137,18 @@ export const usuarioService = {
       whatsappFinal = params.whatsappAtendimento.trim();
     }
 
-    const ehOwner = params.perfil === 'owner';
-    const ehAdmin = ehOwner || params.perfil === 'admin';
+    const perfilNormalizado = String(params.perfil || 'vendedor').trim().toLowerCase(); // 🔴 [INCLUSÃO] Normaliza perfil para owner/admin/gerente
+    const ehOwner = perfilNormalizado === 'owner'; // 🔴 [ALTERAÇÃO]
+    const ehAdmin = ehOwner || perfilNormalizado === 'admin'; // 🔴 [ALTERAÇÃO]
     const senhaLimpa = params.senha?.trim() || undefined;
-    const telaInicialEfetiva = params.telaInicial || (ehAdmin || params.perfil === 'gerente' ? 'dashboard' : 'pos');
+    const telaInicialEfetiva = params.telaInicial || (ehAdmin || perfilNormalizado === 'gerente' ? 'dashboard' : 'pos'); // 🔴 [ALTERAÇÃO]
     const temCamposPerfilPublico =
       params.urlFoto !== undefined ||
       params.miniCurriculo !== undefined ||
       params.curriculoAprovado !== undefined ||
       params.podeGerenciarAgendaEquipe !== undefined;
     const podeGerenciarAgendaEfetivo =
-      ehAdmin || params.perfil === 'gerente' ? true : Boolean(params.podeGerenciarAgendaEquipe);
+      ehAdmin || perfilNormalizado === 'gerente' ? true : Boolean(params.podeGerenciarAgendaEquipe); // 🔴 [ALTERAÇÃO]
 
     const persistirCamposPerfilPublico = async (usuarioBase: UsuarioLoja): Promise<UsuarioLoja> => {
       if (!temCamposPerfilPublico || !usuarioBase?.id) return usuarioBase;

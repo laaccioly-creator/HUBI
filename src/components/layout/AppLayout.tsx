@@ -1147,7 +1147,7 @@ export const AppLayout: React.FC = () => {
                       <span>Catálogo Online</span>
                     </div>
                     <ExternalLink className={`w-3 h-3 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
-                  </a> // 🔴 [ALTERAÇÃO]
+                  </a>
 
                   {podeAlternarOuCriarLoja && (
                     <div className="pt-2 pb-1 border-t border-slate-700/50">

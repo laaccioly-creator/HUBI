@@ -55,7 +55,7 @@ export const usePermissions = (): PermissionsState => {
     digitosEmail.endsWith('85997374372') ||
     digitosPhone.endsWith('85997374372');
 
-  const perfil = usuario?.perfil || 'comum';
+  const perfil = String(usuario?.perfil || 'comum').trim().toLowerCase(); // 🔴 [ALTERAÇÃO] Normaliza perfil para aceitar owner/admin/gerente independente de caixa/espaços
   const ehOwner = ehSuperAdmin || perfil === 'owner';
   const ehAdmin = ehOwner || perfil === 'admin';
   const ehGerente = ehAdmin || perfil === 'gerente';
@@ -91,7 +91,7 @@ export const usePermissions = (): PermissionsState => {
   const podeAcessarCatalogo = ehGerente; // Gestores, Admin e Owner podem gerenciar o catálogo
   const podeAcessarCupons = ehGerente || podeDarDesconto; // Gestores ou operadores autorizados
   const podeAcessarAuxiliares = ehAdmin; // Somente Owner e Admin
-  const podeAcessarUsuarios = ehAdmin; // Somente Owner e Admin
+  const podeAcessarUsuarios = ehGerente; // 🔴 [ALTERAÇÃO] Owner, Admin, Gerente e Super Admin podem gerenciar colaboradores
   const podeAcessarConfig = ehAdmin; // Somente Owner e Admin
 
   // Detecção de celular para verificar se o operador tem permissão de usar celular pessoal

@@ -88,14 +88,16 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
   const inputFotoDrawerRef = React.useRef<HTMLInputElement | null>(null);
   const permissions = usePermissions();
   const podeAprovarCurriculo = permissions.ehGerente;
+  const podeGerenciarColaboradores = permissions.podeAcessarUsuarios || permissions.ehGerente || permissions.ehOwner || permissions.ehSuperAdmin; // 🔴 [INCLUSÃO] Libera owner, admin, gerente e Super Admin
 
   const { confirmar } = useFeedbackModal();
-  const ehOwner = usuarioEdicao?.perfil === 'owner';
+  const perfilEdicaoNormalizado = String(usuarioEdicao?.perfil || '').trim().toLowerCase(); // 🔴 [INCLUSÃO]
+  const ehOwner = perfilEdicaoNormalizado === 'owner'; // 🔴 [ALTERAÇÃO]
 
   const snapshotInicial = useMemo(() => {
     if (!isOpen) return '';
-    const perfilAtivo = usuarioEdicao ? (usuarioEdicao.perfil || 'comum') : 'vendedor';
-    const isAdmin = usuarioEdicao ? (usuarioEdicao.perfil === 'admin' || usuarioEdicao.perfil === 'owner') : false;
+    const perfilAtivo = usuarioEdicao ? (perfilEdicaoNormalizado || 'comum') : 'vendedor'; // 🔴 [ALTERAÇÃO]
+    const isAdmin = usuarioEdicao ? (perfilEdicaoNormalizado === 'admin' || perfilEdicaoNormalizado === 'owner') : false; // 🔴 [ALTERAÇÃO]
     const ehGestor = isAdmin || perfilAtivo === 'gerente';
     const telaInicialPadrao = usuarioEdicao?.tela_inicial || (ehGestor ? 'dashboard' : 'pos');
     return JSON.stringify({
@@ -213,7 +215,7 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
       setSenha('');
       setMostrarSenha(false);
       setAtivo(usuarioEdicao.ativo ?? true);
-      const p = usuarioEdicao.perfil || 'comum';
+      const p = (String(usuarioEdicao.perfil || 'comum').trim().toLowerCase() as PerfilUsuario); // 🔴 [ALTERAÇÃO] Normaliza perfil ao carregar edição
       setPerfil(p);
 
       if (p === 'owner') {
@@ -351,6 +353,11 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
   const handleSalvarUsuario = async (e: React.FormEvent) => {
     e.preventDefault();
     setErro(null);
+
+    if (!podeGerenciarColaboradores) { // 🔴 [INCLUSÃO] Valida explicitamente owner, admin, gerente e Super Admin no front-end
+      setErro('Você não possui permissão de administrador ou gerente para gerenciar colaboradores nesta loja.'); // 🔴 [INCLUSÃO]
+      return; // 🔴 [INCLUSÃO]
+    } // 🔴 [INCLUSÃO]
 
     if (!nome.trim()) {
       setErro('Por favor, informe o nome completo do usuário.');
