@@ -1473,11 +1473,12 @@ export const ProdutosEstoque: React.FC = () => {
                             className="flex items-center gap-3 cursor-pointer group/prod select-none"
                             title="Clique para ver ficha completa e detalhes do produto"
                           >
+                            {/* 🔴 [ALTERAÇÃO] Exibe miniatura do produto inteira sem corte (object-contain) */}
                             {fotoUrl ? (
                               <img
                                 src={fotoUrl}
                                 alt={produto.nome}
-                                className={`w-11 h-11 rounded-xl object-cover shrink-0 group-hover/prod:scale-105 transition duration-150 ${isDark ? 'bg-[#000000] border border-slate-700 group-hover/prod:border-emerald-500' : 'bg-slate-100 border border-slate-300 group-hover/prod:border-emerald-600'}`}
+                                className={`w-11 h-11 rounded-xl object-contain p-1 shrink-0 group-hover/prod:scale-105 transition duration-150 ${isDark ? 'bg-white/5 border border-slate-700 group-hover/prod:border-emerald-500' : 'bg-slate-100/80 border border-slate-300 group-hover/prod:border-emerald-600'}`}
                               />
                             ) : (
                               <div

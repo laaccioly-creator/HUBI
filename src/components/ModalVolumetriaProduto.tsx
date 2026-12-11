@@ -20,9 +20,52 @@ const normalizarSemAcento = (texto: string): string =>
     .replace(/\s+/g, ' ')
     .trim();
 
+const UNIDADES_DISPENSAM_VOLUMETRIA = new Set(['UN', 'PC', 'PÇ', 'PAR', 'CJ']); // 🔴 [INCLUSÃO] Unidades unitárias/não-fracionadas dispensam modal de volumetria
+
+const REGEX_SEGMENTOS_UNITARIOS = // 🔴 [INCLUSÃO] Segmentos de varejo unitário sem embalagem por peso/volume
+  /\b(moda|vestuario|calcado|calcados|lingerie|intima|eletronico|eletronicos|motopeca|motopecas|sex[_\s-]?shop)\b/i;
+
+export const removerSufixoUnidadePadrao = (texto: string): string => // 🔴 [INCLUSÃO] Remove sufixos literais de 1 Unidade para não poluir nome/busca
+  (texto || '')
+    .replace(/\(\s*1\s*unidade(?:\s*\(padr[aã]o\))?\s*\)/gi, '')
+    .replace(/\b1\s*unidade\s*\(padr[aã]o\)/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
 export const ehValorUnidadePadrao = (medida?: string): boolean => {
   if (!medida) return false;
-  return normalizarSemAcento(medida).toLowerCase() === normalizarSemAcento(VALOR_UNIDADE_PADRAO).toLowerCase();
+  const norm = normalizarSemAcento(medida).toLowerCase().replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim(); // 🔴 [ALTERAÇÃO]
+  return [
+    '1 unidade padrao',
+    '1 unidade',
+    'unidade',
+    '1 un',
+    'un',
+    'pc',
+    '1 pc',
+    'par',
+    '1 par',
+    'cj',
+    '1 cj'
+  ].includes(norm); // 🔴 [ALTERAÇÃO] Reconhece variações unitárias além de '1 Unidade (padrão)'
+};
+
+export const deveDispensarModalVolumetria = (params: { // 🔴 [INCLUSÃO] Regra inteligente e única para dispensar o modal de volumetria
+  nome: string;
+  unidade?: string | null;
+  segmentoLoja?: string | null;
+  medidaJaPerguntada?: boolean;
+}): boolean => {
+  if (params.medidaJaPerguntada) return true;
+  if (nomePossuiVolumetriaOuMedida(params.nome)) return true;
+
+  const unidadeNorm = String(params.unidade || '').trim().toUpperCase();
+  if (UNIDADES_DISPENSAM_VOLUMETRIA.has(unidadeNorm)) return true;
+
+  const segmentoNorm = normalizarSemAcento(String(params.segmentoLoja || '')).toLowerCase();
+  if (segmentoNorm && REGEX_SEGMENTOS_UNITARIOS.test(segmentoNorm)) return true;
+
+  return false;
 };
 
 export const extrairVolumetriaDoNome = (nome: string): string | undefined => {
@@ -46,7 +89,7 @@ export const nomePossuiVolumetriaOuMedida = (nome: string): boolean =>
   Boolean(extrairVolumetriaDoNome(nome));
 
 export const aplicarVolumetriaNoNome = (nomeAtual: string, medida: string): string => {
-  const nomeLimpo = (nomeAtual || '').trim();
+  const nomeLimpo = removerSufixoUnidadePadrao(nomeAtual || ''); // 🔴 [ALTERAÇÃO]
   const medidaLimpa = (medida || '').trim();
 
   if (!medidaLimpa || ehValorUnidadePadrao(medidaLimpa)) {

@@ -101,8 +101,10 @@ import { ModalConfirmarTipoItemIA } from './ModalConfirmarTipoItemIA';
 import {
   ModalVolumetriaProduto,
   aplicarVolumetriaNoNome,
+  deveDispensarModalVolumetria, // 🔴 [INCLUSÃO]
+  ehValorUnidadePadrao, // 🔴 [INCLUSÃO]
   extrairVolumetriaDoNome,
-  nomePossuiVolumetriaOuMedida
+  removerSufixoUnidadePadrao // 🔴 [INCLUSÃO]
 } from './ModalVolumetriaProduto';
 import { ModalOnboardingSerpApi } from './ModalOnboardingSerpApi';
 import { SpinnerPesquisandoIA } from './SpinnerPesquisandoIA';
@@ -504,10 +506,12 @@ export const pesquisarPrecosMercadoIA = async (
   const tInicioRadar = performance.now();
   const nomeOriginal = (nomeProduto || '').trim();
   const tipoItemAtual: 'produto' | 'servico' = opcoesExtras?.tipoItem === 'servico' ? 'servico' : 'produto';
-  const volumetriaEfetiva =
+  const volumetriaBrutaRadar =
     tipoItemAtual === 'produto'
       ? (opcoesExtras?.volumetria?.trim() || extrairVolumetriaDoNome(nomeOriginal) || undefined)
-      : undefined;
+      : undefined; // 🔴 [ALTERAÇÃO]
+  const volumetriaEfetiva =
+    volumetriaBrutaRadar && !ehValorUnidadePadrao(volumetriaBrutaRadar) ? volumetriaBrutaRadar : undefined; // 🔴 [INCLUSÃO] Ignora '1 Unidade (padrão)' na busca/cache
   const segmento = (opcoesExtras?.segmento || segmentoLoja || (loja ? obterNomeSegmentoLoja(loja) : '') || '').trim();
   const especialidade = (opcoesExtras?.especialidade ?? (loja ? obterEspecialidadeLoja(loja) : '')).trim();
   const locLoja = obterLocalizacaoLoja(loja);
@@ -642,8 +646,11 @@ export const construirDadosMercadoDeItensRadar = (params: {
   }
 
   const tipoItemAtual: 'produto' | 'servico' = params.tipoItem === 'servico' ? 'servico' : 'produto';
+  const volumetriaBrutaParams = params.volumetria?.trim() || undefined; // 🔴 [INCLUSÃO]
   const volumetriaEfetiva =
-    tipoItemAtual === 'produto' ? params.volumetria?.trim() || undefined : undefined;
+    tipoItemAtual === 'produto' && volumetriaBrutaParams && !ehValorUnidadePadrao(volumetriaBrutaParams)
+      ? volumetriaBrutaParams
+      : undefined; // 🔴 [ALTERAÇÃO] Não propaga '1 Unidade (padrão)' para dadosMercado/UI
   const trilhaCategoria = (
     params.trilhaCategoria ||
     [params.categoriaNome, params.subcategoriaNome, params.grupoNome].filter(Boolean).join(' > ')
@@ -779,6 +786,7 @@ export const ProdutoCadastro: React.FC = () => {
   >(null);
   const [volumetriaAtivaRadar, setVolumetriaAtivaRadar] = useState<string | undefined>(undefined);
   const [nomeBuscaFotosOverride, setNomeBuscaFotosOverride] = useState<string | null>(null);
+  const medidaJaPerguntadaRef = useRef<boolean>(false); // 🔴 [INCLUSÃO] Exibe modal de tamanho/volumetria no máximo 1x por cadastro
 
   const verificarVolumetriaAntesDeAcaoIA = (
     acaoPendente:
@@ -794,12 +802,25 @@ export const ProdutoCadastro: React.FC = () => {
     const tipoEfetivo: 'produto' | 'servico' =
       (opcoes?.tipoItemOverride ?? tipoItem) === 'servico' ? 'servico' : 'produto';
     const nomeEfetivo = (opcoes?.nomeOverride ?? nome).trim();
+    const segmentoEfetivoVolumetria = [
+      segmentoLoja,
+      (loja as any)?.segmento,
+      (loja as any)?.ramo_negocio,
+      (loja as any)?.configuracoes_extras?.perfil_negocio?.segmento
+    ]
+      .filter(Boolean)
+      .join(' '); // 🔴 [INCLUSÃO]
 
     if (
       tipoEfetivo === 'produto' &&
       nomeEfetivo &&
       !opcoes?.pularVolumetria &&
-      !nomePossuiVolumetriaOuMedida(nomeEfetivo)
+      !deveDispensarModalVolumetria({ // 🔴 [ALTERAÇÃO]
+        nome: nomeEfetivo,
+        unidade: tipoUnidade,
+        segmentoLoja: segmentoEfetivoVolumetria,
+        medidaJaPerguntada: medidaJaPerguntadaRef.current
+      })
     ) {
       setAcaoPendenteVolumetria(acaoPendente);
       return true;
@@ -1316,6 +1337,7 @@ export const ProdutoCadastro: React.FC = () => {
     setTipoItem('produto');
     setTipoItemDefinidoPeloUsuario(false);
     setAcaoPendenteConfirmacaoTipo(null);
+    medidaJaPerguntadaRef.current = false; // 🔴 [INCLUSÃO] Reseta controle ao limpar cadastro
     setAtivo(true);
     setFotosUrls([]);
     setFotoPrincipal('');
@@ -1952,6 +1974,7 @@ export const ProdutoCadastro: React.FC = () => {
   useEffect(() => {
     const carregarProdutoEdicao = async () => {
       if (!id || !loja?.id) return;
+      medidaJaPerguntadaRef.current = false; // 🔴 [INCLUSÃO] Reseta controle ao carregar produto distinto para edição
       try {
         setCarregandoProduto(true);
         const { data: prod, error } = await supabase
@@ -2857,7 +2880,7 @@ export const ProdutoCadastro: React.FC = () => {
   const handleExecutarPreenchimentoIA = async (
     modoAcao: 'atualizar' | 'preencher' = 'preencher',
     tipoItemOverride?: 'produto' | 'servico',
-    opcoesVolumetria?: { nomeOverride?: string; volumetriaOverride?: string }
+    opcoesVolumetria?: { nomeOverride?: string; volumetriaOverride?: string; pularVolumetria?: boolean } // 🔴 [ALTERAÇÃO]
   ) => {
     if (modoAcao === 'preencher' && !tipoItemDefinidoPeloUsuario && !tipoItemOverride) {
       setAcaoPendenteConfirmacaoTipo('ia');
@@ -2890,17 +2913,18 @@ export const ProdutoCadastro: React.FC = () => {
         {
           tipoItemOverride: tipoItemAtual,
           nomeOverride: nomeInformado,
-          pularVolumetria: Boolean(opcoesVolumetria?.volumetriaOverride)
+          pularVolumetria: Boolean(opcoesVolumetria?.pularVolumetria || opcoesVolumetria?.volumetriaOverride) // 🔴 [ALTERAÇÃO]
         }
       )
     ) {
       return;
     }
 
+    const volumetriaBrutaIA = opcoesVolumetria?.volumetriaOverride || extrairVolumetriaDoNome(nomeInformado); // 🔴 [INCLUSÃO]
     const volumetriaEfetiva =
-      tipoItemAtual === 'produto'
-        ? opcoesVolumetria?.volumetriaOverride || extrairVolumetriaDoNome(nomeInformado)
-        : undefined;
+      tipoItemAtual === 'produto' && volumetriaBrutaIA && !ehValorUnidadePadrao(volumetriaBrutaIA)
+        ? volumetriaBrutaIA
+        : undefined; // 🔴 [ALTERAÇÃO] Não envia '1 Unidade (padrão)' para IA/Radar
 
     try {
       setAnalisandoIA(true);
@@ -3049,7 +3073,7 @@ export const ProdutoCadastro: React.FC = () => {
   );
 
   // Funções do Radar de Preços de Mercado
-  const handleAbrirRadarPrecos = async (opcoes?: { nomeOverride?: string; volumetriaOverride?: string }) => {
+  const handleAbrirRadarPrecos = async (opcoes?: { nomeOverride?: string; volumetriaOverride?: string; pularVolumetria?: boolean }) => { // 🔴 [ALTERAÇÃO]
     const nomeEfetivo = (opcoes?.nomeOverride ?? nome).trim();
 
     if (!nomeEfetivo) {
@@ -3068,17 +3092,18 @@ export const ProdutoCadastro: React.FC = () => {
         { acao: 'radar' },
         {
           nomeOverride: nomeEfetivo,
-          pularVolumetria: Boolean(opcoes?.volumetriaOverride)
+          pularVolumetria: Boolean(opcoes?.pularVolumetria || opcoes?.volumetriaOverride) // 🔴 [ALTERAÇÃO]
         }
       )
     ) {
       return;
     }
 
+    const volumetriaBrutaRadar = opcoes?.volumetriaOverride || extrairVolumetriaDoNome(nomeEfetivo); // 🔴 [INCLUSÃO]
     const volumetriaEfetiva =
-      tipoItem === 'produto'
-        ? opcoes?.volumetriaOverride || extrairVolumetriaDoNome(nomeEfetivo)
-        : undefined;
+      tipoItem === 'produto' && volumetriaBrutaRadar && !ehValorUnidadePadrao(volumetriaBrutaRadar)
+        ? volumetriaBrutaRadar
+        : undefined; // 🔴 [ALTERAÇÃO] Não polui Radar com '1 Unidade (padrão)'
     setVolumetriaAtivaRadar(volumetriaEfetiva);
     setModalRadarAberto(true);
     setErroMercado(null);
@@ -3804,11 +3829,12 @@ export const ProdutoCadastro: React.FC = () => {
                   </div>
                 </div>
               ) : (fotosUrls[0] || fotoPrincipal) ? (
-                <div className="relative w-full aspect-square max-w-[280px] rounded-2xl overflow-hidden border-2 border-slate-200 dark:border-[#1E293B] bg-slate-100 dark:bg-[#000000] shadow-sm group">
+                <div className="relative w-full aspect-square max-w-[280px] rounded-2xl overflow-hidden border-2 border-slate-200 dark:border-[#1E293B] bg-slate-100/80 dark:bg-white/5 shadow-sm group">
+                  {/* 🔴 [ALTERAÇÃO] Pré-visualização principal inteira sem corte (object-contain) */}
                   <img
                     src={fotosUrls[0] || fotoPrincipal}
                     alt="Foto do Produto"
-                    className="w-full h-full object-cover"
+                    className="w-full h-full object-contain p-2"
                   />
                   <div className="absolute inset-0 bg-black/60 opacity-0 group-hover:opacity-100 flex items-center justify-center gap-2 transition backdrop-blur-xs">
                     {fotosUrls.length < 7 && (
@@ -3964,15 +3990,16 @@ export const ProdutoCadastro: React.FC = () => {
                       return (
                         <div
                           key={`${url}-${i}`}
-                          className={`relative aspect-square rounded-xl overflow-hidden bg-slate-100 dark:bg-[#000000] border transition group ${
+                          className={`relative aspect-square rounded-xl overflow-hidden bg-slate-100/80 dark:bg-white/5 border transition group ${
                             ehPrincipal ? 'border-emerald-500 ring-2 ring-emerald-500/40' : 'border-slate-200 dark:border-[#1E293B] hover:border-slate-400 dark:hover:border-slate-600'
                           }`}
                         >
+                          {/* 🔴 [ALTERAÇÃO] Miniaturas da galeria sem corte (object-contain) */}
                           <img
                             src={url}
                             alt={`Foto ${i + 1}`}
                             onClick={() => handleDefinirFotoCapa(url)}
-                            className="w-full h-full object-cover cursor-pointer"
+                            className="w-full h-full object-contain p-1 cursor-pointer"
                           />
                           {ehPrincipal && (
                             <span className="absolute bottom-0 inset-x-0 bg-emerald-600/90 text-white text-[9px] font-bold text-center py-0.5">
@@ -6163,30 +6190,38 @@ export const ProdutoCadastro: React.FC = () => {
         categoriaNome={contextoTaxonomia.categoriaNome}
         acaoDestino={acaoPendenteVolumetria?.acao || 'radar'}
         overlayId="modal-volumetria-produto-desktop"
-        onClose={() => setAcaoPendenteVolumetria(null)}
+        onClose={() => {
+          medidaJaPerguntadaRef.current = true; // 🔴 [INCLUSÃO] Pular uma vez evita reabertura no mesmo cadastro
+          setAcaoPendenteVolumetria(null);
+        }}
         onConfirmar={({ medida, ehUnidadePadrao, adicionarAoNome }) => {
           const pendente = acaoPendenteVolumetria;
+          medidaJaPerguntadaRef.current = true; // 🔴 [INCLUSÃO] Nunca reabre nos próximos botões deste cadastro
           setAcaoPendenteVolumetria(null);
           if (!pendente) return;
 
+          const ehUnidadeUnitaria = ehUnidadePadrao || ehValorUnidadePadrao(medida); // 🔴 [INCLUSÃO]
+          const volumetriaLimpa = ehUnidadeUnitaria ? undefined : medida; // 🔴 [INCLUSÃO] Não anexa '1 Unidade' na busca
+          const nomeBaseLimpo = removerSufixoUnidadePadrao(nome); // 🔴 [INCLUSÃO]
           const nomeAtualizado =
-            adicionarAoNome && !ehUnidadePadrao
-              ? aplicarVolumetriaNoNome(nome, medida)
-              : nome.trim();
+            adicionarAoNome && !ehUnidadeUnitaria
+              ? aplicarVolumetriaNoNome(nomeBaseLimpo, medida)
+              : nomeBaseLimpo; // 🔴 [ALTERAÇÃO]
 
-          if (adicionarAoNome && !ehUnidadePadrao && nomeAtualizado !== nome) {
+          if (nomeAtualizado !== nome) { // 🔴 [ALTERAÇÃO]
             setNome(nomeAtualizado);
           }
 
           if (pendente.acao === 'radar') {
             void handleAbrirRadarPrecos({
               nomeOverride: nomeAtualizado,
-              volumetriaOverride: medida
+              volumetriaOverride: volumetriaLimpa, // 🔴 [ALTERAÇÃO]
+              pularVolumetria: true // 🔴 [INCLUSÃO]
             });
           } else if (pendente.acao === 'fotos') {
-            const nomeParaFotos = !ehUnidadePadrao
-              ? aplicarVolumetriaNoNome(nome, medida)
-              : nome.trim();
+            const nomeParaFotos = !ehUnidadeUnitaria
+              ? aplicarVolumetriaNoNome(nomeBaseLimpo, medida)
+              : nomeBaseLimpo; // 🔴 [ALTERAÇÃO]
             void executarAbrirPesquisaFotos({
               nomeOverride: nomeParaFotos,
               pularVolumetria: true
@@ -6194,7 +6229,8 @@ export const ProdutoCadastro: React.FC = () => {
           } else {
             void handleExecutarPreenchimentoIA(pendente.modoAcao, pendente.tipoItemEfetivo, {
               nomeOverride: nomeAtualizado,
-              volumetriaOverride: medida
+              volumetriaOverride: volumetriaLimpa, // 🔴 [ALTERAÇÃO]
+              pularVolumetria: true // 🔴 [INCLUSÃO]
             });
           }
         }}

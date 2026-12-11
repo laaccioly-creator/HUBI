@@ -2176,14 +2176,89 @@ const ehVolumetriaUnidadePadrao = (volumetria?: string): boolean => {
   const norm = volumetria
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[()]/g, ' ') // 🔴 [INCLUSÃO]
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
-  return norm === '1 unidade (padrao)';
+  return [
+    '1 unidade padrao',
+    '1 unidade',
+    'unidade',
+    '1 un',
+    'un',
+    'pc',
+    '1 pc',
+    'par',
+    '1 par',
+    'cj',
+    '1 cj'
+  ].includes(norm); // 🔴 [ALTERAÇÃO] Reconhece variações unitárias além de '1 Unidade (padrão)'
 };
 
+const limparTermoSemUnidadePadrao = (texto: string): string => // 🔴 [INCLUSÃO] Remove sufixos literais de 1 Unidade da query do Radar
+  (texto || '')
+    .replace(/\(\s*1\s*unidade(?:\s*\(padr[aã]o\))?\s*\)/gi, '')
+    .replace(/\b1\s*unidade(?:\s*\(padr[aã]o\))?\b/gi, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+const ehSegmentoModaOuVestuario = (segmento?: string, especialidade?: string): boolean => { // 🔴 [INCLUSÃO]
+  const texto = `${segmento || ''} ${especialidade || ''}`
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  return /\b(moda|vestuario|calcado|calcados|lingerie|intima|praia|fitness|boutique|confeccao|roupa|roupas)\b/i.test(texto);
+};
+
+const STOPWORDS_MODA_VESTUARIO = new Set([ // 🔴 [INCLUSÃO] Conectivos e adjetivos longos que reduzem resultados na busca de vestuário
+  'com', 'para', 'pra', 'de', 'da', 'do', 'das', 'dos', 'em', 'no', 'na', 'nos', 'nas',
+  'e', 'ou', 'por', 'estilo', 'modelo', 'tipo', 'super', 'mega', 'ultra', 'ideal',
+  'perfeito', 'perfeita', 'lindo', 'linda', 'novo', 'nova', 'original', 'exclusivo',
+  'exclusiva', 'premium', 'tendencia', 'moda', 'look', 'peca', 'unidade'
+]);
+
+const extrairTermoCompactoModaVestuario = (nomeProduto: string, maxTermos = 5): string => { // 🔴 [INCLUSÃO] Extrai os 3 a 5 termos principais da peça
+  const limpo = limparTermoSemUnidadePadrao(nomeProduto)
+    .replace(/[|/\\,;:!?()[\]{}]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!limpo) return '';
+
+  const palavras = limpo.split(' ').filter(Boolean);
+  const principais: string[] = [];
+  for (const palavra of palavras) {
+    const norm = palavra.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+    if (norm.length <= 1) continue;
+    if (STOPWORDS_MODA_VESTUARIO.has(norm)) continue;
+    if (!principais.some((p) => p.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase() === norm)) {
+      principais.push(palavra);
+    }
+    if (principais.length >= maxTermos) break;
+  }
+
+  if (principais.length >= 3) {
+    return principais.join(' ');
+  }
+  return palavras.slice(0, Math.min(maxTermos, palavras.length)).join(' ');
+};
+
+const extrairPistaEspecialidadeModa = (especialidade?: string, termoBase?: string): string => { // 🔴 [INCLUSÃO]
+  const espNorm = (especialidade || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const termoNorm = (termoBase || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const pistas = ['feminino', 'feminina', 'masculino', 'masculina', 'infantil', 'fitness', 'praia', 'intima', 'plus size'];
+  for (const pista of pistas) {
+    if (espNorm.includes(pista) && !termoNorm.includes(pista.slice(0, 6))) {
+      return pista === 'feminina' ? 'feminino' : pista === 'masculina' ? 'masculino' : pista;
+    }
+  }
+  return '';
+};
+
+const REGEX_INSUMO_TECIDO_FORA_NICHO = // 🔴 [INCLUSÃO] Descarta tecidos por metro / insumos industriais na busca de peças prontas de Moda
+  /\b(tecido\s+(?:por|ao|o)?\s*metro|por\s+metro|metro\s+linear|rolo\s+de\s+tecido|peca\s+de\s+tecido|malharia\s+kg|retalho|aviamento|aviamentos|atacado\s+tecido|tecelagem)\b/i;
+
 const anexarVolumetriaNoTermo = (termo: string, volumetria?: string): string => {
-  const base = (termo || '').trim();
+  const base = limparTermoSemUnidadePadrao(termo || ''); // 🔴 [ALTERAÇÃO]
   const vol = (volumetria || '').trim();
   if (!vol || ehVolumetriaUnidadePadrao(vol)) return base;
   if (!base) return vol;
@@ -2286,7 +2361,8 @@ const possuiMedidaMaiorIncompativel = (titulo: string, volumetriaAlvo?: string):
 const filtrarOfertasRadarLimpas = (
   itens: ItemShoppingSerpApi[],
   nomeReferencia: string = '',
-  volumetriaAlvo?: string
+  volumetriaAlvo?: string,
+  opcoes?: { ehModaVestuario?: boolean } // 🔴 [INCLUSÃO]
 ): ItemShoppingSerpApi[] => {
   const brutos = (Array.isArray(itens) ? itens : []).filter((it) => Number(it?.preco) > 0);
   if (brutos.length === 0) return [];
@@ -2299,6 +2375,8 @@ const filtrarOfertasRadarLimpas = (
   const produtoUnitario = ehProdutoPesquisadoUnitario(nomeReferencia);
   const volAlvo = (volumetriaAlvo?.trim() || extrairVolumetriaTexto(nomeReferencia) || '').trim();
   const filtrarPorMedida = Boolean(volAlvo && !ehVolumetriaUnidadePadrao(volAlvo));
+  const filtrarInsumoModa = // 🔴 [INCLUSÃO]
+    Boolean(opcoes?.ehModaVestuario) && !/\b(tecido|metro|rolo|retalho)\b/i.test(normalizarTextoFiltroRadar(nomeReferencia));
 
   const compativeis = baseNacional.filter((item) => {
     const tituloItem = item?.titulo || '';
@@ -2306,6 +2384,9 @@ const filtrarOfertasRadarLimpas = (
       return false;
     }
     if (filtrarPorMedida && possuiMedidaMaiorIncompativel(tituloItem, volAlvo)) {
+      return false;
+    }
+    if (filtrarInsumoModa && REGEX_INSUMO_TECIDO_FORA_NICHO.test(normalizarTextoFiltroRadar(`${tituloItem} ${item?.loja || ''}`))) { // 🔴 [INCLUSÃO]
       return false;
     }
     return true;
@@ -2327,7 +2408,8 @@ const filtrarOfertasRadarLimpas = (
   if (ordenados.length === 0) return [];
 
   const menorPrecoValido = ordenados[0].preco;
-  const semOutliers = ordenados.filter((o) => o.preco <= menorPrecoValido * 2.2);
+  const fatorOutlier = opcoes?.ehModaVestuario ? 3.5 : 2.2; // 🔴 [ALTERAÇÃO] Amplia faixa de maiores preços em Moda/Vestuário
+  const semOutliers = ordenados.filter((o) => o.preco <= menorPrecoValido * fatorOutlier); // 🔴 [ALTERAÇÃO]
   return semOutliers.length > 0 ? semOutliers : ordenados;
 };
 
@@ -3287,22 +3369,30 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       : '';
 
   const ehServico = params.tipoItem === 'servico';
+  const nomeItemLimpo = ehServico ? nomeItem : limparTermoSemUnidadePadrao(nomeItem); // 🔴 [INCLUSÃO] Remove '1 Unidade (padrão)' do termo de produto
   const volumetriaBruta = !ehServico
-    ? (params.volumetria?.trim() || extrairVolumetriaTexto(nomeItem) || '')
+    ? (params.volumetria?.trim() || extrairVolumetriaTexto(nomeItemLimpo) || '')
     : '';
   const volumetriaEfetiva =
     volumetriaBruta && !ehVolumetriaUnidadePadrao(volumetriaBruta) ? volumetriaBruta : '';
   const termoProdutoParaBusca = !ehServico
-    ? anexarVolumetriaNoTermo(nomeItem, volumetriaEfetiva)
-    : nomeItem;
+    ? anexarVolumetriaNoTermo(nomeItemLimpo, volumetriaEfetiva)
+    : nomeItemLimpo; // 🔴 [ALTERAÇÃO]
+  const ehModaVestuario = !ehServico && ehSegmentoModaOuVestuario(segmento, especialidade); // 🔴 [INCLUSÃO]
+  const termoCompactoModa = ehModaVestuario
+    ? extrairTermoCompactoModaVestuario(termoProdutoParaBusca, 5)
+    : ''; // 🔴 [INCLUSÃO] Extrai 3 a 5 termos principais da peça
+  const pistaEspecialidadeModa = ehModaVestuario
+    ? extrairPistaEspecialidadeModa(especialidade, termoCompactoModa)
+    : ''; // 🔴 [INCLUSÃO]
   const marcaDetectada = !ehServico
-    ? extrairMarcaFabricanteProduto(nomeItem, grupoLimpo)
+    ? extrairMarcaFabricanteProduto(nomeItemLimpo, grupoLimpo) // 🔴 [ALTERAÇÃO]
     : '';
   const perfilPublico = ehServico
     ? detectarPerfilPublicoServico(nomeItem, trilhaCompleta || categoriaLimpa)
     : 'neutro';
 
-  // 1. Query contextualizada na Serper.dev (~300ms) + busca paralela da loja oficial da marca
+  // 1. Query contextualizada na Serper.dev (~300ms) + busca paralela complementar
   let querySerper = '';
   if (ehServico) {
     const localQuery = [cidade, estado].filter(Boolean).join(' ').trim();
@@ -3319,38 +3409,47 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
         .replace(/\s+/g, ' ')
         .trim();
     }
+  } else if (ehModaVestuario) { // 🔴 [INCLUSÃO] Query enxuta e aberta para Moda/Vestuário sem adjetivos longos nem "1 Unidade"
+    const termoPrincipalModa = termoCompactoModa || termoProdutoParaBusca;
+    querySerper = `${termoPrincipalModa} ${pistaEspecialidadeModa} ${taxonomiaParaQuery} preco -tecido -metro -rolo -insumo -aviamento`
+      .replace(/\s+/g, ' ')
+      .trim();
   } else {
     querySerper = `"${termoProdutoParaBusca}" ${taxonomiaParaQuery} ${ramoCurto} preco`
       .replace(/\s+/g, ' ')
       .trim();
   }
 
-  const queryLojaOficial = !ehServico
-    ? `"${termoProdutoParaBusca}" ${marcaDetectada ? `"${marcaDetectada}"` : ''} loja oficial site oficial preco`
-        .replace(/\s+/g, ' ')
-        .trim()
+  const querySecundaria = !ehServico // 🔴 [ALTERAÇÃO] Em Moda/Vestuário amplia lojas/marketplaces; nos demais consulta loja oficial
+    ? ehModaVestuario
+      ? `${termoCompactoModa || termoProdutoParaBusca} ${pistaEspecialidadeModa} comprar loja online brasil -tecido -metro`
+          .replace(/\s+/g, ' ')
+          .trim()
+      : `"${termoProdutoParaBusca}" ${marcaDetectada ? `"${marcaDetectada}"` : ''} loja oficial site oficial preco`
+          .replace(/\s+/g, ' ')
+          .trim()
     : '';
 
-  const [snippetsPrincipais, snippetsOficialMarca] = await Promise.all([
+  const [snippetsPrincipais, snippetsSecundarios] = await Promise.all([
     buscarSnippetsRadarSerper({
       query: querySerper,
       incluirShopping: !ehServico,
       loja: params.loja,
       num: 20
     }),
-    queryLojaOficial
+    querySecundaria
       ? buscarSnippetsRadarSerper({
-          query: queryLojaOficial,
-          incluirShopping: false,
+          query: querySecundaria,
+          incluirShopping: ehModaVestuario, // 🔴 [ALTERAÇÃO] Ativa Shopping na busca paralela de Moda para cobrir mais concorrentes
           loja: params.loja,
-          num: 8
+          num: ehModaVestuario ? 12 : 8 // 🔴 [ALTERAÇÃO]
         }).catch(() => [] as SnippetRadarSerper[])
       : Promise.resolve([] as SnippetRadarSerper[])
   ]);
 
   const vistosIniciais = new Set<string>();
   const snippetsBrutos: SnippetRadarSerper[] = [];
-  for (const s of [...snippetsOficialMarca, ...snippetsPrincipais]) {
+  for (const s of [...snippetsSecundarios, ...snippetsPrincipais]) {
     const k = `${s.url}|${s.titulo}`.toLowerCase();
     if (!vistosIniciais.has(k)) {
       vistosIniciais.add(k);
@@ -3358,13 +3457,19 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     }
   }
 
-  // Fallback rápido se a query estrita com aspas vier vazia
-  if (snippetsBrutos.length < 4) {
+  // Fallback rápido se a query inicial retornar poucos resultados
+  const minimoSnippetsEsperado = ehModaVestuario ? 8 : 4; // 🔴 [INCLUSÃO]
+  if (snippetsBrutos.length < minimoSnippetsEsperado) { // 🔴 [ALTERAÇÃO]
+    const termoCurtoFallbackModa = extrairTermoCompactoModaVestuario(termoProdutoParaBusca, 3); // 🔴 [INCLUSÃO]
     const queryAmpla = ehServico
       ? `${nomeItem} ${taxonomiaParaQuery} preco ${[cidade, estado].filter(Boolean).join(' ')}`
           .replace(/\s+/g, ' ')
           .trim()
-      : `${termoProdutoParaBusca} ${taxonomiaParaQuery} ${ramoCurto} preco`.replace(/\s+/g, ' ').trim();
+      : ehModaVestuario
+        ? `${termoCurtoFallbackModa || termoCompactoModa || termoProdutoParaBusca} ${pistaEspecialidadeModa} preco`
+            .replace(/\s+/g, ' ')
+            .trim() // 🔴 [INCLUSÃO]
+        : `${termoProdutoParaBusca} ${taxonomiaParaQuery} ${ramoCurto} preco`.replace(/\s+/g, ' ').trim();
     if (queryAmpla.toLowerCase() !== querySerper.toLowerCase()) {
       const extras = await buscarSnippetsRadarSerper({
         query: queryAmpla,
@@ -3385,6 +3490,8 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
 
   // Pré-filtragem determinística antes de enviar para o gemini-proxy
   const ehUnitario = !ehServico && ehProdutoPesquisadoUnitario(termoProdutoParaBusca);
+  const filtrarInsumoModa = // 🔴 [INCLUSÃO]
+    ehModaVestuario && !/\b(tecido|metro|rolo|retalho)\b/i.test(normalizarTextoFiltroRadar(termoProdutoParaBusca));
   const snippetsFiltrados = snippetsBrutos
     .filter((s) => {
       const combinado = `${s.fonte} ${s.titulo} ${s.snippet} ${s.url}`;
@@ -3398,10 +3505,13 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
         }
         return true;
       }
-      if (!ehCompraInternacional(nomeItem) && ehCompraInternacional(combinado)) {
+      if (!ehCompraInternacional(nomeItemLimpo) && ehCompraInternacional(combinado)) { // 🔴 [ALTERAÇÃO]
         return false;
       }
       if (ehUnitario && ehTituloKitOuCombo(s.titulo)) {
+        return false;
+      }
+      if (filtrarInsumoModa && REGEX_INSUMO_TECIDO_FORA_NICHO.test(normalizarTextoFiltroRadar(`${s.titulo} ${s.snippet}`))) { // 🔴 [INCLUSÃO]
         return false;
       }
       if (volumetriaEfetiva && possuiMedidaMaiorIncompativel(s.titulo, volumetriaEfetiva)) {
@@ -3426,7 +3536,9 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
         : perfilPublico === 'masculino'
           ? `PÚBLICO MASCULINO em ${localidadeTexto}: priorize barbearias, salões masculinos/unissex e plataformas de agendamento (AppBarber, Booksy, Trinks). PROIBIDO e-commerces de produtos físicos ou Expatistan/Numbeo.`
           : `SERVIÇOS LOCAIS em ${localidadeTexto}: extraia estabelecimentos locais do segmento "${segmento || 'serviços'}" e plataformas de agendamento. PROIBIDO e-commerces de produtos físicos, barbearias masculinas (se não for barba/corte masculino) ou Expatistan/Numbeo.`)
-    : `PRODUTOS NO BRASIL (segmento "${segmento || 'varejo'}"${especialidade ? `, especialidade "${especialidade}"` : ''}): extraia lojas e marketplaces brasileiros distintos com preço à vista em BRL (R$) para "${termoProdutoParaBusca}", desambiguando para o segmento da loja e ignorando compras internacionais ou acessórios/kits diferentes. Além dos marketplaces e varejistas concorrentes, consulte e inclua também a LOJA OFICIAL DA MARCA / FABRICANTE no Brasil (ex.: loja.wella.com.br, kerastase.com.br, redken.com.br, etc.) para essa exata volumetria/embalagem sempre que disponível, classificando esse item com "tipo": "Loja Oficial da Marca".`;
+    : ehModaVestuario // 🔴 [INCLUSÃO] Instrução dedicada para Moda / Vestuário / Calçados
+      ? `MODA E VESTUÁRIO NO BRASIL (segmento "${segmento}"${especialidade ? `, especialidade "${especialidade}"` : ''}): extraia de 6 a 10 lojas, marcas de moda e marketplaces brasileiros distintos (ex.: Renner, C&A, Riachuelo, Dafiti, Zattini, Netshoes, Mercado Livre, Shopee Brasil, Shein Nacional, Magalu, boutiques online brasileiras) vendendo a PEÇA PRONTA de vestuário (${termoCompactoModa || termoProdutoParaBusca}) em BRL (R$). DESCARTE IMEDIATAMENTE tecidos vendidos por metro, rolos de malha, aviamentos, insumos industriais e compras internacionais. Cubra tanto opções econômicas quanto marcas intermediárias/premium para formar 3 a 4 menores preços e 3 a 4 maiores preços reais.`
+      : `PRODUTOS NO BRASIL (segmento "${segmento || 'varejo'}"${especialidade ? `, especialidade "${especialidade}"` : ''}): extraia lojas e marketplaces brasileiros distintos com preço à vista em BRL (R$) para "${termoProdutoParaBusca}", desambiguando para o segmento da loja e ignorando compras internacionais ou acessórios/kits diferentes. Além dos marketplaces e varejistas concorrentes, consulte e inclua também a LOJA OFICIAL DA MARCA / FABRICANTE no Brasil (ex.: loja.wella.com.br, kerastase.com.br, redken.com.br, etc.) para essa exata volumetria/embalagem sempre que disponível, classificando esse item com "tipo": "Loja Oficial da Marca".`;
 
   const regraVolumetria =
     !ehServico && volumetriaEfetiva
@@ -3510,8 +3622,9 @@ ${blocoSnippets}`;
         return;
       }
     } else {
-      if (!ehCompraInternacional(nomeItem) && ehCompraInternacional(textoVerif)) return;
+      if (!ehCompraInternacional(nomeItemLimpo) && ehCompraInternacional(textoVerif)) return; // 🔴 [ALTERAÇÃO]
       if (ehUnitario && ehTituloKitOuCombo(tituloItem)) return;
+      if (filtrarInsumoModa && REGEX_INSUMO_TECIDO_FORA_NICHO.test(normalizarTextoFiltroRadar(textoVerif))) return; // 🔴 [INCLUSÃO]
       if (volumetriaEfetiva && possuiMedidaMaiorIncompativel(tituloItem, volumetriaEfetiva)) return;
     }
 
@@ -3582,7 +3695,7 @@ ${blocoSnippets}`;
   if (ehServico) {
     return resultados.slice(0, 10);
   }
-  return filtrarOfertasRadarLimpas(resultados, termoProdutoParaBusca, volumetriaEfetiva).slice(0, 10);
+  return filtrarOfertasRadarLimpas(resultados, termoProdutoParaBusca, volumetriaEfetiva, { ehModaVestuario }).slice(0, 10); // 🔴 [ALTERAÇÃO]
 };
 
 /**

@@ -3997,11 +3997,12 @@ Fico no aguardo da confirmação! ✨`;
                                 <div className="flex items-center gap-3 min-w-0">
                                   <div
                                     onClick={() => setProdutoDetalhesModal(produto)}
-                                    className="relative w-16 h-16 rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-950 shrink-0 cursor-pointer hover:opacity-90 transition group/photo"
+                                    className="relative w-16 h-16 rounded-xl overflow-hidden bg-slate-100/80 dark:bg-white/5 shrink-0 cursor-pointer hover:opacity-90 transition group/photo"
                                     title="Clique para ver fotos e detalhes"
                                   >
+                                    {/* 🔴 [ALTERAÇÃO] Exibe foto inteira sem corte (object-contain) no modo Lista */}
                                     {fotoUrl ? (
-                                      <img src={fotoUrl} alt={produto.nome} className="w-full h-full object-cover group-hover/photo:scale-105 transition duration-200" />
+                                      <img src={fotoUrl} alt={produto.nome} className="w-full h-full object-contain p-1 group-hover/photo:scale-105 transition duration-200" />
                                     ) : (
                                       <div className="w-full h-full flex items-center justify-center p-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 select-none">
                                         <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
@@ -4124,11 +4125,12 @@ Fico no aguardo da confirmação! ✨`;
                               >
                                 <div
                                   onClick={() => setProdutoDetalhesModal(produto)}
-                                  className="relative aspect-square w-full bg-slate-100 dark:bg-slate-950 cursor-pointer hover:opacity-95 transition group/photo"
+                                  className="relative aspect-square w-full bg-slate-100/80 dark:bg-white/5 cursor-pointer hover:opacity-95 transition group/photo"
                                   title="Clique para ver fotos e detalhes"
                                 >
+                                  {/* 🔴 [ALTERAÇÃO] Exibe foto inteira sem corte (object-contain) no modo Grade */}
                                   {fotoUrl ? (
-                                    <img src={fotoUrl} alt={produto.nome} className="w-full h-full object-cover group-hover/photo:scale-102 transition duration-300" />
+                                    <img src={fotoUrl} alt={produto.nome} className="w-full h-full object-contain p-2 group-hover/photo:scale-102 transition duration-300" />
                                   ) : (
                                     <div className="w-full h-full flex items-center justify-center p-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 select-none">
                                       <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
@@ -4257,14 +4259,15 @@ Fico no aguardo da confirmação! ✨`;
                                 <div>
                                   <div
                                     onClick={() => setProdutoDetalhesModal(produto)}
-                                    className="relative aspect-square rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-950 mb-2.5 cursor-pointer hover:opacity-95 transition group/photo"
+                                    className="relative aspect-square rounded-xl overflow-hidden bg-slate-100/80 dark:bg-white/5 mb-2.5 cursor-pointer hover:opacity-95 transition group/photo"
                                     title="Clique para ver fotos e detalhes"
                                   >
+                                    {/* 🔴 [ALTERAÇÃO] Exibe foto inteira sem corte (object-contain) no modo Destaque/Cartão */}
                                     {fotoUrl ? (
                                       <img
                                         src={fotoUrl}
                                         alt={produto.nome}
-                                        className="w-full h-full object-cover group-hover/photo:scale-105 transition duration-300"
+                                        className="w-full h-full object-contain p-2 group-hover/photo:scale-105 transition duration-300"
                                       />
                                     ) : (
                                       <div className="w-full h-full flex items-center justify-center p-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 select-none">

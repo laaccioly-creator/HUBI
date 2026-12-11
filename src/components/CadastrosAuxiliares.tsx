@@ -2544,11 +2544,12 @@ export const CadastrosAuxiliares: React.FC = () => {
                             }`}
                           >
                             <div className="flex items-center gap-3.5 min-w-0">
+                              {/* 🔴 [ALTERAÇÃO] Exibe miniatura da categoria inteira sem corte (object-contain) */}
                               {cat.imagem_url ? (
                                 <img
                                   src={cat.imagem_url}
                                   alt={cat.nome}
-                                  className="w-11 h-11 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                                  className="w-11 h-11 rounded-xl object-contain bg-slate-100/80 dark:bg-white/5 p-0.5 border border-slate-200 dark:border-slate-700 shrink-0"
                                 />
                               ) : (
                                 <div className="w-11 h-11 rounded-xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/15 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
@@ -2665,11 +2666,12 @@ export const CadastrosAuxiliares: React.FC = () => {
                                       }`}
                                     >
                                       <div className="flex items-start gap-3">
+                                        {/* 🔴 [ALTERAÇÃO] Exibe miniatura da subcategoria/grupo inteira sem corte (object-contain) */}
                                         {fotoSub ? (
                                           <img
                                             src={fotoSub}
                                             alt={sub.nome}
-                                            className="w-14 h-14 rounded-xl object-cover border border-slate-200 dark:border-slate-700 shrink-0"
+                                            className="w-14 h-14 rounded-xl object-contain bg-slate-100/80 dark:bg-white/5 p-0.5 border border-slate-200 dark:border-slate-700 shrink-0"
                                           />
                                         ) : (
                                           <div className="w-14 h-14 rounded-xl bg-emerald-50 border border-emerald-200 dark:bg-emerald-500/15 dark:border-emerald-500/30 flex items-center justify-center shrink-0">
@@ -3951,12 +3953,13 @@ export const CadastrosAuxiliares: React.FC = () => {
                   }`}>
                     <div className="flex items-center gap-3">
                       <div className={`w-14 h-14 rounded-xl border overflow-hidden flex items-center justify-center shrink-0 ${
-                        isDark ? 'bg-[#000000] border-slate-700' : 'bg-white border-slate-300'
+                        isDark ? 'bg-white/5 border-slate-700' : 'bg-slate-100/80 border-slate-300'
                       }`}>
+                        {/* 🔴 [ALTERAÇÃO] Pré-visualização da categoria/subcategoria sem corte (object-contain) */}
                         {uploadingFotoCat ? (
                           <Loader2 className="w-5 h-5 animate-spin text-emerald-600" />
                         ) : catImagemUrl ? (
-                          <img src={catImagemUrl} alt="Prévia da imagem" className="w-full h-full object-cover" />
+                          <img src={catImagemUrl} alt="Prévia da imagem" className="w-full h-full object-contain p-1" />
                         ) : (
                           <ImageIcon className="w-5 h-5 text-slate-400" />
                         )}
