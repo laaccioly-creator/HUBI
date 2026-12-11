@@ -114,7 +114,7 @@
 | **Escolha de Meio de Pagamento Online** | `src/components/catalogo/ModalEscolhaPagamento.tsx` | Seletor e roteador de modalidades de pagamento exclusivo do Catálogo Online. |
 | **Meus Dados e Endereços (Catálogo)** | `src/components/catalogo/ModalMeusDadosCliente.tsx` | Painel de autoatendimento para edição de dados pessoais e gestão de múltiplos endereços pelo cliente final. |
 | **Busca Inteligente no Catálogo** | `src/components/ModalBuscaClienteCatalogo.tsx` | Modal de busca instantânea com filtros e sugestões semânticas. |
-| **Detalhes do Produto no Catálogo** | `src/components/ModalDetalhesProdutoCatalogo.tsx` | Visão dedicada estilo e-commerce (Salvatore) com galeria vertical + principal `aspect-[3/4]`, variações separadas por eixo (botões de tamanho + miniaturas visuais de cor por `imagem_url`), navegação via `useRegisterOverlay` e compra direta. |
+| **Detalhes do Produto no Catálogo** | `src/components/ModalDetalhesProdutoCatalogo.tsx` | Visão dedicada estilo e-commerce (Salvatore) com galeria vertical + principal `aspect-[3/4]`, variações separadas por eixo (botões de tamanho + miniaturas visuais de cor por `imagem_url`), preview compacto de descrição (6 linhas) com modal completo via `useRegisterOverlay` e compra direta. |
 | **Dúvidas de Produto com IA** | `src/components/ModalDuvidaProdutoIA.tsx` | Esclarecimento de dúvidas técnicas sobre o item usando IA sem alucinação. |
 | **Assistente Rubi no Catálogo** | `src/components/ChatRubiCatalogo.tsx` | Chat flutuante de atendimento e recomendação de produtos com tecnologia Jev / System One. |
 | **Contato e Informações da Loja** | `src/components/ModalContatoClienteCatalogo.tsx` | Dados de contato, WhatsApp de suporte, mapa e horários de funcionamento da loja. |

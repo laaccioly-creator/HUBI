@@ -138,6 +138,12 @@ import {
 } from '../services/geminiService';
 import { ModalPesquisaFotosInternet } from './ModalPesquisaFotosInternet';
 import { ModalConfirmarTipoItemIA } from './ModalConfirmarTipoItemIA';
+import { ModalLeitorCodigoBarras } from './ModalLeitorCodigoBarras';
+import {
+  encontrarEansDuplicados,
+  gerarProximoSkuLoja,
+  gerarSkusParaVariacoes
+} from '../utils/skuGenerator';
 import {
   ModalVolumetriaProduto,
   aplicarVolumetriaNoNome,
@@ -348,6 +354,13 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const [chipsNivel2Mobile, setChipsNivel2Mobile] = useState<string[]>([]);
   const [novoChipNivel1Mobile, setNovoChipNivel1Mobile] = useState<string>('');
   const [novoChipNivel2Mobile, setNovoChipNivel2Mobile] = useState<string>('');
+  const [gerandoSkuMobile, setGerandoSkuMobile] = useState<boolean>(false);
+  const [scannerAlvoMobile, setScannerAlvoMobile] = useState<
+    null | { tipo: 'produto' } | { tipo: 'variacao'; idx: number; rotulo?: string }
+  >(null);
+  const skuPaiEditadoManualmenteMobileRef = useRef<boolean>(false);
+  const skusVariacoesManuaisMobileRef = useRef<Set<string>>(new Set());
+  const eanVariacoesMobileInputRefs = useRef<Array<HTMLInputElement | null>>([]);
   const [modalEstoqueMinimoAberto, setModalEstoqueMinimoAberto] = useState<boolean>(false); // TELA012
   const [modalPublicCardAberto, setModalPublicCardAberto] = useState<boolean>(false); // TELA009
   const [modalCriarComIAAberto, setModalCriarComIAAberto] = useState<boolean>(false); // Criar / Preencher com IA completo
@@ -1502,10 +1515,32 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     setChipsNivel2Mobile([]);
     setNovoChipNivel1Mobile('');
     setNovoChipNivel2Mobile('');
+    skuPaiEditadoManualmenteMobileRef.current = false;
+    skusVariacoesManuaisMobileRef.current = new Set();
     setFormData(initialData);
     setSnapshotInicialForm(JSON.stringify(initialData));
     setAbaFormulario('cadastro');
     setTelaAtiva('novo');
+
+    if (loja?.id) {
+      gerarProximoSkuLoja(loja.id)
+        .then((skuSugerido) => {
+          if (skuPaiEditadoManualmenteMobileRef.current) return;
+          setFormData((prev) => {
+            if (prev.codigoInterno.trim()) return prev;
+            const atualizado = {
+              ...prev,
+              codigoInterno: skuSugerido,
+              variacoes: aplicarSkusSugeridosMobile(skuSugerido, prev.variacoes)
+            };
+            if (!prev.nome.trim() && !prev.codigoBarras.trim() && !prev.precoVenda.trim()) {
+              setSnapshotInicialForm(JSON.stringify(atualizado));
+            }
+            return atualizado;
+          });
+        })
+        .catch(() => {});
+    }
   };
 
   // Helper para obter cor do produto salva na nuvem (Supabase) ou localmente
@@ -2099,6 +2134,12 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     }
     setNovoChipNivel1Mobile('');
     setNovoChipNivel2Mobile('');
+    skuPaiEditadoManualmenteMobileRef.current = Boolean(p.codigo_interno && p.codigo_interno.trim());
+    skusVariacoesManuaisMobileRef.current = new Set(
+      (p.variacoes || [])
+        .filter((v) => Boolean(v.sku && String(v.sku).trim()))
+        .map((v, idx) => String(v.id || idx))
+    );
     setFormData(initialEditData);
     setSnapshotInicialForm(JSON.stringify(initialEditData));
     setAbaFormulario(aba);
@@ -2590,11 +2631,105 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       const somaEstoque = matriz.reduce((acc, item) => acc + (Number(item.quantidade_estoque) || 0), 0);
       return {
         ...prev,
-        variacoes: matriz,
+        variacoes: aplicarSkusSugeridosMobile(prev.codigoInterno, matriz),
         quantidadeEstoque: somaEstoque
       };
     });
   };
+
+  const aplicarSkusSugeridosMobile = (
+    skuPaiValor: string,
+    vars: Partial<VariacaoProduto>[]
+  ): Partial<VariacaoProduto>[] => {
+    if (vars.length === 0) return vars;
+    const mapa = gerarSkusParaVariacoes(
+      skuPaiValor,
+      vars.map((v, i) => ({
+        id: String(v.id || `idx_${i}`),
+        sku: v.sku,
+        valor1: v.valor_variacao_1 || 'VAR',
+        valor2: v.valor_variacao_2
+      })),
+      skusVariacoesManuaisMobileRef.current
+    );
+    return vars.map((v, i) => {
+      const chaveId = String(v.id || `idx_${i}`);
+      const novoSku = mapa.get(chaveId);
+      return novoSku !== undefined ? { ...v, sku: novoSku } : v;
+    });
+  };
+
+  const atualizarSkuPaiMobileEReativo = (novoSku: string, editadoManual: boolean) => {
+    const skuLimpo = novoSku.replace(/[\r\n]+/g, '').toUpperCase();
+    if (editadoManual) {
+      skuPaiEditadoManualmenteMobileRef.current = true;
+    }
+    setFormData((prev) => ({
+      ...prev,
+      codigoInterno: skuLimpo,
+      variacoes: aplicarSkusSugeridosMobile(skuLimpo, prev.variacoes)
+    }));
+  };
+
+  const handleGerarSkuSobDemandaMobile = async () => {
+    if (!loja?.id) return;
+    try {
+      setGerandoSkuMobile(true);
+      const catNome = categorias.find((c) => c.id === formData.categoriaId)?.nome;
+      const skuSugerido = await gerarProximoSkuLoja(loja.id, catNome);
+      skuPaiEditadoManualmenteMobileRef.current = false;
+      atualizarSkuPaiMobileEReativo(skuSugerido, false);
+    } catch {
+      setMensagemFeedback({ texto: 'Não foi possível gerar o SKU automaticamente.', tipo: 'erro' });
+    } finally {
+      setGerandoSkuMobile(false);
+    }
+  };
+
+  const handleConfirmarEanVariacaoMobile = (
+    idx: number,
+    valorBruto: string,
+    avancarFoco: boolean
+  ) => {
+    const limpo = valorBruto.trim();
+    const listaAtualizada = formData.variacoes.map((item, i) =>
+      i === idx ? { ...item, codigo_barras: limpo } : item
+    );
+    setFormData((prev) => ({ ...prev, variacoes: listaAtualizada }));
+
+    if (limpo) {
+      const duplicado = listaAtualizada.some(
+        (item, i) => i !== idx && (item.codigo_barras || '').trim() === limpo
+      );
+      if (duplicado) {
+        setMensagemFeedback({
+          texto: `Aviso: o código de barras "${limpo}" já foi usado em outra variação deste produto.`,
+          tipo: 'erro'
+        });
+      }
+    }
+
+    if (avancarFoco) {
+      const proximo = eanVariacoesMobileInputRefs.current[idx + 1];
+      if (proximo) {
+        proximo.focus();
+        proximo.select();
+      } else {
+        eanVariacoesMobileInputRefs.current[idx]?.blur();
+      }
+    }
+  };
+
+  const eansVariacoesDuplicadosMobile = useMemo(
+    () =>
+      encontrarEansDuplicados(
+        formData.variacoes.map((v, i) => ({
+          id: String(v.id || i),
+          barcode: v.codigo_barras
+        }))
+      ),
+    [formData.variacoes]
+  );
 
   const handleAtualizarFotoVariacaoMobile = (idx: number, novaUrl: string) => {
     const urlLimpa = novaUrl.trim() || null;
@@ -4419,6 +4554,15 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                   subcategoriaId: manteveSub ? prev.subcategoriaId : '',
                   subSubcategoriaId: manteveSub ? prev.subSubcategoriaId : ''
                 }));
+                if (!produtoEditando && !skuPaiEditadoManualmenteMobileRef.current && loja?.id) {
+                  gerarProximoSkuLoja(loja.id, cat.nome)
+                    .then((skuSugerido) => {
+                      if (!skuPaiEditadoManualmenteMobileRef.current) {
+                        atualizarSkuPaiMobileEReativo(skuSugerido, false);
+                      }
+                    })
+                    .catch(() => {});
+                }
                 setModalCategoriasAberto(false);
               }}
               className="w-full px-4 py-3.5 text-left text-xs sm:text-sm font-bold text-slate-800 dark:text-slate-200 uppercase bg-white dark:bg-[#000000] border border-slate-200 dark:border-[#1E293B] rounded-xl hover:bg-slate-50 dark:hover:bg-[#0D111A] transition flex items-center justify-between cursor-pointer"
@@ -5770,29 +5914,38 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                     <ChevronRight className="w-5 h-5 text-slate-400 shrink-0" />
                   </div>
 
-                  {/* Código com Leitor de Código de Barras (TELA018) */}
+                  {/* Código com Leitor de Código de Barras (Câmera + Pistola USB/Bluetooth) */}
                   {formData.tipoItem !== 'servico' && (
                     <div>
                       <label className="text-xs font-semibold uppercase tracking-wider block mb-1" style={{ color: temaCores.textoSecundario }}>Código de Barras / EAN</label>
                       <div
-                        className="relative flex items-center px-3.5 py-2.5 rounded-xl border focus-within:border-emerald-500 focus-within:ring-1 focus-within:ring-emerald-500 transition"
+                        className="relative flex items-center gap-2 px-3.5 py-2 rounded-xl border focus-within:border-emerald-500 focus-within:ring-1 focus-within:ring-emerald-500 transition"
                         style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput }}
                       >
                         <input
                           type="text"
                           value={formData.codigoBarras}
-                          onChange={(e) => setFormData(prev => ({ ...prev, codigoBarras: e.target.value }))}
-                          placeholder="Código de barras ou EAN"
-                          className="w-full text-sm font-semibold bg-transparent focus:outline-none pr-8"
+                          onChange={(e) => setFormData(prev => ({ ...prev, codigoBarras: e.target.value.replace(/[\r\n]+/g, '') }))}
+                          onBlur={() => setFormData(prev => ({ ...prev, codigoBarras: prev.codigoBarras.trim() }))}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                              setFormData(prev => ({ ...prev, codigoBarras: prev.codigoBarras.trim() }));
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          placeholder="Bipe ou digite o EAN"
+                          className="w-full text-sm font-semibold font-mono bg-transparent focus:outline-none"
                           style={{ color: temaCores.textoInput }}
                         />
                         <button
                           type="button"
-                          onClick={iniciarScannerCamera}
-                          className="absolute right-2 p-1 text-emerald-600 dark:text-emerald-400 hover:text-emerald-500 cursor-pointer"
+                          onClick={() => setScannerAlvoMobile({ tipo: 'produto' })}
+                          className="p-2 rounded-lg bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 transition cursor-pointer shrink-0"
                           title="Ler Código de Barras com a Câmera"
                         >
-                          <QrCode className="w-5 h-5" />
+                          <Camera className="w-4 h-4" />
                         </button>
                       </div>
                     </div>
@@ -5800,19 +5953,44 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
 
                   {/* Código Interno / SKU */}
                   <div>
-                    <label className="text-xs font-semibold uppercase tracking-wider block mb-1" style={{ color: temaCores.textoSecundario }}>Código Interno / SKU (Opcional)</label>
-                    <div
-                      className="flex items-center px-3.5 py-2.5 rounded-xl border focus-within:border-emerald-500 focus-within:ring-1 focus-within:ring-emerald-500 transition"
-                      style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput }}
-                    >
-                      <input
-                        type="text"
-                        value={formData.codigoInterno}
-                        onChange={(e) => setFormData(prev => ({ ...prev, codigoInterno: e.target.value }))}
-                        placeholder="Ex: PRD-001 ou SKU interno"
-                        className="w-full text-sm font-semibold bg-transparent focus:outline-none"
-                        style={{ color: temaCores.textoInput }}
-                      />
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="text-xs font-semibold uppercase tracking-wider block" style={{ color: temaCores.textoSecundario }}>Código Interno / SKU</label>
+                      {!produtoEditando && formData.codigoInterno && (
+                        <span className="text-[11px] font-semibold text-emerald-700 dark:text-emerald-400">
+                          {skuPaiEditadoManualmenteMobileRef.current ? 'Personalizado' : 'Sugerido automaticamente'}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <div
+                        className="flex-1 flex items-center px-3.5 py-2.5 rounded-xl border focus-within:border-emerald-500 focus-within:ring-1 focus-within:ring-emerald-500 transition"
+                        style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput }}
+                      >
+                        <input
+                          type="text"
+                          value={formData.codigoInterno}
+                          onChange={(e) => atualizarSkuPaiMobileEReativo(e.target.value, true)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              e.stopPropagation();
+                            }
+                          }}
+                          placeholder="Ex: PRD-0001"
+                          className="w-full text-sm font-semibold font-mono uppercase bg-transparent focus:outline-none"
+                          style={{ color: temaCores.textoInput }}
+                        />
+                      </div>
+                      {produtoEditando && !formData.codigoInterno.trim() && (
+                        <button
+                          type="button"
+                          disabled={gerandoSkuMobile}
+                          onClick={() => { void handleGerarSkuSobDemandaMobile(); }}
+                          className="px-3 py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 text-black dark:text-white border border-slate-300 dark:border-slate-700 text-xs font-bold shrink-0 cursor-pointer disabled:opacity-50"
+                        >
+                          {gerandoSkuMobile ? 'Gerando...' : 'Gerar SKU'}
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -7036,15 +7214,27 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                               type="text"
                               value={v.sku || ''}
                               onChange={(e) => {
-                                const skuVal = e.target.value;
+                                const skuVal = e.target.value.replace(/[\r\n]+/g, '').toUpperCase();
+                                const chaveId = String(v.id || `idx_${idx}`);
+                                if (skuVal.trim()) {
+                                  skusVariacoesManuaisMobileRef.current.add(chaveId);
+                                } else {
+                                  skusVariacoesManuaisMobileRef.current.delete(chaveId);
+                                }
                                 setFormData(prev => {
                                   const list = [...prev.variacoes];
                                   list[idx] = { ...list[idx], sku: skuVal };
                                   return { ...prev, variacoes: list };
                                 });
                               }}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                }
+                              }}
                               placeholder="SKU"
-                              className="w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold"
+                              className="w-full px-2.5 py-1.5 rounded-lg border text-xs font-mono font-bold uppercase"
                               style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput, color: temaCores.textoInput }}
                             />
                           </div>
@@ -7052,21 +7242,65 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                             <label className="text-[10px] font-semibold uppercase block mb-0.5" style={{ color: temaCores.textoSecundario }}>
                               EAN / Barras
                             </label>
-                            <input
-                              type="text"
-                              value={v.codigo_barras || ''}
-                              onChange={(e) => {
-                                const eanVal = e.target.value;
-                                setFormData(prev => {
-                                  const list = [...prev.variacoes];
-                                  list[idx] = { ...list[idx], codigo_barras: eanVal };
-                                  return { ...prev, variacoes: list };
-                                });
-                              }}
-                              placeholder="EAN"
-                              className="w-full px-2.5 py-1.5 rounded-lg border text-xs font-bold"
-                              style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput, color: temaCores.textoInput }}
-                            />
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                ref={(el) => { eanVariacoesMobileInputRefs.current[idx] = el; }}
+                                type="text"
+                                value={v.codigo_barras || ''}
+                                onChange={(e) => {
+                                  const eanVal = e.target.value.replace(/[\r\n]+/g, '');
+                                  setFormData(prev => {
+                                    const list = [...prev.variacoes];
+                                    list[idx] = { ...list[idx], codigo_barras: eanVal };
+                                    return { ...prev, variacoes: list };
+                                  });
+                                }}
+                                onBlur={(e) => handleConfirmarEanVariacaoMobile(idx, e.target.value, false)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    e.stopPropagation();
+                                    handleConfirmarEanVariacaoMobile(idx, e.currentTarget.value, true);
+                                  }
+                                }}
+                                placeholder="EAN"
+                                className={`flex-1 min-w-0 px-2.5 py-1.5 rounded-lg border text-xs font-mono font-bold ${
+                                  (v.codigo_barras || '').trim() &&
+                                  eansVariacoesDuplicadosMobile.has((v.codigo_barras || '').trim())
+                                    ? 'border-rose-500 ring-1 ring-rose-500/40'
+                                    : ''
+                                }`}
+                                style={{
+                                  backgroundColor: temaCores.bgInput,
+                                  borderColor:
+                                    (v.codigo_barras || '').trim() &&
+                                    eansVariacoesDuplicadosMobile.has((v.codigo_barras || '').trim())
+                                      ? '#f43f5e'
+                                      : temaCores.bordaInput,
+                                  color: temaCores.textoInput
+                                }}
+                              />
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setScannerAlvoMobile({
+                                    tipo: 'variacao',
+                                    idx,
+                                    rotulo: v.combinacao_nome || v.valor_variacao_1 || `Opção ${idx + 1}`
+                                  })
+                                }
+                                className="p-1.5 rounded-lg bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 transition cursor-pointer shrink-0"
+                                title="Ler código de barras com a câmera"
+                              >
+                                <Camera className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                            {(v.codigo_barras || '').trim() &&
+                              eansVariacoesDuplicadosMobile.has((v.codigo_barras || '').trim()) && (
+                                <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 block mt-0.5">
+                                  EAN duplicado
+                                </span>
+                              )}
                           </div>
                           {permissions.podeVerPrecoCusto && (
                             <div>
@@ -7180,7 +7414,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                         };
                         setFormData(prev => ({
                           ...prev,
-                          variacoes: [...prev.variacoes, nova]
+                          variacoes: aplicarSkusSugeridosMobile(prev.codigoInterno, [...prev.variacoes, nova])
                         }));
                       }}
                       className="w-full py-2.5 px-3 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
@@ -9419,6 +9653,23 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         textoConfirmar="Excluir Permanentemente"
         textoCancelar="Cancelar"
         carregando={excluindoProdutoModal}
+      />
+
+      {/* MODAL LEITOR DE CÓDIGO DE BARRAS VIA CÂMERA (ZXing + BarcodeDetector) */}
+      <ModalLeitorCodigoBarras
+        isOpen={Boolean(scannerAlvoMobile)}
+        onClose={() => setScannerAlvoMobile(null)}
+        tituloContexto={scannerAlvoMobile?.tipo === 'variacao' ? scannerAlvoMobile.rotulo : 'Produto Principal'}
+        onBarcodeDetected={(codigoLido) => {
+          const limpo = codigoLido.trim();
+          if (!limpo || !scannerAlvoMobile) return;
+          if (scannerAlvoMobile.tipo === 'produto') {
+            setFormData((prev) => ({ ...prev, codigoBarras: limpo }));
+          } else {
+            handleConfirmarEanVariacaoMobile(scannerAlvoMobile.idx, limpo, false);
+          }
+          setScannerAlvoMobile(null);
+        }}
       />
     </div>
   );

@@ -120,6 +120,12 @@ import { SpinnerPesquisandoIA } from './SpinnerPesquisandoIA';
 import { ModalDuvidaProdutoIA } from './ModalDuvidaProdutoIA';
 import { ModalProdutoDuplicado } from './ModalProdutoDuplicado';
 import { ModalEditorDescricaoComercial } from './ModalEditorDescricaoComercial';
+import { ModalLeitorCodigoBarras } from './ModalLeitorCodigoBarras';
+import {
+  encontrarEansDuplicados,
+  gerarProximoSkuLoja,
+  gerarSkusParaVariacoes
+} from '../utils/skuGenerator';
 import {
   buscarProdutoDuplicado,
   normalizarTextoProduto,
@@ -1127,6 +1133,14 @@ export const ProdutoCadastro: React.FC = () => {
   const [novoChipNivel2, setNovoChipNivel2] = useState<string>('');
   const [novaOpcaoNome, setNovaOpcaoNome] = useState<string>('');
   const [novaOpcaoEstoque, setNovaOpcaoEstoque] = useState<string>('');
+  const [gerandoSku, setGerandoSku] = useState<boolean>(false);
+  const [scannerAlvo, setScannerAlvo] = useState<
+    null | { tipo: 'produto' } | { tipo: 'variacao'; id: string; rotulo?: string }
+  >(null);
+
+  const skuPaiEditadoManualmenteRef = useRef<boolean>(false);
+  const skusVariacoesManuaisRef = useRef<Set<string>>(new Set());
+  const eanVariacoesInputRefs = useRef<Array<HTMLInputElement | null>>([]);
 
   const [unidadesLista, setUnidadesLista] = useState<Array<{ sigla: string; nome: string }>>(
     UNIDADES_PADRAO.map(u => ({ sigla: u.sigla, nome: u.nome }))
@@ -1354,6 +1368,8 @@ export const ProdutoCadastro: React.FC = () => {
     setNome('');
     setCodigoInterno('');
     setCodigoBarras('');
+    skuPaiEditadoManualmenteRef.current = false;
+    skusVariacoesManuaisRef.current = new Set();
     setCategoriaId('');
     setSubcategoriaId('');
     setSubSubcategoriaId('');
@@ -2032,6 +2048,7 @@ export const ProdutoCadastro: React.FC = () => {
           setNome(prod.nome || '');
           setCodigoInterno(prod.codigo_interno || '');
           setCodigoBarras(prod.codigo_barras || '');
+          skuPaiEditadoManualmenteRef.current = Boolean(prod.codigo_interno && prod.codigo_interno.trim());
           setCategoriaId(prod.categoria_id || '');
           const subLoaded = prod.subcategoria_id || (loja?.id ? obterSubcategoriaIdProduto(prod as any, loja.id) : '') || '';
           const subSubLoaded = (prod as any).sub_subcategoria_id || (loja?.id ? obterSubSubcategoriaIdProduto(prod as any, loja.id) : '') || '';
@@ -2183,6 +2200,11 @@ export const ProdutoCadastro: React.FC = () => {
           });
 
           if (prod.tem_variacoes && Array.isArray(prod.variacoes) && prod.variacoes.length > 0) {
+            skusVariacoesManuaisRef.current = new Set(
+              variacoesFormatadasLoad
+                .filter((v: any) => Boolean(v.sku && String(v.sku).trim()))
+                .map((v: any) => String(v.id))
+            );
             setTemVariacoes(true);
             setNomeTipoVariacao(prod.rotulo_variacao_1 || 'Opção');
             setTemSegundoNivelVariacao(temNivel2Carregado);
@@ -2418,11 +2440,11 @@ export const ProdutoCadastro: React.FC = () => {
           prod.tem_variacoes &&
           Array.isArray(prod.variacoes) &&
           prod.variacoes.length > 0
-            ? (prod.variacoes as any[]).map((v) => {
+            ? (prod.variacoes as any[]).map((v, idxClone) => {
                 const v1 = v.valor_variacao_1 || '';
                 const v2 = v.valor_variacao_2 || '';
                 return {
-                  id: '',
+                  id: `tmp_clone_${Date.now()}_${idxClone}`,
                   nome: v1,
                   valor2: v2,
                   combinacaoNome: v.combinacao_nome || gerarCombinacaoNome(v1, v2),
@@ -2522,52 +2544,91 @@ export const ProdutoCadastro: React.FC = () => {
     carregarProdutoClonagem();
   }, [ehEdicao, clonarId, loja?.id]);
 
-  // Sugerir Código Interno baseado nas iniciais da Categoria (Ex: Brinquedo Erótico -> BE0001)
+  // Sugestão automática de SKU inicial ao criar novo produto
+  useEffect(() => {
+    if (ehEdicao || clonarId || !loja?.id) return;
+    if (codigoInterno.trim() || skuPaiEditadoManualmenteRef.current) return;
+
+    let cancelado = false;
+    const catAtual = categorias.find((c) => c.id === categoriaId);
+    gerarProximoSkuLoja(loja.id, catAtual?.nome)
+      .then((skuSugerido) => {
+        if (cancelado || skuPaiEditadoManualmenteRef.current) return;
+        setCodigoInterno((prev) => (prev.trim() ? prev : skuSugerido));
+        setOpcoesVariacao((prev) => aplicarSkusSugeridosNaLista(skuSugerido, prev));
+        if (!nome.trim() && !codigoBarras.trim() && !precoVendaVarejo) {
+          setSnapshotInicial('');
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      cancelado = true;
+    };
+  }, [ehEdicao, clonarId, loja?.id]);
+
+  // Sugerir Código Interno baseado na Categoria (Ex: Fitness -> FIT-0001)
   const gerarCodigoInternoSugerido = async (catId: string, listaCategorias: Categoria[] = categorias) => {
-    if (!catId || !loja?.id) return;
+    if (!catId || !loja?.id || ehEdicao || skuPaiEditadoManualmenteRef.current) return;
     const cat = listaCategorias.find(c => c.id === catId);
     if (!cat || !cat.nome) return;
 
     try {
-      const palavras = cat.nome.trim().split(/\s+/).filter(Boolean);
-      let prefixo = '';
-      if (palavras.length === 1) {
-        prefixo = palavras[0].slice(0, 2).toUpperCase();
-      } else {
-        prefixo = (palavras[0][0] + palavras[1][0]).toUpperCase();
-      }
-      if (!prefixo || prefixo.length < 2) prefixo = 'PR';
-
-      const { data: produtosCat } = await supabase
-        .from('produtos')
-        .select('codigo_interno')
-        .eq('loja_id', loja.id)
-        .eq('categoria_id', catId);
-
-      let maxNumero = 0;
-      if (produtosCat && produtosCat.length > 0) {
-        produtosCat.forEach(p => {
-          if (p.codigo_interno && p.codigo_interno.startsWith(prefixo)) {
-            const numeroStr = p.codigo_interno.replace(prefixo, '');
-            const num = parseInt(numeroStr, 10);
-            if (!isNaN(num) && num > maxNumero) {
-              maxNumero = num;
-            }
-          }
-        });
-      }
-
-      const proximoNumero = maxNumero + 1;
-      const numeroFormatado = String(proximoNumero).padStart(4, '0');
-      const codigoSugerido = `${prefixo}${numeroFormatado}`;
-
-      if (!codigoInterno || codigoInterno.length < 3) {
-        setCodigoInterno(codigoSugerido);
+      const codigoSugerido = await gerarProximoSkuLoja(loja.id, cat.nome);
+      if (!skuPaiEditadoManualmenteRef.current) {
+        aplicarSkuPaiEReativo(codigoSugerido, false);
       }
     } catch (err) {
       console.warn('Não foi possível sugerir o código interno automaticamente:', err);
     }
   };
+
+  const aplicarSkusSugeridosNaLista = useCallback(
+    <T extends { id: string; nome: string; valor2?: string; sku?: string }>(
+      skuPaiValor: string,
+      lista: T[]
+    ): T[] => {
+      if (lista.length === 0) return lista;
+      const mapaSkus = gerarSkusParaVariacoes(
+        skuPaiValor,
+        lista.map((o) => ({ id: o.id, sku: o.sku, valor1: o.nome, valor2: o.valor2 })),
+        skusVariacoesManuaisRef.current
+      );
+      return lista.map((o) => {
+        const skuCalc = mapaSkus.get(o.id);
+        return skuCalc !== undefined ? { ...o, sku: skuCalc } : o;
+      });
+    },
+    []
+  );
+
+  const aplicarSkuPaiEReativo = (novoSkuPai: string, editadoPeloUsuario: boolean) => {
+    if (editadoPeloUsuario) {
+      skuPaiEditadoManualmenteRef.current = true;
+    }
+    setCodigoInterno(novoSkuPai);
+    setOpcoesVariacao((prev) => aplicarSkusSugeridosNaLista(novoSkuPai, prev));
+  };
+
+  const handleGerarSkuSobDemanda = async () => {
+    if (!loja?.id) return;
+    try {
+      setGerandoSku(true);
+      const catAtual = categorias.find((c) => c.id === categoriaId);
+      const skuSugerido = await gerarProximoSkuLoja(loja.id, catAtual?.nome);
+      skuPaiEditadoManualmenteRef.current = false;
+      aplicarSkuPaiEReativo(skuSugerido, false);
+    } catch {
+      mostrarAviso('Não foi possível gerar o código SKU automaticamente.');
+    } finally {
+      setGerandoSku(false);
+    }
+  };
+
+  const eansVariacoesDuplicados = useMemo(
+    () => encontrarEansDuplicados(opcoesVariacao),
+    [opcoesVariacao]
+  );
 
   const handleSelecionarCategoria = (catId: string) => {
     setCategoriaId(catId);
@@ -3346,10 +3407,11 @@ export const ProdutoCadastro: React.FC = () => {
       estoque: novaOpcaoEstoque || '0',
       precoVarejo: precoVendaVarejo || '0.00',
       precoAtacado: precoVendaAtacado || '0.00',
+      sku: '',
       barcode: ''
     };
 
-    const novasOpcoes = [...opcoesVariacao, novaOpcao];
+    const novasOpcoes = aplicarSkusSugeridosNaLista(codigoInterno, [...opcoesVariacao, novaOpcao]);
     setOpcoesVariacao(novasOpcoes);
     setNovaOpcaoNome('');
     setNovaOpcaoEstoque('');
@@ -3360,6 +3422,7 @@ export const ProdutoCadastro: React.FC = () => {
   };
 
   const handleRemoverOpcao = (id: string) => {
+    skusVariacoesManuaisRef.current.delete(id);
     const novasOpcoes = opcoesVariacao.filter(o => o.id !== id);
     setOpcoesVariacao(novasOpcoes);
     const somaTotal = novasOpcoes.reduce((acc, o) => acc + (Number(o.estoque) || 0), 0);
@@ -3378,11 +3441,51 @@ export const ProdutoCadastro: React.FC = () => {
     campo: 'estoque' | 'precoVarejo' | 'sku' | 'barcode',
     valor: string
   ) => {
-    const novasOpcoes = opcoesVariacao.map(o => o.id === id ? { ...o, [campo]: valor } : o);
+    const valorTratado =
+      campo === 'barcode'
+        ? valor.replace(/[\r\n]+/g, '')
+        : campo === 'sku'
+        ? valor.replace(/[\r\n]+/g, '').toUpperCase()
+        : valor;
+
+    if (campo === 'sku') {
+      if (valorTratado.trim()) {
+        skusVariacoesManuaisRef.current.add(id);
+      } else {
+        skusVariacoesManuaisRef.current.delete(id);
+      }
+    }
+
+    const novasOpcoes = opcoesVariacao.map(o => o.id === id ? { ...o, [campo]: valorTratado } : o);
     setOpcoesVariacao(novasOpcoes);
     if (campo === 'estoque') {
       const somaTotal = novasOpcoes.reduce((acc, o) => acc + (Number(o.estoque) || 0), 0);
       setQuantidadeEstoque(somaTotal.toString());
+    }
+  };
+
+  const handleConfirmarEanVariacao = (id: string, idx: number, valorBruto: string, avancarFoco: boolean) => {
+    const limpo = valorBruto.trim();
+    const atualizadas = opcoesVariacao.map((o) => (o.id === id ? { ...o, barcode: limpo } : o));
+    setOpcoesVariacao(atualizadas);
+
+    if (limpo) {
+      const duplicadoEmOutra = atualizadas.some(
+        (o) => o.id !== id && (o.barcode || '').trim() === limpo
+      );
+      if (duplicadoEmOutra) {
+        mostrarAviso(`O código de barras "${limpo}" já foi bipado em outra variação deste produto.`);
+      }
+    }
+
+    if (avancarFoco) {
+      const proximoInput = eanVariacoesInputRefs.current[idx + 1];
+      if (proximoInput) {
+        proximoInput.focus();
+        proximoInput.select();
+      } else {
+        eanVariacoesInputRefs.current[idx]?.blur();
+      }
     }
   };
 
@@ -3427,8 +3530,9 @@ export const ProdutoCadastro: React.FC = () => {
       })
     );
 
-    setOpcoesVariacao(matriz);
-    const somaTotal = matriz.reduce((acc, o) => acc + (Number(o.estoque) || 0), 0);
+    const matrizComSku = aplicarSkusSugeridosNaLista(codigoInterno, matriz);
+    setOpcoesVariacao(matrizComSku);
+    const somaTotal = matrizComSku.reduce((acc, o) => acc + (Number(o.estoque) || 0), 0);
     setQuantidadeEstoque(somaTotal.toString());
   };
 
@@ -4614,32 +4718,72 @@ export const ProdutoCadastro: React.FC = () => {
 
               {/* LINHA 2: Código Interno (SKU) */}
               <div className={`space-y-1 ${tipoItem === 'servico' && subcategoriasDisponiveis.length > 0 ? 'md:col-span-2' : ''}`}>
-                <div className="flex items-center justify-between">
+                <div className="flex items-center justify-between gap-2">
                   <label className="text-sm font-semibold text-black dark:text-slate-200">Código Interno (SKU)</label>
-                  {codigoInterno && (
-                    <span className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold">Sugerido p/ Categoria</span>
+                  {!ehEdicao && codigoInterno && (
+                    <span className="text-xs text-emerald-700 dark:text-emerald-400 font-semibold">
+                      {skuPaiEditadoManualmenteRef.current ? 'Personalizado' : 'Sugerido automaticamente'}
+                    </span>
                   )}
                 </div>
-                <input
-                  type="text"
-                  placeholder="Ex: BE0001"
-                  value={codigoInterno}
-                  onChange={(e) => setCodigoInterno(e.target.value)}
-                  className="w-full bg-white dark:bg-[#000000] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder-slate-400 rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500 uppercase font-mono"
-                />
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    placeholder="Ex: PRD-0001"
+                    value={codigoInterno}
+                    onChange={(e) => aplicarSkuPaiEReativo(e.target.value.replace(/[\r\n]+/g, '').toUpperCase(), true)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        e.stopPropagation();
+                      }
+                    }}
+                    className="flex-1 bg-white dark:bg-[#000000] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder-slate-400 rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500 uppercase font-mono"
+                  />
+                  {ehEdicao && !codigoInterno.trim() && (
+                    <button
+                      type="button"
+                      disabled={gerandoSku}
+                      onClick={() => { void handleGerarSkuSobDemanda(); }}
+                      className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-black dark:text-slate-100 border border-slate-300 dark:border-slate-700 text-xs font-bold transition cursor-pointer shrink-0 disabled:opacity-50"
+                      title="Gerar sugestão sequencial de SKU"
+                    >
+                      {gerandoSku ? 'Gerando...' : 'Gerar SKU'}
+                    </button>
+                  )}
+                </div>
               </div>
 
               {/* Código de Barras - Exibido apenas para Produto Físico */}
               {tipoItem === 'produto' && (
                 <div className="space-y-1">
                   <label className="text-sm font-semibold text-black dark:text-slate-200">Código de Barras (EAN / Leitor)</label>
-                  <input
-                    type="text"
-                    placeholder="Ex: 789123456789"
-                    value={codigoBarras}
-                    onChange={(e) => setCodigoBarras(e.target.value)}
-                    className="w-full bg-white dark:bg-[#000000] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder-slate-400 rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500 font-mono"
-                  />
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      placeholder="Bipe com leitor ou digite (Ex: 789123456789)"
+                      value={codigoBarras}
+                      onChange={(e) => setCodigoBarras(e.target.value.replace(/[\r\n]+/g, ''))}
+                      onBlur={() => setCodigoBarras((prev) => prev.trim())}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          setCodigoBarras((prev) => prev.trim());
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      className="flex-1 bg-white dark:bg-[#000000] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white placeholder-slate-400 rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500 font-mono"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setScannerAlvo({ tipo: 'produto' })}
+                      className="p-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 transition cursor-pointer shrink-0 flex items-center justify-center shadow-xs"
+                      title="Ler código de barras com a câmera"
+                    >
+                      <Camera className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
               )}
 
@@ -5766,66 +5910,112 @@ export const ProdutoCadastro: React.FC = () => {
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-[#000000]">
-                              {opcoesVariacao.map((opc) => (
-                                <tr key={opc.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40">
-                                  <td className="py-2.5 px-3">
-                                    <div className="flex items-center gap-2">
-                                      <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
-                                      <span className="font-bold text-black dark:text-slate-100">
-                                        {opc.combinacaoNome || gerarCombinacaoNome(opc.nome, opc.valor2)}
-                                      </span>
-                                    </div>
-                                  </td>
-                                  <td className="py-2 px-2 text-center">
-                                    <input
-                                      type="number"
-                                      min="0"
-                                      value={opc.estoque}
-                                      onChange={(e) => handleAtualizarCampoOpcao(opc.id, 'estoque', e.target.value)}
-                                      className="w-20 bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs text-center font-bold text-emerald-700 dark:text-emerald-400 focus:outline-none focus:border-emerald-600"
-                                    />
-                                  </td>
-                                  <td className="py-2 px-2 text-right">
-                                    <input
-                                      type="number"
-                                      step="0.01"
-                                      min="0"
-                                      value={opc.precoVarejo}
-                                      placeholder={precoVendaVarejo || '0.00'}
-                                      onChange={(e) => handleAtualizarCampoOpcao(opc.id, 'precoVarejo', e.target.value)}
-                                      className="w-24 bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs text-right font-bold text-black dark:text-white focus:outline-none focus:border-emerald-600"
-                                    />
-                                  </td>
-                                  <td className="py-2 px-2">
-                                    <input
-                                      type="text"
-                                      value={opc.sku || ''}
-                                      placeholder="SKU"
-                                      onChange={(e) => handleAtualizarCampoOpcao(opc.id, 'sku', e.target.value)}
-                                      className="w-24 bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-semibold text-black dark:text-white focus:outline-none focus:border-emerald-600"
-                                    />
-                                  </td>
-                                  <td className="py-2 px-2">
-                                    <input
-                                      type="text"
-                                      value={opc.barcode || ''}
-                                      placeholder="EAN / Código"
-                                      onChange={(e) => handleAtualizarCampoOpcao(opc.id, 'barcode', e.target.value)}
-                                      className="w-28 bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-semibold text-black dark:text-white focus:outline-none focus:border-emerald-600"
-                                    />
-                                  </td>
-                                  <td className="py-2 px-2 text-center">
-                                    <button
-                                      type="button"
-                                      onClick={() => handleRemoverOpcao(opc.id)}
-                                      className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
-                                      title="Remover combinação"
-                                    >
-                                      <Trash2 className="w-4 h-4" />
-                                    </button>
-                                  </td>
-                                </tr>
-                              ))}
+                              {opcoesVariacao.map((opc, idx) => {
+                                const eanLimpo = (opc.barcode || '').trim();
+                                const eanDuplicado = Boolean(eanLimpo && eansVariacoesDuplicados.has(eanLimpo));
+                                return (
+                                  <tr key={opc.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40">
+                                    <td className="py-2.5 px-3">
+                                      <div className="flex items-center gap-2">
+                                        <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+                                        <span className="font-bold text-black dark:text-slate-100">
+                                          {opc.combinacaoNome || gerarCombinacaoNome(opc.nome, opc.valor2)}
+                                        </span>
+                                      </div>
+                                    </td>
+                                    <td className="py-2 px-2 text-center">
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        value={opc.estoque}
+                                        onChange={(e) => handleAtualizarCampoOpcao(opc.id, 'estoque', e.target.value)}
+                                        className="w-20 bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs text-center font-bold text-emerald-700 dark:text-emerald-400 focus:outline-none focus:border-emerald-600"
+                                      />
+                                    </td>
+                                    <td className="py-2 px-2 text-right">
+                                      <input
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        value={opc.precoVarejo}
+                                        placeholder={precoVendaVarejo || '0.00'}
+                                        onChange={(e) => handleAtualizarCampoOpcao(opc.id, 'precoVarejo', e.target.value)}
+                                        className="w-24 bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs text-right font-bold text-black dark:text-white focus:outline-none focus:border-emerald-600"
+                                      />
+                                    </td>
+                                    <td className="py-2 px-2">
+                                      <input
+                                        type="text"
+                                        value={opc.sku || ''}
+                                        placeholder="SKU"
+                                        onChange={(e) => handleAtualizarCampoOpcao(opc.id, 'sku', e.target.value)}
+                                        onKeyDown={(e) => {
+                                          if (e.key === 'Enter') {
+                                            e.preventDefault();
+                                            e.stopPropagation();
+                                          }
+                                        }}
+                                        className="w-28 bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-mono font-semibold text-black dark:text-white uppercase focus:outline-none focus:border-emerald-600"
+                                      />
+                                    </td>
+                                    <td className="py-2 px-2">
+                                      <div className="space-y-1">
+                                        <div className="flex items-center gap-1.5">
+                                          <input
+                                            ref={(el) => { eanVariacoesInputRefs.current[idx] = el; }}
+                                            type="text"
+                                            value={opc.barcode || ''}
+                                            placeholder="EAN / Código"
+                                            onChange={(e) => handleAtualizarCampoOpcao(opc.id, 'barcode', e.target.value)}
+                                            onBlur={(e) => handleConfirmarEanVariacao(opc.id, idx, e.target.value, false)}
+                                            onKeyDown={(e) => {
+                                              if (e.key === 'Enter') {
+                                                e.preventDefault();
+                                                e.stopPropagation();
+                                                handleConfirmarEanVariacao(opc.id, idx, e.currentTarget.value, true);
+                                              }
+                                            }}
+                                            className={`w-28 sm:w-32 bg-white dark:bg-[#000000] border rounded-lg px-2 py-1 text-xs font-mono font-semibold text-black dark:text-white focus:outline-none ${
+                                              eanDuplicado
+                                                ? 'border-rose-500 ring-1 ring-rose-500/40'
+                                                : 'border-slate-300 dark:border-slate-700 focus:border-emerald-600'
+                                            }`}
+                                          />
+                                          <button
+                                            type="button"
+                                            onClick={() =>
+                                              setScannerAlvo({
+                                                tipo: 'variacao',
+                                                id: opc.id,
+                                                rotulo: opc.combinacaoNome || gerarCombinacaoNome(opc.nome, opc.valor2)
+                                              })
+                                            }
+                                            className="p-1.5 rounded-lg bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 transition cursor-pointer shrink-0"
+                                            title="Ler código de barras com a câmera"
+                                          >
+                                            <Camera className="w-3.5 h-3.5" />
+                                          </button>
+                                        </div>
+                                        {eanDuplicado && (
+                                          <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400 block">
+                                            EAN duplicado nesta grade
+                                          </span>
+                                        )}
+                                      </div>
+                                    </td>
+                                    <td className="py-2 px-2 text-center">
+                                      <button
+                                        type="button"
+                                        onClick={() => handleRemoverOpcao(opc.id)}
+                                        className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
+                                        title="Remover combinação"
+                                      >
+                                        <Trash2 className="w-4 h-4" />
+                                      </button>
+                                    </td>
+                                  </tr>
+                                );
+                              })}
                             </tbody>
                           </table>
                         </div>
@@ -5990,46 +6180,110 @@ export const ProdutoCadastro: React.FC = () => {
                         </div>
 
                         <div className="space-y-2">
-                          {opcoesVariacao.map((opc) => (
-                            <div
-                              key={opc.id}
-                              className="flex items-center justify-between bg-slate-50 dark:bg-[#000000] p-3 rounded-xl border border-slate-200 dark:border-slate-800 gap-3"
-                            >
-                              <div className="flex items-center gap-2.5">
-                                <SeletorFotoVariacao
-                                  valorUrl={opc.imagemUrl}
-                                  fotosGaleria={fotosUrls}
-                                  lojaId={loja?.id}
-                                  rotuloContexto={opc.nome}
-                                  onChange={(novaUrl) => handleAtualizarFotoOpcao(opc.id, novaUrl)}
-                                />
-                                <span className="text-sm font-bold text-black dark:text-slate-100">{opc.nome}</span>
-                              </div>
-
-                              <div className="flex items-center gap-3">
-                                <div className="flex items-center gap-1.5">
-                                  <span className="text-sm text-black dark:text-slate-300">Estoque:</span>
-                                  <input
-                                    type="number"
-                                    min="0"
-                                    value={opc.estoque}
-                                    onChange={(e) => handleAtualizarEstoqueOpcao(opc.id, e.target.value)}
-                                    className="w-16 bg-white dark:bg-[#000000] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-xs text-center font-bold text-emerald-700 dark:text-emerald-400 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500"
+                          {opcoesVariacao.map((opc, idx) => {
+                            const eanLimpo = (opc.barcode || '').trim();
+                            const eanDuplicado = Boolean(eanLimpo && eansVariacoesDuplicados.has(eanLimpo));
+                            return (
+                              <div
+                                key={opc.id}
+                                className="flex flex-col sm:flex-row sm:items-center justify-between bg-slate-50 dark:bg-[#000000] p-3 rounded-xl border border-slate-200 dark:border-slate-800 gap-3"
+                              >
+                                <div className="flex items-center gap-2.5">
+                                  <SeletorFotoVariacao
+                                    valorUrl={opc.imagemUrl}
+                                    fotosGaleria={fotosUrls}
+                                    lojaId={loja?.id}
+                                    rotuloContexto={opc.nome}
+                                    onChange={(novaUrl) => handleAtualizarFotoOpcao(opc.id, novaUrl)}
                                   />
-                                  <span className="text-sm text-black dark:text-slate-300">un</span>
+                                  <span className="text-sm font-bold text-black dark:text-slate-100">{opc.nome}</span>
                                 </div>
 
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoverOpcao(opc.id)}
-                                  className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
-                                  title="Remover opção"
-                                >
-                                  <Trash2 className="w-4 h-4" />
-                                </button>
+                                <div className="flex flex-wrap items-center gap-2.5">
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-xs text-black dark:text-slate-300">SKU:</span>
+                                    <input
+                                      type="text"
+                                      value={opc.sku || ''}
+                                      placeholder="SKU"
+                                      onChange={(e) => handleAtualizarCampoOpcao(opc.id, 'sku', e.target.value)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                        }
+                                      }}
+                                      className="w-28 bg-white dark:bg-[#000000] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-xs font-mono font-semibold text-black dark:text-white uppercase focus:outline-none focus:border-emerald-600"
+                                    />
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-xs text-black dark:text-slate-300">EAN:</span>
+                                    <input
+                                      ref={(el) => { eanVariacoesInputRefs.current[idx] = el; }}
+                                      type="text"
+                                      value={opc.barcode || ''}
+                                      placeholder="EAN / Código"
+                                      onChange={(e) => handleAtualizarCampoOpcao(opc.id, 'barcode', e.target.value)}
+                                      onBlur={(e) => handleConfirmarEanVariacao(opc.id, idx, e.target.value, false)}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') {
+                                          e.preventDefault();
+                                          e.stopPropagation();
+                                          handleConfirmarEanVariacao(opc.id, idx, e.currentTarget.value, true);
+                                        }
+                                      }}
+                                      className={`w-28 bg-white dark:bg-[#000000] border rounded-lg px-2 py-1 text-xs font-mono font-semibold text-black dark:text-white focus:outline-none ${
+                                        eanDuplicado
+                                          ? 'border-rose-500 ring-1 ring-rose-500/40'
+                                          : 'border-slate-200 dark:border-slate-800 focus:border-emerald-600'
+                                      }`}
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setScannerAlvo({
+                                          tipo: 'variacao',
+                                          id: opc.id,
+                                          rotulo: opc.nome
+                                        })
+                                      }
+                                      className="p-1.5 rounded-lg bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 transition cursor-pointer shrink-0"
+                                      title="Ler código de barras com a câmera"
+                                    >
+                                      <Camera className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+
+                                  <div className="flex items-center gap-1.5">
+                                    <span className="text-sm text-black dark:text-slate-300">Estoque:</span>
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      value={opc.estoque}
+                                      onChange={(e) => handleAtualizarEstoqueOpcao(opc.id, e.target.value)}
+                                      className="w-16 bg-white dark:bg-[#000000] border border-slate-200 dark:border-slate-800 rounded-lg px-2 py-1 text-xs text-center font-bold text-emerald-700 dark:text-emerald-400 focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500"
+                                    />
+                                    <span className="text-sm text-black dark:text-slate-300">un</span>
+                                  </div>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoverOpcao(opc.id)}
+                                    className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
+                                    title="Remover opção"
+                                  >
+                                    <Trash2 className="w-4 h-4" />
+                                  </button>
+                                </div>
+                                {eanDuplicado && (
+                                  <span className="text-[10px] font-bold text-rose-600 dark:text-rose-400">
+                                    EAN duplicado nesta grade
+                                  </span>
+                                )}
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                         </div>
                       </div>
                     ) : (
@@ -6893,6 +7147,24 @@ export const ProdutoCadastro: React.FC = () => {
         onMelhorarComIA={async (rascunhoAtual) => {
           descricaoEditadaManualRef.current = true;
           await handleMelhorarDescricaoComIA(rascunhoAtual);
+        }}
+      />
+
+      {/* Modal de Leitura de Código de Barras via Câmera */}
+      <ModalLeitorCodigoBarras
+        isOpen={Boolean(scannerAlvo)}
+        onClose={() => setScannerAlvo(null)}
+        tituloContexto={scannerAlvo?.tipo === 'variacao' ? scannerAlvo.rotulo : 'Produto Principal'}
+        onBarcodeDetected={(codigoLido) => {
+          const limpo = codigoLido.trim();
+          if (!limpo || !scannerAlvo) return;
+          if (scannerAlvo.tipo === 'produto') {
+            setCodigoBarras(limpo);
+          } else {
+            const idxVar = opcoesVariacao.findIndex((o) => o.id === scannerAlvo.id);
+            handleConfirmarEanVariacao(scannerAlvo.id, idxVar >= 0 ? idxVar : 0, limpo, false);
+          }
+          setScannerAlvo(null);
         }}
       />
 
