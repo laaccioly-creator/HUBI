@@ -111,6 +111,14 @@ import {
 } from './ProdutoCadastro';
 import { UNIDADES_PADRAO } from './CadastrosAuxiliares';
 import { formatarDataLocal, formatarHoraLocal, formatarDataHoraLocal } from '../utils/dateTime';
+import {
+  extrairChipsNivel,
+  gerarChaveCombinacao,
+  gerarCombinacaoNome,
+  gerarMatrizCartesiana,
+  normalizarChaveVariacao,
+  parsearEntradaChips
+} from '../utils/variacoesMatriz';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import {
@@ -334,6 +342,11 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const [detectandoDimensoes, setDetectandoDimensoes] = useState<boolean>(false);
   const [rotuloVariacao1, setRotuloVariacao1] = useState<string>('Tamanho');
   const [rotuloVariacao2, setRotuloVariacao2] = useState<string>('');
+  const [temSegundoNivelVariacaoMobile, setTemSegundoNivelVariacaoMobile] = useState<boolean>(false);
+  const [chipsNivel1Mobile, setChipsNivel1Mobile] = useState<string[]>([]);
+  const [chipsNivel2Mobile, setChipsNivel2Mobile] = useState<string[]>([]);
+  const [novoChipNivel1Mobile, setNovoChipNivel1Mobile] = useState<string>('');
+  const [novoChipNivel2Mobile, setNovoChipNivel2Mobile] = useState<string>('');
   const [modalEstoqueMinimoAberto, setModalEstoqueMinimoAberto] = useState<boolean>(false); // TELA012
   const [modalPublicCardAberto, setModalPublicCardAberto] = useState<boolean>(false); // TELA009
   const [modalCriarComIAAberto, setModalCriarComIAAberto] = useState<boolean>(false); // Criar / Preencher com IA completo
@@ -1483,6 +1496,11 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     };
     setRotuloVariacao1('Tamanho');
     setRotuloVariacao2('');
+    setTemSegundoNivelVariacaoMobile(false);
+    setChipsNivel1Mobile([]);
+    setChipsNivel2Mobile([]);
+    setNovoChipNivel1Mobile('');
+    setNovoChipNivel2Mobile('');
     setFormData(initialData);
     setSnapshotInicialForm(JSON.stringify(initialData));
     setAbaFormulario('cadastro');
@@ -2064,8 +2082,22 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           if (vincs) setFormData(prev => ({ ...prev, profissionaisHabilitadosIds: vincs.map(v => v.usuario_id) }));
         });
     }
+    const temNivel2Carregado = Boolean(
+      (p.rotulo_variacao_2 && String(p.rotulo_variacao_2).trim()) ||
+      (Array.isArray(p.variacoes) && p.variacoes.some((v) => v.valor_variacao_2 && String(v.valor_variacao_2).trim()))
+    );
     setRotuloVariacao1(p.rotulo_variacao_1 || 'Tamanho');
     setRotuloVariacao2(p.rotulo_variacao_2 || '');
+    setTemSegundoNivelVariacaoMobile(temNivel2Carregado);
+    if (temNivel2Carregado && Array.isArray(p.variacoes)) {
+      setChipsNivel1Mobile(extrairChipsNivel(p.variacoes.map((v) => v.valor_variacao_1)));
+      setChipsNivel2Mobile(extrairChipsNivel(p.variacoes.map((v) => v.valor_variacao_2)));
+    } else {
+      setChipsNivel1Mobile([]);
+      setChipsNivel2Mobile([]);
+    }
+    setNovoChipNivel1Mobile('');
+    setNovoChipNivel2Mobile('');
     setFormData(initialEditData);
     setSnapshotInicialForm(JSON.stringify(initialEditData));
     setAbaFormulario(aba);
@@ -2229,8 +2261,10 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
               ? formData.variacoes.reduce((acc, v) => acc + (Number(v.quantidade_estoque) || 0), 0)
               : formData.quantidadeEstoque),
         tem_variacoes: (isServico || formData.ehCombo) ? false : Boolean(formData.temVariacoes && formData.variacoes.length > 0),
-        rotulo_variacao_1: (!isServico && !formData.ehCombo && formData.temVariacoes) ? rotuloVariacao1 || 'Tamanho' : null,
-        rotulo_variacao_2: (!isServico && !formData.ehCombo && formData.temVariacoes && rotuloVariacao2.trim()) ? rotuloVariacao2.trim() : null,
+        rotulo_variacao_1: (!isServico && !formData.ehCombo && formData.temVariacoes) ? rotuloVariacao1.trim() || 'Tamanho' : null,
+        rotulo_variacao_2: (!isServico && !formData.ehCombo && formData.temVariacoes && temSegundoNivelVariacaoMobile && (rotuloVariacao2.trim() || formData.variacoes.some(v => (v.valor_variacao_2 || '').trim())))
+          ? (rotuloVariacao2.trim() || 'Atributo 2')
+          : null,
         eh_combo: Boolean(formData.ehCombo),
         exclusivo_combo: Boolean(formData.exclusivoCombo),
         data_validade: isServico ? null : (formData.dataValidade || null),
@@ -2398,12 +2432,12 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
 
         if (!isServico && (ehEdicaoMobile || (formData.temVariacoes && formData.variacoes.length > 0))) {
           const variacoesDelta = (formData.variacoes || []).map(v => {
-            const rot1 = (v.valor_variacao_1 || '').trim();
-            const rot2 = (v.valor_variacao_2 || '').trim();
-            const combNome = rot2 ? `${rot1} / ${rot2}` : rot1;
+            const rot1 = (v.valor_variacao_1 || '').trim() || 'Padrão';
+            const rot2 = temSegundoNivelVariacaoMobile ? (v.valor_variacao_2 || '').trim() : '';
+            const combNome = gerarCombinacaoNome(rot1, rot2);
             return {
               id: v.id || null,
-              valor_variacao_1: rot1 || 'Padrão',
+              valor_variacao_1: rot1,
               valor_variacao_2: rot2 || null,
               combinacao_nome: combNome || null,
               codigo_barras: v.codigo_barras || null,
@@ -2501,6 +2535,151 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       setMensagemFeedback({ texto: msg, tipo: 'erro' });
     } finally {
       setExcluindoProdutoModal(false);
+    }
+  };
+
+  // =========================================================================
+  // GRADE BIDIMENSIONAL DE VARIAÇÕES (2 NÍVEIS) NO MOBILE
+  // =========================================================================
+  const sincronizarMatrizMobile = (chips1: string[], chips2: string[]) => {
+    setFormData(prev => {
+      if (chips1.length === 0 || chips2.length === 0) {
+        return {
+          ...prev,
+          variacoes: [],
+          quantidadeEstoque: 0
+        };
+      }
+
+      const precoPadrao = parseFloat(prev.precoVenda.replace(',', '.')) || 0;
+      const matriz = gerarMatrizCartesiana<Partial<VariacaoProduto>>(
+        chips1,
+        chips2,
+        prev.variacoes,
+        (item) => gerarChaveCombinacao(item.valor_variacao_1 || '', item.valor_variacao_2 || ''),
+        (existente, v1, v2, combinacaoNome) => ({
+          ...existente,
+          valor_variacao_1: v1,
+          valor_variacao_2: v2,
+          combinacao_nome: combinacaoNome
+        }),
+        (v1, v2, combinacaoNome, idx) => ({
+          id: `tmp_${Date.now()}_${idx}`,
+          valor_variacao_1: v1,
+          valor_variacao_2: v2,
+          combinacao_nome: combinacaoNome,
+          quantidade_estoque: 0,
+          preco_venda_varejo: precoPadrao,
+          codigo_barras: '',
+          sku: ''
+        })
+      );
+
+      const somaEstoque = matriz.reduce((acc, item) => acc + (Number(item.quantidade_estoque) || 0), 0);
+      return {
+        ...prev,
+        variacoes: matriz,
+        quantidadeEstoque: somaEstoque
+      };
+    });
+  };
+
+  const handleAtivarSegundoNivelMobile = () => {
+    setTemSegundoNivelVariacaoMobile(true);
+    if (!rotuloVariacao1.trim()) {
+      setRotuloVariacao1('Tamanho');
+    }
+    if (!rotuloVariacao2.trim()) {
+      setRotuloVariacao2('Cor');
+    }
+
+    const chips1Base = chipsNivel1Mobile.length > 0
+      ? chipsNivel1Mobile
+      : extrairChipsNivel(formData.variacoes.map(v => v.valor_variacao_1));
+    const chips2Base = chipsNivel2Mobile.length > 0
+      ? chipsNivel2Mobile
+      : extrairChipsNivel(formData.variacoes.map(v => v.valor_variacao_2));
+
+    setChipsNivel1Mobile(chips1Base);
+    setChipsNivel2Mobile(chips2Base);
+
+    if (chips1Base.length > 0 && chips2Base.length > 0) {
+      sincronizarMatrizMobile(chips1Base, chips2Base);
+    }
+  };
+
+  const handleRemoverSegundoNivelMobile = () => {
+    setTemSegundoNivelVariacaoMobile(false);
+    setRotuloVariacao2('');
+    setChipsNivel2Mobile([]);
+    setNovoChipNivel2Mobile('');
+
+    setFormData(prev => {
+      const mapaUnico = new Map<string, Partial<VariacaoProduto>>();
+      for (const v of prev.variacoes) {
+        const v1 = (v.valor_variacao_1 || '').trim();
+        if (!v1) continue;
+        const chave = normalizarChaveVariacao(v1);
+        const existente = mapaUnico.get(chave);
+        if (!existente) {
+          mapaUnico.set(chave, {
+            ...v,
+            valor_variacao_1: v1,
+            valor_variacao_2: '',
+            combinacao_nome: v1
+          });
+        } else {
+          mapaUnico.set(chave, {
+            ...existente,
+            quantidade_estoque: (Number(existente.quantidade_estoque) || 0) + (Number(v.quantidade_estoque) || 0)
+          });
+        }
+      }
+      const colapsado = Array.from(mapaUnico.values());
+      const somaEstoque = colapsado.reduce((acc, item) => acc + (Number(item.quantidade_estoque) || 0), 0);
+      return {
+        ...prev,
+        variacoes: colapsado,
+        quantidadeEstoque: somaEstoque
+      };
+    });
+  };
+
+  const handleAdicionarChipsNivelMobile = (nivel: 1 | 2) => {
+    const texto = nivel === 1 ? novoChipNivel1Mobile : novoChipNivel2Mobile;
+    const novos = parsearEntradaChips(texto);
+    if (novos.length === 0) {
+      setMensagemFeedback({ texto: `Digite ao menos uma opção para o Nível ${nivel} (separe por vírgula).`, tipo: 'erro' });
+      return;
+    }
+
+    if (nivel === 1) {
+      const atualizados = extrairChipsNivel([...chipsNivel1Mobile, ...novos]);
+      setChipsNivel1Mobile(atualizados);
+      setNovoChipNivel1Mobile('');
+      if (atualizados.length > 0 && chipsNivel2Mobile.length > 0) {
+        sincronizarMatrizMobile(atualizados, chipsNivel2Mobile);
+      }
+    } else {
+      const atualizados = extrairChipsNivel([...chipsNivel2Mobile, ...novos]);
+      setChipsNivel2Mobile(atualizados);
+      setNovoChipNivel2Mobile('');
+      if (chipsNivel1Mobile.length > 0 && atualizados.length > 0) {
+        sincronizarMatrizMobile(chipsNivel1Mobile, atualizados);
+      }
+    }
+  };
+
+  const handleRemoverChipNivelMobile = (nivel: 1 | 2, chip: string) => {
+    const chaveAlvo = normalizarChaveVariacao(chip);
+    if (nivel === 1) {
+      const atualizados = chipsNivel1Mobile.filter(c => normalizarChaveVariacao(c) !== chaveAlvo);
+      setChipsNivel1Mobile(atualizados);
+      sincronizarMatrizMobile(atualizados, chipsNivel2Mobile);
+    } else {
+      const atualizados = chipsNivel2Mobile.filter(c => normalizarChaveVariacao(c) !== chaveAlvo);
+      setChipsNivel2Mobile(atualizados);
+      sincronizarMatrizMobile(chipsNivel1Mobile, atualizados);
     }
   };
 
@@ -6487,42 +6666,178 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
 
               {formData.temVariacoes && (
                 <div className="space-y-3.5 pt-2 border-t border-slate-100 dark:border-slate-800">
-                  {/* Atributos / Rótulos das Variações */}
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <label className="text-[10px] font-semibold uppercase block mb-1" style={{ color: temaCores.textoSecundario }}>
-                        1º Atributo (ex: Cor)
-                      </label>
-                      <input
-                        type="text"
-                        value={rotuloVariacao1}
-                        onChange={(e) => setRotuloVariacao1(e.target.value)}
-                        placeholder="Ex: Cor ou Tamanho"
-                        className="w-full px-3 py-2 rounded-xl border text-xs font-bold"
-                        style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput, color: temaCores.textoInput }}
-                      />
-                    </div>
-                    <div>
-                      <label className="text-[10px] font-semibold uppercase block mb-1" style={{ color: temaCores.textoSecundario }}>
-                        2º Atributo (Opcional)
-                      </label>
-                      <input
-                        type="text"
-                        value={rotuloVariacao2}
-                        onChange={(e) => setRotuloVariacao2(e.target.value)}
-                        placeholder="Ex: Tamanho ou Voltagem"
-                        className="w-full px-3 py-2 rounded-xl border text-xs font-bold"
-                        style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput, color: temaCores.textoInput }}
-                      />
-                    </div>
-                  </div>
+                  {temSegundoNivelVariacaoMobile ? (
+                    /* MODO 2 NÍVEIS (GRADE BIDIMENSIONAL) */
+                    <div className="space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-xl bg-slate-50 dark:bg-slate-900/70 border border-slate-200 dark:border-slate-800">
+                        <span className="text-xs font-black text-black bg-emerald-300 border border-emerald-400 px-2.5 py-0.5 rounded-lg uppercase">
+                          {rotuloVariacao1 || 'Nível 1'} × {rotuloVariacao2 || 'Nível 2'}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleRemoverSegundoNivelMobile}
+                          className="text-xs font-bold text-rose-600 dark:text-rose-400 hover:underline flex items-center gap-1 cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                          <span>Remover 2º nível</span>
+                        </button>
+                      </div>
 
-                  {/* Lista de Variações Cadastradas */}
+                      <div className="grid grid-cols-1 gap-2.5">
+                        <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2" style={{ backgroundColor: temaCores.bgCard }}>
+                          <label className="text-[11px] font-bold uppercase block" style={{ color: temaCores.textoSecundario }}>
+                            Rótulo 1 (ex: TAMANHO)
+                          </label>
+                          <input
+                            type="text"
+                            value={rotuloVariacao1}
+                            onChange={(e) => setRotuloVariacao1(e.target.value)}
+                            placeholder="Ex: TAMANHO"
+                            className="w-full px-3 py-2 rounded-xl border text-xs font-bold"
+                            style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput, color: temaCores.textoInput }}
+                          />
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={novoChipNivel1Mobile}
+                              onChange={(e) => setNovoChipNivel1Mobile(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAdicionarChipsNivelMobile(1);
+                                }
+                              }}
+                              placeholder="Opções Nível 1 (ex: P, M, G)"
+                              className="flex-1 px-3 py-2 rounded-xl border text-xs"
+                              style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput, color: temaCores.textoInput }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleAdicionarChipsNivelMobile(1)}
+                              className="px-3 py-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-xs flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Add</span>
+                            </button>
+                          </div>
+                          {chipsNivel1Mobile.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {chipsNivel1Mobile.map((chip) => (
+                                <span
+                                  key={chip}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-100 dark:bg-emerald-950/60 text-black dark:text-emerald-200 border border-emerald-400/70"
+                                >
+                                  <span>{chip}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoverChipNivelMobile(1, chip)}
+                                    className="hover:text-rose-600 cursor-pointer"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2" style={{ backgroundColor: temaCores.bgCard }}>
+                          <label className="text-[11px] font-bold uppercase block" style={{ color: temaCores.textoSecundario }}>
+                            Rótulo 2 (ex: COR, Voltagem)
+                          </label>
+                          <input
+                            type="text"
+                            value={rotuloVariacao2}
+                            onChange={(e) => setRotuloVariacao2(e.target.value)}
+                            placeholder="Ex: COR"
+                            className="w-full px-3 py-2 rounded-xl border text-xs font-bold"
+                            style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput, color: temaCores.textoInput }}
+                          />
+                          <div className="flex gap-2">
+                            <input
+                              type="text"
+                              value={novoChipNivel2Mobile}
+                              onChange={(e) => setNovoChipNivel2Mobile(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  handleAdicionarChipsNivelMobile(2);
+                                }
+                              }}
+                              placeholder="Opções Nível 2 (ex: Preto, Branco, Azul)"
+                              className="flex-1 px-3 py-2 rounded-xl border text-xs"
+                              style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput, color: temaCores.textoInput }}
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleAdicionarChipsNivelMobile(2)}
+                              className="px-3 py-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-xs flex items-center gap-1 shrink-0 cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Add</span>
+                            </button>
+                          </div>
+                          {chipsNivel2Mobile.length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {chipsNivel2Mobile.map((chip) => (
+                                <span
+                                  key={chip}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-200 dark:bg-slate-800 text-black dark:text-slate-100 border border-slate-300 dark:border-slate-700"
+                                >
+                                  <span>{chip}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoverChipNivelMobile(2, chip)}
+                                    className="hover:text-rose-600 cursor-pointer"
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    /* MODO 1 NÍVEL (FLUXO INTACTO) + BOTÃO PARA 2º NÍVEL */
+                    <div className="space-y-2.5">
+                      <div>
+                        <label className="text-[10px] font-semibold uppercase block mb-1" style={{ color: temaCores.textoSecundario }}>
+                          1º Atributo (ex: Cor, Tamanho)
+                        </label>
+                        <input
+                          type="text"
+                          value={rotuloVariacao1}
+                          onChange={(e) => setRotuloVariacao1(e.target.value)}
+                          placeholder="Ex: Cor ou Tamanho"
+                          className="w-full px-3 py-2 rounded-xl border text-xs font-bold"
+                          style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput, color: temaCores.textoInput }}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAtivarSegundoNivelMobile}
+                        className="w-full py-2 px-3 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Adicionar 2º nível de variação (ex: Cor, Voltagem...)</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Lista de Variações / Opções Cadastradas */}
                   <div className="space-y-2.5">
                     <div className="flex items-center justify-between text-sm font-semibold" style={{ color: temaCores.textoSecundario }}>
-                      <span>Opções ({formData.variacoes.length}):</span>
+                      <span>Opções cadastradas ({formData.variacoes.length}):</span>
                       <span>Estoque individual</span>
                     </div>
+
+                    {temSegundoNivelVariacaoMobile && formData.variacoes.length === 0 && (
+                      <div className="p-3 rounded-xl border border-dashed border-slate-300 dark:border-slate-700 text-xs text-center" style={{ color: temaCores.textoSecundario }}>
+                        Adicione pelo menos uma opção no Nível 1 e uma no Nível 2 acima para gerar a matriz de combinações.
+                      </div>
+                    )}
 
                     {formData.variacoes.map((v, idx) => (
                       <div
@@ -6531,51 +6846,44 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                         style={{ backgroundColor: temaCores.bgCard, borderColor: temaCores.bordaCard }}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <div className="flex-1 grid grid-cols-2 gap-2">
-                            <input
-                              type="text"
-                              value={v.valor_variacao_1 || ''}
-                              onChange={(e) => {
-                                const val = e.target.value;
-                                setFormData(prev => {
-                                  const list = [...prev.variacoes];
-                                  list[idx] = { ...list[idx], valor_variacao_1: val };
-                                  return { ...prev, variacoes: list };
-                                });
-                              }}
-                              placeholder={`Valor ${rotuloVariacao1 || '1'}`}
-                              className="px-2.5 py-1.5 rounded-lg border text-xs font-bold"
-                              style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput, color: temaCores.textoInput }}
-                            />
-                            {rotuloVariacao2.trim() ? (
+                          {temSegundoNivelVariacaoMobile ? (
+                            <div className="flex-1 flex flex-wrap items-center gap-1.5">
+                              <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+                              <span className="text-xs font-extrabold text-black dark:text-white">
+                                {v.combinacao_nome || gerarCombinacaoNome(v.valor_variacao_1 || '', v.valor_variacao_2)}
+                              </span>
+                            </div>
+                          ) : (
+                            <div className="flex-1 grid grid-cols-1 gap-2">
                               <input
                                 type="text"
-                                value={v.valor_variacao_2 || ''}
+                                value={v.valor_variacao_1 || ''}
                                 onChange={(e) => {
                                   const val = e.target.value;
                                   setFormData(prev => {
                                     const list = [...prev.variacoes];
-                                    list[idx] = { ...list[idx], valor_variacao_2: val };
+                                    list[idx] = { ...list[idx], valor_variacao_1: val, combinacao_nome: val };
                                     return { ...prev, variacoes: list };
                                   });
                                 }}
-                                placeholder={`Valor ${rotuloVariacao2}`}
+                                placeholder={`Valor ${rotuloVariacao1 || '1'}`}
                                 className="px-2.5 py-1.5 rounded-lg border text-xs font-bold"
                                 style={{ backgroundColor: temaCores.bgInput, borderColor: temaCores.bordaInput, color: temaCores.textoInput }}
                               />
-                            ) : (
-                              <div className="flex items-center text-sm leading-relaxed text-black dark:text-slate-300 italic px-1">
-                                Atributo único
-                              </div>
-                            )}
-                          </div>
+                            </div>
+                          )}
                           <button
                             type="button"
                             onClick={() => {
-                              setFormData(prev => ({
-                                ...prev,
-                                variacoes: prev.variacoes.filter((_, i) => i !== idx)
-                              }));
+                              setFormData(prev => {
+                                const filtradas = prev.variacoes.filter((_, i) => i !== idx);
+                                const somaEstoque = filtradas.reduce((acc, item) => acc + (Number(item.quantidade_estoque) || 0), 0);
+                                return {
+                                  ...prev,
+                                  variacoes: filtradas,
+                                  quantidadeEstoque: somaEstoque
+                                };
+                              });
                             }}
                             className="p-1.5 rounded-lg text-slate-400 hover:text-rose-500 hover:bg-rose-500/10 transition cursor-pointer"
                             title="Remover variação"
@@ -6762,30 +7070,32 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                     ))}
                   </div>
 
-                  {/* Botão + Adicionar Variação */}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const nova: Partial<VariacaoProduto> = {
-                        id: Date.now().toString(),
-                        valor_variacao_1: '',
-                        valor_variacao_2: '',
-                        combinacao_nome: '',
-                        quantidade_estoque: 0,
-                        preco_venda_varejo: parseFloat(formData.precoVenda.replace(',', '.')) || 0,
-                        codigo_barras: '',
-                        sku: ''
-                      };
-                      setFormData(prev => ({
-                        ...prev,
-                        variacoes: [...prev.variacoes, nova]
-                      }));
-                    }}
-                    className="w-full py-2.5 px-3 rounded-xl border border-dashed border-emerald-500/60 text-emerald-600 dark:text-emerald-400 font-bold text-xs flex items-center justify-center gap-1.5 hover:bg-emerald-500/10 transition cursor-pointer"
-                  >
-                    <Plus className="w-4 h-4" />
-                    <span>Adicionar Variação</span>
-                  </button>
+                  {/* Botão + Adicionar Variação (somente no modo 1 nível; no modo 2 níveis a matriz é automática pelos chips) */}
+                  {!temSegundoNivelVariacaoMobile && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const nova: Partial<VariacaoProduto> = {
+                          id: Date.now().toString(),
+                          valor_variacao_1: '',
+                          valor_variacao_2: '',
+                          combinacao_nome: '',
+                          quantidade_estoque: 0,
+                          preco_venda_varejo: parseFloat(formData.precoVenda.replace(',', '.')) || 0,
+                          codigo_barras: '',
+                          sku: ''
+                        };
+                        setFormData(prev => ({
+                          ...prev,
+                          variacoes: [...prev.variacoes, nova]
+                        }));
+                      }}
+                      className="w-full py-2.5 px-3 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Plus className="w-4 h-4" />
+                      <span>Adicionar Variação</span>
+                    </button>
+                  )}
 
                   {/* Resumo da soma de estoque das variações */}
                   {formData.variacoes.length > 0 && (

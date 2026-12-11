@@ -69,6 +69,14 @@ import { comboService } from '../services/comboService';
 import { logger } from '../services/loggerService';
 import { formatarDataLocal } from '../utils/dateTime';
 import {
+  extrairChipsNivel,
+  gerarChaveCombinacao,
+  gerarCombinacaoNome,
+  gerarMatrizCartesiana,
+  normalizarChaveVariacao,
+  parsearEntradaChips
+} from '../utils/variacoesMatriz';
+import {
   Categoria,
   Fornecedor,
   UnidadeMedida,
@@ -1094,18 +1102,27 @@ export const ProdutoCadastro: React.FC = () => {
   const [exibirCatalogo, setExibirCatalogo] = useState<boolean>(() => rascunhoSalvo?.exibirCatalogo ?? true);
   const [destaque, setDestaque] = useState<boolean>(() => rascunhoSalvo?.destaque ?? false);
 
-  // Variações Simplificadas
+  // Variações Simplificadas e Grade 2 Níveis
   const [temVariacoes, setTemVariacoes] = useState<boolean>(() => rascunhoSalvo?.temVariacoes ?? false);
   const [nomeTipoVariacao, setNomeTipoVariacao] = useState<string>(() => rascunhoSalvo?.nomeTipoVariacao || ''); // Ex: "Cor", "Tamanho", "Sabor"
+  const [temSegundoNivelVariacao, setTemSegundoNivelVariacao] = useState<boolean>(() => rascunhoSalvo?.temSegundoNivelVariacao ?? false);
+  const [nomeTipoVariacao2, setNomeTipoVariacao2] = useState<string>(() => rascunhoSalvo?.nomeTipoVariacao2 || ''); // Ex: "Cor", "Voltagem"
   const [etapaVariacao, setEtapaVariacao] = useState<number>(() => rascunhoSalvo?.etapaVariacao || 1); // 1: Nome do Tipo, 2: Opções e Estoques
   const [opcoesVariacao, setOpcoesVariacao] = useState<Array<{
     id: string;
     nome: string;
+    valor2?: string;
+    combinacaoNome?: string;
     estoque: string;
     precoVarejo: string;
     precoAtacado: string;
+    sku?: string;
     barcode: string;
   }>>(() => rascunhoSalvo?.opcoesVariacao || []);
+  const [opcoesNivel1Chips, setOpcoesNivel1Chips] = useState<string[]>(() => rascunhoSalvo?.opcoesNivel1Chips || []);
+  const [opcoesNivel2Chips, setOpcoesNivel2Chips] = useState<string[]>(() => rascunhoSalvo?.opcoesNivel2Chips || []);
+  const [novoChipNivel1, setNovoChipNivel1] = useState<string>('');
+  const [novoChipNivel2, setNovoChipNivel2] = useState<string>('');
   const [novaOpcaoNome, setNovaOpcaoNome] = useState<string>('');
   const [novaOpcaoEstoque, setNovaOpcaoEstoque] = useState<string>('');
 
@@ -1183,12 +1200,16 @@ export const ProdutoCadastro: React.FC = () => {
       fotoPrincipal: dados.fotoPrincipal || '',
       temVariacoes: Boolean(dados.temVariacoes),
       nomeTipoVariacao: dados.nomeTipoVariacao || 'Opção',
+      temSegundoNivelVariacao: Boolean(dados.temSegundoNivelVariacao),
+      nomeTipoVariacao2: dados.nomeTipoVariacao2 || '',
       opcoesVariacao: (dados.opcoesVariacao || []).map((v: any) => ({
         id: v.id || '',
         nome: (v.nome || '').trim(),
+        valor2: (v.valor2 || '').trim(),
         estoque: String(v.estoque || 0),
         precoVarejo: v.precoVarejo ? Number(v.precoVarejo).toFixed(2) : '',
         precoAtacado: v.precoAtacado ? Number(v.precoAtacado).toFixed(2) : '',
+        sku: (v.sku || '').trim(),
         barcode: v.barcode || ''
       }))
     });
@@ -1232,6 +1253,8 @@ export const ProdutoCadastro: React.FC = () => {
       fotoPrincipal,
       temVariacoes,
       nomeTipoVariacao,
+      temSegundoNivelVariacao,
+      nomeTipoVariacao2,
       opcoesVariacao
     });
   }, [
@@ -1272,6 +1295,8 @@ export const ProdutoCadastro: React.FC = () => {
     fotoPrincipal,
     temVariacoes,
     nomeTipoVariacao,
+    temSegundoNivelVariacao,
+    nomeTipoVariacao2,
     opcoesVariacao
   ]);
 
@@ -1385,9 +1410,16 @@ export const ProdutoCadastro: React.FC = () => {
     setProfissionaisHabilitadosIds([]);
     setTemVariacoes(false);
     setNomeTipoVariacao('');
+    setTemSegundoNivelVariacao(false);
+    setNomeTipoVariacao2('');
     setEtapaVariacao(1);
     setOpcoesVariacao([]);
+    setOpcoesNivel1Chips([]);
+    setOpcoesNivel2Chips([]);
+    setNovoChipNivel1('');
+    setNovoChipNivel2('');
     setNovaOpcaoNome('');
+    setNovaOpcaoEstoque('');
     setDadosMercado(null);
     setSucessoIAMsg(null);
     setSugestaoPrecoIAPendente(null);
@@ -1728,8 +1760,12 @@ export const ProdutoCadastro: React.FC = () => {
         abaterTaxaDomicilioAoFecharServico,
         temVariacoes,
         nomeTipoVariacao,
+        temSegundoNivelVariacao,
+        nomeTipoVariacao2,
         etapaVariacao,
         opcoesVariacao,
+        opcoesNivel1Chips,
+        opcoesNivel2Chips,
         fotosUrls,
         fotoPrincipal,
         dadosMercado,
@@ -1797,8 +1833,12 @@ export const ProdutoCadastro: React.FC = () => {
     destaque,
     temVariacoes,
     nomeTipoVariacao,
+    temSegundoNivelVariacao,
+    nomeTipoVariacao2,
     etapaVariacao,
     opcoesVariacao,
+    opcoesNivel1Chips,
+    opcoesNivel2Chips,
     fotosUrls,
     fotoPrincipal,
     dadosMercado
@@ -2118,19 +2158,40 @@ export const ProdutoCadastro: React.FC = () => {
           setFotosUrls(fotos);
           setFotoPrincipal(fotos[0] || '');
 
-          if (prod.tem_variacoes && Array.isArray(prod.variacoes) && prod.variacoes.length > 0) {
-            setTemVariacoes(true);
-            setNomeTipoVariacao(prod.rotulo_variacao_1 || 'Opção');
-            setEtapaVariacao(2);
-            const variacoesFormatadas = (prod.variacoes || []).map((v: any) => ({
+          const temNivel2Carregado = Boolean(
+            (prod.rotulo_variacao_2 && String(prod.rotulo_variacao_2).trim()) ||
+            (Array.isArray(prod.variacoes) && prod.variacoes.some((v: any) => v.valor_variacao_2 && String(v.valor_variacao_2).trim()))
+          );
+          const variacoesFormatadasLoad = (prod.variacoes || []).map((v: any) => {
+            const v1 = v.valor_variacao_1 || '';
+            const v2 = v.valor_variacao_2 || '';
+            return {
               id: v.id || '',
-              nome: v.valor_variacao_1 || '',
+              nome: v1,
+              valor2: v2,
+              combinacaoNome: v.combinacao_nome || gerarCombinacaoNome(v1, v2),
               estoque: String(v.quantidade_estoque || 0),
               precoVarejo: v.preco_venda_varejo ? Number(v.preco_venda_varejo).toFixed(2) : '',
               precoAtacado: v.preco_venda_atacado ? Number(v.preco_venda_atacado).toFixed(2) : '',
+              sku: v.sku || '',
               barcode: v.codigo_barras || ''
-            }));
-            setOpcoesVariacao(variacoesFormatadas);
+            };
+          });
+
+          if (prod.tem_variacoes && Array.isArray(prod.variacoes) && prod.variacoes.length > 0) {
+            setTemVariacoes(true);
+            setNomeTipoVariacao(prod.rotulo_variacao_1 || 'Opção');
+            setTemSegundoNivelVariacao(temNivel2Carregado);
+            setNomeTipoVariacao2(prod.rotulo_variacao_2 || '');
+            setEtapaVariacao(2);
+            setOpcoesVariacao(variacoesFormatadasLoad);
+            if (temNivel2Carregado) {
+              setOpcoesNivel1Chips(extrairChipsNivel(variacoesFormatadasLoad.map((v: any) => v.nome)));
+              setOpcoesNivel2Chips(extrairChipsNivel(variacoesFormatadasLoad.map((v: any) => v.valor2)));
+            } else {
+              setOpcoesNivel1Chips([]);
+              setOpcoesNivel2Chips([]);
+            }
           }
 
           const snapStr = gerarSnapshotProduto({
@@ -2170,14 +2231,9 @@ export const ProdutoCadastro: React.FC = () => {
             fotoPrincipal: fotosDb[0] || '',
             temVariacoes: Boolean(prod.tem_variacoes && Array.isArray(prod.variacoes) && prod.variacoes.length > 0),
             nomeTipoVariacao: prod.rotulo_variacao_1 || 'Opção',
-            opcoesVariacao: (prod.variacoes || []).map((v: any) => ({
-              id: v.id || '',
-              nome: v.valor_variacao_1 || '',
-              estoque: String(v.quantidade_estoque || 0),
-              precoVarejo: v.preco_venda_varejo ? Number(v.preco_venda_varejo).toFixed(2) : '',
-              precoAtacado: v.preco_venda_atacado ? Number(v.preco_venda_atacado).toFixed(2) : '',
-              barcode: v.codigo_barras || ''
-            }))
+            temSegundoNivelVariacao: temNivel2Carregado,
+            nomeTipoVariacao2: prod.rotulo_variacao_2 || '',
+            opcoesVariacao: variacoesFormatadasLoad
           });
           setSnapshotInicial(snapStr);
           setTemAlteracoesNaoSalvas(false);
@@ -2348,32 +2404,56 @@ export const ProdutoCadastro: React.FC = () => {
           setProfissionaisHabilitadosIds([]);
         }
 
+        const temNivel2Clone = Boolean(
+          (prod.rotulo_variacao_2 && String(prod.rotulo_variacao_2).trim()) ||
+          (Array.isArray(prod.variacoes) && prod.variacoes.some((v: any) => v.valor_variacao_2 && String(v.valor_variacao_2).trim()))
+        );
         const variacoesClonadas =
           prod.tipo_item !== 'servico' &&
           !prodEhCombo &&
           prod.tem_variacoes &&
           Array.isArray(prod.variacoes) &&
           prod.variacoes.length > 0
-            ? (prod.variacoes as any[]).map((v) => ({
-                id: '',
-                nome: v.valor_variacao_1 || '',
-                estoque: '0',
-                precoVarejo: v.preco_venda_varejo ? Number(v.preco_venda_varejo).toFixed(2) : '',
-                precoAtacado: v.preco_venda_atacado ? Number(v.preco_venda_atacado).toFixed(2) : '',
-                barcode: ''
-              }))
+            ? (prod.variacoes as any[]).map((v) => {
+                const v1 = v.valor_variacao_1 || '';
+                const v2 = v.valor_variacao_2 || '';
+                return {
+                  id: '',
+                  nome: v1,
+                  valor2: v2,
+                  combinacaoNome: v.combinacao_nome || gerarCombinacaoNome(v1, v2),
+                  estoque: '0',
+                  precoVarejo: v.preco_venda_varejo ? Number(v.preco_venda_varejo).toFixed(2) : '',
+                  precoAtacado: v.preco_venda_atacado ? Number(v.preco_venda_atacado).toFixed(2) : '',
+                  sku: '',
+                  barcode: ''
+                };
+              })
             : [];
 
         if (variacoesClonadas.length > 0) {
           setTemVariacoes(true);
           setNomeTipoVariacao(prod.rotulo_variacao_1 || 'Opção');
+          setTemSegundoNivelVariacao(temNivel2Clone);
+          setNomeTipoVariacao2(prod.rotulo_variacao_2 || '');
           setEtapaVariacao(2);
           setOpcoesVariacao(variacoesClonadas);
+          if (temNivel2Clone) {
+            setOpcoesNivel1Chips(extrairChipsNivel(variacoesClonadas.map((v) => v.nome)));
+            setOpcoesNivel2Chips(extrairChipsNivel(variacoesClonadas.map((v) => v.valor2)));
+          } else {
+            setOpcoesNivel1Chips([]);
+            setOpcoesNivel2Chips([]);
+          }
         } else {
           setTemVariacoes(false);
           setNomeTipoVariacao('');
+          setTemSegundoNivelVariacao(false);
+          setNomeTipoVariacao2('');
           setEtapaVariacao(1);
           setOpcoesVariacao([]);
+          setOpcoesNivel1Chips([]);
+          setOpcoesNivel2Chips([]);
         }
 
         setNomeOrigemClone(nomeOriginal);
@@ -2415,6 +2495,8 @@ export const ProdutoCadastro: React.FC = () => {
           fotoPrincipal: '',
           temVariacoes: variacoesClonadas.length > 0,
           nomeTipoVariacao: prod.rotulo_variacao_1 || 'Opção',
+          temSegundoNivelVariacao: variacoesClonadas.length > 0 && temNivel2Clone,
+          nomeTipoVariacao2: variacoesClonadas.length > 0 ? (prod.rotulo_variacao_2 || '') : '',
           opcoesVariacao: variacoesClonadas
         });
         setSnapshotInicial(snapStr);
@@ -3286,6 +3368,153 @@ export const ProdutoCadastro: React.FC = () => {
     setQuantidadeEstoque(somaTotal.toString());
   };
 
+  const handleAtualizarCampoOpcao = (
+    id: string,
+    campo: 'estoque' | 'precoVarejo' | 'sku' | 'barcode',
+    valor: string
+  ) => {
+    const novasOpcoes = opcoesVariacao.map(o => o.id === id ? { ...o, [campo]: valor } : o);
+    setOpcoesVariacao(novasOpcoes);
+    if (campo === 'estoque') {
+      const somaTotal = novasOpcoes.reduce((acc, o) => acc + (Number(o.estoque) || 0), 0);
+      setQuantidadeEstoque(somaTotal.toString());
+    }
+  };
+
+  const sincronizarMatriz2Niveis = (chips1: string[], chips2: string[]) => {
+    if (chips1.length === 0 || chips2.length === 0) {
+      setOpcoesVariacao([]);
+      setQuantidadeEstoque('0');
+      return;
+    }
+
+    const matriz = gerarMatrizCartesiana(
+      chips1,
+      chips2,
+      opcoesVariacao,
+      (item) => gerarChaveCombinacao(item.nome, item.valor2 || ''),
+      (existente, v1, v2, combinacaoNome) => ({
+        ...existente,
+        nome: v1,
+        valor2: v2,
+        combinacaoNome
+      }),
+      (v1, v2, combinacaoNome, idx) => ({
+        id: `tmp_${Date.now()}_${idx}`,
+        nome: v1,
+        valor2: v2,
+        combinacaoNome,
+        estoque: '0',
+        precoVarejo: precoVendaVarejo || '0.00',
+        precoAtacado: precoVendaAtacado || '',
+        sku: '',
+        barcode: ''
+      })
+    );
+
+    setOpcoesVariacao(matriz);
+    const somaTotal = matriz.reduce((acc, o) => acc + (Number(o.estoque) || 0), 0);
+    setQuantidadeEstoque(somaTotal.toString());
+  };
+
+  const handleAtivarSegundoNivel = () => {
+    setTemSegundoNivelVariacao(true);
+    setEtapaVariacao(2);
+    if (!nomeTipoVariacao.trim()) {
+      setNomeTipoVariacao('Tamanho');
+    }
+    if (!nomeTipoVariacao2.trim()) {
+      setNomeTipoVariacao2('Cor');
+    }
+
+    const chips1Base = opcoesNivel1Chips.length > 0
+      ? opcoesNivel1Chips
+      : extrairChipsNivel(opcoesVariacao.map(o => o.nome));
+    const chips2Base = opcoesNivel2Chips.length > 0
+      ? opcoesNivel2Chips
+      : extrairChipsNivel(opcoesVariacao.map(o => o.valor2));
+
+    setOpcoesNivel1Chips(chips1Base);
+    setOpcoesNivel2Chips(chips2Base);
+
+    if (chips1Base.length > 0 && chips2Base.length > 0) {
+      sincronizarMatriz2Niveis(chips1Base, chips2Base);
+    }
+  };
+
+  const handleRemoverSegundoNivel = () => {
+    setTemSegundoNivelVariacao(false);
+    setNomeTipoVariacao2('');
+    setOpcoesNivel2Chips([]);
+    setNovoChipNivel2('');
+
+    const mapaUnico = new Map<string, typeof opcoesVariacao[number]>();
+    for (const opc of opcoesVariacao) {
+      const v1 = (opc.nome || '').trim();
+      if (!v1) continue;
+      const chave = normalizarChaveVariacao(v1);
+      const existente = mapaUnico.get(chave);
+      if (!existente) {
+        mapaUnico.set(chave, {
+          ...opc,
+          nome: v1,
+          valor2: '',
+          combinacaoNome: v1
+        });
+      } else {
+        const estoqueSomado = (Number(existente.estoque) || 0) + (Number(opc.estoque) || 0);
+        mapaUnico.set(chave, {
+          ...existente,
+          estoque: String(estoqueSomado)
+        });
+      }
+    }
+
+    const colapsado = Array.from(mapaUnico.values());
+    setOpcoesVariacao(colapsado);
+    const somaTotal = colapsado.reduce((acc, o) => acc + (Number(o.estoque) || 0), 0);
+    setQuantidadeEstoque(somaTotal.toString());
+  };
+
+  const handleAdicionarChipsNivel = (nivel: 1 | 2) => {
+    const texto = nivel === 1 ? novoChipNivel1 : novoChipNivel2;
+    const novos = parsearEntradaChips(texto);
+    if (novos.length === 0) {
+      mostrarAviso(`Digite ao menos uma opção para o Nível ${nivel} (ex: separe por vírgula).`);
+      return;
+    }
+
+    const atuais = nivel === 1 ? opcoesNivel1Chips : opcoesNivel2Chips;
+    const atualizados = extrairChipsNivel([...atuais, ...novos]);
+
+    if (nivel === 1) {
+      setOpcoesNivel1Chips(atualizados);
+      setNovoChipNivel1('');
+      if (atualizados.length > 0 && opcoesNivel2Chips.length > 0) {
+        sincronizarMatriz2Niveis(atualizados, opcoesNivel2Chips);
+      }
+    } else {
+      setOpcoesNivel2Chips(atualizados);
+      setNovoChipNivel2('');
+      if (opcoesNivel1Chips.length > 0 && atualizados.length > 0) {
+        sincronizarMatriz2Niveis(opcoesNivel1Chips, atualizados);
+      }
+    }
+  };
+
+  const handleRemoverChipNivel = (nivel: 1 | 2, chip: string) => {
+    const chaveAlvo = normalizarChaveVariacao(chip);
+    if (nivel === 1) {
+      const atualizados = opcoesNivel1Chips.filter(c => normalizarChaveVariacao(c) !== chaveAlvo);
+      setOpcoesNivel1Chips(atualizados);
+      sincronizarMatriz2Niveis(atualizados, opcoesNivel2Chips);
+    } else {
+      const atualizados = opcoesNivel2Chips.filter(c => normalizarChaveVariacao(c) !== chaveAlvo);
+      setOpcoesNivel2Chips(atualizados);
+      sincronizarMatriz2Niveis(opcoesNivel1Chips, atualizados);
+    }
+  };
+
   const executarSalvamentoProduto = async (
     ignorarDuplicidade = false,
     opcoes?: {
@@ -3416,8 +3645,12 @@ export const ProdutoCadastro: React.FC = () => {
         quantidade_estoque: tipoItem === 'servico' ? 0 : estoqueFinal,
         estoque_minimo_alerta: tipoItem === 'servico' ? 0 : (Number(estoqueMinimoAlerta) || 0),
         tem_variacoes: (tipoItem === 'servico' || ehCombo) ? false : (temVariacoes && opcoesVariacao.length > 0),
-        rotulo_variacao_1: (tipoItem === 'servico' || ehCombo) ? null : (temVariacoes ? nomeTipoVariacao || 'Opção' : null),
-        rotulo_variacao_2: null,
+        rotulo_variacao_1: (tipoItem === 'servico' || ehCombo) ? null : (temVariacoes ? nomeTipoVariacao.trim() || 'Opção' : null),
+        rotulo_variacao_2: (tipoItem === 'servico' || ehCombo)
+          ? null
+          : (temVariacoes && temSegundoNivelVariacao
+              ? (nomeTipoVariacao2.trim() || (opcoesVariacao.some(v => (v.valor2 || '').trim()) ? 'Atributo 2' : null))
+              : null),
         eh_combo: ehCombo,
         exclusivo_combo: Boolean(exclusivoCombo),
         data_validade: dataValidade || null,
@@ -3536,17 +3769,24 @@ export const ProdutoCadastro: React.FC = () => {
         const tarefasRelacionais: Array<Promise<{ erroTitulo?: string; erroMsg?: string }>> = [];
 
         if (tipoItem !== 'servico' && (ehEdicao || (temVariacoes && opcoesVariacao.length > 0))) {
-          const variacoesDelta = opcoesVariacao.map(v => ({
-            id: v.id || null,
-            valor_variacao_1: v.nome,
-            valor_variacao_2: null,
-            codigo_barras: v.barcode || null,
-            preco_venda_varejo: Number(v.precoVarejo) || precoVendaEfetivo,
-            preco_venda_atacado: atacadoLojaAtivo && v.precoAtacado ? Number(v.precoAtacado) : null,
-            quantidade_estoque: Number(v.estoque) || 0,
-            estoque_minimo_alerta: Number(estoqueMinimoAlerta) || 0,
-            ativo: true
-          }));
+          const variacoesDelta = opcoesVariacao.map(v => {
+            const v1 = (v.nome || '').trim() || 'Padrão';
+            const v2 = temSegundoNivelVariacao ? ((v.valor2 || '').trim() || null) : null;
+            const combNome = v2 ? gerarCombinacaoNome(v1, v2) : v1;
+            return {
+              id: v.id || null,
+              valor_variacao_1: v1,
+              valor_variacao_2: v2,
+              combinacao_nome: combNome,
+              sku: (v.sku || '').trim() || null,
+              codigo_barras: (v.barcode || '').trim() || null,
+              preco_venda_varejo: Number(v.precoVarejo) || precoVendaEfetivo,
+              preco_venda_atacado: atacadoLojaAtivo && v.precoAtacado ? Number(v.precoAtacado) : null,
+              quantidade_estoque: Number(v.estoque) || 0,
+              estoque_minimo_alerta: Number(estoqueMinimoAlerta) || 0,
+              ativo: true
+            };
+          });
           tarefasRelacionais.push(
             ProdutoService.sincronizarVariacoesDelta(
               loja.id,
@@ -5276,8 +5516,261 @@ export const ProdutoCadastro: React.FC = () => {
 
             {temVariacoes && (
               <div className="space-y-4 pt-4 border-t border-slate-200 dark:border-[#1E293B] animate-in fade-in">
-                {/* ETAPA 1: Definir o Nome do Tipo da Variação */}
-                {etapaVariacao === 1 ? (
+                {temSegundoNivelVariacao ? (
+                  /* GRADE BIDIMENSIONAL (2 NÍVEIS DE VARIAÇÃO) */
+                  <div className="space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-[#000000] px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-800">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-black dark:text-slate-200">Grade 2 Níveis:</span>
+                        <span className="text-xs font-black text-black bg-emerald-300 border border-emerald-400 px-2.5 py-0.5 rounded-lg uppercase tracking-wide">
+                          {nomeTipoVariacao || 'Nível 1'} × {nomeTipoVariacao2 || 'Nível 2'}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleRemoverSegundoNivel}
+                        className="text-xs font-bold text-rose-700 dark:text-rose-400 hover:underline cursor-pointer flex items-center gap-1"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Remover 2º nível (voltar para 1 eixo)</span>
+                      </button>
+                    </div>
+
+                    {/* Rótulos dos 2 Níveis */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-2.5">
+                        <label className="text-xs font-bold uppercase tracking-wide text-black dark:text-slate-200 block">
+                          Rótulo 1 (ex: TAMANHO)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Ex: TAMANHO"
+                          value={nomeTipoVariacao}
+                          onChange={(e) => setNomeTipoVariacao(e.target.value)}
+                          className="w-full bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 focus:border-emerald-600 rounded-xl px-3.5 py-2 text-xs font-bold text-black dark:text-white placeholder-slate-400 focus:outline-none"
+                        />
+
+                        <label className="text-xs font-semibold text-black dark:text-slate-300 block pt-1">
+                          Opções do Nível 1 (separe por vírgula ou adicione uma a uma)
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            placeholder="Ex: P, M, G"
+                            value={novoChipNivel1}
+                            onChange={(e) => setNovoChipNivel1(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAdicionarChipsNivel(1);
+                              }
+                            }}
+                            className="flex-1 bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 focus:border-emerald-600 rounded-xl px-3 py-2 text-xs text-black dark:text-white placeholder-slate-400 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAdicionarChipsNivel(1)}
+                            className="px-3.5 py-2 bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-xs rounded-xl transition cursor-pointer flex items-center gap-1 shrink-0"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Adicionar</span>
+                          </button>
+                        </div>
+
+                        {opcoesNivel1Chips.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {opcoesNivel1Chips.map((chip) => (
+                              <span
+                                key={chip}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-emerald-100 dark:bg-emerald-950/60 text-black dark:text-emerald-200 border border-emerald-400/70"
+                              >
+                                <span>{chip}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoverChipNivel(1, chip)}
+                                  className="text-black/70 dark:text-emerald-300 hover:text-rose-700 cursor-pointer"
+                                  title={`Remover ${chip}`}
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 space-y-2.5">
+                        <label className="text-xs font-bold uppercase tracking-wide text-black dark:text-slate-200 block">
+                          Rótulo 2 (ex: COR, Voltagem)
+                        </label>
+                        <input
+                          type="text"
+                          placeholder="Ex: COR"
+                          value={nomeTipoVariacao2}
+                          onChange={(e) => setNomeTipoVariacao2(e.target.value)}
+                          className="w-full bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 focus:border-emerald-600 rounded-xl px-3.5 py-2 text-xs font-bold text-black dark:text-white placeholder-slate-400 focus:outline-none"
+                        />
+
+                        <label className="text-xs font-semibold text-black dark:text-slate-300 block pt-1">
+                          Opções do Nível 2 (separe por vírgula ou adicione uma a uma)
+                        </label>
+                        <div className="flex gap-2">
+                          <input
+                            type="text"
+                            placeholder="Ex: Preto, Branco, Azul"
+                            value={novoChipNivel2}
+                            onChange={(e) => setNovoChipNivel2(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                handleAdicionarChipsNivel(2);
+                              }
+                            }}
+                            className="flex-1 bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 focus:border-emerald-600 rounded-xl px-3 py-2 text-xs text-black dark:text-white placeholder-slate-400 focus:outline-none"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => handleAdicionarChipsNivel(2)}
+                            className="px-3.5 py-2 bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-xs rounded-xl transition cursor-pointer flex items-center gap-1 shrink-0"
+                          >
+                            <Plus className="w-3.5 h-3.5" />
+                            <span>Adicionar</span>
+                          </button>
+                        </div>
+
+                        {opcoesNivel2Chips.length > 0 && (
+                          <div className="flex flex-wrap gap-1.5 pt-1">
+                            {opcoesNivel2Chips.map((chip) => (
+                              <span
+                                key={chip}
+                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-200 dark:bg-slate-800 text-black dark:text-slate-100 border border-slate-300 dark:border-slate-700"
+                              >
+                                <span>{chip}</span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoverChipNivel(2, chip)}
+                                  className="text-black/70 dark:text-slate-300 hover:text-rose-700 cursor-pointer"
+                                  title={`Remover ${chip}`}
+                                >
+                                  <X className="w-3 h-3" />
+                                </button>
+                              </span>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Tabela de Matriz Cartesiana: Opções Cadastradas */}
+                    {opcoesVariacao.length > 0 ? (
+                      <div className="space-y-2">
+                        <div className="flex items-center justify-between text-sm text-black dark:text-slate-200 px-1">
+                          <span className="font-bold">Opções cadastradas ({opcoesVariacao.length}):</span>
+                          <span className="text-xs font-semibold text-slate-700 dark:text-slate-400">
+                            {nomeTipoVariacao || 'Nível 1'} × {nomeTipoVariacao2 || 'Nível 2'}
+                          </span>
+                        </div>
+
+                        <div className="overflow-x-auto rounded-xl border border-slate-200 dark:border-slate-800">
+                          <table className="w-full text-left border-collapse text-xs">
+                            <thead>
+                              <tr className="bg-slate-100 dark:bg-slate-900/90 text-black dark:text-slate-200 border-b border-slate-200 dark:border-slate-800">
+                                <th className="py-2.5 px-3 font-bold">Combinação</th>
+                                <th className="py-2.5 px-2 font-bold text-center">Estoque</th>
+                                <th className="py-2.5 px-2 font-bold text-right">Preço Varejo (R$)</th>
+                                <th className="py-2.5 px-2 font-bold">SKU</th>
+                                <th className="py-2.5 px-2 font-bold">EAN / Barras</th>
+                                <th className="py-2.5 px-2 font-bold text-center">Ação</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-200 dark:divide-slate-800 bg-white dark:bg-[#000000]">
+                              {opcoesVariacao.map((opc) => (
+                                <tr key={opc.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-900/40">
+                                  <td className="py-2.5 px-3">
+                                    <div className="flex items-center gap-2">
+                                      <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>
+                                      <span className="font-bold text-black dark:text-slate-100">
+                                        {opc.combinacaoNome || gerarCombinacaoNome(opc.nome, opc.valor2)}
+                                      </span>
+                                    </div>
+                                  </td>
+                                  <td className="py-2 px-2 text-center">
+                                    <input
+                                      type="number"
+                                      min="0"
+                                      value={opc.estoque}
+                                      onChange={(e) => handleAtualizarCampoOpcao(opc.id, 'estoque', e.target.value)}
+                                      className="w-20 bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs text-center font-bold text-emerald-700 dark:text-emerald-400 focus:outline-none focus:border-emerald-600"
+                                    />
+                                  </td>
+                                  <td className="py-2 px-2 text-right">
+                                    <input
+                                      type="number"
+                                      step="0.01"
+                                      min="0"
+                                      value={opc.precoVarejo}
+                                      placeholder={precoVendaVarejo || '0.00'}
+                                      onChange={(e) => handleAtualizarCampoOpcao(opc.id, 'precoVarejo', e.target.value)}
+                                      className="w-24 bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs text-right font-bold text-black dark:text-white focus:outline-none focus:border-emerald-600"
+                                    />
+                                  </td>
+                                  <td className="py-2 px-2">
+                                    <input
+                                      type="text"
+                                      value={opc.sku || ''}
+                                      placeholder="SKU"
+                                      onChange={(e) => handleAtualizarCampoOpcao(opc.id, 'sku', e.target.value)}
+                                      className="w-24 bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-semibold text-black dark:text-white focus:outline-none focus:border-emerald-600"
+                                    />
+                                  </td>
+                                  <td className="py-2 px-2">
+                                    <input
+                                      type="text"
+                                      value={opc.barcode || ''}
+                                      placeholder="EAN / Código"
+                                      onChange={(e) => handleAtualizarCampoOpcao(opc.id, 'barcode', e.target.value)}
+                                      className="w-28 bg-white dark:bg-[#000000] border border-slate-300 dark:border-slate-700 rounded-lg px-2 py-1 text-xs font-semibold text-black dark:text-white focus:outline-none focus:border-emerald-600"
+                                    />
+                                  </td>
+                                  <td className="py-2 px-2 text-center">
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoverOpcao(opc.id)}
+                                      className="p-1.5 rounded-lg text-slate-500 dark:text-slate-400 hover:text-rose-600 hover:bg-rose-50 dark:hover:bg-rose-500/10 transition cursor-pointer"
+                                      title="Remover combinação"
+                                    >
+                                      <Trash2 className="w-4 h-4" />
+                                    </button>
+                                  </td>
+                                </tr>
+                              ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="text-center p-4 bg-slate-50 dark:bg-[#000000] rounded-xl border border-dashed border-slate-300 dark:border-slate-800 text-sm leading-relaxed text-black dark:text-slate-300">
+                        Adicione pelo menos uma opção no Nível 1 e uma opção no Nível 2 acima para gerar automaticamente a matriz de combinações.
+                      </div>
+                    )}
+
+                    {/* Resumo de Conferência de Estoque (2 Níveis) */}
+                    {opcoesVariacao.length > 0 && (
+                      <div className="p-3.5 bg-emerald-50 dark:bg-emerald-950/30 border border-emerald-200 dark:border-emerald-500/30 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-sm">
+                        <div className="flex items-center gap-2 text-emerald-900 dark:text-emerald-300">
+                          <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                          <span>
+                            Soma do estoque das variações: <strong>{opcoesVariacao.reduce((acc, o) => acc + (Number(o.estoque) || 0), 0)} un</strong>
+                          </span>
+                        </div>
+                        <span className="text-sm leading-relaxed text-emerald-900 dark:text-emerald-400 font-medium">
+                          O estoque total do produto será sincronizado com {opcoesVariacao.reduce((acc, o) => acc + (Number(o.estoque) || 0), 0)} un
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                ) : etapaVariacao === 1 ? (
+                  /* ETAPA 1 (1 NÍVEL): Definir o Nome do Tipo da Variação */
                   <div className="bg-slate-50 dark:bg-[#000000] border border-slate-200 dark:border-slate-800 rounded-xl p-4 sm:p-5 space-y-3">
                     <label className="text-sm font-semibold text-black dark:text-slate-200 block">
                       Qual é o tipo de variação deste produto?
@@ -5305,31 +5798,51 @@ export const ProdutoCadastro: React.FC = () => {
                           }
                           setEtapaVariacao(2);
                         }}
-                        className="hubi-btn-cta px-5 py-2.5 bg-emerald-600 hover:bg-emerald-700 font-semibold text-white text-xs rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 shrink-0 shadow-sm"
+                        className="px-5 py-2.5 bg-emerald-300 hover:bg-emerald-400 font-bold text-black border border-emerald-400 text-xs rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 shrink-0 shadow-sm"
                       >
                         <span>Continuar</span>
                         <ArrowRight className="w-4 h-4" />
                       </button>
                     </div>
+                    <div className="pt-1">
+                      <button
+                        type="button"
+                        onClick={handleAtivarSegundoNivel}
+                        className="px-3.5 py-2 bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-xs rounded-xl transition cursor-pointer inline-flex items-center gap-1.5"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        <span>Adicionar 2º nível de variação (ex: Cor, Voltagem...)</span>
+                      </button>
+                    </div>
                   </div>
                 ) : (
-                  /* ETAPA 2: Adicionar Opções e Gerenciar Estoques */
+                  /* ETAPA 2 (1 NÍVEL): Adicionar Opções e Gerenciar Estoques */
                   <div className="space-y-4">
                     {/* Header do Tipo Ativo */}
-                    <div className="flex items-center justify-between bg-slate-50 dark:bg-[#000000] px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-800">
+                    <div className="flex flex-wrap items-center justify-between gap-2 bg-slate-50 dark:bg-[#000000] px-4 py-3 rounded-xl border border-slate-200 dark:border-slate-800">
                       <div className="flex items-center gap-2">
                         <span className="text-sm text-black dark:text-slate-300">Tipo de variação:</span>
                         <span className="text-sm font-black text-emerald-700 dark:text-emerald-400 uppercase tracking-wide bg-emerald-50 dark:bg-emerald-500/10 border border-emerald-200 dark:border-emerald-500/30 px-2.5 py-0.5 rounded-lg">
                           {nomeTipoVariacao}
                         </span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => setEtapaVariacao(1)}
-                        className="text-sm text-black dark:text-slate-300 hover:text-emerald-700 dark:hover:text-slate-100 font-semibold underline cursor-pointer"
-                      >
-                        Alterar tipo
-                      </button>
+                      <div className="flex flex-wrap items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={handleAtivarSegundoNivel}
+                          className="px-3 py-1.5 bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-xs rounded-lg transition cursor-pointer inline-flex items-center gap-1"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          <span>Adicionar 2º nível de variação (ex: Cor, Voltagem...)</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEtapaVariacao(1)}
+                          className="text-sm text-black dark:text-slate-300 hover:text-emerald-700 dark:hover:text-slate-100 font-semibold underline cursor-pointer"
+                        >
+                          Alterar tipo
+                        </button>
+                      </div>
                     </div>
 
                     {/* Formulário para Inserir Nova Opção */}
@@ -5377,7 +5890,7 @@ export const ProdutoCadastro: React.FC = () => {
                           <button
                             type="button"
                             onClick={handleAdicionarOpcao}
-                            className="hubi-btn-cta w-full py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs rounded-xl transition cursor-pointer flex items-center justify-center gap-1 shadow-sm"
+                            className="w-full py-2 bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-xs rounded-xl transition cursor-pointer flex items-center justify-center gap-1 shadow-sm"
                           >
                             <Plus className="w-4 h-4" />
                             <span>Adicionar</span>
