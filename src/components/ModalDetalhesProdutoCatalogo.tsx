@@ -47,7 +47,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
   itensCombo = [],
   categoriaNome,
   breadcrumbCaminho,
-  modoPaginaCompleta = false,
+  modoPaginaCompleta = true,
   onAdicionarAoCarrinho,
   onAgendarServico,
   onAbrirModalVariacao,
@@ -297,7 +297,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
             className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-slate-100 dark:bg-slate-900 dark:hover:bg-slate-800 border border-slate-300 dark:border-slate-700 text-xs font-bold text-slate-900 dark:text-slate-100 transition cursor-pointer shadow-xs shrink-0"
           >
             <ChevronLeft className="w-4 h-4" />
-            <span>Voltar à vitrine</span>
+            <span>Voltar para a vitrine</span>
           </button>
 
           <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold tracking-wide uppercase bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 truncate">
@@ -343,8 +343,8 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
         </div>
       </div>
 
-      {/* Layout Salvatore: 2 colunas no Desktop, empilhado no Mobile */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-start">
+      {/* Layout Salvatore: 2 colunas largas no Desktop, empilhado no Mobile */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
         {/* COLUNA ESQUERDA: Galeria (Miniaturas verticais + Foto principal 3:4 sem cortes) */}
         <div className="lg:col-span-7 flex flex-col md:flex-row gap-3.5">
           {/* Miniaturas Verticais Desktop */}

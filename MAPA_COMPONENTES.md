@@ -128,8 +128,8 @@
 | Nome Visual / Elemento | Caminho do Arquivo | Resumo da Responsabilidade |
 | :--- | :--- | :--- |
 | **Estoque de Produtos Desktop** | `src/components/ProdutosEstoque.tsx` | Catálogo geral desktop com filtros por categoria, saldo de estoque, custo, margens e ações em lote. |
-| **Gestão de Produtos Mobile** | `src/components/ProdutosMobile.tsx` | Gestão completa no celular com cards responsivos, grade cartesiana de 2 níveis de variação e seletor de foto por variação/cor (`imagem_url`). |
-| **Cadastro e Edição de Produto** | `src/components/ProdutoCadastro.tsx` | Formulário completo com grade de até 2 eixos (matriz cartesiana), seletor de foto por variação com propagação por cor, preços progressivos e fotos. |
+| **Gestão de Produtos Mobile** | `src/components/ProdutosMobile.tsx` | Gestão completa no celular com cards responsivos, grade cartesiana de 2 níveis de variação e seletor de foto no eixo correspondente (`imagem_url`). |
+| **Cadastro e Edição de Produto** | `src/components/ProdutoCadastro.tsx` | Formulário completo com grade de até 2 eixos (matriz cartesiana), seletor de foto por opção do eixo com propagação automática em 2 níveis, preços progressivos e fotos. |
 | **Seletor de Foto por Variação** | `src/components/produtos/SeletorFotoVariacao.tsx` | Seletor compacto de foto específica por variação/cor (1 clique da galeria do produto, upload para Storage ou URL manual). |
 | **Alerta de Produto Duplicado** | `src/components/ModalProdutoDuplicado.tsx` | Modal preventivo exibido ao detectar produto com mesmo EAN ou nome similar no cadastro, evitando duplicidade de catálogo. |
 | **Construtor Unificado de Kit / Combo** | `src/components/combos/ConstrutorKitCombo.tsx` | Montagem de kits de produtos e combos de serviços com cálculo automático de estoque virtual, custo, duração e soma de preços avulsos. |

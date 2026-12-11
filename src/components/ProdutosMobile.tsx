@@ -2618,6 +2618,21 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     });
   };
 
+  const handleAtualizarFotoPorNivel2Mobile = (chipNivel2: string, novaUrl: string) => {
+    const urlLimpa = novaUrl.trim() || null;
+    const chaveCor = normalizarChaveVariacao(chipNivel2);
+    if (!chaveCor) return;
+
+    setFormData(prev => ({
+      ...prev,
+      variacoes: prev.variacoes.map((item) =>
+        normalizarChaveVariacao(item.valor_variacao_2 || '') === chaveCor
+          ? { ...item, imagem_url: urlLimpa }
+          : item
+      )
+    }));
+  };
+
   const handleAtivarSegundoNivelMobile = () => {
     setTemSegundoNivelVariacaoMobile(true);
     if (!rotuloVariacao1.trim()) {
@@ -6812,22 +6827,57 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                             </button>
                           </div>
                           {chipsNivel2Mobile.length > 0 && (
-                            <div className="flex flex-wrap gap-1.5">
-                              {chipsNivel2Mobile.map((chip) => (
-                                <span
-                                  key={chip}
-                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-200 dark:bg-slate-800 text-black dark:text-slate-100 border border-slate-300 dark:border-slate-700"
-                                >
-                                  <span>{chip}</span>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleRemoverChipNivelMobile(2, chip)}
-                                    className="hover:text-rose-600 cursor-pointer"
+                            <div className="space-y-2">
+                              <div className="flex flex-wrap gap-1.5">
+                                {chipsNivel2Mobile.map((chip) => (
+                                  <span
+                                    key={chip}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-200 dark:bg-slate-800 text-black dark:text-slate-100 border border-slate-300 dark:border-slate-700"
                                   >
-                                    <X className="w-3 h-3" />
-                                  </button>
+                                    <span>{chip}</span>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleRemoverChipNivelMobile(2, chip)}
+                                      className="hover:text-rose-600 cursor-pointer"
+                                    >
+                                      <X className="w-3 h-3" />
+                                    </button>
+                                  </span>
+                                ))}
+                              </div>
+
+                              {/* Seletor compacto de foto por opção do Nível 2 */}
+                              <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                                <span className="text-[11px] font-bold block" style={{ color: temaCores.textoSecundario }}>
+                                  Foto por opção de {(rotuloVariacao2 || 'Nível 2').toUpperCase()} (opcional)
                                 </span>
-                              ))}
+                                <div className="flex flex-wrap gap-2">
+                                  {chipsNivel2Mobile.map((chip) => {
+                                    const fotoAtualChip =
+                                      formData.variacoes.find(
+                                        (item) => normalizarChaveVariacao(item.valor_variacao_2 || '') === normalizarChaveVariacao(chip)
+                                      )?.imagem_url || '';
+                                    return (
+                                      <div
+                                        key={`foto-n2-mob-${chip}`}
+                                        className="flex flex-col items-center gap-1 p-1.5 rounded-xl border border-slate-200 dark:border-slate-800"
+                                        style={{ backgroundColor: temaCores.bgInput }}
+                                      >
+                                        <SeletorFotoVariacao
+                                          valorUrl={fotoAtualChip}
+                                          fotosGaleria={formData.fotos}
+                                          lojaId={loja?.id}
+                                          rotuloContexto={chip}
+                                          onChange={(novaUrl) => handleAtualizarFotoPorNivel2Mobile(chip, novaUrl)}
+                                        />
+                                        <span className="text-[10px] font-bold max-w-[54px] truncate" style={{ color: temaCores.textoPrincipal }}>
+                                          {chip}
+                                        </span>
+                                      </div>
+                                    );
+                                  })}
+                                </div>
+                              </div>
                             </div>
                           )}
                         </div>
@@ -6880,17 +6930,15 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                         style={{ backgroundColor: temaCores.bgCard, borderColor: temaCores.bordaCard }}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <SeletorFotoVariacao
-                            valorUrl={v.imagem_url}
-                            fotosGaleria={formData.fotos}
-                            lojaId={loja?.id}
-                            rotuloContexto={
-                              temSegundoNivelVariacaoMobile
-                                ? (v.valor_variacao_2 || v.combinacao_nome || v.valor_variacao_1 || '')
-                                : (v.valor_variacao_1 || '')
-                            }
-                            onChange={(novaUrl) => handleAtualizarFotoVariacaoMobile(idx, novaUrl)}
-                          />
+                          {!temSegundoNivelVariacaoMobile && (
+                            <SeletorFotoVariacao
+                              valorUrl={v.imagem_url}
+                              fotosGaleria={formData.fotos}
+                              lojaId={loja?.id}
+                              rotuloContexto={v.valor_variacao_1 || ''}
+                              onChange={(novaUrl) => handleAtualizarFotoVariacaoMobile(idx, novaUrl)}
+                            />
+                          )}
                           {temSegundoNivelVariacaoMobile ? (
                             <div className="flex-1 flex flex-wrap items-center gap-1.5">
                               <span className="w-2 h-2 rounded-full bg-emerald-500 shrink-0"></span>

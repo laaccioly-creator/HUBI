@@ -156,9 +156,8 @@ export const CatalogoPublico: React.FC = () => {
   const [drawerCarrinhoAberto, setDrawerCarrinhoAberto] = useState<boolean>(false);
   const [drawerMenuMobileAberto, setDrawerMenuMobileAberto] = useState<boolean>(false);
   const [modalDadosLojaAberto, setModalDadosLojaAberto] = useState<boolean>(false);
-  const [produtoModalVariacao, setProdutoModalVariacao] = useState<Produto | null>(null);
 
-  // Controle do modal de detalhes do produto e assistente Rubi IA
+  // Controle da visão dedicada de detalhes do produto e assistente Rubi IA
   const [produtoDetalhesModal, setProdutoDetalhesModal] = useState<Produto | null>(null);
   const [itensComboPorProduto, setItensComboPorProduto] = useState<Map<string, ItemCombo[]>>(() => new Map());
   const [estoqueReservadoPreVenda, setEstoqueReservadoPreVenda] = useState<Map<string, number>>(() => new Map());
@@ -3712,7 +3711,7 @@ Fico no aguardo da confirmação! ✨`;
           corTema={corTema}
           modoPaginaCompleta={true}
           onAdicionarAoCarrinho={adicionarAoCarrinho}
-          onAbrirModalVariacao={(prod) => setProdutoModalVariacao(prod)}
+          onAbrirModalVariacao={(prod) => setProdutoDetalhesModal(prod)}
           onPerguntarRubi={(prod) => {
             setMensagemRubiExterna({
               id: Date.now(),
@@ -4133,7 +4132,7 @@ Fico no aguardo da confirmação! ✨`;
                                     onClick={() => {
                                       if (esgotado) return;
                                       if (produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0) {
-                                        setProdutoModalVariacao(produto);
+                                        setProdutoDetalhesModal(produto);
                                       } else if (produto.tipo_item === 'servico' && produto.requer_agendamento) {
                                         setServicoParaAgendamento(produto);
                                       } else {
@@ -4264,7 +4263,7 @@ Fico no aguardo da confirmação! ✨`;
                                         onClick={() => {
                                           if (esgotado) return;
                                           if (produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0) {
-                                            setProdutoModalVariacao(produto);
+                                            setProdutoDetalhesModal(produto);
                                           } else if (produto.tipo_item === 'servico' && produto.requer_agendamento) {
                                             setServicoParaAgendamento(produto);
                                           } else {
@@ -4402,7 +4401,7 @@ Fico no aguardo da confirmação! ✨`;
                                       onClick={() => {
                                         if (esgotado) return;
                                         if (produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0) {
-                                          setProdutoModalVariacao(produto);
+                                          setProdutoDetalhesModal(produto);
                                         } else if (produto.tipo_item === 'servico' && produto.requer_agendamento) {
                                           setServicoParaAgendamento(produto);
                                         } else {
@@ -4441,83 +4440,6 @@ Fico no aguardo da confirmação! ✨`;
         )}
       </div>
         </>
-      )}
-
-      {produtoModalVariacao && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in">
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-md p-5 space-y-4 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-slate-150 dark:border-slate-800 pb-3">
-              <div>
-                <h3 className="font-bold text-sm text-slate-900 dark:text-slate-100">{produtoModalVariacao.nome}</h3>
-                <p className="text-[11px] text-slate-500 dark:text-slate-400">Selecione a opção desejada para adicionar ao pedido</p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setProdutoModalVariacao(null)}
-                className={`p-1.5 rounded-xl transition cursor-pointer ${
-                  isDark ? 'text-slate-400 hover:text-white' : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
-                }`}
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="space-y-2 max-h-60 overflow-y-auto pr-1">
-              {produtoModalVariacao.variacoes?.map((variacao) => {
-                const varEsgotada = isVariacaoEsgotada(produtoModalVariacao, variacao);
-                const precoOriginalVar = Number(variacao.preco_venda_varejo || produtoModalVariacao.preco_venda_varejo || 0);
-                const precoPromoCandidato = Number(
-                  (variacao.preco_promocional && Number(variacao.preco_promocional) > 0)
-                    ? variacao.preco_promocional
-                    : (produtoModalVariacao.promocao_ativa && produtoModalVariacao.preco_promocional ? produtoModalVariacao.preco_promocional : 0)
-                );
-                const temPromoVar = Boolean(
-                  (variacao.preco_promocional && Number(variacao.preco_promocional) > 0) ||
-                  (produtoModalVariacao.promocao_ativa && produtoModalVariacao.preco_promocional && Number(produtoModalVariacao.preco_promocional) > 0)
-                ) && precoPromoCandidato > 0 && precoPromoCandidato < precoOriginalVar;
-                const precoEfetivoVar = temPromoVar ? precoPromoCandidato : precoOriginalVar;
-
-                return (
-                  <button
-                    key={variacao.id}
-                    disabled={varEsgotada}
-                    onClick={() => {
-                      if (varEsgotada) return;
-                      adicionarAoCarrinho(produtoModalVariacao, variacao);
-                      setProdutoModalVariacao(null);
-                    }}
-                    className={`w-full p-3 rounded-xl border flex items-center justify-between text-left transition ${
-                      varEsgotada
-                        ? 'bg-slate-100 dark:bg-slate-800/40 border-slate-200 dark:border-slate-800/80 opacity-50 cursor-not-allowed'
-                        : 'bg-slate-50 hover:bg-slate-100 dark:bg-slate-800 dark:hover:bg-slate-700/80 border-slate-200 dark:border-slate-700 cursor-pointer shadow-xs'
-                    }`}
-                  >
-                    <div className="flex items-center gap-2 min-w-0">
-                      <span className={`font-bold text-xs truncate ${varEsgotada ? 'text-slate-400 line-through' : 'text-slate-800 dark:text-slate-100'}`}>
-                        {variacao.valor_variacao_1} {variacao.valor_variacao_2 ? `- ${variacao.valor_variacao_2}` : ''}
-                      </span>
-                      {varEsgotada && (
-                        <span className="text-[10px] font-black text-rose-500 dark:text-rose-400 bg-rose-500/10 px-1.5 py-0.5 rounded border border-rose-500/30 shrink-0">
-                          Esgotado
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-baseline gap-1.5 text-right shrink-0">
-                      {temPromoVar && (
-                        <span className="text-[10px] text-slate-400 dark:text-slate-500 line-through">
-                          {formatarMoeda(precoOriginalVar)}
-                        </span>
-                      )}
-                      <span className={`font-bold text-xs ${varEsgotada ? 'text-slate-400 dark:text-slate-500' : 'text-emerald-600 dark:text-emerald-400'}`}>
-                        {formatarMoeda(precoEfetivoVar)}
-                      </span>
-                    </div>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-        </div>
       )}
 
       {drawerCarrinhoAberto && (
@@ -5545,7 +5467,7 @@ Fico no aguardo da confirmação! ✨`;
         <ChatRubiCatalogo
           contexto={contextoRubi}
           onAdicionarAoCarrinho={adicionarAoCarrinho}
-          onAbrirModalVariacao={(prod) => setProdutoModalVariacao(prod)}
+          onAbrirModalVariacao={(prod) => setProdutoDetalhesModal(prod)}
           onClienteAtualizado={handleClienteAtualizadoPelaRubi}
           corTema={loja?.cor_primaria || '#6366f1'}
           mensagemExterna={mensagemRubiExterna}

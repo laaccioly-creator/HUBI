@@ -3450,6 +3450,20 @@ export const ProdutoCadastro: React.FC = () => {
     }));
   };
 
+  const handleAtualizarFotoPorNivel2 = (chipNivel2: string, novaUrl: string) => {
+    const urlLimpa = novaUrl.trim();
+    const chaveCor = normalizarChaveVariacao(chipNivel2);
+    if (!chaveCor) return;
+
+    setOpcoesVariacao(prev =>
+      prev.map(o =>
+        normalizarChaveVariacao(o.valor2 || '') === chaveCor
+          ? { ...o, imagemUrl: urlLimpa }
+          : o
+      )
+    );
+  };
+
   const handleAtivarSegundoNivel = () => {
     setTemSegundoNivelVariacao(true);
     setEtapaVariacao(2);
@@ -5673,23 +5687,57 @@ export const ProdutoCadastro: React.FC = () => {
                         </div>
 
                         {opcoesNivel2Chips.length > 0 && (
-                          <div className="flex flex-wrap gap-1.5 pt-1">
-                            {opcoesNivel2Chips.map((chip) => (
-                              <span
-                                key={chip}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-200 dark:bg-slate-800 text-black dark:text-slate-100 border border-slate-300 dark:border-slate-700"
-                              >
-                                <span>{chip}</span>
-                                <button
-                                  type="button"
-                                  onClick={() => handleRemoverChipNivel(2, chip)}
-                                  className="text-black/70 dark:text-slate-300 hover:text-rose-700 cursor-pointer"
-                                  title={`Remover ${chip}`}
+                          <div className="space-y-2 pt-1">
+                            <div className="flex flex-wrap gap-1.5">
+                              {opcoesNivel2Chips.map((chip) => (
+                                <span
+                                  key={chip}
+                                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-bold bg-slate-200 dark:bg-slate-800 text-black dark:text-slate-100 border border-slate-300 dark:border-slate-700"
                                 >
-                                  <X className="w-3 h-3" />
-                                </button>
+                                  <span>{chip}</span>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleRemoverChipNivel(2, chip)}
+                                    className="text-black/70 dark:text-slate-300 hover:text-rose-700 cursor-pointer"
+                                    title={`Remover ${chip}`}
+                                  >
+                                    <X className="w-3 h-3" />
+                                  </button>
+                                </span>
+                              ))}
+                            </div>
+
+                            {/* Seletor compacto de foto por opção do Nível 2 */}
+                            <div className="pt-2 border-t border-slate-200 dark:border-slate-800 space-y-1.5">
+                              <span className="text-[11px] font-bold text-slate-700 dark:text-slate-300 block">
+                                Foto por opção de {(nomeTipoVariacao2 || 'Nível 2').toUpperCase()} (opcional)
                               </span>
-                            ))}
+                              <div className="flex flex-wrap gap-2">
+                                {opcoesNivel2Chips.map((chip) => {
+                                  const fotoAtualChip =
+                                    opcoesVariacao.find(
+                                      (o) => normalizarChaveVariacao(o.valor2 || '') === normalizarChaveVariacao(chip)
+                                    )?.imagemUrl || '';
+                                  return (
+                                    <div
+                                      key={`foto-n2-${chip}`}
+                                      className="flex flex-col items-center gap-1 p-1.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
+                                    >
+                                      <SeletorFotoVariacao
+                                        valorUrl={fotoAtualChip}
+                                        fotosGaleria={fotosUrls}
+                                        lojaId={loja?.id}
+                                        rotuloContexto={chip}
+                                        onChange={(novaUrl) => handleAtualizarFotoPorNivel2(chip, novaUrl)}
+                                      />
+                                      <span className="text-[10px] font-bold text-black dark:text-slate-200 max-w-[54px] truncate">
+                                        {chip}
+                                      </span>
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </div>
                           </div>
                         )}
                       </div>
@@ -5710,7 +5758,6 @@ export const ProdutoCadastro: React.FC = () => {
                             <thead>
                               <tr className="bg-slate-100 dark:bg-slate-900/90 text-black dark:text-slate-200 border-b border-slate-200 dark:border-slate-800">
                                 <th className="py-2.5 px-3 font-bold">Combinação</th>
-                                <th className="py-2.5 px-2 font-bold text-center">Foto</th>
                                 <th className="py-2.5 px-2 font-bold text-center">Estoque</th>
                                 <th className="py-2.5 px-2 font-bold text-right">Preço Varejo (R$)</th>
                                 <th className="py-2.5 px-2 font-bold">SKU</th>
@@ -5727,17 +5774,6 @@ export const ProdutoCadastro: React.FC = () => {
                                       <span className="font-bold text-black dark:text-slate-100">
                                         {opc.combinacaoNome || gerarCombinacaoNome(opc.nome, opc.valor2)}
                                       </span>
-                                    </div>
-                                  </td>
-                                  <td className="py-2 px-2">
-                                    <div className="flex justify-center">
-                                      <SeletorFotoVariacao
-                                        valorUrl={opc.imagemUrl}
-                                        fotosGaleria={fotosUrls}
-                                        lojaId={loja?.id}
-                                        rotuloContexto={opc.valor2 || opc.combinacaoNome || opc.nome}
-                                        onChange={(novaUrl) => handleAtualizarFotoOpcao(opc.id, novaUrl)}
-                                      />
                                     </div>
                                   </td>
                                   <td className="py-2 px-2 text-center">
