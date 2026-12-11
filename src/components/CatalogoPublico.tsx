@@ -1151,14 +1151,19 @@ export const CatalogoPublico: React.FC = () => {
           if (
             resProds.error &&
             (resProds.error.message?.includes('exclusivo_combo') ||
-              resProds.error.message?.includes('imagem_url'))
+              resProds.error.message?.includes('imagem_url') ||
+              resProds.error.message?.includes('imagens_urls'))
           ) {
             const selectProdFallback = resProds.error.message?.includes('exclusivo_combo')
               ? SELECT_PRODUTO_PUBLICO.replace(', exclusivo_combo', '')
               : SELECT_PRODUTO_PUBLICO;
-            const selectVarFallback = resProds.error.message?.includes('imagem_url')
-              ? SELECT_VARIACAO_PUBLICA.replace(', imagem_url', '')
-              : SELECT_VARIACAO_PUBLICA;
+            let selectVarFallback = SELECT_VARIACAO_PUBLICA;
+            if (resProds.error.message?.includes('imagens_urls')) {
+              selectVarFallback = selectVarFallback.replace(', imagens_urls', '');
+            }
+            if (resProds.error.message?.includes('imagem_url')) {
+              selectVarFallback = selectVarFallback.replace(', imagem_url', '');
+            }
             const resFallback = await supabase
               .from('produtos')
               .select(`${selectProdFallback}, variacoes:variacoes_produto(${selectVarFallback})`)

@@ -1126,6 +1126,7 @@ export const ProdutoCadastro: React.FC = () => {
     sku?: string;
     barcode: string;
     imagemUrl?: string;
+    imagensUrls?: string[];
   }>>(() => rascunhoSalvo?.opcoesVariacao || []);
   const [opcoesNivel1Chips, setOpcoesNivel1Chips] = useState<string[]>(() => rascunhoSalvo?.opcoesNivel1Chips || []);
   const [opcoesNivel2Chips, setOpcoesNivel2Chips] = useState<string[]>(() => rascunhoSalvo?.opcoesNivel2Chips || []);
@@ -1218,17 +1219,25 @@ export const ProdutoCadastro: React.FC = () => {
       nomeTipoVariacao: dados.nomeTipoVariacao || 'Opção',
       temSegundoNivelVariacao: Boolean(dados.temSegundoNivelVariacao),
       nomeTipoVariacao2: dados.nomeTipoVariacao2 || '',
-      opcoesVariacao: (dados.opcoesVariacao || []).map((v: any) => ({
-        id: v.id || '',
-        nome: (v.nome || '').trim(),
-        valor2: (v.valor2 || '').trim(),
-        estoque: String(v.estoque || 0),
-        precoVarejo: v.precoVarejo ? Number(v.precoVarejo).toFixed(2) : '',
-        precoAtacado: v.precoAtacado ? Number(v.precoAtacado).toFixed(2) : '',
-        sku: (v.sku || '').trim(),
-        barcode: v.barcode || '',
-        imagemUrl: (v.imagemUrl || '').trim()
-      }))
+      opcoesVariacao: (dados.opcoesVariacao || []).map((v: any) => {
+        const imgs = Array.isArray(v.imagensUrls) && v.imagensUrls.length > 0
+          ? v.imagensUrls.map((u: any) => String(u || '').trim()).filter(Boolean).slice(0, 5)
+          : v.imagemUrl
+          ? [String(v.imagemUrl).trim()]
+          : [];
+        return {
+          id: v.id || '',
+          nome: (v.nome || '').trim(),
+          valor2: (v.valor2 || '').trim(),
+          estoque: String(v.estoque || 0),
+          precoVarejo: v.precoVarejo ? Number(v.precoVarejo).toFixed(2) : '',
+          precoAtacado: v.precoAtacado ? Number(v.precoAtacado).toFixed(2) : '',
+          sku: (v.sku || '').trim(),
+          barcode: v.barcode || '',
+          imagemUrl: imgs[0] || '',
+          imagensUrls: imgs
+        };
+      })
     });
   }, []);
 
@@ -2185,6 +2194,11 @@ export const ProdutoCadastro: React.FC = () => {
           const variacoesFormatadasLoad = (prod.variacoes || []).map((v: any) => {
             const v1 = v.valor_variacao_1 || '';
             const v2 = v.valor_variacao_2 || '';
+            const imgsDb = Array.isArray(v.imagens_urls) && v.imagens_urls.length > 0
+              ? v.imagens_urls.map((u: any) => String(u || '').trim()).filter(Boolean).slice(0, 5)
+              : v.imagem_url
+              ? [String(v.imagem_url).trim()]
+              : [];
             return {
               id: v.id || '',
               nome: v1,
@@ -2195,7 +2209,8 @@ export const ProdutoCadastro: React.FC = () => {
               precoAtacado: v.preco_venda_atacado ? Number(v.preco_venda_atacado).toFixed(2) : '',
               sku: v.sku || '',
               barcode: v.codigo_barras || '',
-              imagemUrl: v.imagem_url || ''
+              imagemUrl: imgsDb[0] || '',
+              imagensUrls: imgsDb
             };
           });
 
@@ -2443,6 +2458,11 @@ export const ProdutoCadastro: React.FC = () => {
             ? (prod.variacoes as any[]).map((v, idxClone) => {
                 const v1 = v.valor_variacao_1 || '';
                 const v2 = v.valor_variacao_2 || '';
+                const imgsClone = Array.isArray(v.imagens_urls) && v.imagens_urls.length > 0
+                  ? v.imagens_urls.map((u: any) => String(u || '').trim()).filter(Boolean).slice(0, 5)
+                  : v.imagem_url
+                  ? [String(v.imagem_url).trim()]
+                  : [];
                 return {
                   id: `tmp_clone_${Date.now()}_${idxClone}`,
                   nome: v1,
@@ -2453,7 +2473,8 @@ export const ProdutoCadastro: React.FC = () => {
                   precoAtacado: v.preco_venda_atacado ? Number(v.preco_venda_atacado).toFixed(2) : '',
                   sku: '',
                   barcode: '',
-                  imagemUrl: v.imagem_url || ''
+                  imagemUrl: imgsClone[0] || '',
+                  imagensUrls: imgsClone
                 };
               })
             : [];
@@ -3496,12 +3517,16 @@ export const ProdutoCadastro: React.FC = () => {
       return;
     }
 
-    const fotoPorCor = new Map<string, string>();
+    const fotosPorCor = new Map<string, string[]>();
     for (const opc of opcoesVariacao) {
       const chaveCor = normalizarChaveVariacao(opc.valor2 || '');
-      const url = (opc.imagemUrl || '').trim();
-      if (chaveCor && url && !fotoPorCor.has(chaveCor)) {
-        fotoPorCor.set(chaveCor, url);
+      const imgs = Array.isArray(opc.imagensUrls) && opc.imagensUrls.length > 0
+        ? opc.imagensUrls
+        : opc.imagemUrl
+        ? [opc.imagemUrl]
+        : [];
+      if (chaveCor && imgs.length > 0 && !fotosPorCor.has(chaveCor)) {
+        fotosPorCor.set(chaveCor, imgs);
       }
     }
 
@@ -3516,18 +3541,22 @@ export const ProdutoCadastro: React.FC = () => {
         valor2: v2,
         combinacaoNome
       }),
-      (v1, v2, combinacaoNome, idx) => ({
-        id: `tmp_${Date.now()}_${idx}`,
-        nome: v1,
-        valor2: v2,
-        combinacaoNome,
-        estoque: '0',
-        precoVarejo: precoVendaVarejo || '0.00',
-        precoAtacado: precoVendaAtacado || '',
-        sku: '',
-        barcode: '',
-        imagemUrl: fotoPorCor.get(normalizarChaveVariacao(v2)) || ''
-      })
+      (v1, v2, combinacaoNome, idx) => {
+        const imgsHerdadas = fotosPorCor.get(normalizarChaveVariacao(v2)) || [];
+        return {
+          id: `tmp_${Date.now()}_${idx}`,
+          nome: v1,
+          valor2: v2,
+          combinacaoNome,
+          estoque: '0',
+          precoVarejo: precoVendaVarejo || '0.00',
+          precoAtacado: precoVendaAtacado || '',
+          sku: '',
+          barcode: '',
+          imagemUrl: imgsHerdadas[0] || '',
+          imagensUrls: imgsHerdadas
+        };
+      }
     );
 
     const matrizComSku = aplicarSkusSugeridosNaLista(codigoInterno, matriz);
@@ -3536,8 +3565,9 @@ export const ProdutoCadastro: React.FC = () => {
     setQuantidadeEstoque(somaTotal.toString());
   };
 
-  const handleAtualizarFotoOpcao = (id: string, novaUrl: string) => {
-    const urlLimpa = novaUrl.trim();
+  const handleAtualizarFotosOpcao = (id: string, novasUrls: string[]) => {
+    const imgsLimpas = Array.from(new Set(novasUrls.map((u) => u.trim()).filter(Boolean))).slice(0, 5);
+    const capa = imgsLimpas[0] || '';
     const alvo = opcoesVariacao.find(o => o.id === id);
     const chaveCor = temSegundoNivelVariacao && alvo?.valor2
       ? normalizarChaveVariacao(alvo.valor2)
@@ -3546,23 +3576,24 @@ export const ProdutoCadastro: React.FC = () => {
     setOpcoesVariacao(prev => prev.map(o => {
       if (chaveCor) {
         if (normalizarChaveVariacao(o.valor2 || '') === chaveCor) {
-          return { ...o, imagemUrl: urlLimpa };
+          return { ...o, imagemUrl: capa, imagensUrls: imgsLimpas };
         }
         return o;
       }
-      return o.id === id ? { ...o, imagemUrl: urlLimpa } : o;
+      return o.id === id ? { ...o, imagemUrl: capa, imagensUrls: imgsLimpas } : o;
     }));
   };
 
-  const handleAtualizarFotoPorNivel2 = (chipNivel2: string, novaUrl: string) => {
-    const urlLimpa = novaUrl.trim();
+  const handleAtualizarFotosPorNivel2 = (chipNivel2: string, novasUrls: string[]) => {
+    const imgsLimpas = Array.from(new Set(novasUrls.map((u) => u.trim()).filter(Boolean))).slice(0, 5);
+    const capa = imgsLimpas[0] || '';
     const chaveCor = normalizarChaveVariacao(chipNivel2);
     if (!chaveCor) return;
 
     setOpcoesVariacao(prev =>
       prev.map(o =>
         normalizarChaveVariacao(o.valor2 || '') === chaveCor
-          ? { ...o, imagemUrl: urlLimpa }
+          ? { ...o, imagemUrl: capa, imagensUrls: imgsLimpas }
           : o
       )
     );
@@ -3924,6 +3955,11 @@ export const ProdutoCadastro: React.FC = () => {
             const v1 = (v.nome || '').trim() || 'Padrão';
             const v2 = temSegundoNivelVariacao ? ((v.valor2 || '').trim() || null) : null;
             const combNome = v2 ? gerarCombinacaoNome(v1, v2) : v1;
+            const imgs = Array.isArray(v.imagensUrls) && v.imagensUrls.length > 0
+              ? v.imagensUrls.map((u) => String(u || '').trim()).filter(Boolean).slice(0, 5)
+              : v.imagemUrl
+              ? [String(v.imagemUrl).trim()]
+              : [];
             return {
               id: v.id || null,
               valor_variacao_1: v1,
@@ -3931,7 +3967,8 @@ export const ProdutoCadastro: React.FC = () => {
               combinacao_nome: combNome,
               sku: (v.sku || '').trim() || null,
               codigo_barras: (v.barcode || '').trim() || null,
-              imagem_url: (v.imagemUrl || '').trim() || null,
+              imagem_url: imgs[0] || null,
+              imagens_urls: imgs,
               preco_venda_varejo: Number(v.precoVarejo) || precoVendaEfetivo,
               preco_venda_atacado: atacadoLojaAtivo && v.precoAtacado ? Number(v.precoAtacado) : null,
               quantidade_estoque: Number(v.estoque) || 0,
@@ -4778,7 +4815,7 @@ export const ProdutoCadastro: React.FC = () => {
                     <button
                       type="button"
                       onClick={() => setScannerAlvo({ tipo: 'produto' })}
-                      className="p-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 transition cursor-pointer shrink-0 flex items-center justify-center shadow-xs"
+                      className="flex md:hidden p-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 transition cursor-pointer shrink-0 items-center justify-center shadow-xs"
                       title="Ler código de barras com a câmera"
                     >
                       <Camera className="w-4 h-4" />
@@ -5858,21 +5895,28 @@ export const ProdutoCadastro: React.FC = () => {
                               </span>
                               <div className="flex flex-wrap gap-2">
                                 {opcoesNivel2Chips.map((chip) => {
-                                  const fotoAtualChip =
-                                    opcoesVariacao.find(
-                                      (o) => normalizarChaveVariacao(o.valor2 || '') === normalizarChaveVariacao(chip)
-                                    )?.imagemUrl || '';
+                                  const varChip = opcoesVariacao.find(
+                                    (o) => normalizarChaveVariacao(o.valor2 || '') === normalizarChaveVariacao(chip)
+                                  );
+                                  const fotosAtualChip =
+                                    varChip?.imagensUrls && varChip.imagensUrls.length > 0
+                                      ? varChip.imagensUrls
+                                      : varChip?.imagemUrl
+                                      ? [varChip.imagemUrl]
+                                      : [];
                                   return (
                                     <div
                                       key={`foto-n2-${chip}`}
                                       className="flex flex-col items-center gap-1 p-1.5 rounded-xl bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800"
                                     >
                                       <SeletorFotoVariacao
-                                        valorUrl={fotoAtualChip}
+                                        valorUrl={fotosAtualChip[0] || ''}
+                                        valorUrls={fotosAtualChip}
+                                        maxFotos={5}
                                         fotosGaleria={fotosUrls}
                                         lojaId={loja?.id}
                                         rotuloContexto={chip}
-                                        onChange={(novaUrl) => handleAtualizarFotoPorNivel2(chip, novaUrl)}
+                                        onChangeUrls={(novasUrls) => handleAtualizarFotosPorNivel2(chip, novasUrls)}
                                       />
                                       <span className="text-[10px] font-bold text-black dark:text-slate-200 max-w-[54px] truncate">
                                         {chip}
@@ -5990,7 +6034,7 @@ export const ProdutoCadastro: React.FC = () => {
                                                 rotulo: opc.combinacaoNome || gerarCombinacaoNome(opc.nome, opc.valor2)
                                               })
                                             }
-                                            className="p-1.5 rounded-lg bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 transition cursor-pointer shrink-0"
+                                            className="md:hidden p-1.5 rounded-lg bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 transition cursor-pointer shrink-0"
                                             title="Ler código de barras com a câmera"
                                           >
                                             <Camera className="w-3.5 h-3.5" />
@@ -6191,10 +6235,12 @@ export const ProdutoCadastro: React.FC = () => {
                                 <div className="flex items-center gap-2.5">
                                   <SeletorFotoVariacao
                                     valorUrl={opc.imagemUrl}
+                                    valorUrls={opc.imagensUrls}
+                                    maxFotos={5}
                                     fotosGaleria={fotosUrls}
                                     lojaId={loja?.id}
                                     rotuloContexto={opc.nome}
-                                    onChange={(novaUrl) => handleAtualizarFotoOpcao(opc.id, novaUrl)}
+                                    onChangeUrls={(novasUrls) => handleAtualizarFotosOpcao(opc.id, novasUrls)}
                                   />
                                   <span className="text-sm font-bold text-black dark:text-slate-100">{opc.nome}</span>
                                 </div>
@@ -6248,7 +6294,7 @@ export const ProdutoCadastro: React.FC = () => {
                                           rotulo: opc.nome
                                         })
                                       }
-                                      className="p-1.5 rounded-lg bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 transition cursor-pointer shrink-0"
+                                      className="md:hidden p-1.5 rounded-lg bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 transition cursor-pointer shrink-0"
                                       title="Ler código de barras com a câmera"
                                     >
                                       <Camera className="w-3.5 h-3.5" />

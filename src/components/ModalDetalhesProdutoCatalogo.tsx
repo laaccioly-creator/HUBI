@@ -100,26 +100,52 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
     [variacoesAtivas]
   );
 
-  // Galeria combinada: fotos principais do produto + fotos únicas por variação
+  const obterFotosDaVariacao = (v?: VariacaoProduto | null): string[] => {
+    if (!v) return [];
+    const brutas = Array.isArray(v.imagens_urls) && v.imagens_urls.length > 0
+      ? v.imagens_urls
+      : v.imagem_url
+      ? [v.imagem_url]
+      : [];
+    return Array.from(new Set(brutas.map((u) => String(u || '').trim()).filter(Boolean))).slice(0, 5);
+  };
+
+  const obterFotosPorCor = (cor: string): string[] => {
+    const c2 = normalizarChaveVariacao(cor);
+    if (!c2) return [];
+    for (const v of variacoesAtivas) {
+      if (normalizarChaveVariacao(v.valor_variacao_2 || '') === c2) {
+        const imgs = obterFotosDaVariacao(v);
+        if (imgs.length > 0) return imgs;
+      }
+    }
+    return [];
+  };
+
+  const fotosProdutoGeral = useMemo(
+    () => Array.from(new Set((produto?.fotos_urls || []).map((u) => String(u || '').trim()).filter(Boolean))),
+    [produto]
+  );
+
+  // Galeria isolada por cor/variação selecionada (nunca mistura fotos de cores diferentes)
   const fotos = useMemo(() => {
-    const lista: string[] = [];
-    const vistas = new Set<string>();
-    const addFoto = (url?: string | null) => {
-      const limpa = (url || '').trim();
-      if (!limpa || vistas.has(limpa)) return;
-      vistas.add(limpa);
-      lista.push(limpa);
-    };
-    (produto?.fotos_urls || []).forEach((u) => addFoto(u));
-    variacoesAtivas.forEach((v) => addFoto(v.imagem_url));
-    return lista;
-  }, [produto, variacoesAtivas]);
+    if (temDoisNiveis && eixo2Selecionado) {
+      const fotosDaCorAtiva = obterFotosPorCor(eixo2Selecionado);
+      return fotosDaCorAtiva.length > 0 ? fotosDaCorAtiva : fotosProdutoGeral;
+    }
+    if (!temDoisNiveis && variacaoSelecionada) {
+      const fotosDaVarAtiva = obterFotosDaVariacao(variacaoSelecionada);
+      return fotosDaVarAtiva.length > 0 ? fotosDaVarAtiva : fotosProdutoGeral;
+    }
+    return fotosProdutoGeral;
+  }, [temDoisNiveis, eixo2Selecionado, variacaoSelecionada, variacoesAtivas, fotosProdutoGeral]);
 
   useEffect(() => {
     if (!isOpen || !produto) return;
     setQuantidade(1);
     setAdicionadoSucesso(false);
     setModalDescricaoAberto(false);
+    setFotoIdx(0);
     if (modoPaginaCompleta) {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -130,19 +156,10 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
       setVariacaoSelecionada(primeiraDisponivel);
       setEixo1Selecionado((primeiraDisponivel.valor_variacao_1 || '').trim());
       setEixo2Selecionado((primeiraDisponivel.valor_variacao_2 || '').trim());
-
-      const fotoVar = (primeiraDisponivel.imagem_url || '').trim();
-      if (fotoVar) {
-        const idx = fotos.indexOf(fotoVar);
-        setFotoIdx(idx >= 0 ? idx : 0);
-      } else {
-        setFotoIdx(0);
-      }
     } else {
       setVariacaoSelecionada(null);
       setEixo1Selecionado('');
       setEixo2Selecionado('');
-      setFotoIdx(0);
     }
   }, [isOpen, produto?.id]);
 
@@ -172,17 +189,9 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
 
   if (!isOpen || !produto) return null;
 
-  const fotoAtiva = fotos[fotoIdx] || fotos[0] || '';
+  const fotoIdxSeguro = fotoIdx < fotos.length ? fotoIdx : 0;
+  const fotoAtiva = fotos[fotoIdxSeguro] || fotos[0] || '';
   const temMaisDeUmaFoto = fotos.length > 1;
-
-  const focarFotoUrl = (url?: string | null) => {
-    const limpa = (url || '').trim();
-    if (!limpa) return;
-    const idx = fotos.indexOf(limpa);
-    if (idx >= 0) {
-      setFotoIdx(idx);
-    }
-  };
 
   const buscarVariacaoPorEixos = (v1: string, v2: string): VariacaoProduto | null => {
     const c1 = normalizarChaveVariacao(v1);
@@ -196,12 +205,9 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
     );
   };
 
-  const obterFotoPorCor = (cor: string): string => {
-    const c2 = normalizarChaveVariacao(cor);
-    const comFoto = variacoesAtivas.find(
-      (v) => normalizarChaveVariacao(v.valor_variacao_2 || '') === c2 && (v.imagem_url || '').trim()
-    );
-    return (comFoto?.imagem_url || '').trim() || produto.fotos_urls?.[0] || '';
+  const obterFotoCapaPorCor = (cor: string): string => {
+    const fotosCor = obterFotosPorCor(cor);
+    return fotosCor[0] || fotosProdutoGeral[0] || '';
   };
 
   const handleSelecionarEixo1 = (novoTam: string) => {
@@ -210,7 +216,6 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
       const exata = buscarVariacaoPorEixos(novoTam, eixo2Selecionado);
       if (exata) {
         setVariacaoSelecionada(exata);
-        if (exata.imagem_url) focarFotoUrl(exata.imagem_url);
       } else {
         const alternativa =
           variacoesAtivas.find(
@@ -219,8 +224,8 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
         setVariacaoSelecionada(alternativa);
         if (alternativa?.valor_variacao_2) {
           setEixo2Selecionado(alternativa.valor_variacao_2);
+          setFotoIdx(0);
         }
-        if (alternativa?.imagem_url) focarFotoUrl(alternativa.imagem_url);
       }
     } else {
       const encontrada =
@@ -228,15 +233,14 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
           (v) => normalizarChaveVariacao(v.valor_variacao_1 || '') === normalizarChaveVariacao(novoTam)
         ) || null;
       setVariacaoSelecionada(encontrada);
-      if (encontrada?.imagem_url) focarFotoUrl(encontrada.imagem_url);
+      setFotoIdx(0);
     }
   };
 
   const handleSelecionarEixo2 = (novaCor: string) => {
     setEixo2Selecionado(novaCor);
+    setFotoIdx(0);
     const c2 = normalizarChaveVariacao(novaCor);
-    const fotoCor = obterFotoPorCor(novaCor);
-    if (fotoCor) focarFotoUrl(fotoCor);
 
     const exata = buscarVariacaoPorEixos(eixo1Selecionado, novaCor);
     if (exata && Number(exata.quantidade_estoque || 0) > 0) {
@@ -266,7 +270,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
 
   const handleProximaFoto = (e: React.MouseEvent) => {
     e.stopPropagation();
-    setFotoIdx((prev) => (prev === fotos.length - 1 ? 0 : prev + 1));
+    setFotoIdx((prev) => (prev >= fotos.length - 1 ? 0 : prev + 1));
   };
 
   const precoNormal = Number(variacaoSelecionada?.preco_venda_varejo || produto.preco_venda_varejo || 0);
@@ -390,7 +394,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
                   type="button"
                   onClick={() => setFotoIdx(idx)}
                   className={`aspect-[3/4] w-full rounded-xl overflow-hidden border-2 bg-slate-100 dark:bg-slate-900/60 transition cursor-pointer shrink-0 ${
-                    fotoIdx === idx
+                    fotoIdxSeguro === idx
                       ? 'border-emerald-500 ring-2 ring-emerald-400/30'
                       : 'border-slate-200 dark:border-slate-800 opacity-75 hover:opacity-100'
                   }`}
@@ -407,7 +411,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
             {fotoAtiva ? (
               <img
                 src={fotoAtiva}
-                alt={`${produto.nome} - Foto ${fotoIdx + 1}`}
+                alt={`${produto.nome} - Foto ${fotoIdxSeguro + 1}`}
                 className="w-full h-full object-contain p-2 transition duration-300"
               />
             ) : (
@@ -447,7 +451,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
                   <ChevronRight className="w-5 h-5" />
                 </button>
                 <div className="absolute bottom-3 right-3 z-20 bg-black/75 backdrop-blur-sm border border-white/20 text-white text-[11px] font-bold px-2.5 py-0.5 rounded-full shadow">
-                  {fotoIdx + 1} / {fotos.length}
+                  {fotoIdxSeguro + 1} / {fotos.length}
                 </div>
               </>
             )}
@@ -462,7 +466,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
                   type="button"
                   onClick={() => setFotoIdx(idx)}
                   className={`w-16 aspect-[3/4] rounded-xl overflow-hidden border-2 bg-slate-100 dark:bg-slate-900/60 shrink-0 cursor-pointer ${
-                    fotoIdx === idx
+                    fotoIdxSeguro === idx
                       ? 'border-emerald-500 ring-2 ring-emerald-400/30'
                       : 'border-slate-200 dark:border-slate-800 opacity-75'
                   }`}
@@ -566,7 +570,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
                     </div>
                     <div className="flex flex-wrap gap-2.5">
                       {opcoesEixo2.map((cor) => {
-                        const fotoCor = obterFotoPorCor(cor);
+                        const fotoCor = obterFotoCapaPorCor(cor);
                         const selecionada =
                           normalizarChaveVariacao(eixo2Selecionado) === normalizarChaveVariacao(cor);
                         const temEstoqueNaCor = variacoesAtivas.some(
@@ -616,8 +620,9 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
                     {variacoesAtivas.map((v) => {
                       const esgotada = Number(v.quantidade_estoque || 0) <= 0;
                       const isSelected = variacaoSelecionada?.id === v.id;
-                      const fotoVar = (v.imagem_url || '').trim();
-                      const usaMiniatura = variacoesAtivas.some((item) => (item.imagem_url || '').trim());
+                      const fotosVar = obterFotosDaVariacao(v);
+                      const fotoVar = fotosVar[0] || '';
+                      const usaMiniatura = variacoesAtivas.some((item) => obterFotosDaVariacao(item).length > 0);
 
                       if (usaMiniatura) {
                         return (
@@ -628,7 +633,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
                             onClick={() => {
                               setVariacaoSelecionada(v);
                               setEixo1Selecionado(v.valor_variacao_1);
-                              if (fotoVar) focarFotoUrl(fotoVar);
+                              setFotoIdx(0);
                             }}
                             className={`flex flex-col items-center gap-1 p-1 rounded-xl border-2 transition ${
                               isSelected

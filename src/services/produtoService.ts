@@ -9,6 +9,7 @@ export interface VariacaoDeltaInput {
   codigo_barras?: string | null;
   sku?: string | null;
   imagem_url?: string | null;
+  imagens_urls?: string[] | null;
   preco_custo?: number | null;
   preco_venda_varejo: number;
   preco_venda_atacado?: number | null;
@@ -253,7 +254,14 @@ export class ProdutoService {
       const estMinimo = Number(v.estoque_minimo_alerta) || 0;
       const ean = (v.codigo_barras || '').trim() || null;
       const sku = (v.sku || '').trim() || null;
-      const imagemUrl = (v.imagem_url || '').trim() || null;
+      const imagensBrutas = Array.isArray(v.imagens_urls)
+        ? v.imagens_urls.map((u) => String(u || '').trim()).filter(Boolean)
+        : [];
+      const imagemFallback = (v.imagem_url || '').trim();
+      const imagensUrls = Array.from(
+        new Set(imagensBrutas.length > 0 ? imagensBrutas : imagemFallback ? [imagemFallback] : [])
+      ).slice(0, 5);
+      const imagemUrl = imagensUrls[0] || null;
       const ativo = v.ativo !== false;
 
       const idValido = v.id && SyncService.isUuidValido(v.id) ? v.id : null;
@@ -269,6 +277,7 @@ export class ProdutoService {
           codigo_barras: ean,
           sku: sku,
           imagem_url: imagemUrl,
+          imagens_urls: imagensUrls,
           preco_custo: precoCusto,
           preco_venda_varejo: precoVarejo,
           preco_venda_atacado: precoAtacado,
@@ -289,6 +298,7 @@ export class ProdutoService {
           codigo_barras: ean,
           sku: sku,
           imagem_url: imagemUrl,
+          imagens_urls: imagensUrls,
           preco_custo: precoCusto,
           preco_venda_varejo: precoVarejo,
           preco_venda_atacado: precoAtacado,
@@ -317,6 +327,7 @@ export class ProdutoService {
               codigo_barras: vUp.codigo_barras,
               sku: vUp.sku,
               imagem_url: vUp.imagem_url ?? null,
+              imagens_urls: Array.isArray(vUp.imagens_urls) ? vUp.imagens_urls : [],
               preco_custo: vUp.preco_custo,
               preco_venda_varejo: vUp.preco_venda_varejo,
               preco_venda_atacado: vUp.preco_venda_atacado,
@@ -332,11 +343,17 @@ export class ProdutoService {
               .eq('id', vUp.id)
               .eq('loja_id', lojaId);
 
-            if (erroUpdate && erroUpdate.message?.includes('imagem_url')) {
-              const { imagem_url: _omit, ...semImagem } = payloadUpdate;
+            if (erroUpdate && (erroUpdate.message?.includes('imagens_urls') || erroUpdate.message?.includes('imagem_url'))) {
+              const semImagensUrls = { ...payloadUpdate } as Record<string, unknown>;
+              if (erroUpdate.message?.includes('imagens_urls')) {
+                delete semImagensUrls.imagens_urls;
+              }
+              if (erroUpdate.message?.includes('imagem_url')) {
+                delete semImagensUrls.imagem_url;
+              }
               const retry = await supabase
                 .from('variacoes_produto')
-                .update(semImagem)
+                .update(semImagensUrls)
                 .eq('id', vUp.id)
                 .eq('loja_id', lojaId);
               erroUpdate = retry.error;
@@ -357,11 +374,16 @@ export class ProdutoService {
             .from('variacoes_produto')
             .insert(paraInserir);
 
-          if (erroInsert && erroInsert.message?.includes('imagem_url')) {
-            const semImagem = paraInserir.map(({ imagem_url: _omit, ...rest }) => rest);
+          if (erroInsert && (erroInsert.message?.includes('imagens_urls') || erroInsert.message?.includes('imagem_url'))) {
+            const semNovasCols = paraInserir.map((row) => {
+              const copia = { ...row } as Record<string, unknown>;
+              if (erroInsert?.message?.includes('imagens_urls')) delete copia.imagens_urls;
+              if (erroInsert?.message?.includes('imagem_url')) delete copia.imagem_url;
+              return copia;
+            });
             const retry = await supabase
               .from('variacoes_produto')
-              .insert(semImagem);
+              .insert(semNovasCols);
             erroInsert = retry.error;
           }
 
