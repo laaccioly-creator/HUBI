@@ -126,6 +126,7 @@ import {
   gerarProximoSkuLoja,
   gerarSkusParaVariacoes
 } from '../utils/skuGenerator';
+import { compararTamanhos, sortSizes, sortVariacoesPorTamanho } from '../utils/sortSizes';
 import {
   buscarProdutoDuplicado,
   normalizarTextoProduto,
@@ -2191,7 +2192,8 @@ export const ProdutoCadastro: React.FC = () => {
             (prod.rotulo_variacao_2 && String(prod.rotulo_variacao_2).trim()) ||
             (Array.isArray(prod.variacoes) && prod.variacoes.some((v: any) => v.valor_variacao_2 && String(v.valor_variacao_2).trim()))
           );
-          const variacoesFormatadasLoad = (prod.variacoes || []).map((v: any) => {
+          const variacoesOrdenadasDb = sortVariacoesPorTamanho((prod.variacoes || []) as any[]);
+          const variacoesFormatadasLoad = variacoesOrdenadasDb.map((v: any) => {
             const v1 = v.valor_variacao_1 || '';
             const v2 = v.valor_variacao_2 || '';
             const imgsDb = Array.isArray(v.imagens_urls) && v.imagens_urls.length > 0
@@ -2227,8 +2229,8 @@ export const ProdutoCadastro: React.FC = () => {
             setEtapaVariacao(2);
             setOpcoesVariacao(variacoesFormatadasLoad);
             if (temNivel2Carregado) {
-              setOpcoesNivel1Chips(extrairChipsNivel(variacoesFormatadasLoad.map((v: any) => v.nome)));
-              setOpcoesNivel2Chips(extrairChipsNivel(variacoesFormatadasLoad.map((v: any) => v.valor2)));
+              setOpcoesNivel1Chips(sortSizes(extrairChipsNivel(variacoesFormatadasLoad.map((v: any) => v.nome))));
+              setOpcoesNivel2Chips(sortSizes(extrairChipsNivel(variacoesFormatadasLoad.map((v: any) => v.valor2))));
             } else {
               setOpcoesNivel1Chips([]);
               setOpcoesNivel2Chips([]);
@@ -3432,7 +3434,10 @@ export const ProdutoCadastro: React.FC = () => {
       barcode: ''
     };
 
-    const novasOpcoes = aplicarSkusSugeridosNaLista(codigoInterno, [...opcoesVariacao, novaOpcao]);
+    const novasOpcoesOrdenadas = [...opcoesVariacao, novaOpcao].sort((a, b) =>
+      compararTamanhos(a.nome, b.nome)
+    );
+    const novasOpcoes = aplicarSkusSugeridosNaLista(codigoInterno, novasOpcoesOrdenadas);
     setOpcoesVariacao(novasOpcoes);
     setNovaOpcaoNome('');
     setNovaOpcaoEstoque('');
@@ -3667,7 +3672,7 @@ export const ProdutoCadastro: React.FC = () => {
     }
 
     const atuais = nivel === 1 ? opcoesNivel1Chips : opcoesNivel2Chips;
-    const atualizados = extrairChipsNivel([...atuais, ...novos]);
+    const atualizados = sortSizes(extrairChipsNivel([...atuais, ...novos]));
 
     if (nivel === 1) {
       setOpcoesNivel1Chips(atualizados);

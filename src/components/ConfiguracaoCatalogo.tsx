@@ -29,6 +29,7 @@ import {
   HelpCircle,
   CheckCircle2,
   Save,
+  Layers,
   ArrowLeft
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
@@ -102,6 +103,7 @@ export const ConfiguracaoCatalogo: React.FC = () => {
 
   const [comportamentoSemEstoque, setComportamentoSemEstoque] = useState<ComportamentoSemEstoque>('exibir');
   const [exibirProdutosSemFoto, setExibirProdutosSemFoto] = useState<boolean>(false);
+  const [catalogoExpandirCores, setCatalogoExpandirCores] = useState<boolean>(false);
 
   // Inicializar com dados da loja
   useEffect(() => {
@@ -136,6 +138,7 @@ export const ConfiguracaoCatalogo: React.FC = () => {
       const exBan = catConfig.exibir_banner ?? Boolean(loja.url_banner);
       const semEst = catConfig.produtos_sem_estoque || 'exibir';
       const semFoto = catConfig.exibir_produtos_sem_foto ?? false;
+      const expCores = Boolean(loja.catalogo_expandir_cores);
 
       setPublicarCatalogo(pub);
       setSlugCatalogo(slug);
@@ -158,6 +161,7 @@ export const ConfiguracaoCatalogo: React.FC = () => {
       setBannerUrl(banUrl);
       setComportamentoSemEstoque(semEst);
       setExibirProdutosSemFoto(semFoto);
+      setCatalogoExpandirCores(expCores);
 
       setSnapshotInicial(
         JSON.stringify({
@@ -166,6 +170,7 @@ export const ConfiguracaoCatalogo: React.FC = () => {
           aceitaPedidosOnline: pedOnline,
           resumoWhatsapp: zap,
           exigirPesagemPreviaPagamento: Boolean(loja.exigir_pesagem_previa_pagamento),
+          catalogoExpandirCores: expCores,
           instrucoesPosPedido: instr,
           modoExibicao: modo,
           modoPaginaInicial: modoPag,
@@ -266,6 +271,7 @@ export const ConfiguracaoCatalogo: React.FC = () => {
           instrucoes_pos_pedido: instrucoesPosPedido,
           url_banner: bannerUrl,
           modo_exibicao_catalogo: modoPaginaInicial,
+          catalogo_expandir_cores: catalogoExpandirCores,
           lp_titulo_hero: lpTituloHero.trim() || null,
           lp_subtitulo_hero: lpSubtituloHero.trim() || null,
           lp_sobre_titulo: lpSobreTitulo.trim() || null,
@@ -345,6 +351,7 @@ export const ConfiguracaoCatalogo: React.FC = () => {
       aceitaPedidosOnline,
       resumoWhatsapp,
       exigirPesagemPreviaPagamento,
+      catalogoExpandirCores,
       instrucoesPosPedido,
       modoExibicao,
       modoPaginaInicial,
@@ -360,6 +367,7 @@ export const ConfiguracaoCatalogo: React.FC = () => {
       exibirProdutosSemFoto
     });
   }, [
+    catalogoExpandirCores,
     publicarCatalogo,
     corPrimaria,
     aceitaPedidosOnline,
@@ -816,6 +824,45 @@ export const ConfiguracaoCatalogo: React.FC = () => {
                     </div>
                   </label>
                 ))}
+              </div>
+            </div>
+
+            {/* 6. EXPANDIR VARIAÇÕES DE COR NA VITRINE */}
+            <div className={`rounded-3xl p-6 shadow-xs space-y-4 border ${
+              isDark ? 'bg-[#000000] border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'
+            }`}>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h3 className={`font-black text-base ${isDark ? 'text-white' : 'text-black'}`}>
+                    Expandir variações de cor na vitrine
+                  </h3>
+                  <p className={`text-sm leading-relaxed font-medium mt-0.5 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                    Exibe um card separado para cada cor cadastrada do produto (ex.: Verde, Preta, Azul, Rosa), mantendo os tamanhos agrupados dentro do produto.
+                  </p>
+                </div>
+
+                <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={catalogoExpandirCores}
+                    onChange={(e) => setCatalogoExpandirCores(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className={`w-11 h-6 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-600 ${
+                    isDark ? 'bg-slate-800 after:border-slate-700' : 'bg-slate-300 after:border-slate-400'
+                  }`}></div>
+                </label>
+              </div>
+
+              <div className={`p-3.5 rounded-2xl border text-sm leading-relaxed font-medium flex items-center gap-2.5 ${
+                isDark ? 'bg-[#08131A] border-slate-700 text-slate-300' : 'bg-slate-100 border-2 border-slate-300 text-black'
+              }`}>
+                <Layers className="w-4 h-4 text-emerald-500 shrink-0" />
+                <span>
+                  {catalogoExpandirCores
+                    ? 'Vitrine EXPANDIDA: cada cor cadastrada aparece como um card próprio na vitrine, com os tamanhos agrupados dentro do produto.'
+                    : 'Vitrine AGRUPADA: cada produto exibe apenas 1 card principal na vitrine (Padrão).'}
+                </span>
               </div>
             </div>
 

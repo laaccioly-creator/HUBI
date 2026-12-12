@@ -485,6 +485,7 @@ export interface Loja {
   taxa_padrao_domicilio?: number;
   abater_taxa_domicilio_ao_fechar?: boolean;
   modo_exibicao_catalogo?: ModoPaginaInicialCatalogo | null;
+  catalogo_expandir_cores?: boolean | null;
   lp_titulo_hero?: string | null;
   lp_subtitulo_hero?: string | null;
   lp_sobre_titulo?: string | null;

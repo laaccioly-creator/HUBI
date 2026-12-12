@@ -144,6 +144,7 @@ import {
   gerarProximoSkuLoja,
   gerarSkusParaVariacoes
 } from '../utils/skuGenerator';
+import { sortSizes, sortVariacoesPorTamanho } from '../utils/sortSizes';
 import {
   ModalVolumetriaProduto,
   aplicarVolumetriaNoNome,
@@ -2070,7 +2071,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       dataValidade: p.data_validade ? p.data_validade.split('T')[0] : '',
       temVariacoes: Boolean(p.tem_variacoes || (p.variacoes && p.variacoes.length > 0)),
       variacoes: p.variacoes
-        ? p.variacoes.map((v) => {
+        ? sortVariacoesPorTamanho(p.variacoes).map((v) => {
             const imgsDb = Array.isArray(v.imagens_urls) && v.imagens_urls.length > 0
               ? v.imagens_urls.map((u) => String(u || '').trim()).filter(Boolean).slice(0, 5)
               : v.imagem_url
@@ -2139,8 +2140,8 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     setRotuloVariacao2(p.rotulo_variacao_2 || '');
     setTemSegundoNivelVariacaoMobile(temNivel2Carregado);
     if (temNivel2Carregado && Array.isArray(p.variacoes)) {
-      setChipsNivel1Mobile(extrairChipsNivel(p.variacoes.map((v) => v.valor_variacao_1)));
-      setChipsNivel2Mobile(extrairChipsNivel(p.variacoes.map((v) => v.valor_variacao_2)));
+      setChipsNivel1Mobile(sortSizes(extrairChipsNivel(p.variacoes.map((v) => v.valor_variacao_1))));
+      setChipsNivel2Mobile(sortSizes(extrairChipsNivel(p.variacoes.map((v) => v.valor_variacao_2))));
     } else {
       setChipsNivel1Mobile([]);
       setChipsNivel2Mobile([]);
@@ -2867,14 +2868,14 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     }
 
     if (nivel === 1) {
-      const atualizados = extrairChipsNivel([...chipsNivel1Mobile, ...novos]);
+      const atualizados = sortSizes(extrairChipsNivel([...chipsNivel1Mobile, ...novos]));
       setChipsNivel1Mobile(atualizados);
       setNovoChipNivel1Mobile('');
       if (atualizados.length > 0 && chipsNivel2Mobile.length > 0) {
         sincronizarMatrizMobile(atualizados, chipsNivel2Mobile);
       }
     } else {
-      const atualizados = extrairChipsNivel([...chipsNivel2Mobile, ...novos]);
+      const atualizados = sortSizes(extrairChipsNivel([...chipsNivel2Mobile, ...novos]));
       setChipsNivel2Mobile(atualizados);
       setNovoChipNivel2Mobile('');
       if (chipsNivel1Mobile.length > 0 && atualizados.length > 0) {

@@ -2421,13 +2421,13 @@ export const PosCheckoutMobile: React.FC<PosCheckoutMobileProps> = ({
                               >
                                 {/* Wrapper com proporção 1:1 rigorosamente travada */}
                                 <div className={`w-full aspect-square relative flex items-center justify-center overflow-hidden rounded-t-xl shrink-0 ${
-                                  isDark ? 'bg-[#08131A]' : 'bg-white'
+                                  isDark ? 'bg-slate-900/50' : 'bg-slate-50'
                                 }`}>
                                   {produto.fotos_urls && produto.fotos_urls[0] ? (
                                     <img
                                       src={produto.fotos_urls[0]}
                                       alt={produto.nome}
-                                      className="w-full h-full object-cover pointer-events-none select-none"
+                                      className="w-full h-full object-contain p-1.5 pointer-events-none select-none"
                                       loading="lazy"
                                       decoding="async"
                                     />
@@ -2552,13 +2552,13 @@ export const PosCheckoutMobile: React.FC<PosCheckoutMobileProps> = ({
                               >
                                 <div className="flex items-center gap-3 min-w-0">
                                   <div className={`relative w-12 h-12 rounded-xl overflow-hidden shrink-0 border flex items-center justify-center ${
-                                    isDark ? 'bg-[#08131A] border-slate-700' : 'bg-slate-100 border-slate-300'
+                                    isDark ? 'bg-slate-900/50 border-slate-700' : 'bg-slate-50 border-slate-300'
                                   }`}>
                                     {produto.fotos_urls?.[0] ? (
                                       <img
                                         src={produto.fotos_urls[0]}
                                         alt={produto.nome}
-                                        className="w-full h-full object-cover"
+                                        className="w-full h-full object-contain p-1"
                                         loading="lazy"
                                         decoding="async"
                                       />

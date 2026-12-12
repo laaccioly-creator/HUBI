@@ -42,6 +42,7 @@ import {
   Calendar
 } from 'lucide-react';
 import { creditRiskJevService, AvaliacaoRiscoCredito } from '../services/creditRiskJevService';
+import { sortVariacoesPorTamanho } from '../utils/sortSizes';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -3035,9 +3036,9 @@ export const PosCheckout: React.FC = () => {
                                 }`}
                               >
                                 <div>
-                                  <div className={`relative aspect-square rounded-lg overflow-hidden ${isDark ? 'bg-slate-950' : 'bg-slate-100'} mb-1.5`}>
+                                  <div className={`relative aspect-square rounded-lg overflow-hidden flex items-center justify-center ${isDark ? 'bg-slate-900/50' : 'bg-slate-50'} mb-1.5`}>
                                     {fotoUrl ? (
-                                      <img src={fotoUrl} alt={produto.nome} className="w-full h-full object-cover group-hover:scale-105 transition duration-300" />
+                                      <img src={fotoUrl} alt={produto.nome} className="w-full h-full object-contain p-1.5 group-hover:scale-105 transition duration-300" />
                                     ) : (
                                       <div className={`w-full h-full flex items-center justify-center p-1 border select-none ${
                                         isDark ? 'bg-slate-800 border-slate-700 text-slate-500' : 'bg-slate-100 border-slate-200 text-slate-400'
@@ -4143,7 +4144,7 @@ export const PosCheckout: React.FC = () => {
             </div>
 
             <div className="space-y-2 max-h-60 overflow-y-auto">
-              {produtoModalVariacao.variacoes?.map((variacao) => {
+              {sortVariacoesPorTamanho(produtoModalVariacao.variacoes || []).map((variacao) => {
                 const temPromocao = Boolean(
                   (variacao.preco_promocional && Number(variacao.preco_promocional) > 0) ||
                   (produtoModalVariacao.promocao_ativa && produtoModalVariacao.preco_promocional && Number(produtoModalVariacao.preco_promocional) > 0)

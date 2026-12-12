@@ -2,6 +2,7 @@
  * Utilitários puros para manipulação de grade de variações (1 e 2 níveis)
  * e geração automática da matriz cartesiana preservando itens existentes.
  */
+import { sortSizes } from './sortSizes';
 
 export function normalizarChaveVariacao(valor: string): string {
   return valor.trim().toLowerCase();
@@ -57,8 +58,8 @@ export function gerarMatrizCartesiana<T>(
     }
   }
 
-  const nivel1Limpo = extrairChipsNivel(opcoesNivel1);
-  const nivel2Limpo = extrairChipsNivel(opcoesNivel2);
+  const nivel1Limpo = sortSizes(extrairChipsNivel(opcoesNivel1));
+  const nivel2Limpo = sortSizes(extrairChipsNivel(opcoesNivel2));
   const matriz: T[] = [];
   let idx = 0;
 

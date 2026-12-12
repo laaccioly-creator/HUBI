@@ -63,6 +63,11 @@ import { ClienteCatalogoService } from '../services/clienteCatalogoService';
 import { montarLinkWhatsappComprovantePix } from '../services/comprovantePedidoService';
 import { formatarResumoDescricao } from './DescricaoFormatadaProduto';
 import { ChatRubiCatalogo } from './ChatRubiCatalogo';
+import {
+  CardProdutoVitrine,
+  CorInicialSelecao,
+  expandirProdutosParaVitrine
+} from '../utils/catalogoExpandirCores';
 import { getCategoriaPeso } from './PosCheckout';
 import { obterDataOperacaoISO, obterDataOperacaoISOParaLoja, definirDataOperacao } from '../utils/dataOperacao';
 import { obterDataLocalYYYYMMDD } from '../utils/dateTime';
@@ -159,6 +164,12 @@ export const CatalogoPublico: React.FC = () => {
 
   // Controle da visão dedicada de detalhes do produto e assistente Rubi IA
   const [produtoDetalhesModal, setProdutoDetalhesModal] = useState<Produto | null>(null);
+  const [corInicialDetalhesModal, setCorInicialDetalhesModal] = useState<CorInicialSelecao | null>(null);
+
+  const abrirDetalhesProduto = (prod: Produto, corInicial?: CorInicialSelecao | null) => {
+    setCorInicialDetalhesModal(corInicial ?? null);
+    setProdutoDetalhesModal(prod);
+  };
   const [itensComboPorProduto, setItensComboPorProduto] = useState<Map<string, ItemCombo[]>>(() => new Map());
   const [estoqueReservadoPreVenda, setEstoqueReservadoPreVenda] = useState<Map<string, number>>(() => new Map());
   const [mensagemRubiExterna, setMensagemRubiExterna] = useState<{ id: number; texto: string; produto?: Produto } | null>(null);
@@ -3022,6 +3033,8 @@ Fico no aguardo da confirmação! ✨`;
   const exibirSemFoto = catConfig?.exibir_produtos_sem_foto ?? false;
   const bannerAtivo = (catConfig?.exibir_banner ?? Boolean(loja?.url_banner)) && Boolean(loja?.url_banner);
   const aceitaPedidos = loja?.aceita_pedidos_online ?? true;
+  const expandirCoresVitrine = Boolean(loja?.catalogo_expandir_cores);
+  const controlaEstoqueLoja = loja?.configuracoes_extras?.controlar_estoque !== false;
 
   const categoriasOrdenadas = useMemo(() => {
     return [...categorias].sort((a, b) => {
@@ -3696,8 +3709,12 @@ Fico no aguardo da confirmação! ✨`;
       {produtoDetalhesModal ? (
         <ModalDetalhesProdutoCatalogo
           isOpen={Boolean(produtoDetalhesModal)}
-          onClose={() => setProdutoDetalhesModal(null)}
+          onClose={() => {
+            setProdutoDetalhesModal(null);
+            setCorInicialDetalhesModal(null);
+          }}
           produto={produtoDetalhesModal}
+          corInicial={corInicialDetalhesModal}
           itensCombo={itensComboPorProduto.get(produtoDetalhesModal.id) || []}
           categoriaNome={
             produtoDetalhesModal.categoria_id
@@ -3716,7 +3733,7 @@ Fico no aguardo da confirmação! ✨`;
           corTema={corTema}
           modoPaginaCompleta={true}
           onAdicionarAoCarrinho={adicionarAoCarrinho}
-          onAbrirModalVariacao={(prod) => setProdutoDetalhesModal(prod)}
+          onAbrirModalVariacao={(prod) => abrirDetalhesProduto(prod)}
           onPerguntarRubi={(prod) => {
             setMensagemRubiExterna({
               id: Date.now(),
@@ -3733,6 +3750,7 @@ Fico no aguardo da confirmação! ✨`;
           onToggleFavorito={handleToggleFavorito}
           onAgendarServico={(prod) => {
             setProdutoDetalhesModal(null);
+            setCorInicialDetalhesModal(null);
             setServicoParaAgendamento(prod);
           }}
         />
@@ -3982,17 +4000,28 @@ Fico no aguardo da confirmação! ✨`;
               const subgruposFolhaBrutos = agruparPorSubcategoria // 🔴 [ALTERAÇÃO]
                 ? agruparItensPorCategoriaFolha(bloco.produtos, categoriasOrdenadas, loja?.id)
                 : [{ categoriaId: bloco.categoriaId, categoriaNome: '', itens: bloco.produtos }];
-              // 🔴 [INCLUSÃO] Ordena seções alfabeticamente pelo título exibido (mantendo Outros/Geral ao final) e ordena itens internamente (pt-BR)
+              // 🔴 [INCLUSÃO] Ordena seções alfabeticamente pelo título exibido (mantendo Outros/Geral ao final), ordena itens (pt-BR) e expande cores quando ativo
               const subgruposFolha = subgruposFolhaBrutos
-                .map((subgrupo) => ({
-                  ...subgrupo,
-                  tituloExibicao: subgrupo.categoriaNome
-                    ? obterTituloSecaoCatalogo(subgrupo, categoriasOrdenadas, loja?.id)
-                    : '',
-                  itens: [...subgrupo.itens].sort((a, b) =>
+                .map((subgrupo) => {
+                  const itensOrdenados = [...subgrupo.itens].sort((a, b) =>
                     (a.nome || '').localeCompare(b.nome || '', 'pt-BR', { sensitivity: 'base' })
-                  ),
-                }))
+                  );
+                  const cards = expandirProdutosParaVitrine(itensOrdenados, {
+                    expandirCores: expandirCoresVitrine,
+                    controlaEstoque: controlaEstoqueLoja,
+                    getEstoqueTotal,
+                    isProdutoEsgotado
+                  });
+                  return {
+                    ...subgrupo,
+                    tituloExibicao: subgrupo.categoriaNome
+                      ? obterTituloSecaoCatalogo(subgrupo, categoriasOrdenadas, loja?.id)
+                      : '',
+                    itens: itensOrdenados,
+                    cards,
+                  };
+                })
+                .filter((subgrupo) => subgrupo.cards.length > 0)
                 .sort((a, b) => {
                   const ehOutrosA =
                     !a.categoriaId || /^(outros|geral(\s*\/\s*outros)?)$/i.test(a.tituloExibicao.trim());
@@ -4001,6 +4030,8 @@ Fico no aguardo da confirmação! ✨`;
                   if (ehOutrosA !== ehOutrosB) return ehOutrosA ? 1 : -1;
                   return a.tituloExibicao.localeCompare(b.tituloExibicao, 'pt-BR', { sensitivity: 'base' });
                 });
+              if (subgruposFolha.length === 0) return null;
+              const totalCardsBloco = subgruposFolha.reduce((acc, sg) => acc + sg.cards.length, 0);
               const ocultarCabecalhoSubgrupoUnico =
                 Boolean(bloco.categoriaNome) &&
                 subgruposFolha.length === 1 &&
@@ -4017,7 +4048,7 @@ Fico no aguardo da confirmação! ✨`;
                       {bloco.categoriaNome}
                     </h2>
                     <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-600 dark:text-slate-400">
-                      {bloco.produtos.length}
+                      {totalCardsBloco}
                     </span>
                   </div>
                 )}
@@ -4034,7 +4065,7 @@ Fico no aguardo da confirmação! ✨`;
                               {subgrupo.tituloExibicao}
                             </h3>
                             <span className="text-xs font-semibold px-2 py-0.5 rounded-full bg-slate-200/80 dark:bg-slate-800 text-slate-700 dark:text-slate-300">
-                              {subgrupo.itens.length}
+                              {subgrupo.cards.length}
                             </span>
                           </div>
                         )}
@@ -4042,25 +4073,26 @@ Fico no aguardo da confirmação! ✨`;
                       {modoExibicaoPublico === 'lista' ? (
                         /* ================= MODO LISTA ================= */
                         <div className="space-y-2.5">
-                          {subgrupo.itens.map((produto) => {
-                            const fotoUrl = produto.fotos_urls?.[0];
-                            const esgotado = isProdutoEsgotado(produto);
+                          {subgrupo.cards.map((card: CardProdutoVitrine) => {
+                            const { produto, fotoUrl, esgotado, corNome, eixoCor } = card;
+                            const corInicialCard: CorInicialSelecao | null =
+                              corNome && eixoCor ? { valor: corNome, eixo: eixoCor } : null;
                             const badgeCatTexto = obterTextoBadgeCategoriaProduto(produto, categorias, loja?.id);
 
                             return (
                               <div
-                                key={produto.id}
+                                key={card.cardKey}
                                 className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 flex items-center justify-between gap-3 shadow-xs hover:border-slate-300 dark:hover:border-slate-700 transition"
                               >
                                 <div className="flex items-center gap-3 min-w-0">
                                   <div
-                                    onClick={() => setProdutoDetalhesModal(produto)}
+                                    onClick={() => abrirDetalhesProduto(produto, corInicialCard)}
                                     className="relative w-14 aspect-[3/4] rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-900/60 shrink-0 cursor-pointer hover:opacity-90 transition group/photo"
                                     title="Clique para ver fotos e detalhes"
                                   >
                                     {/* 🔴 [ALTERAÇÃO] Exibe foto inteira sem corte (object-contain) no modo Lista */}
                                     {fotoUrl ? (
-                                      <img src={fotoUrl} alt={produto.nome} className="w-full h-full object-contain p-1 group-hover/photo:scale-105 transition duration-200" />
+                                      <img src={fotoUrl} alt={corNome ? `${produto.nome} - ${corNome}` : produto.nome} className="w-full h-full object-contain p-1 group-hover/photo:scale-105 transition duration-200" />
                                     ) : (
                                       <div className="w-full h-full flex items-center justify-center p-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 select-none">
                                         <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
@@ -4087,18 +4119,30 @@ Fico no aguardo da confirmação! ✨`;
                                       )}
                                     </div>
                                     <h3
-                                      onClick={() => setProdutoDetalhesModal(produto)}
+                                      onClick={() => abrirDetalhesProduto(produto, corInicialCard)}
                                       className="font-bold text-xs sm:text-sm text-slate-900 dark:text-slate-100 truncate cursor-pointer hover:underline"
-                                      title="Ver detalhes do produto"
+                                      title={corNome ? `${produto.nome} - ${corNome}` : 'Ver detalhes do produto'}
                                     >
                                       {produto.nome}
                                     </h3>
+                                    {corNome && (
+                                      <span className="inline-flex items-center mt-0.5 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700">
+                                        {card.rotuloCor || 'Cor'}: {corNome}
+                                      </span>
+                                    )}
                                     {produto.descricao && (
                                       <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">{formatarResumoDescricao(produto.descricao)}</p>
                                     )}
                                     <div className="flex items-baseline gap-2 mt-1">
+                                      {card.precoOriginalRiscado && (
+                                        <span className="text-[11px] text-slate-400 dark:text-slate-500 line-through">
+                                          {formatarMoeda(card.precoOriginalRiscado)}
+                                        </span>
+                                      )}
                                       <span className="font-black text-sm text-slate-950 dark:text-white">
-                                        R$ {Number(produto.promocao_ativa && produto.preco_promocional ? produto.preco_promocional : produto.preco_venda_varejo).toFixed(2)}
+                                        {card.precoMaximo > card.precoMinimo
+                                          ? `A partir de ${formatarMoeda(card.precoMinimo)}`
+                                          : formatarMoeda(card.precoMinimo)}
                                       </span>
                                     </div>
                                   </div>
@@ -4123,7 +4167,7 @@ Fico no aguardo da confirmação! ✨`;
 
                                   <button
                                     type="button"
-                                    onClick={() => setProdutoDetalhesModal(produto)}
+                                    onClick={() => abrirDetalhesProduto(produto, corInicialCard)}
                                     className="p-2 sm:px-2.5 sm:py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300/80 text-slate-900 dark:bg-slate-800/80 dark:hover:bg-slate-700/80 dark:text-slate-100 dark:border-2 dark:border-slate-400 font-semibold transition flex items-center gap-1.5 cursor-pointer text-xs shadow-xs"
                                     title="Ver Detalhes do Produto"
                                   >
@@ -4136,8 +4180,14 @@ Fico no aguardo da confirmação! ✨`;
                                     disabled={esgotado}
                                     onClick={() => {
                                       if (esgotado) return;
-                                      if (produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0) {
-                                        setProdutoDetalhesModal(produto);
+                                      if (corNome) {
+                                        if (card.variacaoUnicaDisponivel) {
+                                          adicionarAoCarrinho(produto, card.variacaoUnicaDisponivel);
+                                        } else {
+                                          abrirDetalhesProduto(produto, corInicialCard);
+                                        }
+                                      } else if (produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0) {
+                                        abrirDetalhesProduto(produto);
                                       } else if (produto.tipo_item === 'servico' && produto.requer_agendamento) {
                                         setServicoParaAgendamento(produto);
                                       } else {
@@ -4172,23 +4222,24 @@ Fico no aguardo da confirmação! ✨`;
                       ) : modoExibicaoPublico === 'instaview' ? (
                         /* ================= MODO INSTAVIEW (FEED) ================= */
                         <div className="grid grid-cols-1 sm:grid-cols-2 gap-5 max-w-4xl mx-auto">
-                          {subgrupo.itens.map((produto) => {
-                            const fotoUrl = produto.fotos_urls?.[0];
-                            const esgotado = isProdutoEsgotado(produto);
+                          {subgrupo.cards.map((card: CardProdutoVitrine) => {
+                            const { produto, fotoUrl, esgotado, corNome, eixoCor } = card;
+                            const corInicialCard: CorInicialSelecao | null =
+                              corNome && eixoCor ? { valor: corNome, eixo: eixoCor } : null;
 
                             return (
                               <div
-                                key={produto.id}
+                                key={card.cardKey}
                                 className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl overflow-hidden shadow-sm flex flex-col justify-between"
                               >
                                 <div
-                                  onClick={() => setProdutoDetalhesModal(produto)}
+                                  onClick={() => abrirDetalhesProduto(produto, corInicialCard)}
                                   className="relative aspect-[3/4] w-full bg-slate-100 dark:bg-slate-900/60 cursor-pointer hover:opacity-95 transition group/photo"
                                   title="Clique para ver fotos e detalhes"
                                 >
                                   {/* 🔴 [ALTERAÇÃO] Exibe foto inteira sem corte (object-contain) no modo Grade */}
                                   {fotoUrl ? (
-                                    <img src={fotoUrl} alt={produto.nome} className="w-full h-full object-contain p-2 group-hover/photo:scale-102 transition duration-300" />
+                                    <img src={fotoUrl} alt={corNome ? `${produto.nome} - ${corNome}` : produto.nome} className="w-full h-full object-contain p-2 group-hover/photo:scale-102 transition duration-300" />
                                   ) : (
                                     <div className="w-full h-full flex items-center justify-center p-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 select-none">
                                       <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
@@ -4233,12 +4284,17 @@ Fico no aguardo da confirmação! ✨`;
                                 <div className="p-4 space-y-3">
                                   <div>
                                     <h3
-                                      onClick={() => setProdutoDetalhesModal(produto)}
+                                      onClick={() => abrirDetalhesProduto(produto, corInicialCard)}
                                       className="font-bold text-sm text-slate-900 dark:text-slate-100 cursor-pointer hover:underline"
-                                      title="Ver detalhes"
+                                      title={corNome ? `${produto.nome} - ${corNome}` : 'Ver detalhes'}
                                     >
                                       {produto.nome}
                                     </h3>
+                                    {corNome && (
+                                      <span className="inline-flex items-center mt-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700">
+                                        {card.rotuloCor || 'Cor'}: {corNome}
+                                      </span>
+                                    )}
                                     {produto.descricao && (
                                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed">{formatarResumoDescricao(produto.descricao)}</p>
                                     )}
@@ -4246,15 +4302,22 @@ Fico no aguardo da confirmação! ✨`;
 
                                   <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">
                                     <div>
+                                      {card.precoOriginalRiscado && (
+                                        <span className="text-[11px] text-slate-400 dark:text-slate-500 line-through block leading-none">
+                                          {formatarMoeda(card.precoOriginalRiscado)}
+                                        </span>
+                                      )}
                                       <span className="text-base font-black text-slate-950 dark:text-white">
-                                        R$ {Number(produto.promocao_ativa && produto.preco_promocional ? produto.preco_promocional : produto.preco_venda_varejo).toFixed(2)}
+                                        {card.precoMaximo > card.precoMinimo
+                                          ? `A partir de ${formatarMoeda(card.precoMinimo)}`
+                                          : formatarMoeda(card.precoMinimo)}
                                       </span>
                                     </div>
 
                                     <div className="flex items-center gap-2">
                                       <button
                                         type="button"
-                                        onClick={() => setProdutoDetalhesModal(produto)}
+                                        onClick={() => abrirDetalhesProduto(produto, corInicialCard)}
                                         className="px-3 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300/80 text-slate-900 dark:bg-slate-800/80 dark:hover:bg-slate-700/80 dark:text-slate-100 dark:border-2 dark:border-slate-400 font-semibold transition flex items-center gap-1.5 cursor-pointer text-xs shadow-xs"
                                         title="Ver detalhes do produto"
                                       >
@@ -4267,8 +4330,14 @@ Fico no aguardo da confirmação! ✨`;
                                         disabled={esgotado}
                                         onClick={() => {
                                           if (esgotado) return;
-                                          if (produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0) {
-                                            setProdutoDetalhesModal(produto);
+                                          if (corNome) {
+                                            if (card.variacaoUnicaDisponivel) {
+                                              adicionarAoCarrinho(produto, card.variacaoUnicaDisponivel);
+                                            } else {
+                                              abrirDetalhesProduto(produto, corInicialCard);
+                                            }
+                                          } else if (produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0) {
+                                            abrirDetalhesProduto(produto);
                                           } else if (produto.tipo_item === 'servico' && produto.requer_agendamento) {
                                             setServicoParaAgendamento(produto);
                                           } else {
@@ -4305,18 +4374,19 @@ Fico no aguardo da confirmação! ✨`;
                       ) : (
                         /* ================= MODO GRADE (DEFAULT) ================= */
                         <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3 md:gap-4">
-                          {subgrupo.itens.map((produto) => {
-                            const fotoUrl = produto.fotos_urls?.[0];
-                            const esgotado = isProdutoEsgotado(produto);
+                          {subgrupo.cards.map((card: CardProdutoVitrine) => {
+                            const { produto, fotoUrl, esgotado, corNome, eixoCor } = card;
+                            const corInicialCard: CorInicialSelecao | null =
+                              corNome && eixoCor ? { valor: corNome, eixo: eixoCor } : null;
 
                             return (
                               <div
-                                key={produto.id}
+                                key={card.cardKey}
                                 className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-2xl p-3 flex flex-col justify-between shadow-xs hover:border-slate-300 dark:hover:border-slate-700 transition group"
                               >
                                 <div>
                                   <div
-                                    onClick={() => setProdutoDetalhesModal(produto)}
+                                    onClick={() => abrirDetalhesProduto(produto, corInicialCard)}
                                     className="relative aspect-[3/4] rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-900/60 mb-2.5 cursor-pointer hover:opacity-95 transition group/photo"
                                     title="Clique para ver fotos e detalhes"
                                   >
@@ -4324,7 +4394,7 @@ Fico no aguardo da confirmação! ✨`;
                                     {fotoUrl ? (
                                       <img
                                         src={fotoUrl}
-                                        alt={produto.nome}
+                                        alt={corNome ? `${produto.nome} - ${corNome}` : produto.nome}
                                         className="w-full h-full object-contain p-2 group-hover/photo:scale-105 transition duration-300"
                                       />
                                     ) : (
@@ -4370,30 +4440,40 @@ Fico no aguardo da confirmação! ✨`;
                                   </div>
 
                                   <h3
-                                    onClick={() => setProdutoDetalhesModal(produto)}
+                                    onClick={() => abrirDetalhesProduto(produto, corInicialCard)}
                                     className="font-bold text-xs text-slate-900 dark:text-slate-100 line-clamp-2 leading-snug cursor-pointer hover:underline"
-                                    title="Ver detalhes do produto"
+                                    title={corNome ? `${produto.nome} - ${corNome}` : 'Ver detalhes do produto'}
                                   >
                                     {produto.nome}
                                   </h3>
+                                  {corNome && (
+                                    <span className="inline-flex items-center mt-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 max-w-full truncate">
+                                      {card.rotuloCor || 'Cor'}: {corNome}
+                                    </span>
+                                  )}
                                 </div>
 
-                                <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between">
-                                  <div>
-                                    {produto.promocao_ativa && produto.preco_promocional && (
+                                <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
+                                  <div className="min-w-0">
+                                    {card.precoOriginalRiscado && (
                                       <span className="text-[10px] text-slate-400 dark:text-slate-500 line-through block leading-none">
-                                        {formatarMoeda(Number(produto.preco_venda_varejo))}
+                                        {formatarMoeda(card.precoOriginalRiscado)}
                                       </span>
                                     )}
-                                    <span className="font-black text-sm text-slate-950 dark:text-white">
-                                      {formatarMoeda(Number(produto.promocao_ativa && produto.preco_promocional ? produto.preco_promocional : produto.preco_venda_varejo))}
+                                    <span className="font-black text-sm text-slate-950 dark:text-white leading-tight block">
+                                      {card.precoMaximo > card.precoMinimo && (
+                                        <span className="text-[10px] font-semibold text-slate-500 dark:text-slate-400 block leading-none">
+                                          A partir de
+                                        </span>
+                                      )}
+                                      {formatarMoeda(card.precoMinimo)}
                                     </span>
                                   </div>
 
-                                  <div className="flex items-center gap-1.5">
+                                  <div className="flex items-center gap-1.5 shrink-0">
                                     <button
                                       type="button"
-                                      onClick={() => setProdutoDetalhesModal(produto)}
+                                      onClick={() => abrirDetalhesProduto(produto, corInicialCard)}
                                       className="p-2 rounded-xl bg-slate-100 hover:bg-slate-200 border border-slate-300/80 text-slate-900 dark:bg-slate-800/80 dark:hover:bg-slate-700/80 dark:text-slate-100 dark:border-2 dark:border-slate-400 font-semibold transition flex items-center justify-center cursor-pointer shadow-xs"
                                       title="Ver Detalhes do Produto"
                                     >
@@ -4405,8 +4485,14 @@ Fico no aguardo da confirmação! ✨`;
                                       disabled={esgotado}
                                       onClick={() => {
                                         if (esgotado) return;
-                                        if (produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0) {
-                                          setProdutoDetalhesModal(produto);
+                                        if (corNome) {
+                                          if (card.variacaoUnicaDisponivel) {
+                                            adicionarAoCarrinho(produto, card.variacaoUnicaDisponivel);
+                                          } else {
+                                            abrirDetalhesProduto(produto, corInicialCard);
+                                          }
+                                        } else if (produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0) {
+                                          abrirDetalhesProduto(produto);
                                         } else if (produto.tipo_item === 'servico' && produto.requer_agendamento) {
                                           setServicoParaAgendamento(produto);
                                         } else {
@@ -5472,7 +5558,7 @@ Fico no aguardo da confirmação! ✨`;
         <ChatRubiCatalogo
           contexto={contextoRubi}
           onAdicionarAoCarrinho={adicionarAoCarrinho}
-          onAbrirModalVariacao={(prod) => setProdutoDetalhesModal(prod)}
+          onAbrirModalVariacao={(prod) => abrirDetalhesProduto(prod)}
           onClienteAtualizado={handleClienteAtualizadoPelaRubi}
           corTema={loja?.cor_primaria || '#6366f1'}
           mensagemExterna={mensagemRubiExterna}

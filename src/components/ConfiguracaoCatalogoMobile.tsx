@@ -156,6 +156,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
   const [lpGaleriaUrls, setLpGaleriaUrls] = useState<string[]>([]);
   const [produtosSemEstoque, setProdutosSemEstoque] = useState<ComportamentoSemEstoque>('exibir');
   const [exibirProdutosSemFoto, setExibirProdutosSemFoto] = useState<boolean>(false);
+  const [catalogoExpandirCores, setCatalogoExpandirCores] = useState<boolean>(false);
   const [bannerUrl, setBannerUrl] = useState<string>('');
   const [exibirBanner, setExibirBanner] = useState<boolean>(false);
   const [uploadingBanner, setUploadingBanner] = useState<boolean>(false);
@@ -255,6 +256,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
       setLpGaleriaUrls(Array.isArray(loja.lp_galeria_urls) ? loja.lp_galeria_urls : []);
       setProdutosSemEstoque(catConfig.produtos_sem_estoque || 'exibir');
       setExibirProdutosSemFoto(catConfig.exibir_produtos_sem_foto ?? false);
+      setCatalogoExpandirCores(Boolean(loja.catalogo_expandir_cores));
       setBannerUrl(loja.url_banner || '');
       setExibirBanner(catConfig.exibir_banner ?? Boolean(loja.url_banner));
 
@@ -404,6 +406,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
           instrucoes_pos_pedido: orientacoesPosPedido,
           url_banner: bannerUrl,
           modo_exibicao_catalogo: modoPaginaInicial,
+          catalogo_expandir_cores: catalogoExpandirCores,
           lp_titulo_hero: lpTituloHero.trim() || null,
           lp_subtitulo_hero: lpSubtituloHero.trim() || null,
           lp_sobre_titulo: lpSobreTitulo.trim() || null,
@@ -1107,6 +1110,45 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
                 />
                 <div className={`w-11 h-6 rounded-full peer peer-focus:outline-none peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all ${
                   exibirProdutosSemFoto ? 'bg-emerald-600' : (isDark ? 'bg-slate-800' : 'bg-slate-300')
+                }`}></div>
+              </label>
+            </div>
+
+            <div className={`w-full p-4 flex items-center justify-between gap-3 ${isDark ? 'bg-[#000000]/40' : 'bg-white'}`}>
+              <div className="min-w-0 pr-2">
+                <span className={`text-sm font-bold block ${isDark ? 'text-white' : 'text-black'}`}>
+                  Expandir variações de cor na vitrine
+                </span>
+                <span className={`text-xs leading-relaxed font-medium block mt-0.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                  Exibe um card separado para cada cor cadastrada do produto (ex.: Verde, Preta, Azul, Rosa), mantendo os tamanhos agrupados dentro do produto.
+                </span>
+              </div>
+              <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={catalogoExpandirCores}
+                  onChange={async (e) => {
+                    const novoVal = e.target.checked;
+                    setCatalogoExpandirCores(novoVal);
+                    if (!loja?.id) return;
+                    try {
+                      const { error } = await supabase
+                        .from('lojas')
+                        .update({
+                          catalogo_expandir_cores: novoVal
+                        })
+                        .eq('id', loja.id);
+                      if (error) throw error;
+                      recarregarDadosLoja?.();
+                      mostrarToast('Preferência de cores na vitrine salva!', 'sucesso');
+                    } catch {
+                      mostrarToast('Erro ao salvar preferência.', 'erro');
+                    }
+                  }}
+                  className="sr-only peer"
+                />
+                <div className={`w-11 h-6 rounded-full peer peer-focus:outline-none peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all ${
+                  catalogoExpandirCores ? 'bg-emerald-600' : (isDark ? 'bg-slate-800' : 'bg-slate-300')
                 }`}></div>
               </label>
             </div>

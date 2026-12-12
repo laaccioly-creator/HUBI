@@ -18,11 +18,14 @@ import { DescricaoFormatadaProduto } from './DescricaoFormatadaProduto';
 import { ItemCombo, Produto, VariacaoProduto } from '../types';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import { extrairChipsNivel, normalizarChaveVariacao } from '../utils/variacoesMatriz';
+import { sortSizes, sortVariacoesPorTamanho } from '../utils/sortSizes';
+import { CorInicialSelecao, detectarEixoCor } from '../utils/catalogoExpandirCores';
 
 interface ModalDetalhesProdutoCatalogoProps {
   isOpen: boolean;
   onClose: () => void;
   produto: Produto | null;
+  corInicial?: CorInicialSelecao | null;
   itensCombo?: ItemCombo[];
   categoriaNome?: string;
   breadcrumbCaminho?: string;
@@ -44,6 +47,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
   isOpen,
   onClose,
   produto,
+  corInicial = null,
   itensCombo = [],
   categoriaNome,
   breadcrumbCaminho,
@@ -79,7 +83,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
 
   const variacoesAtivas = useMemo(() => {
     if (!produto?.tem_variacoes || !Array.isArray(produto.variacoes)) return [];
-    return produto.variacoes.filter((v) => v.ativo !== false);
+    return sortVariacoesPorTamanho(produto.variacoes.filter((v) => v.ativo !== false));
   }, [produto]);
 
   const temDoisNiveis = useMemo(() => {
@@ -91,12 +95,12 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
   }, [produto, variacoesAtivas]);
 
   const opcoesEixo1 = useMemo(
-    () => extrairChipsNivel(variacoesAtivas.map((v) => v.valor_variacao_1)),
+    () => sortSizes(extrairChipsNivel(variacoesAtivas.map((v) => v.valor_variacao_1))),
     [variacoesAtivas]
   );
 
   const opcoesEixo2 = useMemo(
-    () => extrairChipsNivel(variacoesAtivas.map((v) => v.valor_variacao_2)),
+    () => sortSizes(extrairChipsNivel(variacoesAtivas.map((v) => v.valor_variacao_2))),
     [variacoesAtivas]
   );
 
@@ -110,17 +114,25 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
     return Array.from(new Set(brutas.map((u) => String(u || '').trim()).filter(Boolean))).slice(0, 5);
   };
 
-  const obterFotosPorCor = (cor: string): string[] => {
-    const c2 = normalizarChaveVariacao(cor);
-    if (!c2) return [];
+  const obterFotosPorValorEixo = (valor: string, eixo: 1 | 2): string[] => {
+    const chave = normalizarChaveVariacao(valor);
+    if (!chave) return [];
     for (const v of variacoesAtivas) {
-      if (normalizarChaveVariacao(v.valor_variacao_2 || '') === c2) {
+      const valVar = eixo === 2 ? v.valor_variacao_2 : v.valor_variacao_1;
+      if (normalizarChaveVariacao(valVar || '') === chave) {
         const imgs = obterFotosDaVariacao(v);
         if (imgs.length > 0) return imgs;
       }
     }
     return [];
   };
+
+  const obterFotosPorCor = (cor: string): string[] => obterFotosPorValorEixo(cor, 2);
+
+  const eixoCorDetectado = useMemo(
+    () => (produto ? detectarEixoCor(produto, variacoesAtivas) : null),
+    [produto, variacoesAtivas]
+  );
 
   const fotosProdutoGeral = useMemo(
     () => Array.from(new Set((produto?.fotos_urls || []).map((u) => String(u || '').trim()).filter(Boolean))),
@@ -129,16 +141,22 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
 
   // Galeria isolada por cor/variação selecionada (nunca mistura fotos de cores diferentes)
   const fotos = useMemo(() => {
-    if (temDoisNiveis && eixo2Selecionado) {
-      const fotosDaCorAtiva = obterFotosPorCor(eixo2Selecionado);
-      return fotosDaCorAtiva.length > 0 ? fotosDaCorAtiva : fotosProdutoGeral;
+    if (temDoisNiveis) {
+      if (eixoCorDetectado?.eixo === 1 && eixo1Selecionado) {
+        const fotosDaCorEixo1 = obterFotosPorValorEixo(eixo1Selecionado, 1);
+        return fotosDaCorEixo1.length > 0 ? fotosDaCorEixo1 : fotosProdutoGeral;
+      }
+      if (eixo2Selecionado) {
+        const fotosDaCorAtiva = obterFotosPorCor(eixo2Selecionado);
+        return fotosDaCorAtiva.length > 0 ? fotosDaCorAtiva : fotosProdutoGeral;
+      }
     }
     if (!temDoisNiveis && variacaoSelecionada) {
       const fotosDaVarAtiva = obterFotosDaVariacao(variacaoSelecionada);
       return fotosDaVarAtiva.length > 0 ? fotosDaVarAtiva : fotosProdutoGeral;
     }
     return fotosProdutoGeral;
-  }, [temDoisNiveis, eixo2Selecionado, variacaoSelecionada, variacoesAtivas, fotosProdutoGeral]);
+  }, [temDoisNiveis, eixoCorDetectado?.eixo, eixo1Selecionado, eixo2Selecionado, variacaoSelecionada, variacoesAtivas, fotosProdutoGeral]);
 
   useEffect(() => {
     if (!isOpen || !produto) return;
@@ -151,8 +169,22 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
     }
 
     if (variacoesAtivas.length > 0) {
+      let candidatos = variacoesAtivas;
+      if (corInicial?.valor) {
+        const chaveCor = normalizarChaveVariacao(corInicial.valor);
+        const daCor = variacoesAtivas.filter((v) => {
+          const val = corInicial.eixo === 2 ? v.valor_variacao_2 : v.valor_variacao_1;
+          return normalizarChaveVariacao(val || '') === chaveCor;
+        });
+        if (daCor.length > 0) {
+          candidatos = daCor;
+        }
+      }
       const primeiraDisponivel =
-        variacoesAtivas.find((v) => Number(v.quantidade_estoque || 0) > 0) || variacoesAtivas[0];
+        candidatos.find((v) => Number(v.quantidade_estoque || 0) > 0) ||
+        candidatos[0] ||
+        variacoesAtivas.find((v) => Number(v.quantidade_estoque || 0) > 0) ||
+        variacoesAtivas[0];
       setVariacaoSelecionada(primeiraDisponivel);
       setEixo1Selecionado((primeiraDisponivel.valor_variacao_1 || '').trim());
       setEixo2Selecionado((primeiraDisponivel.valor_variacao_2 || '').trim());
@@ -161,7 +193,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
       setEixo1Selecionado('');
       setEixo2Selecionado('');
     }
-  }, [isOpen, produto?.id]);
+  }, [isOpen, produto?.id, corInicial?.valor, corInicial?.eixo]);
 
   useEffect(() => {
     if (!isOpen || !produto) {
