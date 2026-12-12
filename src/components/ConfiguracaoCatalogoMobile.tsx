@@ -1117,10 +1117,10 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
             <div className={`w-full p-4 flex items-center justify-between gap-3 ${isDark ? 'bg-[#000000]/40' : 'bg-white'}`}>
               <div className="min-w-0 pr-2">
                 <span className={`text-sm font-bold block ${isDark ? 'text-white' : 'text-black'}`}>
-                  Expandir variações de cor na vitrine
+                  Expandir variações na vitrine
                 </span>
                 <span className={`text-xs leading-relaxed font-medium block mt-0.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  Exibe um card separado para cada cor cadastrada do produto (ex.: Verde, Preta, Azul, Rosa), mantendo os tamanhos agrupados dentro do produto.
+                  Exibe um card separado para cada variação visual/principal cadastrada (ex.: Cor, Sabor, Estampa), mantendo grades como tamanhos agrupadas dentro do produto.
                 </span>
               </div>
               <label className="relative inline-flex items-center cursor-pointer shrink-0">
@@ -1140,7 +1140,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
                         .eq('id', loja.id);
                       if (error) throw error;
                       recarregarDadosLoja?.();
-                      mostrarToast('Preferência de cores na vitrine salva!', 'sucesso');
+                      mostrarToast('Preferência de variações na vitrine salva!', 'sucesso');
                     } catch {
                       mostrarToast('Erro ao salvar preferência.', 'erro');
                     }

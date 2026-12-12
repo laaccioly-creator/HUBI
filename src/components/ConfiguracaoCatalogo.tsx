@@ -827,17 +827,17 @@ export const ConfiguracaoCatalogo: React.FC = () => {
               </div>
             </div>
 
-            {/* 6. EXPANDIR VARIAÇÕES DE COR NA VITRINE */}
+            {/* 6. EXPANDIR VARIAÇÕES NA VITRINE */}
             <div className={`rounded-3xl p-6 shadow-xs space-y-4 border ${
               isDark ? 'bg-[#000000] border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'
             }`}>
               <div className="flex items-center justify-between gap-4">
                 <div>
                   <h3 className={`font-black text-base ${isDark ? 'text-white' : 'text-black'}`}>
-                    Expandir variações de cor na vitrine
+                    Expandir variações na vitrine
                   </h3>
                   <p className={`text-sm leading-relaxed font-medium mt-0.5 ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                    Exibe um card separado para cada cor cadastrada do produto (ex.: Verde, Preta, Azul, Rosa), mantendo os tamanhos agrupados dentro do produto.
+                    Exibe um card separado para cada variação visual/principal cadastrada (ex.: Cor, Sabor, Estampa), mantendo grades como tamanhos agrupadas dentro do produto.
                   </p>
                 </div>
 
@@ -860,8 +860,8 @@ export const ConfiguracaoCatalogo: React.FC = () => {
                 <Layers className="w-4 h-4 text-emerald-500 shrink-0" />
                 <span>
                   {catalogoExpandirCores
-                    ? 'Vitrine EXPANDIDA: cada cor cadastrada aparece como um card próprio na vitrine, com os tamanhos agrupados dentro do produto.'
-                    : 'Vitrine AGRUPADA: cada produto exibe apenas 1 card principal na vitrine (Padrão).'}
+                    ? 'Vitrine EXPANDIDA: exibe um card individual para cada variação cadastrada.'
+                    : 'Vitrine AGRUPADA: exibe 1 card por produto com resumo das variações/cores disponíveis.'}
                 </span>
               </div>
             </div>

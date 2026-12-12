@@ -170,6 +170,62 @@ export const CatalogoPublico: React.FC = () => {
     setCorInicialDetalhesModal(corInicial ?? null);
     setProdutoDetalhesModal(prod);
   };
+
+  const renderizarIndicadorVariacoesCard = (card: CardProdutoVitrine) => {
+    if (card.corNome) {
+      return (
+        <span className="inline-flex items-center mt-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 max-w-full truncate">
+          {card.rotuloCor || 'Opção'}: {card.corNome}
+        </span>
+      );
+    }
+
+    const resumo = card.resumoVariacoes;
+    if (!resumo || resumo.opcoes.length === 0) return null;
+
+    if (resumo.tipo === 'cores') {
+      const visiveis = resumo.opcoes.slice(0, 6);
+      const restantes = resumo.opcoes.length - visiveis.length;
+
+      return (
+        <div
+          className="mt-1.5 flex items-center gap-1.5 flex-wrap"
+          title={`Cores disponíveis: ${resumo.opcoes.map((o) => o.nome).join(', ')}`}
+        >
+          <span className="text-[10px] font-bold text-slate-700 dark:text-slate-300 shrink-0">
+            {resumo.rotuloPlural}:
+          </span>
+          <div className="flex items-center gap-1">
+            {visiveis.map((op) => (
+              <span
+                key={op.nome}
+                title={op.nome}
+                aria-label={op.nome}
+                className="w-3.5 h-3.5 rounded-full border border-slate-300 dark:border-slate-600 shadow-2xs shrink-0"
+                style={{ backgroundColor: op.hex || '#94A3B8' }}
+              />
+            ))}
+            {restantes > 0 && (
+              <span className="text-[10px] font-bold text-slate-600 dark:text-slate-400 pl-0.5">
+                +{restantes}
+              </span>
+            )}
+          </div>
+        </div>
+      );
+    }
+
+    const textoOpcoes = resumo.opcoes.map((o) => o.nome).join(', ');
+    return (
+      <p
+        className="mt-1 text-[10px] font-semibold text-slate-700 dark:text-slate-300 truncate"
+        title={`${resumo.rotuloPlural}: ${textoOpcoes}`}
+      >
+        <span className="font-bold text-slate-900 dark:text-slate-100">{resumo.rotuloPlural}:</span>{' '}
+        {textoOpcoes}
+      </p>
+    );
+  };
   const [itensComboPorProduto, setItensComboPorProduto] = useState<Map<string, ItemCombo[]>>(() => new Map());
   const [estoqueReservadoPreVenda, setEstoqueReservadoPreVenda] = useState<Map<string, number>>(() => new Map());
   const [mensagemRubiExterna, setMensagemRubiExterna] = useState<{ id: number; texto: string; produto?: Produto } | null>(null);
@@ -4125,11 +4181,7 @@ Fico no aguardo da confirmação! ✨`;
                                     >
                                       {produto.nome}
                                     </h3>
-                                    {corNome && (
-                                      <span className="inline-flex items-center mt-0.5 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700">
-                                        {card.rotuloCor || 'Cor'}: {corNome}
-                                      </span>
-                                    )}
+                                    {renderizarIndicadorVariacoesCard(card)}
                                     {produto.descricao && (
                                       <p className="text-[11px] text-slate-500 dark:text-slate-400 line-clamp-1 mt-0.5">{formatarResumoDescricao(produto.descricao)}</p>
                                     )}
@@ -4290,11 +4342,7 @@ Fico no aguardo da confirmação! ✨`;
                                     >
                                       {produto.nome}
                                     </h3>
-                                    {corNome && (
-                                      <span className="inline-flex items-center mt-1 px-2 py-0.5 rounded-md text-[11px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700">
-                                        {card.rotuloCor || 'Cor'}: {corNome}
-                                      </span>
-                                    )}
+                                    {renderizarIndicadorVariacoesCard(card)}
                                     {produto.descricao && (
                                       <p className="text-xs text-slate-500 dark:text-slate-400 mt-1 line-clamp-2 leading-relaxed">{formatarResumoDescricao(produto.descricao)}</p>
                                     )}
@@ -4446,11 +4494,7 @@ Fico no aguardo da confirmação! ✨`;
                                   >
                                     {produto.nome}
                                   </h3>
-                                  {corNome && (
-                                    <span className="inline-flex items-center mt-1 px-2 py-0.5 rounded-md text-[10px] font-bold bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 border border-slate-300 dark:border-slate-700 max-w-full truncate">
-                                      {card.rotuloCor || 'Cor'}: {corNome}
-                                    </span>
-                                  )}
+                                  {renderizarIndicadorVariacoesCard(card)}
                                 </div>
 
                                 <div className="mt-3 pt-2 border-t border-slate-100 dark:border-slate-800/80 flex items-center justify-between gap-2">
