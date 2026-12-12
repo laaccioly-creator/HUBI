@@ -1758,23 +1758,18 @@ export const ProdutosEstoque: React.FC = () => {
                         </td>
 
                         <td className="p-3.5 text-center">
-                          {permissions.podeCadastrarAlterarProdutos ? (
-                            <button
-                              onClick={() => toggleExibirCatalogo(produto.id, produto.exibir_catalogo)}
-                              className={`p-1.5 rounded-lg transition cursor-pointer ${
-                                produto.exibir_catalogo
-                                  ? isDark ? 'text-emerald-400 hover:bg-emerald-500/20' : 'text-emerald-700 hover:bg-emerald-100'
-                                  : isDark ? 'text-slate-400 hover:bg-slate-800' : 'text-slate-500 hover:bg-slate-200'
-                              }`}
-                              title={produto.exibir_catalogo ? 'Visível no Catálogo' : 'Oculto do Catálogo'}
-                            >
-                              {produto.exibir_catalogo ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
-                            </button>
-                          ) : (
-                            <span className={produto.exibir_catalogo ? isDark ? 'text-emerald-400' : 'text-emerald-700' : isDark ? 'text-slate-400' : 'text-slate-500'}>
-                              {produto.exibir_catalogo ? <Eye className="w-4 h-4 inline" /> : <EyeOff className="w-4 h-4 inline" />}
-                            </span>
-                          )}
+                          <button
+                            type="button"
+                            onClick={() => setProdutoDetalhes(produto)}
+                            className={`p-1.5 rounded-lg transition cursor-pointer ${
+                              produto.exibir_catalogo
+                                ? isDark ? 'text-emerald-400 hover:bg-emerald-500/20' : 'text-emerald-700 hover:bg-emerald-100'
+                                : isDark ? 'text-slate-400 hover:bg-slate-800' : 'text-slate-500 hover:bg-slate-200'
+                            }`}
+                            title={`Visualizar detalhes do produto • ${produto.exibir_catalogo ? 'Visível no Catálogo' : 'Oculto do Catálogo'}`}
+                          >
+                            {produto.exibir_catalogo ? <Eye className="w-4 h-4" /> : <EyeOff className="w-4 h-4" />}
+                          </button>
                         </td>
 
                         <td className="p-3.5 text-right">
@@ -1931,6 +1926,17 @@ export const ProdutosEstoque: React.FC = () => {
         onClose={() => setProdutoDetalhes(null)}
         produto={produtoDetalhes}
         apenasGrade={false}
+        breadcrumbCaminho={
+          produtoDetalhes
+            ? obterCaminhoCompletoCategoria(
+                categorias,
+                produtoDetalhes.categoria_id,
+                obterSubcategoriaIdProduto(produtoDetalhes, loja?.id),
+                obterSubSubcategoriaIdProduto(produtoDetalhes, loja?.id),
+                loja?.id
+              ) || produtoDetalhes.categoria?.nome || 'Geral'
+            : undefined
+        }
       />
 
       {/* Modal Exclusivo de Detalhar Grade (Item 4) */}

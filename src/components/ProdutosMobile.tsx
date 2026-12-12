@@ -59,7 +59,8 @@ import {
   UserCheck,
   ExternalLink,
   Home,
-  Maximize2
+  Maximize2,
+  Info
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -91,6 +92,7 @@ import {
 import { audioService } from '../services/audioService';
 import { MobileHeader } from './layout/MobileHeader';
 import { ModalEntradaEstoque } from './ModalEntradaEstoque';
+import { ModalDetalhesProduto } from './ModalDetalhesProduto';
 import { ModalGerenciarCategorias } from './ModalGerenciarCategorias';
 import { ModalEditorDescricaoComercial } from './ModalEditorDescricaoComercial';
 import { ModalVincularAnuncioMl } from './mercadolivre/ModalVincularAnuncioMl';
@@ -280,6 +282,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const [modalConectarShopeeAberto, setModalConectarShopeeAberto] = useState<boolean>(false);
   const [verificandoConexaoShopee, setVerificandoConexaoShopee] = useState<boolean>(false);
   const [produtoParaExcluirModal, setProdutoParaExcluirModal] = useState<Produto | null>(null);
+  const [produtoDetalhes, setProdutoDetalhes] = useState<Produto | null>(null);
   const [excluindoProdutoModal, setExcluindoProdutoModal] = useState<boolean>(false);
   const [totaisReferenciaCombo, setTotaisReferenciaCombo] = useState<{ precoAvulsoTotal: number; custoTotal: number }>({
     precoAvulsoTotal: 0,
@@ -9202,7 +9205,14 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                   {/* Container Esquerda: Informações com flex-1 min-w-0 pr-2 */}
                   <div className="flex items-center gap-3.5 flex-1 min-w-0 pr-2">
                     {/* Thumbnail / Foto */}
-                    <div className="w-12 h-12 rounded-xl border-2 border-slate-300 dark:border-slate-700 overflow-hidden flex items-center justify-center shrink-0 shadow-xs bg-slate-100/80 dark:bg-white/5">
+                    <div
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setProdutoDetalhes(p);
+                      }}
+                      className="w-12 h-12 rounded-xl border-2 border-slate-300 dark:border-slate-700 overflow-hidden flex items-center justify-center shrink-0 shadow-xs bg-slate-100/80 dark:bg-white/5 cursor-pointer"
+                      title="Ver detalhes do produto"
+                    >
                       {/* 🔴 [ALTERAÇÃO] Card de listagem mobile sem corte (object-contain) */}
                       {p.fotos_urls && p.fotos_urls[0] ? (
                         <img src={p.fotos_urls[0]} alt={p.nome} className="w-full h-full object-contain p-1" />
@@ -9217,7 +9227,14 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                     <div className="min-w-0 flex-1">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {p.destaque && <span className="text-amber-400 font-bold text-xs">⭐</span>}
-                        <h2 className="text-base font-semibold text-black dark:text-white uppercase line-clamp-2 leading-snug">
+                        <h2
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setProdutoDetalhes(p);
+                          }}
+                          className="text-base font-semibold text-black dark:text-white uppercase line-clamp-2 leading-snug cursor-pointer hover:underline"
+                          title="Ver detalhes do produto"
+                        >
                           {p.nome}
                         </h2>
                         {p.tipo_item === 'servico' && (
@@ -9321,6 +9338,17 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                         {formatarMoeda(precoExibicao)}
                       </span>
                     )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setProdutoDetalhes(p);
+                      }}
+                      className="p-2 rounded-xl text-black dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition cursor-pointer shrink-0"
+                      title="Ver detalhes do produto"
+                    >
+                      <Info className="w-4 h-4" />
+                    </button>
                     {permissions.podeCadastrarAlterarProdutos && (
                       <button
                         type="button"
@@ -9369,7 +9397,14 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                   }`} />
 
                   {/* Foto */}
-                  <div className="w-12 h-12 rounded-xl border-2 border-slate-300 dark:border-slate-700 overflow-hidden flex items-center justify-center shrink-0 shadow-xs bg-slate-100/80 dark:bg-white/5">
+                  <div
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setProdutoDetalhes(p);
+                    }}
+                    className="w-12 h-12 rounded-xl border-2 border-slate-300 dark:border-slate-700 overflow-hidden flex items-center justify-center shrink-0 shadow-xs bg-slate-100/80 dark:bg-white/5 cursor-pointer"
+                    title="Ver detalhes do produto"
+                  >
                     {/* 🔴 [ALTERAÇÃO] Card de estoque mobile sem corte (object-contain) */}
                     {p.fotos_urls && p.fotos_urls[0] ? (
                       <img src={p.fotos_urls[0]} alt={p.nome} className="w-full h-full object-contain p-1" />
@@ -9381,7 +9416,14 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                   </div>
 
                   {/* Nome com até 2 linhas */}
-                  <h2 className="text-base font-semibold text-black dark:text-white uppercase line-clamp-2 leading-snug">
+                  <h2
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setProdutoDetalhes(p);
+                    }}
+                    className="text-base font-semibold text-black dark:text-white uppercase line-clamp-2 leading-snug cursor-pointer hover:underline"
+                    title="Ver detalhes do produto"
+                  >
                     {p.nome}
                   </h2>
                 </div>
@@ -9397,6 +9439,17 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                   }`}>
                     {estoque} {normalizarSiglaUnidade(p.tipo_unidade, 'lower')}
                   </span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setProdutoDetalhes(p);
+                    }}
+                    className="p-2 rounded-xl text-black dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition cursor-pointer shrink-0"
+                    title="Ver detalhes do produto"
+                  >
+                    <Info className="w-4 h-4" />
+                  </button>
                   {permissions.podeGerenciarEstoque && (
                     <button
                       type="button"
@@ -9664,6 +9717,27 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
             });
           }
         }}
+      />
+
+      {/* MODAL DETALHES DO PRODUTO (CONSULTA INTERNA) */}
+      <ModalDetalhesProduto
+        isOpen={!!produtoDetalhes}
+        onClose={() => setProdutoDetalhes(null)}
+        produto={produtoDetalhes}
+        apenasGrade={false}
+        breadcrumbCaminho={
+          produtoDetalhes
+            ? obterCaminhoCompletoCategoria(
+                categorias,
+                produtoDetalhes.categoria_id,
+                obterSubcategoriaIdProduto(produtoDetalhes, loja?.id),
+                obterSubSubcategoriaIdProduto(produtoDetalhes, loja?.id),
+                loja?.id
+              ) ||
+              (produtoDetalhes.categoria_id && mapaCategorias.get(produtoDetalhes.categoria_id)) ||
+              'Geral'
+            : undefined
+        }
       />
 
       {/* MODAL ENTRADA / AJUSTE DE ESTOQUE */}
