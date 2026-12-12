@@ -12,13 +12,10 @@ import {
   EyeOff,
   CheckCircle2,
   ChevronLeft,
-  ChevronRight,
-  ChevronDown,
-  ChevronUp
+  ChevronRight
 } from 'lucide-react';
 import { Produto, VariacaoProduto } from '../types';
 import { useTheme } from '../contexts/ThemeContext';
-import { usePermissions } from '../hooks/usePermissions';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import { DescricaoFormatadaProduto } from './DescricaoFormatadaProduto';
 import { extrairChipsNivel, normalizarChaveVariacao } from '../utils/variacoesMatriz';
@@ -118,18 +115,23 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
 }) => {
   const { tema } = useTheme();
   const isDark = tema === 'dark';
-  const permissions = usePermissions();
 
   const [fotoIdx, setFotoIdx] = useState<number>(0);
   const [eixo1Selecionado, setEixo1Selecionado] = useState<string>('');
   const [eixo2Selecionado, setEixo2Selecionado] = useState<string>('');
   const [variacaoSelecionada, setVariacaoSelecionada] = useState<VariacaoProduto | null>(null);
-  const [descricaoExpandida, setDescricaoExpandida] = useState<boolean>(false);
+  const [modalDescricaoAberto, setModalDescricaoAberto] = useState<boolean>(false);
 
   useRegisterOverlay(
     isOpen && Boolean(produto),
     onClose,
     apenasGrade ? 'modal-detalhes-grade-produto' : 'modal-detalhes-produto',
+    'modal'
+  );
+  useRegisterOverlay(
+    Boolean(isOpen && produto && !apenasGrade && modalDescricaoAberto),
+    () => setModalDescricaoAberto(false),
+    'modal-detalhes-produto-descricao',
     'modal'
   );
 
@@ -223,7 +225,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
   useEffect(() => {
     if (!isOpen || !produto) return;
     setFotoIdx(0);
-    setDescricaoExpandida(false);
+    setModalDescricaoAberto(false);
 
     if (variacoesLista.length > 0) {
       const primeiraDisponivel =
@@ -474,11 +476,6 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
       ? variacaoSelecionada.preco_venda_autoatacado
       : produto.preco_venda_autoatacado || 0
   );
-  const precoCusto = Number(
-    variacaoSelecionada?.preco_custo != null && Number(variacaoSelecionada.preco_custo) > 0
-      ? variacaoSelecionada.preco_custo
-      : produto.preco_custo || 0
-  );
 
   const estoqueVariacaoAtual = variacaoSelecionada
     ? Number(variacaoSelecionada.quantidade_estoque || 0)
@@ -502,27 +499,28 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
 
   const usaMiniatura1Eixo = !temDoisNiveis && variacoesLista.some((v) => obterFotosDaVariacao(v).length > 0);
   const descricaoLimpa = (produto.descricao || '').trim();
-  const descricaoLonga = descricaoLimpa.length > 320 || descricaoLimpa.split('\n').length > 6;
+  const exibirBotaoVerMais = descricaoLimpa.length > 110 || descricaoLimpa.includes('\n');
 
   return (
-    <div
-      className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 z-50 animate-in fade-in"
-      onClick={onClose}
-    >
+    <>
       <div
-        onClick={(e) => e.stopPropagation()}
-        className={`rounded-3xl max-w-6xl w-[95vw] max-h-[92vh] overflow-hidden flex flex-col shadow-2xl animate-in zoom-in-95 duration-150 ${
-          isDark
-            ? 'bg-[#08131A] border border-slate-800 text-white'
-            : 'bg-white border border-slate-200 text-black'
-        }`}
+        className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-2 sm:p-4 z-50 animate-in fade-in"
+        onClick={onClose}
       >
-        {/* TOPO DO MODAL: Breadcrumb, Status, SKU/EAN dinâmicos e Fechar X neutro */}
         <div
-          className={`px-4 sm:px-6 py-3.5 border-b flex items-center justify-between gap-3 shrink-0 ${
-            isDark ? 'border-slate-800 bg-[#08131A]' : 'border-slate-200 bg-white'
+          onClick={(e) => e.stopPropagation()}
+          className={`rounded-3xl max-w-6xl w-[95vw] max-h-[90vh] overflow-hidden flex flex-col shadow-2xl animate-in zoom-in-95 duration-150 ${
+            isDark
+              ? 'bg-[#08131A] border border-slate-800 text-white'
+              : 'bg-white border border-slate-200 text-black'
           }`}
         >
+          {/* TOPO DO MODAL: Breadcrumb, Status, SKU/EAN dinâmicos e Fechar X neutro */}
+          <div
+            className={`px-4 sm:px-6 py-2.5 border-b flex items-center justify-between gap-3 shrink-0 ${
+              isDark ? 'border-slate-800 bg-[#08131A]' : 'border-slate-200 bg-white'
+            }`}
+          >
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             <span
               className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold tracking-wide uppercase border truncate max-w-full ${
@@ -608,13 +606,13 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
         </div>
 
         {/* CORPO PRINCIPAL EM 2 COLUNAS */}
-        <div className="flex-1 overflow-y-auto p-4 sm:p-6 custom-scrollbar">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-8 items-start">
+        <div className="flex-1 overflow-y-auto lg:overflow-hidden p-3.5 sm:p-5 custom-scrollbar">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-6 items-start">
             {/* COLUNA ESQUERDA: Galeria (Miniaturas verticais + Foto Principal 3:4) */}
-            <div className="lg:col-span-7 flex flex-col md:flex-row gap-3.5">
+            <div className="lg:col-span-6 flex flex-col md:flex-row gap-3">
               {/* Miniaturas Verticais Desktop */}
               {temMaisDeUmaFoto && (
-                <div className="hidden md:flex flex-col gap-2.5 w-20 shrink-0 max-h-[620px] overflow-y-auto pr-1 custom-scrollbar">
+                <div className="hidden md:flex flex-col gap-2 w-16 shrink-0 max-h-[430px] lg:max-h-[440px] overflow-y-auto pr-1 custom-scrollbar">
                   {fotos.map((url, idx) => (
                     <button
                       key={`${url}-${idx}`}
@@ -643,7 +641,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
 
               {/* Foto Principal 3:4 */}
               <div
-                className={`relative flex-1 aspect-[3/4] w-full rounded-2xl overflow-hidden border select-none shadow-xs flex items-center justify-center ${
+                className={`relative flex-1 aspect-[3/4] max-h-[380px] sm:max-h-[420px] lg:max-h-[440px] w-full rounded-2xl overflow-hidden border select-none shadow-xs flex items-center justify-center ${
                   isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-100 border-slate-200'
                 }`}
               >
@@ -717,11 +715,11 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
             </div>
 
             {/* COLUNA DIREITA: Informações, Preços, Variações por Eixo, Estoque e Descrição */}
-            <div className="lg:col-span-5 space-y-5">
+            <div className="lg:col-span-6 space-y-3">
               {/* Título + SKU/EAN dinâmicos */}
-              <div className="space-y-1.5">
+              <div className="space-y-1">
                 <div className="flex items-start justify-between gap-2">
-                  <h2 className={`text-lg sm:text-xl font-black leading-snug ${isDark ? 'text-white' : 'text-black'}`}>
+                  <h2 className={`text-base sm:text-lg font-black leading-snug ${isDark ? 'text-white' : 'text-black'}`}>
                     {produto.nome}
                   </h2>
                   {produto.eh_combo && (
@@ -732,7 +730,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                   )}
                 </div>
                 {(skuExibicao || eanExibicao) && (
-                  <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 text-xs font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                  <div className={`flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs font-medium ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                     {skuExibicao && (
                       <span>
                         SKU: <strong className={`font-mono font-bold ${isDark ? 'text-white' : 'text-black'}`}>{skuExibicao}</strong>
@@ -747,9 +745,9 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                 )}
               </div>
 
-              {/* Bloco de Preços (Varejo, Promocional, Atacado, Autoatacado e Custo condicional) */}
+              {/* Bloco de Preços (Varejo, Promocional, Atacado e Autoatacado) */}
               <div
-                className={`p-4 rounded-2xl border space-y-2.5 ${
+                className={`p-3 rounded-2xl border space-y-1.5 ${
                   isDark ? 'bg-slate-900/80 border-slate-800' : 'bg-slate-50 border-slate-200'
                 }`}
               >
@@ -759,8 +757,8 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                       R$ {precoVarejo.toFixed(2)}
                     </span>
                   )}
-                  <div className="flex items-baseline gap-2.5 flex-wrap">
-                    <span className={`text-2xl font-black ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                  <div className="flex items-baseline gap-2 flex-wrap">
+                    <span className={`text-xl sm:text-2xl font-black ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
                       R$ {(temPromocao ? precoPromocional : precoVarejo).toFixed(2)}
                     </span>
                     <span className={`text-xs font-bold uppercase tracking-wider ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
@@ -776,8 +774,8 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                   </div>
                 </div>
 
-                {(precoAtacado > 0 || precoAutoatacado > 0 || (permissions.podeVerPrecoCusto && precoCusto > 0)) && (
-                  <div className={`pt-2.5 border-t space-y-1.5 text-xs ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+                {(precoAtacado > 0 || precoAutoatacado > 0) && (
+                  <div className={`pt-2 border-t space-y-1 text-xs ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
                     {precoAtacado > 0 && (
                       <div className="flex items-center justify-between gap-2">
                         <span className={`font-semibold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
@@ -798,27 +796,17 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                         </span>
                       </div>
                     )}
-                    {permissions.podeVerPrecoCusto && precoCusto > 0 && (
-                      <div className="flex items-center justify-between gap-2">
-                        <span className={`font-semibold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                          Preço de Custo:
-                        </span>
-                        <span className={`font-black font-mono ${isDark ? 'text-amber-300' : 'text-amber-800'}`}>
-                          R$ {precoCusto.toFixed(2)}
-                        </span>
-                      </div>
-                    )}
                   </div>
                 )}
               </div>
 
               {/* Seleção Interativa por Eixos (quando tem_variacoes = true) */}
               {temVariacoes && (
-                <div className="space-y-4">
+                <div className="space-y-2.5">
                   {temDoisNiveis ? (
                     <>
                       {/* EIXO 1 (ex: TAMANHO) - Botões limpos */}
-                      <div className="space-y-2">
+                      <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-xs">
                           <span className={`font-bold uppercase tracking-wide ${isDark ? 'text-slate-200' : 'text-slate-900'}`}>
                             {rotuloEixo1}:{' '}
@@ -827,7 +815,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                             </strong>
                           </span>
                         </div>
-                        <div className="flex flex-wrap gap-2">
+                        <div className="flex flex-wrap gap-1.5">
                           {opcoesEixo1.map((valor1) => {
                             const par = buscarVariacaoPorEixos(valor1, eixo2Selecionado);
                             const existePar = Boolean(par);
@@ -840,7 +828,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                                 key={valor1}
                                 type="button"
                                 onClick={() => handleSelecionarEixo1(valor1)}
-                                className={`min-w-[44px] h-11 px-3 rounded-xl text-xs font-extrabold transition border cursor-pointer ${
+                                className={`min-w-[40px] h-9 px-2.5 rounded-xl text-xs font-extrabold transition border cursor-pointer ${
                                   selecionado
                                     ? 'bg-emerald-300 text-black border-emerald-500 ring-2 ring-emerald-400/40'
                                     : zeradaNaCombinacao
@@ -867,7 +855,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                       </div>
 
                       {/* EIXO 2 (ex: COR) - Miniaturas visuais com foto da variação */}
-                      <div className="space-y-2">
+                      <div className="space-y-1.5">
                         <div className="flex items-center justify-between text-xs">
                           <span className={`font-bold uppercase tracking-wide ${isDark ? 'text-slate-200' : 'text-slate-900'}`}>
                             {rotuloEixo2}:{' '}
@@ -876,7 +864,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                             </strong>
                           </span>
                         </div>
-                        <div className="flex flex-wrap gap-2.5">
+                        <div className="flex flex-wrap gap-2">
                           {opcoesEixo2.map((valor2) => {
                             const fotoOpcao = obterFotoCapaPorEixo(valor2, 2);
                             const selecionada =
@@ -892,7 +880,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                                 key={valor2}
                                 type="button"
                                 onClick={() => handleSelecionarEixo2(valor2)}
-                                className={`flex flex-col items-center gap-1 p-1 rounded-xl border-2 transition cursor-pointer ${
+                                className={`flex flex-col items-center gap-0.5 p-1 rounded-xl border-2 transition cursor-pointer ${
                                   selecionada
                                     ? isDark
                                       ? 'border-emerald-500 bg-emerald-950/30 ring-2 ring-emerald-400/30'
@@ -903,7 +891,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                                 } ${!temEstoqueNaOpcao ? 'opacity-65' : ''}`}
                                 title={valor2}
                               >
-                                <div className={`w-16 h-20 rounded-lg overflow-hidden flex items-center justify-center ${
+                                <div className={`w-12 h-14 rounded-lg overflow-hidden flex items-center justify-center ${
                                   isDark ? 'bg-slate-950' : 'bg-slate-100'
                                 }`}>
                                   {fotoOpcao ? (
@@ -912,7 +900,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                                     <span className="text-[10px] font-bold text-slate-500 px-1 text-center">{valor2}</span>
                                   )}
                                 </div>
-                                <span className={`text-[11px] font-bold max-w-[68px] truncate ${isDark ? 'text-slate-100' : 'text-black'}`}>
+                                <span className={`text-[10px] font-bold max-w-[56px] truncate ${isDark ? 'text-slate-100' : 'text-black'}`}>
                                   {valor2}
                                 </span>
                               </button>
@@ -923,7 +911,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                     </>
                   ) : (
                     /* 1 EIXO: cards com foto se houver fotos vinculadas, caso contrário botões limpos */
-                    <div className="space-y-2">
+                    <div className="space-y-1.5">
                       <span className={`text-xs font-bold uppercase tracking-wide block ${isDark ? 'text-slate-200' : 'text-slate-900'}`}>
                         {rotuloEixo1}:{' '}
                         <strong className={isDark ? 'text-emerald-400' : 'text-emerald-700'}>
@@ -946,7 +934,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                                   setEixo1Selecionado(v.valor_variacao_1);
                                   setFotoIdx(0);
                                 }}
-                                className={`flex flex-col items-center gap-1 p-1 rounded-xl border-2 transition cursor-pointer ${
+                                className={`flex flex-col items-center gap-0.5 p-1 rounded-xl border-2 transition cursor-pointer ${
                                   isSelected
                                     ? isDark
                                       ? 'border-emerald-500 bg-emerald-950/30 ring-2 ring-emerald-400/30'
@@ -956,7 +944,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                                     : 'border-slate-200 bg-white hover:border-slate-400'
                                 } ${zerada ? 'opacity-65' : ''}`}
                               >
-                                <div className={`w-16 h-20 rounded-lg overflow-hidden flex items-center justify-center ${
+                                <div className={`w-12 h-14 rounded-lg overflow-hidden flex items-center justify-center ${
                                   isDark ? 'bg-slate-950' : 'bg-slate-100'
                                 }`}>
                                   {fotoVar || fotosProdutoGeral[0] ? (
@@ -969,7 +957,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                                     <span className="text-[10px] font-bold text-slate-500 px-1">{v.valor_variacao_1}</span>
                                   )}
                                 </div>
-                                <span className={`text-[11px] font-bold max-w-[68px] truncate ${isDark ? 'text-slate-100' : 'text-black'}`}>
+                                <span className={`text-[10px] font-bold max-w-[56px] truncate ${isDark ? 'text-slate-100' : 'text-black'}`}>
                                   {v.valor_variacao_1}
                                 </span>
                               </button>
@@ -985,7 +973,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                                 setEixo1Selecionado(v.valor_variacao_1);
                                 setFotoIdx(0);
                               }}
-                              className={`min-w-[44px] h-11 px-3.5 rounded-xl text-xs font-extrabold transition border cursor-pointer ${
+                              className={`min-w-[40px] h-9 px-3 rounded-xl text-xs font-extrabold transition border cursor-pointer ${
                                 isSelected
                                   ? 'bg-emerald-300 text-black border-emerald-500 ring-2 ring-emerald-400/40'
                                   : zerada
@@ -1009,7 +997,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
 
               {/* CARD DE DISPONIBILIDADE EM ESTOQUE (no lugar dos botões de compra) */}
               <div
-                className={`p-4 rounded-2xl border-2 space-y-2 ${
+                className={`p-3 rounded-2xl border-2 space-y-1.5 ${
                   estoqueZeradoAtual
                     ? isDark
                       ? 'bg-rose-950/30 border-rose-500/40 text-white'
@@ -1057,7 +1045,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                         Estoque ({combinacaoLabel || 'Variação selecionada'}):
                       </span>
                       <span
-                        className={`text-xl font-black font-mono ${
+                        className={`text-lg font-black font-mono ${
                           estoqueZeradoAtual
                             ? isDark
                               ? 'text-rose-400'
@@ -1089,7 +1077,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                       Saldo físico atual:
                     </span>
                     <span
-                      className={`text-xl font-black font-mono ${
+                      className={`text-lg font-black font-mono ${
                         estoqueZeradoAtual
                           ? isDark
                             ? 'text-rose-400'
@@ -1109,8 +1097,8 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                 )}
               </div>
 
-              {/* DESCRIÇÃO DO PRODUTO */}
-              <div className={`space-y-2.5 pt-3 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+              {/* DESCRIÇÃO DO PRODUTO (Resumo compacto + submodal dedicado) */}
+              <div className={`space-y-1.5 pt-2.5 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
                     <FileText className={`w-3.5 h-3.5 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`} />
@@ -1118,23 +1106,32 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                       DESCRIÇÃO DO PRODUTO
                     </h4>
                   </div>
-                  {descricaoLonga && (
+                  {exibirBotaoVerMais && (
                     <button
                       type="button"
-                      onClick={() => setDescricaoExpandida((prev) => !prev)}
-                      className={`inline-flex items-center gap-1 text-xs font-bold cursor-pointer transition ${
+                      onClick={() => setModalDescricaoAberto(true)}
+                      className={`text-xs font-bold cursor-pointer transition hover:underline ${
                         isDark ? 'text-emerald-400 hover:text-emerald-300' : 'text-emerald-700 hover:text-emerald-800'
                       }`}
                     >
-                      <span>{descricaoExpandida ? 'Recolher' : 'Expandir'}</span>
-                      {descricaoExpandida ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+                      Ver mais
                     </button>
                   )}
                 </div>
 
                 {descricaoLimpa ? (
-                  <div className={`${!descricaoExpandida && descricaoLonga ? 'max-h-44 overflow-y-auto pr-1 custom-scrollbar' : ''}`}>
-                    <DescricaoFormatadaProduto descricao={produto.descricao} />
+                  <div
+                    onClick={() => setModalDescricaoAberto(true)}
+                    className="cursor-pointer group"
+                    title="Clique para ler a descrição completa"
+                  >
+                    <p
+                      className={`text-xs leading-relaxed line-clamp-3 ${
+                        isDark ? 'text-slate-300 group-hover:text-white' : 'text-slate-800 group-hover:text-black'
+                      }`}
+                    >
+                      {descricaoLimpa}
+                    </p>
                   </div>
                 ) : (
                   <p className={`text-xs font-medium ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
@@ -1147,5 +1144,59 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
         </div>
       </div>
     </div>
+
+    {/* SUBMODAL DEDICADO DE LEITURA DA DESCRIÇÃO COMPLETA */}
+    {modalDescricaoAberto && (
+      <div
+        className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5 animate-in fade-in"
+        onClick={() => setModalDescricaoAberto(false)}
+      >
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className={`max-w-2xl w-full max-h-[85vh] rounded-3xl overflow-hidden flex flex-col shadow-2xl animate-in zoom-in-95 duration-150 ${
+            isDark
+              ? 'bg-[#08131A] border border-slate-800 text-white'
+              : 'bg-white border border-slate-200 text-black'
+          }`}
+        >
+          <div
+            className={`px-5 py-4 border-b flex items-start justify-between gap-3 shrink-0 ${
+              isDark ? 'border-slate-800 bg-[#08131A]' : 'border-slate-200 bg-white'
+            }`}
+          >
+            <div className="min-w-0">
+              <span
+                className={`text-[11px] font-black uppercase tracking-wider block ${
+                  isDark ? 'text-emerald-400' : 'text-emerald-700'
+                }`}
+              >
+                Descrição do Produto
+              </span>
+              <h3 className={`text-sm sm:text-base font-black leading-snug mt-0.5 ${isDark ? 'text-white' : 'text-black'}`}>
+                {produto.nome}
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setModalDescricaoAberto(false)}
+              aria-label="Fechar descrição"
+              title="Fechar"
+              className={`p-2 rounded-xl bg-transparent border-0 transition cursor-pointer shrink-0 ${
+                isDark
+                  ? 'text-slate-300 hover:text-white hover:bg-slate-800/70'
+                  : 'text-slate-700 hover:text-black hover:bg-slate-100'
+              }`}
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
+
+          <div className="flex-1 overflow-y-auto p-5 custom-scrollbar">
+            <DescricaoFormatadaProduto descricao={produto.descricao} />
+          </div>
+        </div>
+      </div>
+    )}
+    </>
   );
 };
