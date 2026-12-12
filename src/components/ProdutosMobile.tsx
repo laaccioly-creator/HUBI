@@ -356,6 +356,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const [temSegundoNivelVariacaoMobile, setTemSegundoNivelVariacaoMobile] = useState<boolean>(false);
   const [chipsNivel1Mobile, setChipsNivel1Mobile] = useState<string[]>([]);
   const [chipsNivel2Mobile, setChipsNivel2Mobile] = useState<string[]>([]);
+  const [fotosPorNivel2Mobile, setFotosPorNivel2Mobile] = useState<Record<string, string[]>>({});
   const [novoChipNivel1Mobile, setNovoChipNivel1Mobile] = useState<string>('');
   const [novoChipNivel2Mobile, setNovoChipNivel2Mobile] = useState<string>('');
   const [gerandoSkuMobile, setGerandoSkuMobile] = useState<boolean>(false);
@@ -1517,6 +1518,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     setTemSegundoNivelVariacaoMobile(false);
     setChipsNivel1Mobile([]);
     setChipsNivel2Mobile([]);
+    setFotosPorNivel2Mobile({});
     setNovoChipNivel1Mobile('');
     setNovoChipNivel2Mobile('');
     skuPaiEditadoManualmenteMobileRef.current = false;
@@ -2145,9 +2147,23 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     if (temNivel2Carregado && Array.isArray(p.variacoes)) {
       setChipsNivel1Mobile(sortSizes(extrairChipsNivel(p.variacoes.map((v) => v.valor_variacao_1))));
       setChipsNivel2Mobile(sortSizes(extrairChipsNivel(p.variacoes.map((v) => v.valor_variacao_2))));
+      const mapaFotosMob: Record<string, string[]> = {};
+      for (const v of p.variacoes) {
+        const chave = normalizarChaveVariacao(v.valor_variacao_2 || '');
+        const imgs = Array.isArray(v.imagens_urls) && v.imagens_urls.length > 0
+          ? v.imagens_urls.map((u) => String(u || '').trim()).filter(Boolean).slice(0, 5)
+          : v.imagem_url
+          ? [String(v.imagem_url).trim()]
+          : [];
+        if (chave && imgs.length > 0 && !mapaFotosMob[chave]) {
+          mapaFotosMob[chave] = imgs;
+        }
+      }
+      setFotosPorNivel2Mobile(mapaFotosMob);
     } else {
       setChipsNivel1Mobile([]);
       setChipsNivel2Mobile([]);
+      setFotosPorNivel2Mobile({});
     }
     setNovoChipNivel1Mobile('');
     setNovoChipNivel2Mobile('');
@@ -2619,6 +2635,11 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
 
       const precoPadrao = parseFloat(prev.precoVenda.replace(',', '.')) || 0;
       const fotosPorCor = new Map<string, string[]>();
+      for (const [chaveCor, imgs] of Object.entries(fotosPorNivel2Mobile)) {
+        if (chaveCor && Array.isArray(imgs) && imgs.length > 0) {
+          fotosPorCor.set(chaveCor, imgs);
+        }
+      }
       for (const item of prev.variacoes) {
         const chaveCor = normalizarChaveVariacao(item.valor_variacao_2 || '');
         const imgs = Array.isArray(item.imagens_urls) && item.imagens_urls.length > 0
@@ -2765,6 +2786,16 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
   const handleAtualizarFotosVariacaoMobile = (idx: number, novasUrls: string[]) => {
     const imgsLimpas = Array.from(new Set(novasUrls.map((u) => u.trim()).filter(Boolean))).slice(0, 5);
     const capa = imgsLimpas[0] || null;
+    const alvoAtual = formData.variacoes[idx];
+    const chaveCorAtual =
+      temSegundoNivelVariacaoMobile && alvoAtual?.valor_variacao_2
+        ? normalizarChaveVariacao(alvoAtual.valor_variacao_2)
+        : '';
+
+    if (chaveCorAtual) {
+      setFotosPorNivel2Mobile(prev => ({ ...prev, [chaveCorAtual]: imgsLimpas }));
+    }
+
     setFormData(prev => {
       const alvo = prev.variacoes[idx];
       if (!alvo) return prev;
@@ -2791,6 +2822,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     const chaveCor = normalizarChaveVariacao(chipNivel2);
     if (!chaveCor) return;
 
+    setFotosPorNivel2Mobile(prev => ({ ...prev, [chaveCor]: imgsLimpas }));
     setFormData(prev => ({
       ...prev,
       variacoes: prev.variacoes.map((item) =>
@@ -2829,6 +2861,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     setTemSegundoNivelVariacaoMobile(false);
     setRotuloVariacao2('');
     setChipsNivel2Mobile([]);
+    setFotosPorNivel2Mobile({});
     setNovoChipNivel2Mobile('');
 
     setFormData(prev => {
@@ -2896,6 +2929,12 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     } else {
       const atualizados = chipsNivel2Mobile.filter(c => normalizarChaveVariacao(c) !== chaveAlvo);
       setChipsNivel2Mobile(atualizados);
+      setFotosPorNivel2Mobile(prev => {
+        if (!Object.prototype.hasOwnProperty.call(prev, chaveAlvo)) return prev;
+        const proximo = { ...prev };
+        delete proximo[chaveAlvo];
+        return proximo;
+      });
       sincronizarMatrizMobile(chipsNivel1Mobile, atualizados);
     }
   };
@@ -7064,15 +7103,17 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                                 </span>
                                 <div className="flex flex-wrap gap-2">
                                   {chipsNivel2Mobile.map((chip) => {
+                                    const chaveChip = normalizarChaveVariacao(chip);
                                     const varChip = formData.variacoes.find(
-                                      (item) => normalizarChaveVariacao(item.valor_variacao_2 || '') === normalizarChaveVariacao(chip)
+                                      (item) => normalizarChaveVariacao(item.valor_variacao_2 || '') === chaveChip
                                     );
-                                    const fotosAtualChip =
-                                      Array.isArray(varChip?.imagens_urls) && varChip.imagens_urls.length > 0
-                                        ? varChip.imagens_urls
-                                        : varChip?.imagem_url
-                                        ? [varChip.imagem_url]
-                                        : [];
+                                    const fotosAtualChip = Object.prototype.hasOwnProperty.call(fotosPorNivel2Mobile, chaveChip)
+                                      ? fotosPorNivel2Mobile[chaveChip]
+                                      : Array.isArray(varChip?.imagens_urls) && varChip.imagens_urls.length > 0
+                                      ? varChip.imagens_urls
+                                      : varChip?.imagem_url
+                                      ? [varChip.imagem_url]
+                                      : [];
                                     return (
                                       <div
                                         key={`foto-n2-mob-${chip}`}

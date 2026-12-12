@@ -1131,6 +1131,7 @@ export const ProdutoCadastro: React.FC = () => {
   }>>(() => rascunhoSalvo?.opcoesVariacao || []);
   const [opcoesNivel1Chips, setOpcoesNivel1Chips] = useState<string[]>(() => rascunhoSalvo?.opcoesNivel1Chips || []);
   const [opcoesNivel2Chips, setOpcoesNivel2Chips] = useState<string[]>(() => rascunhoSalvo?.opcoesNivel2Chips || []);
+  const [fotosPorNivel2, setFotosPorNivel2] = useState<Record<string, string[]>>({});
   const [novoChipNivel1, setNovoChipNivel1] = useState<string>('');
   const [novoChipNivel2, setNovoChipNivel2] = useState<string>('');
   const [novaOpcaoNome, setNovaOpcaoNome] = useState<string>('');
@@ -1445,6 +1446,7 @@ export const ProdutoCadastro: React.FC = () => {
     setOpcoesVariacao([]);
     setOpcoesNivel1Chips([]);
     setOpcoesNivel2Chips([]);
+    setFotosPorNivel2({});
     setNovoChipNivel1('');
     setNovoChipNivel2('');
     setNovaOpcaoNome('');
@@ -2231,9 +2233,23 @@ export const ProdutoCadastro: React.FC = () => {
             if (temNivel2Carregado) {
               setOpcoesNivel1Chips(sortSizes(extrairChipsNivel(variacoesFormatadasLoad.map((v: any) => v.nome))));
               setOpcoesNivel2Chips(sortSizes(extrairChipsNivel(variacoesFormatadasLoad.map((v: any) => v.valor2))));
+              const mapaFotosInit: Record<string, string[]> = {};
+              for (const v of variacoesFormatadasLoad) {
+                const chave = normalizarChaveVariacao(v.valor2 || '');
+                const imgs = Array.isArray(v.imagensUrls) && v.imagensUrls.length > 0
+                  ? v.imagensUrls
+                  : v.imagemUrl
+                  ? [v.imagemUrl]
+                  : [];
+                if (chave && imgs.length > 0 && !mapaFotosInit[chave]) {
+                  mapaFotosInit[chave] = imgs;
+                }
+              }
+              setFotosPorNivel2(mapaFotosInit);
             } else {
               setOpcoesNivel1Chips([]);
               setOpcoesNivel2Chips([]);
+              setFotosPorNivel2({});
             }
           }
 
@@ -2491,9 +2507,23 @@ export const ProdutoCadastro: React.FC = () => {
           if (temNivel2Clone) {
             setOpcoesNivel1Chips(extrairChipsNivel(variacoesClonadas.map((v) => v.nome)));
             setOpcoesNivel2Chips(extrairChipsNivel(variacoesClonadas.map((v) => v.valor2)));
+            const mapaFotosClone: Record<string, string[]> = {};
+            for (const v of variacoesClonadas) {
+              const chave = normalizarChaveVariacao(v.valor2 || '');
+              const imgs = Array.isArray(v.imagensUrls) && v.imagensUrls.length > 0
+                ? v.imagensUrls
+                : v.imagemUrl
+                ? [v.imagemUrl]
+                : [];
+              if (chave && imgs.length > 0 && !mapaFotosClone[chave]) {
+                mapaFotosClone[chave] = imgs;
+              }
+            }
+            setFotosPorNivel2(mapaFotosClone);
           } else {
             setOpcoesNivel1Chips([]);
             setOpcoesNivel2Chips([]);
+            setFotosPorNivel2({});
           }
         } else {
           setTemVariacoes(false);
@@ -2504,6 +2534,7 @@ export const ProdutoCadastro: React.FC = () => {
           setOpcoesVariacao([]);
           setOpcoesNivel1Chips([]);
           setOpcoesNivel2Chips([]);
+          setFotosPorNivel2({});
         }
 
         setNomeOrigemClone(nomeOriginal);
@@ -3523,6 +3554,11 @@ export const ProdutoCadastro: React.FC = () => {
     }
 
     const fotosPorCor = new Map<string, string[]>();
+    for (const [chaveCor, imgs] of Object.entries(fotosPorNivel2)) {
+      if (chaveCor && Array.isArray(imgs) && imgs.length > 0) {
+        fotosPorCor.set(chaveCor, imgs);
+      }
+    }
     for (const opc of opcoesVariacao) {
       const chaveCor = normalizarChaveVariacao(opc.valor2 || '');
       const imgs = Array.isArray(opc.imagensUrls) && opc.imagensUrls.length > 0
@@ -3578,6 +3614,10 @@ export const ProdutoCadastro: React.FC = () => {
       ? normalizarChaveVariacao(alvo.valor2)
       : '';
 
+    if (chaveCor) {
+      setFotosPorNivel2(prev => ({ ...prev, [chaveCor]: imgsLimpas }));
+    }
+
     setOpcoesVariacao(prev => prev.map(o => {
       if (chaveCor) {
         if (normalizarChaveVariacao(o.valor2 || '') === chaveCor) {
@@ -3595,6 +3635,7 @@ export const ProdutoCadastro: React.FC = () => {
     const chaveCor = normalizarChaveVariacao(chipNivel2);
     if (!chaveCor) return;
 
+    setFotosPorNivel2(prev => ({ ...prev, [chaveCor]: imgsLimpas }));
     setOpcoesVariacao(prev =>
       prev.map(o =>
         normalizarChaveVariacao(o.valor2 || '') === chaveCor
@@ -3633,6 +3674,7 @@ export const ProdutoCadastro: React.FC = () => {
     setTemSegundoNivelVariacao(false);
     setNomeTipoVariacao2('');
     setOpcoesNivel2Chips([]);
+    setFotosPorNivel2({});
     setNovoChipNivel2('');
 
     const mapaUnico = new Map<string, typeof opcoesVariacao[number]>();
@@ -3698,6 +3740,12 @@ export const ProdutoCadastro: React.FC = () => {
     } else {
       const atualizados = opcoesNivel2Chips.filter(c => normalizarChaveVariacao(c) !== chaveAlvo);
       setOpcoesNivel2Chips(atualizados);
+      setFotosPorNivel2(prev => {
+        if (!Object.prototype.hasOwnProperty.call(prev, chaveAlvo)) return prev;
+        const proximo = { ...prev };
+        delete proximo[chaveAlvo];
+        return proximo;
+      });
       sincronizarMatriz2Niveis(opcoesNivel1Chips, atualizados);
     }
   };
@@ -5900,15 +5948,17 @@ export const ProdutoCadastro: React.FC = () => {
                               </span>
                               <div className="flex flex-wrap gap-2">
                                 {opcoesNivel2Chips.map((chip) => {
+                                  const chaveChip = normalizarChaveVariacao(chip);
                                   const varChip = opcoesVariacao.find(
-                                    (o) => normalizarChaveVariacao(o.valor2 || '') === normalizarChaveVariacao(chip)
+                                    (o) => normalizarChaveVariacao(o.valor2 || '') === chaveChip
                                   );
-                                  const fotosAtualChip =
-                                    varChip?.imagensUrls && varChip.imagensUrls.length > 0
-                                      ? varChip.imagensUrls
-                                      : varChip?.imagemUrl
-                                      ? [varChip.imagemUrl]
-                                      : [];
+                                  const fotosAtualChip = Object.prototype.hasOwnProperty.call(fotosPorNivel2, chaveChip)
+                                    ? fotosPorNivel2[chaveChip]
+                                    : varChip?.imagensUrls && varChip.imagensUrls.length > 0
+                                    ? varChip.imagensUrls
+                                    : varChip?.imagemUrl
+                                    ? [varChip.imagemUrl]
+                                    : [];
                                   return (
                                     <div
                                       key={`foto-n2-${chip}`}
