@@ -50,6 +50,11 @@ import {
 import { ReceiptPdfService } from '../services/receiptPdfService';
 import { formatarMoeda } from '../utils/formatters';
 import { extrairInfoPagamentoEntrega } from '../utils/statusPedidoUtils';
+import {
+  resolverDadosReciboPedido,
+  formatarTelefoneComDdiLimpo,
+  isEmailSinteticoHubi
+} from '../utils/reciboServicoHelper';
 import { useTheme } from '../contexts/ThemeContext';
 import {
   consolidarHistoricoPedidos,
@@ -330,7 +335,13 @@ export const PedidoAndamentoPublico: React.FC = () => {
     enderecoExibicao
   } = obterInfoEntregaRecibo(pedido, loja);
 
+  const dadosRecibo = resolverDadosReciboPedido(pedido, itens, loja);
   const infoEntrega = extrairInfoPagamentoEntrega(pedido);
+  const ehRetiradaOuLoja = Boolean(
+    ehRetirada ||
+    (dadosRecibo.isSomenteServico && !dadosRecibo.isAtendimentoDomicilio) ||
+    /retirada|balc[aã]o|na\s+loja/i.test(formaEntregaTexto)
+  );
   const estadoAcaoPagamento = obterEstadoAcaoPagamentoCatalogo(pedido, {
     ehPresencial: Boolean(infoEntrega),
     historico
@@ -615,33 +626,44 @@ export const PedidoAndamentoPublico: React.FC = () => {
                         {infoEntrega.tipo === 'dinheiro' ? (
                           <>
                             <span className="text-base">💵</span>
-                            <span>Pagamento em Dinheiro na Entrega</span>
+                            <span>{ehRetiradaOuLoja ? 'Pagamento na Loja (Dinheiro)' : 'Pagamento em Dinheiro na Entrega'}</span>
                           </>
                         ) : infoEntrega.tipo === 'debito' ? (
                           <>
                             <span className="text-base">💳</span>
-                            <span>Pagamento com Cartão de Débito na Entrega</span>
+                            <span>{ehRetiradaOuLoja ? 'Pagamento na Loja (Cartão de Débito)' : 'Pagamento com Cartão de Débito na Entrega'}</span>
                           </>
                         ) : (
                           <>
                             <span className="text-base">💳</span>
-                            <span>Pagamento com Cartão de Crédito na Entrega</span>
+                            <span>{ehRetiradaOuLoja ? 'Pagamento na Loja (Cartão de Crédito)' : 'Pagamento com Cartão de Crédito na Entrega'}</span>
                           </>
                         )}
                       </div>
                       <p className={`text-[11px] leading-relaxed font-medium ${
                         isDark ? 'text-amber-300/90' : 'text-amber-800/90'
                       }`}>
-                        {infoEntrega.tipo === 'dinheiro'
-                          ? (infoEntrega.temTroco && infoEntrega.troco && infoEntrega.troco > 0
-                              ? `Troco preparado para ${formatarMoeda(infoEntrega.pagaCom || 0)} (Troco: ${formatarMoeda(infoEntrega.troco)}). Aguarde a chegada do entregador para efetuar o pagamento.`
-                              : 'Pagamento em valor exato, sem necessidade de troco. Aguarde a chegada do entregador para efetuar o pagamento.')
-                          : infoEntrega.tipo === 'debito'
-                          ? 'O entregador levará a máquina de cartão habilitada para Débito. Aguarde a chegada do entregador para efetuar o pagamento.'
-                          : (infoEntrega.parcelas && infoEntrega.parcelas > 1
-                              ? `O entregador levará a máquina de cartão habilitada para Crédito (${infoEntrega.parcelas}x de ${formatarMoeda(infoEntrega.valorParcela || 0)}). Aguarde a chegada do entregador para efetuar o pagamento.`
-                              : 'O entregador levará a máquina de cartão habilitada para Crédito. Aguarde a chegada do entregador para efetuar o pagamento.')
-                        }
+                        {ehRetiradaOuLoja ? (
+                          infoEntrega.tipo === 'dinheiro'
+                            ? (infoEntrega.temTroco && infoEntrega.troco && infoEntrega.troco > 0
+                                ? `Pagamento presencial na loja via Dinheiro (troco para ${formatarMoeda(infoEntrega.pagaCom || 0)}: ${formatarMoeda(infoEntrega.troco)}). Efetue o pagamento diretamente na recepção/caixa da loja.`
+                                : 'Pagamento presencial na loja via Dinheiro. Efetue o pagamento diretamente na recepção/caixa da loja.')
+                            : infoEntrega.tipo === 'debito'
+                            ? 'Pagamento presencial na loja via Cartão de Débito. Efetue o pagamento diretamente na recepção/caixa da loja.'
+                            : (infoEntrega.parcelas && infoEntrega.parcelas > 1
+                                ? `Pagamento presencial na loja via Cartão de Crédito (${infoEntrega.parcelas}x de ${formatarMoeda(infoEntrega.valorParcela || 0)}). Efetue o pagamento diretamente na recepção/caixa da loja.`
+                                : 'Pagamento presencial na loja via Cartão de Crédito. Efetue o pagamento diretamente na recepção/caixa da loja.')
+                        ) : (
+                          infoEntrega.tipo === 'dinheiro'
+                            ? (infoEntrega.temTroco && infoEntrega.troco && infoEntrega.troco > 0
+                                ? `Troco preparado para ${formatarMoeda(infoEntrega.pagaCom || 0)} (Troco: ${formatarMoeda(infoEntrega.troco)}). Aguarde a chegada do entregador para efetuar o pagamento.`
+                                : 'Pagamento em valor exato, sem necessidade de troco. Aguarde a chegada do entregador para efetuar o pagamento.')
+                            : infoEntrega.tipo === 'debito'
+                            ? 'O entregador levará a máquina de cartão habilitada para Débito. Aguarde a chegada do entregador para efetuar o pagamento.'
+                            : (infoEntrega.parcelas && infoEntrega.parcelas > 1
+                                ? `O entregador levará a máquina de cartão habilitada para Crédito (${infoEntrega.parcelas}x de ${formatarMoeda(infoEntrega.valorParcela || 0)}). Aguarde a chegada do entregador para efetuar o pagamento.`
+                                : 'O entregador levará a máquina de cartão habilitada para Crédito. Aguarde a chegada do entregador para efetuar o pagamento.')
+                        )}
                       </p>
                     </div>
                   ) : estadoAcaoPagamento === 'comprovante_enviado' ? (
@@ -770,7 +792,7 @@ export const PedidoAndamentoPublico: React.FC = () => {
                     className="flex items-center gap-2.5 text-emerald-600 dark:text-emerald-400 hover:underline font-bold"
                   >
                     <MessageCircle className="w-4 h-4" />
-                    <span>+{loja.whatsapp}</span>
+                    <span>{formatarTelefoneComDdiLimpo(loja.whatsapp)}</span>
                   </a>
                 )}
 
@@ -779,7 +801,7 @@ export const PedidoAndamentoPublico: React.FC = () => {
                   <span>{instagram}</span>
                 </div>
 
-                {loja?.email && (
+                {loja?.email && !isEmailSinteticoHubi(loja.email) && (
                   <div className={`flex items-center gap-2.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                     <Mail className="w-4 h-4 text-sky-500" />
                     <span>{loja.email}</span>
@@ -863,7 +885,7 @@ export const PedidoAndamentoPublico: React.FC = () => {
                 <h4 className="font-black text-sm text-slate-950 uppercase">{loja?.nome_fantasia || 'Rubi PDV'}</h4>
                 <p className="text-[10px] text-slate-500 leading-tight">{enderecoLoja}</p>
                 <p className="text-[10px] text-slate-500">
-                  {loja?.whatsapp ? `Tel: +55 ${loja.whatsapp}` : (loja?.telefone ? `Tel: +55 ${loja.telefone}` : '')}
+                  {loja?.whatsapp ? `Tel: ${formatarTelefoneComDdiLimpo(loja.whatsapp)}` : (loja?.telefone ? `Tel: ${formatarTelefoneComDdiLimpo(loja.telefone)}` : '')}
                 </p>
               </div>
 
@@ -891,23 +913,53 @@ export const PedidoAndamentoPublico: React.FC = () => {
                 <p className="font-bold text-slate-900">{cliente?.nome || 'Cliente Avulso'}</p>
                 {(cliente?.whatsapp || cliente?.telefone) && (
                   <p className="text-slate-500 text-[10px]">
-                    Tel: +55 {cliente.whatsapp || cliente.telefone}
+                    Tel: {formatarTelefoneComDdiLimpo(cliente.whatsapp || cliente.telefone)}
                   </p>
                 )}
               </div>
 
-              {/* Forma de Entrega & Endereço */}
+              {/* Forma de Entrega / Local do Atendimento & Endereço */}
               <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 border-dashed text-[11px] space-y-1">
                 <div className="flex justify-between items-center">
-                  <span className="font-bold text-slate-700 uppercase">Forma de Entrega:</span>
-                  <span className={`font-black px-1.5 py-0.5 rounded text-[10px] ${badgeEstilo}`}>
-                    {formaEntregaTexto}
+                  <span className="font-bold text-slate-700 uppercase">
+                    {dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido
+                      ? `${dadosRecibo.rotuloLocalCabecalho}:`
+                      : ehRetirada
+                      ? 'Forma de Retirada:'
+                      : 'Forma de Entrega:'}
+                  </span>
+                  <span className={`font-black px-1.5 py-0.5 rounded text-[10px] ${
+                    dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido
+                      ? 'bg-emerald-100 text-emerald-800'
+                      : badgeEstilo
+                  }`}>
+                    {dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido
+                      ? dadosRecibo.badgeLocalValor
+                      : formaEntregaTexto}
                   </span>
                 </div>
                 <div className="text-slate-600 pt-0.5">
-                  <strong className="text-slate-800">{labelEndereco} </strong>
-                  <span>{enderecoExibicao}</span>
+                  <strong className="text-slate-800">
+                    {dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido
+                      ? `${dadosRecibo.rotuloEndereco}:`
+                      : labelEndereco}{' '}
+                  </strong>
+                  <span>
+                    {dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido
+                      ? dadosRecibo.enderecoFormatado
+                      : enderecoExibicao}
+                  </span>
                 </div>
+                {dadosRecibo.isPedidoHibrido && dadosRecibo.entregaProdutosDescricao && (
+                  <div className="text-slate-600 pt-1 border-t border-slate-200/80">
+                    <strong className="text-slate-800 uppercase text-[10px]">
+                      {dadosRecibo.entregaProdutosDescricao.toLowerCase().includes('retirada')
+                        ? 'FORMA DE RETIRADA: '
+                        : 'ENTREGA / RETIRADA DOS PRODUTOS: '}
+                    </strong>
+                    <span className="font-semibold text-slate-800">{dadosRecibo.entregaProdutosDescricao}</span>
+                  </div>
+                )}
                 {pe?.codigo_rastreio && (
                   <div className="text-emerald-700 font-bold pt-0.5 text-[10px]">
                     Rastreio: {pe.codigo_rastreio}
@@ -971,10 +1023,28 @@ export const PedidoAndamentoPublico: React.FC = () => {
 
               {/* Fechamento Financeiro */}
               <div className="space-y-1.5 text-xs text-slate-700">
-                <div className="flex justify-between text-slate-800">
-                  <span>Subtotal dos Produtos:</span>
-                  <span className="font-semibold text-slate-900">R$ {valorSubtotal.toFixed(2)}</span>
-                </div>
+                {dadosRecibo.isPedidoHibrido ? (
+                  <>
+                    <div className="flex justify-between text-slate-800">
+                      <span>Subtotal dos Produtos:</span>
+                      <span className="font-semibold text-slate-900">R$ {Number(dadosRecibo.subtotalProdutos).toFixed(2)}</span>
+                    </div>
+                    <div className="flex justify-between text-slate-800">
+                      <span>Subtotal dos Serviços:</span>
+                      <span className="font-semibold text-slate-900">R$ {Number(dadosRecibo.subtotalServicos).toFixed(2)}</span>
+                    </div>
+                  </>
+                ) : dadosRecibo.isSomenteServico ? (
+                  <div className="flex justify-between text-slate-800">
+                    <span>Subtotal dos Serviços:</span>
+                    <span className="font-semibold text-slate-900">R$ {Number(dadosRecibo.subtotalServicos).toFixed(2)}</span>
+                  </div>
+                ) : (
+                  <div className="flex justify-between text-slate-800">
+                    <span>Subtotal dos Produtos:</span>
+                    <span className="font-semibold text-slate-900">R$ {valorSubtotal.toFixed(2)}</span>
+                  </div>
+                )}
 
                 {valorDesconto > 0 && (
                   <div className="flex justify-between text-red-600 font-bold">
@@ -983,12 +1053,25 @@ export const PedidoAndamentoPublico: React.FC = () => {
                   </div>
                 )}
 
-                <div className="flex justify-between text-slate-800">
-                  <span>Frete{formaEntregaTexto && !ehRetirada ? ` (${formaEntregaTexto})` : ''}:</span>
-                  <span className="font-semibold text-slate-900">
-                    {valorFrete > 0 ? `+ R$ ${valorFrete.toFixed(2)}` : 'Grátis'}
-                  </span>
-                </div>
+                {dadosRecibo.taxaVisitaDomicilio > 0 && (
+                  <div className="flex justify-between text-slate-800">
+                    <span>Taxa de Visita (Domicílio):</span>
+                    <span className="font-semibold text-slate-900">+ R$ {Number(dadosRecibo.taxaVisitaDomicilio).toFixed(2)}</span>
+                  </div>
+                )}
+
+                {!dadosRecibo.isSomenteServico && (
+                  <div className="flex justify-between text-slate-800">
+                    <span>
+                      {ehRetirada
+                        ? 'Retirada na Loja:'
+                        : `Frete${formaEntregaTexto ? ` (${formaEntregaTexto})` : ''}:`}
+                    </span>
+                    <span className="font-semibold text-slate-900">
+                      {valorFrete > 0 ? `+ R$ ${valorFrete.toFixed(2)}` : 'Grátis'}
+                    </span>
+                  </div>
+                )}
 
                 <div className="border-t border-dashed border-slate-300 pt-2 my-1" />
 
@@ -1009,23 +1092,33 @@ export const PedidoAndamentoPublico: React.FC = () => {
                       ? 'bg-amber-500/10 text-amber-700 border-amber-500/20'
                       : 'bg-slate-100 text-slate-800 border-slate-300'
                   }`}>
-                    {pagInfo.foiPago ? '✓ PAGO' : infoEntrega ? infoEntrega.badgeTexto : 'AGUARDANDO PAGAMENTO'}
+                    {pagInfo.foiPago
+                      ? '✓ PAGO'
+                      : infoEntrega
+                      ? (ehRetiradaOuLoja
+                          ? (infoEntrega.tipo === 'dinheiro' ? 'Dinheiro na loja' : infoEntrega.tipo === 'debito' ? 'Débito na loja' : 'Crédito na loja')
+                          : infoEntrega.badgeTexto)
+                      : 'AGUARDANDO PAGAMENTO'}
                   </span>
                 </div>
                 <div className="flex justify-between items-center pt-1 text-[11px] text-slate-600">
                   <span>Forma:</span>
                   <span className="font-bold text-slate-900">
-                    {pagInfo.pagamentosDetalhados?.[0]?.forma || (infoEntrega ? (infoEntrega.tipo === 'dinheiro' ? 'Dinheiro na entrega' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito na entrega' : 'Cartão de Crédito na entrega') : pedido.pagamentos?.[0]?.forma_pagamento?.nome || (ehPixPedido ? 'Pix (Aguardando confirmação)' : 'A Combinar'))}
+                    {pagInfo.pagamentosDetalhados?.[0]?.forma || (infoEntrega ? (ehRetiradaOuLoja ? (infoEntrega.tipo === 'dinheiro' ? 'Dinheiro na loja' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito na loja' : 'Cartão de Crédito na loja') : (infoEntrega.tipo === 'dinheiro' ? 'Dinheiro na entrega' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito na entrega' : 'Cartão de Crédito na entrega')) : pedido.pagamentos?.[0]?.forma_pagamento?.nome || (ehPixPedido ? 'Pix (Aguardando confirmação)' : 'A Combinar'))}
                   </span>
                 </div>
                 {infoEntrega && !pagInfo.foiPago && (
                   <div className="mt-2 pt-2 border-t border-dashed border-slate-200 text-[11px] text-amber-800 font-medium leading-relaxed">
-                    <strong>Forma de Cobrança:</strong> Pagamento presencial na entrega via {infoEntrega.tipo === 'dinheiro' ? 'Dinheiro' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito' : 'Cartão de Crédito'}. Aguarde a chegada do entregador para efetuar o pagamento.
+                    <strong>Forma de Cobrança:</strong> {ehRetiradaOuLoja
+                      ? `Pagamento presencial na loja via ${infoEntrega.tipo === 'dinheiro' ? 'Dinheiro' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito' : 'Cartão de Crédito'}. Efetue o pagamento diretamente na recepção/caixa da loja.`
+                      : `Pagamento presencial na entrega via ${infoEntrega.tipo === 'dinheiro' ? 'Dinheiro' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito' : 'Cartão de Crédito'}. Aguarde a chegada do entregador para efetuar o pagamento.`}
                   </div>
                 )}
                 {infoEntrega && pagInfo.foiPago && (
                   <div className="mt-2 pt-2 border-t border-dashed border-slate-200 text-[11px] text-emerald-800 font-medium text-center">
-                    ✓ Pagamento presencial recebido na entrega com sucesso.
+                    {ehRetiradaOuLoja
+                      ? '✓ Pagamento presencial recebido na loja com sucesso.'
+                      : '✓ Pagamento presencial recebido na entrega com sucesso.'}
                   </div>
                 )}
               </div>

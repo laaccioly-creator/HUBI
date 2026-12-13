@@ -40,7 +40,8 @@ import {
   Users,
   AlertTriangle,
   DollarSign,
-  ChevronDown
+  ChevronDown,
+  Package
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -167,7 +168,15 @@ export const AgendaServicosLoja: React.FC = () => {
   const [agendamentoParaGerenciarCombo, setAgendamentoParaGerenciarCombo] = useState<AgendamentoServico | null>(null);
   const [agendamentoParaCancelar, setAgendamentoParaCancelar] = useState<AgendamentoServico | null>(null);
   const [agendamentoEnderecoModal, setAgendamentoEnderecoModal] = useState<AgendamentoServico | null>(null);
+  const [agendamentoProdutosModal, setAgendamentoProdutosModal] = useState<AgendamentoServico | null>(null);
   const [pedidoParaRecibo, setPedidoParaRecibo] = useState<Pedido | null>(null);
+
+  useRegisterOverlay(
+    Boolean(agendamentoProdutosModal),
+    () => setAgendamentoProdutosModal(null),
+    'modal-produtos-pedido-hibrido-agenda',
+    'modal'
+  );
   const [carregandoReciboId, setCarregandoReciboId] = useState<string | null>(null);
   const [motivoCancelamento, setMotivoCancelamento] = useState<string>('');
   const [processandoAcaoId, setProcessandoAcaoId] = useState<string | null>(null);
@@ -1685,32 +1694,6 @@ export const AgendaServicosLoja: React.FC = () => {
                         </span>
                       </div>
 
-                      {/* Alerta Operacional de Material para Levar (Pedido Híbrido) */}
-                      {['agendado', 'confirmado', 'em_atendimento'].includes(item.status_agendamento) &&
-                        item.pedido?.levar_produto_no_atendimento === true &&
-                        (item.itens_fisicos_levar?.length || 0) > 0 && (
-                          <div className={`mt-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-start gap-1.5 ${
-                            isDark
-                              ? 'border-amber-500/40 bg-amber-500/10 text-amber-300'
-                              : 'border-amber-300 bg-amber-50 text-amber-800'
-                          }`}>
-                            <span className="shrink-0">📦</span>
-                            <span>
-                              {item.modalidade_local === 'externo'
-                                ? `Material para levar na visita (Pedido #${item.pedido.numero_pedido}): `
-                                : `Produto para entregar no atendimento (Pedido #${item.pedido.numero_pedido}): `}
-                              {item.itens_fisicos_levar!
-                                .map(
-                                  (prod) =>
-                                    `${prod.quantidade}x ${prod.nome_produto}${
-                                      prod.rotulo_variacao ? ` (${prod.rotulo_variacao})` : ''
-                                    }`
-                                )
-                                .join(', ')}
-                            </span>
-                          </div>
-                        )}
-
                       {/* Observações */}
                       {item.observacoes && (
                         <p className={`text-[11px] italic pt-0.5 truncate ${
@@ -1733,6 +1716,27 @@ export const AgendaServicosLoja: React.FC = () => {
                       }`}>
                         {item.cliente_whatsapp}
                       </span>
+                      {['agendado', 'confirmado', 'em_atendimento'].includes(item.status_agendamento) &&
+                        item.pedido?.levar_produto_no_atendimento === true &&
+                        (item.itens_fisicos_levar?.length || 0) > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setAgendamentoProdutosModal(item)}
+                            className={`mt-1 inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium border transition cursor-pointer ${
+                              isDark
+                                ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'
+                                : 'bg-amber-100 hover:bg-amber-200 text-amber-900 border-amber-300'
+                            }`}
+                            title="Clique para ver os produtos vinculados a este atendimento"
+                          >
+                            <Package className="w-3 h-3 shrink-0" />
+                            <span>
+                              {item.modalidade_local === 'externo'
+                                ? 'Material para levar na visita'
+                                : 'Possui produtos para entregar'}
+                            </span>
+                          </button>
+                        )}
                     </div>
 
                     {/* 4. LOCAL */}
@@ -2183,6 +2187,100 @@ export const AgendaServicosLoja: React.FC = () => {
         loja={loja}
         onClose={() => setPedidoParaRecibo(null)}
       />
+
+      {/* 11. MODAL COMPACTO: PRODUTOS VINCULADOS AO ATENDIMENTO */}
+      {agendamentoProdutosModal && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
+          onClick={() => setAgendamentoProdutosModal(null)}
+        >
+          <div
+            className={`w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 ${
+              isDark
+                ? 'bg-[#0f172a] border-slate-700 text-white'
+                : 'bg-white border-slate-200 text-black'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-5 pb-3 flex items-start justify-between gap-3 border-b border-slate-200 dark:border-slate-800">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-amber-100 dark:bg-amber-500/20 border border-amber-300 dark:border-amber-500/40 text-amber-900 dark:text-amber-300 flex items-center justify-center shrink-0">
+                  <Package className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className={`text-sm font-extrabold leading-snug ${isDark ? 'text-white' : 'text-black'}`}>
+                    {agendamentoProdutosModal.modalidade_local === 'externo'
+                      ? 'Material para levar na visita'
+                      : 'Produtos para entregar no atendimento'}
+                  </h3>
+                  <p className={`text-xs font-medium mt-0.5 truncate ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                    Pedido #{agendamentoProdutosModal.pedido?.numero_pedido || '—'} • {agendamentoProdutosModal.cliente_nome}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setAgendamentoProdutosModal(null)}
+                aria-label="Fechar"
+                className="p-1.5 rounded-xl bg-transparent hover:bg-slate-100 dark:hover:bg-slate-800 text-black dark:text-slate-200 transition cursor-pointer shrink-0"
+                title="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-5 space-y-2.5 max-h-72 overflow-y-auto">
+              <div className={`text-xs font-semibold px-3 py-2 rounded-xl border ${
+                isDark
+                  ? 'bg-slate-900 border-slate-800 text-slate-300'
+                  : 'bg-slate-50 border-slate-200 text-black'
+              }`}>
+                Local:{' '}
+                <strong className={isDark ? 'text-white' : 'text-black'}>
+                  {agendamentoProdutosModal.modalidade_local === 'externo'
+                    ? 'Levar na visita'
+                    : 'Entregar no atendimento'}
+                </strong>
+              </div>
+
+              <ul className="space-y-1.5">
+                {(agendamentoProdutosModal.itens_fisicos_levar || []).map((prod, idx) => (
+                  <li
+                    key={`${prod.nome_produto}-${idx}`}
+                    className={`px-3 py-2 rounded-xl border text-xs font-semibold flex items-center justify-between gap-2 ${
+                      isDark
+                        ? 'bg-slate-900/70 border-slate-800 text-slate-100'
+                        : 'bg-white border-slate-200 text-black'
+                    }`}
+                  >
+                    <span className="whitespace-normal break-words">
+                      <strong className="text-emerald-700 dark:text-emerald-400">{prod.quantidade}x</strong>{' '}
+                      {prod.nome_produto}
+                      {prod.rotulo_variacao ? ` (${prod.rotulo_variacao})` : ''}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className={`px-5 py-3 border-t flex justify-end ${
+              isDark ? 'border-slate-800 bg-slate-900/50' : 'border-slate-200 bg-slate-50'
+            }`}>
+              <button
+                type="button"
+                onClick={() => setAgendamentoProdutosModal(null)}
+                className={`px-4 py-2 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                  isDark
+                    ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+                    : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-black'
+                }`}
+              >
+                Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* 11. MODAL DE FÉRIAS, AUSÊNCIAS E REMANEJAMENTO DE AGENDA */}
       {modalBloqueiosAberto && loja && (

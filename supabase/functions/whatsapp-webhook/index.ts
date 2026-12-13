@@ -564,6 +564,55 @@ async function processarEventoWhatsApp(payload: any) {
   let textoMensagemEfetivo = textoMensagem;
   let escolhaExplicitaUnidade = false;
 
+  const textoComandoSessao = (textoMensagem || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+
+  const pediuEncerrarOuTrocar =
+    !isAudio &&
+    /^(?:sair|trocar|empresas|trocar\s+(?:de\s+)?(?:unidade|loja|empresa)|encerrar\s+(?:conversa|atendimento|sessao))$/.test(
+      textoComandoSessao
+    );
+
+  if (pediuEncerrarOuTrocar) {
+    const todasLojasIds = lojasVinculadas.map((l: any) => l.id);
+    await supabaseAdmin
+      .from("whatsapp_sessoes")
+      .update({ status: "encerrado", atualizado_em: dataAtualIso })
+      .in("loja_id", todasLojasIds)
+      .eq("numero_cliente", fromCliente)
+      .eq("status", "ativo");
+
+    const lojaComToken =
+      lojasVinculadas.find((l: any) => Boolean((l.meta_access_token || "").trim())) ||
+      lojasVinculadas[0];
+    const tokenEnvioSaida = resolverTokenMetaReceptivo(lojaComToken, configPlat);
+
+    if (tokenEnvioSaida) {
+      if (lojasVinculadas.length > 1) {
+        const listaNumerada = lojasVinculadas
+          .map((l: any, idx: number) => `${idx + 1} - ${l.nome_fantasia || `Unidade ${idx + 1}`}`)
+          .join("\n");
+        await enviarMensagemMeta(
+          rawPhoneId,
+          tokenEnvioSaida,
+          fromCliente,
+          `Atendimento anterior encerrado! Com qual unidade você deseja falar agora? Responda apenas com o número correspondente:\n\n${listaNumerada}`
+        );
+      } else {
+        await enviarMensagemMeta(
+          rawPhoneId,
+          tokenEnvioSaida,
+          fromCliente,
+          `Atendimento encerrado! Quando quiser iniciar uma nova conversa com ${lojasVinculadas[0].nome_fantasia || "nossa loja"}, é só mandar uma mensagem aqui.`
+        );
+      }
+    }
+    return;
+  }
+
   if (lojasVinculadas.length === 1) {
     loja = lojasVinculadas[0];
   } else {
@@ -618,7 +667,17 @@ async function processarEventoWhatsApp(payload: any) {
       }
     }
 
-    // 2) Consultar o telefone do remetente na tabela clientes dessas lojas vinculadas
+    // 2) Verificar escolha explícita de unidade antes de consultar clientes
+    if (!loja) {
+      const lojaEscolhidaDireta = corresponderEscolhaUnidade(textoMensagem, lojasVinculadas);
+      if (lojaEscolhidaDireta) {
+        loja = lojaEscolhidaDireta;
+        escolhaExplicitaUnidade = true;
+        textoMensagemEfetivo = `Olá! Selecionei a unidade ${lojaEscolhidaDireta.nome_fantasia}. Como você pode me ajudar?`;
+      }
+    }
+
+    // 3) Consultar o telefone do remetente na tabela clientes dessas lojas vinculadas
     if (!loja) {
       const { ultimos8 } = normalizarComparacaoTelefoneBr(fromCliente);
       const lojasCadastradas = new Set<string>();
@@ -1018,36 +1077,31 @@ async function processarEventoWhatsApp(payload: any) {
 
     let envioOk = false;
     if (tokenMetaEfetivo) {
-      const audioConfirmacaoEnviado = loja.gemini_api_key
-        ? await enviarApenasAudioTtsMeta(
+      const textoEnviado = await enviarMensagemInterativaBotaoMeta(
+        rawPhoneId,
+        tokenMetaEfetivo,
+        fromCliente,
+        msgVozAtivada,
+        [{ id: "rubi_desativar_voz", title: "🔇 Voltar para texto" }],
+        "\n\nSe quiser voltar para texto, toque no botão abaixo:"
+      );
+
+      let audioConfirmacaoEnviado = false;
+      if (loja.gemini_api_key) {
+        try {
+          audioConfirmacaoEnviado = await enviarApenasAudioTtsMeta(
             rawPhoneId,
             tokenMetaEfetivo,
             fromCliente,
             msgVozAtivada,
             loja.gemini_api_key
-          )
-        : false;
-
-      if (audioConfirmacaoEnviado) {
-        await enviarMensagemInterativaBotaoMeta(
-          rawPhoneId,
-          tokenMetaEfetivo,
-          fromCliente,
-          "Modo de voz ativo. Se quiser voltar para texto, toque no botão abaixo:",
-          [{ id: "rubi_desativar_voz", title: "🔇 Voltar para texto" }],
-          ""
-        );
-        envioOk = true;
-      } else {
-        envioOk = await enviarMensagemInterativaBotaoMeta(
-          rawPhoneId,
-          tokenMetaEfetivo,
-          fromCliente,
-          msgVozAtivada,
-          [{ id: "rubi_desativar_voz", title: "🔇 Voltar para texto" }],
-          ""
-        );
+          );
+        } catch (errTtsAtivar: any) {
+          console.warn("[WhatsAppWebhook] Falha no áudio ao ativar voz (texto já entregue):", errTtsAtivar?.message);
+        }
       }
+
+      envioOk = textoEnviado || audioConfirmacaoEnviado;
     }
 
     if (envioOk) {
@@ -1303,7 +1357,8 @@ async function processarEventoWhatsApp(payload: any) {
       tokenMetaEfetivo,
       fromCliente,
       respostaGemini,
-      loja.gemini_api_key
+      loja.gemini_api_key,
+      respostaVozAtiva
     );
   } else if (isNovaSessao) {
     envioSucesso = await enviarMensagemInterativaBotaoMeta(
@@ -2081,42 +2136,55 @@ async function enviarApenasAudioTtsMeta(
 }
 
 /**
- * Envia resposta em áudio via TTS puro (sem LLM extra) e complementa com texto quando há links/listas.
- * Em qualquer falha de síntese/validação/upload, faz fallback silencioso para texto.
+ * Envia a resposta completa em texto (com botão opcional "Voltar para texto" no modo voz)
+ * e, em conjunto, envia o áudio TTS correspondente (sem deixar falha de TTS impedir o texto).
  */
 async function enviarRespostaComTtsMeta(
   metaPhoneNumberId: string,
   metaAccessToken: string,
   destinatario: string,
   textoOriginal: string,
-  geminiApiKey: string
+  geminiApiKey: string,
+  incluirBotaoDesativarVoz = false
 ): Promise<boolean> {
+  let textoEnviado = false;
+  try {
+    textoEnviado = incluirBotaoDesativarVoz
+      ? await enviarMensagemInterativaBotaoMeta(
+          metaPhoneNumberId,
+          metaAccessToken,
+          destinatario,
+          textoOriginal,
+          [{ id: "rubi_desativar_voz", title: "🔇 Voltar para texto" }],
+          ""
+        )
+      : await enviarMensagemMeta(
+          metaPhoneNumberId,
+          metaAccessToken,
+          destinatario,
+          textoOriginal
+        );
+  } catch (errTxt: any) {
+    console.warn("[WhatsAppWebhook] Erro ao enviar texto em enviarRespostaComTtsMeta:", errTxt?.message);
+  }
+
+  let audioEnviado = false;
   try {
     const textoCurto = prepararTextoLeituraCurta(textoOriginal, 420);
-    if (!textoCurto || !geminiApiKey) {
-      return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, textoOriginal);
+    if (textoCurto && geminiApiKey) {
+      audioEnviado = await enviarApenasAudioTtsMeta(
+        metaPhoneNumberId,
+        metaAccessToken,
+        destinatario,
+        textoCurto,
+        geminiApiKey
+      );
     }
-
-    const audioEnviado = await enviarApenasAudioTtsMeta(
-      metaPhoneNumberId,
-      metaAccessToken,
-      destinatario,
-      textoCurto,
-      geminiApiKey
-    );
-    if (!audioEnviado) {
-      return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, textoOriginal);
-    }
-
-    if (respostaPrecisaComplementoTexto(textoOriginal, textoCurto)) {
-      await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, textoOriginal);
-    }
-
-    return true;
-  } catch (err: any) {
-    console.warn("[WhatsAppWebhook] Fallback silencioso em enviarRespostaComTtsMeta:", err?.message);
-    return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, textoOriginal);
+  } catch (errTts: any) {
+    console.warn("[WhatsAppWebhook] Falha ao gerar/enviar áudio TTS (texto já entregue):", errTts?.message);
   }
+
+  return textoEnviado || audioEnviado;
 }
 
 // Cache em memória dos modelos Gemini por API Key no ciclo de vida da Edge Function
@@ -3050,14 +3118,14 @@ function calcularPrecoVigenteServico(servico: any): number {
     : Number(servico?.preco_venda_varejo || 0);
 }
 
-async function buscarServicoCatalogoNoBanco(
+async function buscarServicosCorrespondentesNoBanco(
   supabaseAdmin: any,
   lojaId: string,
   produtoId?: string | null,
   nomeServico?: string | null
-): Promise<any | null> {
+): Promise<any[]> {
   const cols =
-    "id, nome, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, duracao_estimada_minutos, tipo_item, requer_agendamento, ativo, taxa_deslocamento_domicilio, local_prestacao_servico";
+    "id, nome, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, duracao_estimada_minutos, tipo_item, requer_agendamento, ativo, taxa_deslocamento_domicilio, local_prestacao_servico, exclusivo_combo";
 
   if (produtoId) {
     const { data } = await supabaseAdmin
@@ -3067,40 +3135,64 @@ async function buscarServicoCatalogoNoBanco(
       .eq("id", produtoId)
       .eq("ativo", true)
       .maybeSingle();
-    if (data) return data;
+    if (data && data.exclusivo_combo !== true) return [data];
   }
 
   const nomeLimpo = String(nomeServico || "").trim();
-  if (!nomeLimpo) return null;
+  if (!nomeLimpo) return [];
 
-  const { data } = await supabaseAdmin
-    .from("produtos")
-    .select(cols)
-    .eq("loja_id", lojaId)
-    .eq("ativo", true)
-    .ilike("nome", `%${nomeLimpo}%`)
-    .limit(5);
-
-  if (Array.isArray(data) && data.length > 0) {
-    return data.find((p: any) => p.tipo_item === "servico" || p.requer_agendamento === true) || data[0];
-  }
-
-  // Fallback sem acentuação caso o cliente/modelo escreva sem acento
   const alvoNorm = normalizarTextoSimples(nomeLimpo);
-  if (!alvoNorm) return null;
-
   const { data: todosServicos } = await supabaseAdmin
     .from("produtos")
     .select(cols)
     .eq("loja_id", lojaId)
     .eq("ativo", true)
     .or("tipo_item.eq.servico,requer_agendamento.eq.true")
-    .limit(80);
+    .or("exclusivo_combo.is.null,exclusivo_combo.eq.false")
+    .order("nome", { ascending: true })
+    .limit(200);
 
-  return (todosServicos || []).find((p: any) => {
-    const pNorm = normalizarTextoSimples(p.nome || "");
-    return pNorm === alvoNorm || pNorm.includes(alvoNorm) || alvoNorm.includes(pNorm);
-  }) || null;
+  const listaLimpa = (todosServicos || []).filter((p: any) => p.exclusivo_combo !== true);
+  if (alvoNorm) {
+    const exato = listaLimpa.find((p: any) => normalizarTextoSimples(p.nome || "") === alvoNorm);
+    if (exato) return [exato];
+
+    const correspondentes = listaLimpa.filter((p: any) => {
+      const pNorm = normalizarTextoSimples(p.nome || "");
+      return pNorm.includes(alvoNorm) || alvoNorm.includes(pNorm);
+    });
+    if (correspondentes.length > 0) return correspondentes;
+  }
+
+  const { data: fallbackIlike } = await supabaseAdmin
+    .from("produtos")
+    .select(cols)
+    .eq("loja_id", lojaId)
+    .eq("ativo", true)
+    .ilike("nome", `%${nomeLimpo}%`)
+    .order("nome", { ascending: true })
+    .limit(50);
+
+  return (fallbackIlike || []).filter((p: any) => p.exclusivo_combo !== true);
+}
+
+async function buscarServicoCatalogoNoBanco(
+  supabaseAdmin: any,
+  lojaId: string,
+  produtoId?: string | null,
+  nomeServico?: string | null
+): Promise<any | null> {
+  const encontrados = await buscarServicosCorrespondentesNoBanco(
+    supabaseAdmin,
+    lojaId,
+    produtoId,
+    nomeServico
+  );
+  if (encontrados.length === 0) return null;
+  return (
+    encontrados.find((p: any) => p.tipo_item === "servico" || p.requer_agendamento === true) ||
+    encontrados[0]
+  );
 }
 
 function textoContemPeEMao(texto?: string | null): boolean {
@@ -3538,7 +3630,7 @@ async function consultarHorariosServicoNoBanco(
     const resolvidos = await Promise.all(
       itensRequisitados.map(async (item) => ({
         item,
-        servico: await buscarServicoCatalogoNoBanco(
+        servicos: await buscarServicosCorrespondentesNoBanco(
           supabaseAdmin,
           loja.id,
           item.produto_id,
@@ -3549,13 +3641,19 @@ async function consultarHorariosServicoNoBanco(
 
     const servicosEncontrados: Array<{ servico: any; profissional_nome?: string | null }> = [];
     const servicosNaoEncontrados: string[] = [];
+    const idsServicosAdicionados = new Set<string>();
 
     for (const r of resolvidos) {
-      if (r.servico) {
-        servicosEncontrados.push({
-          servico: r.servico,
-          profissional_nome: r.item.profissional_nome
-        });
+      if (r.servicos.length > 0) {
+        for (const servico of r.servicos) {
+          if (servico?.id && !idsServicosAdicionados.has(servico.id)) {
+            idsServicosAdicionados.add(servico.id);
+            servicosEncontrados.push({
+              servico,
+              profissional_nome: r.item.profissional_nome
+            });
+          }
+        }
       } else {
         servicosNaoEncontrados.push(String(r.item.nome_servico || r.item.produto_id || "Serviço"));
       }
@@ -5709,6 +5807,7 @@ async function getCatalogoLoja(
           requer_agendamento,
           duracao_estimada_minutos,
           exibir_catalogo,
+          exclusivo_combo,
           ativo,
           destaque,
           categoria_id,
@@ -5716,8 +5815,9 @@ async function getCatalogoLoja(
         `)
         .eq("loja_id", loja.id)
         .eq("ativo", true)
+        .or("exclusivo_combo.is.null,exclusivo_combo.eq.false")
         .order("nome", { ascending: true })
-        .limit(100),
+        .limit(500),
       supabaseAdmin
         .from("categorias")
         .select("id, nome, ordem_exibicao")
@@ -5749,11 +5849,13 @@ async function getCatalogoLoja(
         .select("id, nome, preco_venda_varejo, preco_promocional, promocao_ativa, descricao, categoria_id, quantidade_estoque, tipo_item, requer_agendamento, duracao_estimada_minutos")
         .eq("loja_id", loja.id)
         .eq("ativo", true)
-        .limit(60);
+        .order("nome", { ascending: true })
+        .limit(500);
       if (fallbackProds.data && fallbackProds.data.length > 0) {
         produtosRaw = fallbackProds.data;
       }
     }
+    produtosRaw = produtosRaw.filter((p: any) => p.exclusivo_combo !== true);
 
     const usuariosMapa = new Map<string, any>();
     const prestadoresPadrao: string[] = [];
@@ -6102,6 +6204,7 @@ ${catalogoFormatado}
    - Você SÓ PODE oferecer, detalhar ou confirmar produtos, serviços, opções, profissionais e preços que constam LITERALMENTE no "CATÁLOGO DINÂMICO DA LOJA" acima!
    - NUNCA invente itens inexistentes, horários fictícios ou valores ausentes.
    - Use rigorosamente os valores numéricos informados (se custa 16.00, informe exatamente R$ 16,00).
+   - **LISTAGEM COMPLETA SEM OMISSÕES:** Sempre que o cliente perguntar quais serviços ou opções existem em uma categoria ou buscar por um termo (ex.: *"quais cortes vocês têm?"*, *"quais serviços vocês oferecem?"*), liste **TODOS** os serviços ativos compatíveis presentes no catálogo (ex.: Corte Feminino, Corte Infantil, Corte Masculino), com seus respectivos preços e durações — NUNCA resuma para apenas 2 itens nem omita opções cadastradas!
 
 3. DIFERENCIAÇÃO ESTRITA ENTRE SERVIÇOS E PRODUTOS:
    - **SERVIÇOS ([SERVIÇO | Agendável]):** Serviços NÃO têm controle de estoque. NUNCA diga que um serviço está "esgotado" ou "sem estoque"!

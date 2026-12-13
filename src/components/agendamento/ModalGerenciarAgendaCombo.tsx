@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import {
   X,
@@ -249,7 +249,42 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
   const [novoIntervaloFim, setNovoIntervaloFim] = useState('13:00');
   const [erroIntervalo, setErroIntervalo] = useState<string | null>(null);
   const [dropdownJuntoComKey, setDropdownJuntoComKey] = useState<string | null>(null);
-  const dropdownJuntoComRef = useRef<HTMLDivElement | null>(null);
+  const dropdownJuntoComBtnRef = useRef<HTMLButtonElement | null>(null);
+  const dropdownJuntoComMenuRef = useRef<HTMLDivElement | null>(null);
+  const [popoverPos, setPopoverPos] = useState<{
+    top?: number;
+    bottom?: number;
+    right: number;
+    maxHeight: number;
+  } | null>(null);
+
+  const calcularPosicaoPopoverPorRect = useCallback((rect: DOMRect) => {
+    const margem = 16;
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const right = Math.max(margem, vw - rect.right);
+    const espacoAbaixo = vh - rect.bottom - margem;
+    const espacoAcima = rect.top - margem;
+
+    if (espacoAbaixo < 260 && espacoAcima > espacoAbaixo) {
+      return {
+        bottom: vh - rect.top + 6,
+        right,
+        maxHeight: Math.max(160, Math.min(340, espacoAcima - 6)),
+      };
+    }
+
+    return {
+      top: rect.bottom + 6,
+      right,
+      maxHeight: Math.max(160, Math.min(340, espacoAbaixo - 6)),
+    };
+  }, []);
+
+  const atualizarPosicaoPopover = useCallback(() => {
+    if (!dropdownJuntoComBtnRef.current) return;
+    setPopoverPos(calcularPosicaoPopoverPorRect(dropdownJuntoComBtnRef.current.getBoundingClientRect()));
+  }, [calcularPosicaoPopoverPorRect]);
   const [conflitos, setConflitos] = useState<Record<string, Record<string, ConflitoProfissionalEtapa>>>({});
   const [verificandoConflitos, setVerificandoConflitos] = useState(false);
   const [salvando, setSalvando] = useState(false);
@@ -325,12 +360,20 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
     setDropdownJuntoComKey(null);
   }, [isOpen, agendamento, dataHojeStr]);
 
-  // Fechar popover "Junto com" ao clicar fora ou pressionar ESC
+  // Fechar popover "Junto com" ao clicar fora ou pressionar ESC e reposicionar em resize/scroll
   useEffect(() => {
-    if (!dropdownJuntoComKey) return;
+    if (!dropdownJuntoComKey) {
+      setPopoverPos(null);
+      return;
+    }
+
+    atualizarPosicaoPopover();
 
     const handleMouseDown = (e: MouseEvent) => {
-      if (dropdownJuntoComRef.current && !dropdownJuntoComRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      const clicouNoBotao = dropdownJuntoComBtnRef.current?.contains(target);
+      const clicouNoMenu = dropdownJuntoComMenuRef.current?.contains(target);
+      if (!clicouNoBotao && !clicouNoMenu) {
         setDropdownJuntoComKey(null);
       }
     };
@@ -345,11 +388,15 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
 
     document.addEventListener('mousedown', handleMouseDown, true);
     window.addEventListener('keydown', handleKeyDown, true);
+    window.addEventListener('resize', atualizarPosicaoPopover);
+    window.addEventListener('scroll', atualizarPosicaoPopover, true);
     return () => {
       document.removeEventListener('mousedown', handleMouseDown, true);
       window.removeEventListener('keydown', handleKeyDown, true);
+      window.removeEventListener('resize', atualizarPosicaoPopover);
+      window.removeEventListener('scroll', atualizarPosicaoPopover, true);
     };
-  }, [dropdownJuntoComKey]);
+  }, [dropdownJuntoComKey, atualizarPosicaoPopover]);
 
   // Verifica conflitos em tempo real sempre que datas/horários mudam
   useEffect(() => {
@@ -1121,17 +1168,20 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
                             </span>
                           )}
                           {etapasMesmoDia.length > 0 && (
-                            <div
-                              className="relative"
-                              ref={dropdownJuntoComKey === et.key ? dropdownJuntoComRef : null}
-                            >
+                            <div className="relative">
                               <button
+                                ref={dropdownJuntoComKey === et.key ? dropdownJuntoComBtnRef : null}
                                 type="button"
-                                onClick={() =>
-                                  setDropdownJuntoComKey((prev) =>
-                                    prev === et.key ? null : et.key
-                                  )
-                                }
+                                onClick={(e) => {
+                                  if (dropdownJuntoComKey === et.key) {
+                                    setDropdownJuntoComKey(null);
+                                  } else {
+                                    setPopoverPos(
+                                      calcularPosicaoPopoverPorRect(e.currentTarget.getBoundingClientRect())
+                                    );
+                                    setDropdownJuntoComKey(et.key);
+                                  }
+                                }}
                                 className="bg-white hover:bg-slate-100 text-slate-900 border border-slate-300 dark:bg-slate-800 dark:hover:bg-slate-700 dark:text-slate-100 dark:border-slate-700 font-semibold rounded-lg px-2.5 py-1 text-xs sm:text-sm inline-flex items-center gap-1.5 transition cursor-pointer"
                                 title="Agrupar esta etapa no mesmo horário de outro serviço da mesma data"
                               >
@@ -1139,42 +1189,55 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
                                 <span>Junto com</span>
                               </button>
 
-                              {dropdownJuntoComKey === et.key && (
-                                <div className="absolute right-0 sm:left-0 top-full mt-1.5 w-72 sm:w-80 bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 shadow-xl rounded-xl z-50 p-2 space-y-1">
-                                  <span className="block px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300 border-b border-slate-200 dark:border-slate-800">
-                                    Executar junto com ({formatarDataPtBr(et.dataExecucao)}):
-                                  </span>
-                                  {etapasMesmoDia.map(({ outra, outraIdx }) => {
-                                    const durOutra = Math.max(
-                                      5,
-                                      timeToMin(outra.horaFim) - timeToMin(outra.horaInicio)
-                                    );
-                                    const mesmoHorario = outra.horaInicio === et.horaInicio;
-                                    return (
-                                      <button
-                                        key={outra.key}
-                                        type="button"
-                                        onClick={() =>
-                                          handleVincularJuntoCom(et.key, outra.key, et.dataExecucao)
-                                        }
-                                        className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-center justify-between gap-2 cursor-pointer transition ${
-                                          mesmoHorario
-                                            ? 'bg-emerald-50 text-emerald-950 border border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-700'
-                                            : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-900 dark:text-slate-100'
-                                        }`}
-                                      >
-                                        <span className="truncate">
-                                          #{outraIdx + 1} {outra.nomeEtapa} ({outra.horaInicio}–
-                                          {outra.horaFim} • {durOutra} min)
-                                        </span>
-                                        {mesmoHorario && (
-                                          <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                                        )}
-                                      </button>
-                                    );
-                                  })}
-                                </div>
-                              )}
+                              {dropdownJuntoComKey === et.key &&
+                                popoverPos &&
+                                typeof document !== 'undefined' &&
+                                createPortal(
+                                  <div
+                                    ref={dropdownJuntoComMenuRef}
+                                    style={{
+                                      top: popoverPos.top,
+                                      bottom: popoverPos.bottom,
+                                      right: popoverPos.right,
+                                      maxHeight: popoverPos.maxHeight,
+                                    }}
+                                    className="fixed z-[80] w-72 sm:w-80 max-w-[calc(100vw-2rem)] overflow-y-auto bg-white dark:bg-[#0f172a] border border-slate-300 dark:border-slate-700 shadow-2xl rounded-xl p-2 space-y-1"
+                                  >
+                                    <span className="block px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-black dark:text-slate-200 border-b border-slate-200 dark:border-slate-800">
+                                      Executar junto com ({formatarDataPtBr(et.dataExecucao)}):
+                                    </span>
+                                    {etapasMesmoDia.map(({ outra, outraIdx }) => {
+                                      const durOutra = Math.max(
+                                        5,
+                                        timeToMin(outra.horaFim) - timeToMin(outra.horaInicio)
+                                      );
+                                      const mesmoHorario = outra.horaInicio === et.horaInicio;
+                                      return (
+                                        <button
+                                          key={outra.key}
+                                          type="button"
+                                          onClick={() =>
+                                            handleVincularJuntoCom(et.key, outra.key, et.dataExecucao)
+                                          }
+                                          className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-start justify-between gap-2 cursor-pointer transition ${
+                                            mesmoHorario
+                                              ? 'bg-emerald-50 text-emerald-950 border border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-700'
+                                              : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-black dark:text-slate-100'
+                                          }`}
+                                        >
+                                          <span className="whitespace-normal break-words leading-snug text-left">
+                                            #{outraIdx + 1} {outra.nomeEtapa} ({outra.horaInicio}–
+                                            {outra.horaFim} • {durOutra} min)
+                                          </span>
+                                          {mesmoHorario && (
+                                            <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
+                                          )}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>,
+                                  document.body
+                                )}
                             </div>
                           )}
                           {et.ajustadaPorPrazoCurto && (

@@ -34,7 +34,8 @@ import { formatarMoeda } from '../utils/formatters';
 import { extrairInfoVisitaPedido } from '../utils/taxaDomicilioUtils';
 import {
   AgendamentoReciboInput,
-  resolverDadosReciboPedido
+  resolverDadosReciboPedido,
+  formatarTelefoneComDdiLimpo
 } from '../utils/reciboServicoHelper';
 import { filtrarAgendamentosVigentesDoPedido } from '../services/agendamentoService';
 
@@ -332,6 +333,7 @@ export const ReciboPublico: React.FC = () => {
   const infoEntrega = pedido ? extrairInfoPagamentoEntrega(pedido) : null;
   const infoVisita = extrairInfoVisitaPedido(pedido, loja);
   const dadosRecibo = resolverDadosReciboPedido(pedido, pedido.itens || (pedido as { itens_pedido?: Pedido['itens'] }).itens_pedido, loja);
+  const ehRetiradaOuLoja = Boolean(ehRetirada || (dadosRecibo.isSomenteServico && !dadosRecibo.isAtendimentoDomicilio));
   const pe = (pedido as any)?.pedido_entrega || (pedido as any)?.pedido_entregas?.[0];
   const itens = (pedido.itens || (pedido as unknown as { itens_pedido?: ItemPedido[] }).itens_pedido || []) as ItemPedido[];
   const totalQtdItens = itens.reduce((acc, i) => acc + Number(i.quantidade || 1), 0);
@@ -395,7 +397,7 @@ export const ReciboPublico: React.FC = () => {
             </p>
             <p className="text-slate-500 text-[10px]">
               {[loja?.endereco_logradouro, loja?.endereco_numero, loja?.endereco_bairro, loja?.endereco_cidade].filter(Boolean).join(', ')}
-              {loja?.whatsapp ? ` • +55 ${loja.whatsapp}` : (loja?.telefone ? ` • +55 ${loja.telefone}` : '')}
+              {loja?.whatsapp ? ` • ${formatarTelefoneComDdiLimpo(loja.whatsapp)}` : (loja?.telefone ? ` • ${formatarTelefoneComDdiLimpo(loja.telefone)}` : '')}
             </p>
             <p className="text-[11px] font-semibold text-slate-800 pt-1">
               Data do Pedido: <strong className="text-slate-900">{formatarDataHoraCurtaRecibo(pedido.data_venda || pedido.criado_em)}</strong>
@@ -419,7 +421,7 @@ export const ReciboPublico: React.FC = () => {
             <p className="font-bold text-slate-900">Cliente: {pedido.cliente?.nome || 'Cliente Avulso'}</p>
             {(pedido.cliente?.whatsapp || pedido.cliente?.telefone) && (
               <p className="text-slate-500 text-[10px]">
-                Tel: +55 {pedido.cliente.whatsapp || pedido.cliente.telefone}
+                Tel: {formatarTelefoneComDdiLimpo(pedido.cliente.whatsapp || pedido.cliente.telefone)}
               </p>
             )}
           </div>
@@ -702,7 +704,9 @@ export const ReciboPublico: React.FC = () => {
                   : pagInfo.foiPago
                   ? '✓ PAGO'
                   : infoEntrega
-                  ? infoEntrega.badgeTexto.toUpperCase()
+                  ? (ehRetiradaOuLoja
+                      ? (infoEntrega.tipo === 'dinheiro' ? 'DINHEIRO NA LOJA' : infoEntrega.tipo === 'debito' ? 'DÉBITO NA LOJA' : 'CRÉDITO NA LOJA')
+                      : infoEntrega.badgeTexto.toUpperCase())
                   : 'AGUARDANDO PAGAMENTO'}
               </span>
             </div>
@@ -715,7 +719,9 @@ export const ReciboPublico: React.FC = () => {
             {infoEntrega && !pagInfo.foiPago && (
               <div className="p-2.5 mt-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-900 text-[11px] leading-relaxed">
                 <div className="font-bold">
-                  Forma de Cobrança: Pagamento presencial na entrega via {infoEntrega.tipo === 'dinheiro' ? 'Dinheiro' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito' : 'Cartão de Crédito'}. Aguarde a chegada do entregador para efetuar o pagamento.
+                  Forma de Cobrança: {ehRetiradaOuLoja
+                    ? `Pagamento presencial na loja via ${infoEntrega.tipo === 'dinheiro' ? 'Dinheiro' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito' : 'Cartão de Crédito'}. Efetue o pagamento diretamente na recepção/caixa da loja.`
+                    : `Pagamento presencial na entrega via ${infoEntrega.tipo === 'dinheiro' ? 'Dinheiro' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito' : 'Cartão de Crédito'}. Aguarde a chegada do entregador para efetuar o pagamento.`}
                 </div>
                 {infoEntrega.tipo === 'dinheiro' && infoEntrega.temTroco && infoEntrega.troco && infoEntrega.troco > 0 && (
                   <div className="text-[10px] text-amber-800 font-medium mt-0.5">
@@ -731,7 +737,9 @@ export const ReciboPublico: React.FC = () => {
             )}
             {infoEntrega && pagInfo.foiPago && (
               <div className="p-1.5 mt-2 rounded bg-emerald-100/70 border border-emerald-300 text-emerald-900 text-xs font-semibold text-center">
-                ✓ Pagamento presencial na entrega realizado com sucesso.
+                {ehRetiradaOuLoja
+                  ? '✓ Pagamento presencial na loja realizado com sucesso.'
+                  : '✓ Pagamento presencial na entrega realizado com sucesso.'}
               </div>
             )}
             {pedido.status_pagamento === 'aguardando_pesagem' && (

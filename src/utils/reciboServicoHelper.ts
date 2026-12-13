@@ -7,6 +7,24 @@ import {
 } from '../services/agendamentoService';
 import { formatarDataLocal } from './dateTime';
 
+export const formatarTelefoneComDdiLimpo = (raw?: string | null): string => {
+  let digits = String(raw || '').replace(/\D/g, '');
+  if (!digits) return '';
+  while (digits.startsWith('55') && digits.length > 11) {
+    digits = digits.slice(2);
+  }
+  if (digits.length === 11) {
+    return `+55 (${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;
+  }
+  if (digits.length === 10) {
+    return `+55 (${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
+  }
+  return `+55 ${digits}`;
+};
+
+export const isEmailSinteticoHubi = (email?: string | null): boolean =>
+  /@hubi\.app$/i.test(String(email || '').trim());
+
 export interface ItemPedidoReciboInput extends Partial<ItemPedido> {
   tipo_item?: string | null;
   item_pedido_id?: string | null;
@@ -378,12 +396,13 @@ export const resolverDadosReciboPedido = (
       !levarProdutoNoAtendimento &&
       (pe?.tipo_atendimento === 'entrega' || valorFreteProdutos > 0 || temDestinoDiferenteDaLoja);
 
+    const nomeTranspBruto = String(pe?.transportadora_nome || pedido.nome_transportadora || '').trim();
     const entregaProdutosDescricao = levarProdutoNoAtendimento
       ? isAtendimentoDomicilio
         ? 'Levar junto no atendimento técnico'
         : 'Entregar no atendimento (na loja)'
       : envioProdutosSeparado
-      ? pe?.transportadora_nome || pedido.nome_transportadora || 'Entrega / Frete'
+      ? (/retirada|balc[aã]o/i.test(nomeTranspBruto) ? 'Retirada na Loja' : (nomeTranspBruto || 'Entrega / Frete'))
       : 'Retirada na Loja';
 
     const entregaProdutosEndereco =

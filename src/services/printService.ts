@@ -12,7 +12,7 @@ import { obterInfoVencimentoFiado, extrairInfoPagamentoEntrega } from '../utils/
 import { detectarServicoPorCodigo } from '../utils/correiosValidator';
 import { formatarNomeTransportadora } from '../utils/shippingDisplay';
 import { extrairInfoVisitaPedido } from '../utils/taxaDomicilioUtils';
-import { resolverDadosReciboPedido } from '../utils/reciboServicoHelper';
+import { resolverDadosReciboPedido, formatarTelefoneComDdiLimpo } from '../utils/reciboServicoHelper';
 import { filtrarAgendamentosVigentesDoPedido } from './agendamentoService';
 import { formatarDataLocal, formatarHoraLocal, formatarDataHoraLocal } from '../utils/dateTime';
 import { obterDataPagamentoExplicitaPedidoISO } from '../utils/regimeCaixa';
@@ -348,9 +348,10 @@ export const obterInfoEntregaRecibo = (
   const codigoCorrida = (rawCodigoCorrida && !String(rawCodigoCorrida).startsWith('dqt_') && (String(rawCodigoCorrida).startsWith('del_') || !String(rawCodigoCorrida).includes('_'))) ? rawCodigoCorrida : null;
 
   const temFreteCobrado = Number(pedido.valor_frete || 0) > 0 || Number(pe?.valor_frete || 0) > 0;
+  const transpEhRetirada = /retirada|balc[aã]o|retirar\s+na\s+loja/i.test(transp);
   const temProvedorEntrega = Boolean(
     (provedor && provedor !== 'retirada_loja') ||
-    (transp && transp.toLowerCase() !== 'retirada na loja' && transp.toLowerCase() !== 'retirada no balcão') ||
+    (transp && !transpEhRetirada) ||
     (servico && servico !== 'retirada') ||
     Boolean(nomeApp) ||
     Boolean(codigoCorrida)
@@ -385,11 +386,11 @@ export const obterInfoEntregaRecibo = (
   }
 
   // É retirada APENAS se não houver frete cobrado, não houver provedor de entrega e o tipo for retirada ou sem dados de entrega
-  const ehRetirada = !temFreteCobrado && !temProvedorEntrega && (
+  const ehRetirada = !temFreteCobrado && (transpEhRetirada || (!temProvedorEntrega && (
     pe?.tipo_atendimento === 'retirada' ||
     metaTipo === 'retirada' ||
     (!pe && !metaTransp && !temEnderecoEntrega)
-  );
+  )));
 
   if (ehRetirada) {
     const enderecoLoja = [
@@ -566,7 +567,7 @@ export class PrintService {
       ].filter(Boolean).join(', ');
 
       const telefoneLoja = loja?.whatsapp || loja?.telefone;
-      const lojaContatoFormatado = [enderecoLinha, telefoneLoja ? `+55 ${telefoneLoja}` : ''].filter(Boolean).join(' - ');
+      const lojaContatoFormatado = [enderecoLinha, telefoneLoja ? formatarTelefoneComDdiLimpo(telefoneLoja) : ''].filter(Boolean).join(' - ');
 
       // Dados do vendedor / canal de venda (antes do cliente)
       const vendedorInfo = formatarVendedorRecibo(pedido);
@@ -585,11 +586,12 @@ export class PrintService {
         codigoRastreio,
         codigoCorrida
       } = obterInfoEntregaRecibo(pedido, loja);
+      const ehRetiradaOuLoja = Boolean(ehRetirada || (dadosRecibo.isSomenteServico && !dadosRecibo.isAtendimentoDomicilio));
 
       // Dados do cliente
       const clienteNome = pedido.cliente?.nome || (pedido as any).nome_cliente || 'Cliente';
       const clienteTelefone = pedido.cliente?.whatsapp || pedido.cliente?.telefone;
-      const clienteContatoFormatado = clienteTelefone ? (clienteTelefone.startsWith('+') ? clienteTelefone : `+55 ${clienteTelefone}`) : '';
+      const clienteContatoFormatado = clienteTelefone ? formatarTelefoneComDdiLimpo(clienteTelefone) : '';
 
       const itens = (pedido.itens || (pedido as any).itens_pedido || []) as ItemPedido[];
       const totalQuantidade = itens.reduce((acc, item) => acc + Number(item.quantidade || 1), 0);
@@ -753,7 +755,7 @@ export class PrintService {
           <div style="margin-bottom: 14px; padding: 8px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px;">
               <span style="font-size: ${isA4 ? '11px' : '9px'}; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.5px;">
-                ${dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido ? 'LOCAL DO ATENDIMENTO:' : 'Forma de Entrega:'}
+                ${dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido ? 'LOCAL DO ATENDIMENTO:' : (ehRetirada ? 'FORMA DE RETIRADA:' : 'Forma de Entrega:')}
               </span>
               <span style="font-size: ${isA4 ? '11px' : '9px'}; font-weight: 800; color: ${dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido ? '#047857' : (ehRetirada ? '#7e22ce' : '#047857')}; background: ${dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido ? '#d1fae5' : (ehRetirada ? '#f3e8ff' : '#d1fae5')}; padding: 1px 6px; border-radius: 4px;">
                 ${dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido ? dadosRecibo.badgeLocalValor : formaEntregaTexto}
@@ -890,10 +892,14 @@ export class PrintService {
                     ? `+ R$ ${formatNumeroMoeda(dadosRecibo.valorFreteProdutos)}`
                     : dadosRecibo.levarProdutoNoAtendimento && dadosRecibo.isAtendimentoDomicilio
                     ? 'R$ 0,00 — Incluso na visita'
-                    : 'R$ 0,00 — Grátis';
+                    : 'Grátis';
+                const labelFreteHibrido =
+                  dadosRecibo.valorFreteProdutos === 0 && !dadosRecibo.isAtendimentoDomicilio
+                    ? 'Retirada na Loja:'
+                    : 'Frete de Entrega:';
                 htmlHibrido += `
                   <div style="display: flex; justify-content: space-between; margin: 2px 0;">
-                    <span>Frete de Entrega:</span>
+                    <span>${labelFreteHibrido}</span>
                     <span style="font-weight: 600; color: #0f172a;">${textoFreteHibrido}</span>
                   </div>`;
                 return htmlHibrido;
@@ -978,7 +984,7 @@ export class PrintService {
                 Status Pagamento:
               </span>
               <span style="display: inline-flex; align-items: center; justify-content: center; line-height: 1.25; font-weight: 800; color: ${pagamentoInfo.ehCaderneta ? '#065f46' : pagamentoInfo.ehAguardandoPesagem ? '#b45309' : pagamentoInfo.foiPago ? '#15803d' : '#b45309'}; background: ${pagamentoInfo.ehCaderneta ? '#ecfdf5' : pagamentoInfo.ehAguardandoPesagem ? '#fef3c7' : pagamentoInfo.foiPago ? '#dcfce7' : '#fef3c7'}; border: 1px solid ${pagamentoInfo.ehCaderneta ? '#a7f3d0' : 'transparent'}; padding: 3px 8px; border-radius: 4px; font-size: ${isA4 ? '11px' : '9px'};">
-                ${pagamentoInfo.ehCaderneta ? 'CADERNETA' : pagamentoInfo.ehAguardandoPesagem ? '⚖️ AGUARDANDO PESAGEM' : pagamentoInfo.foiPago ? '✓ PAGO' : infoEntregaPresencial ? infoEntregaPresencial.badgeTexto.toUpperCase() : '⏳ AGUARDANDO PAGAMENTO'}
+                ${pagamentoInfo.ehCaderneta ? 'CADERNETA' : pagamentoInfo.ehAguardandoPesagem ? '⚖️ AGUARDANDO PESAGEM' : pagamentoInfo.foiPago ? '✓ PAGO' : infoEntregaPresencial ? (ehRetiradaOuLoja ? (infoEntregaPresencial.tipo === 'dinheiro' ? 'DINHEIRO NA LOJA' : infoEntregaPresencial.tipo === 'debito' ? 'DÉBITO NA LOJA' : 'CRÉDITO NA LOJA') : infoEntregaPresencial.badgeTexto.toUpperCase()) : '⏳ AGUARDANDO PAGAMENTO'}
               </span>
             </div>
 
@@ -1022,7 +1028,9 @@ export class PrintService {
               </div>
             ` : infoEntregaPresencial ? `
               <div style="margin-top: 4px; padding: 4px 6px; background-color: #fffbeb; border: 1px solid #fde68a; border-radius: 4px; color: #92400e; font-size: ${isA4 ? '11px' : '9px'}; line-height: 1.35;">
-                <strong>Forma de Cobrança:</strong> Pagamento presencial na entrega via ${infoEntregaPresencial.tipo === 'dinheiro' ? 'Dinheiro' : infoEntregaPresencial.tipo === 'debito' ? 'Cartão de Débito' : 'Cartão de Crédito'}. Aguarde a chegada do entregador para efetuar o pagamento.
+                <strong>Forma de Cobrança:</strong> ${ehRetiradaOuLoja
+                  ? `Pagamento presencial na loja via ${infoEntregaPresencial.tipo === 'dinheiro' ? 'Dinheiro' : infoEntregaPresencial.tipo === 'debito' ? 'Cartão de Débito' : 'Cartão de Crédito'}. Efetue o pagamento diretamente na recepção/caixa da loja.`
+                  : `Pagamento presencial na entrega via ${infoEntregaPresencial.tipo === 'dinheiro' ? 'Dinheiro' : infoEntregaPresencial.tipo === 'debito' ? 'Cartão de Débito' : 'Cartão de Crédito'}. Aguarde a chegada do entregador para efetuar o pagamento.`}
                 ${infoEntregaPresencial.tipo === 'dinheiro' && infoEntregaPresencial.temTroco && infoEntregaPresencial.troco ? `<br/><strong>Troco:</strong> Preparado para R$ ${infoEntregaPresencial.pagaCom?.toFixed(2)} (Troco: R$ ${infoEntregaPresencial.troco.toFixed(2)})` : ''}
                 ${infoEntregaPresencial.tipo === 'credito' && infoEntregaPresencial.parcelas && infoEntregaPresencial.parcelas > 1 ? `<br/><strong>Parcelamento:</strong> ${infoEntregaPresencial.parcelas}x de R$ ${infoEntregaPresencial.valorParcela?.toFixed(2)}` : ''}
               </div>
@@ -1463,10 +1471,13 @@ export class PrintService {
       } else {
         const infoEntregaPresencial = extrairInfoPagamentoEntrega(pedido);
         if (infoEntregaPresencial) {
+          const ehRetiradaOuLojaTerm = Boolean(ehRetirada || (dadosRecibo.isSomenteServico && !dadosRecibo.isAtendimentoDomicilio));
+          const meioTerm = infoEntregaPresencial.tipo === 'dinheiro' ? 'Dinheiro' : infoEntregaPresencial.tipo === 'debito' ? 'Debito' : 'Credito';
+          const badgeTerm = ehRetiradaOuLojaTerm ? `${meioTerm.toUpperCase()} NA LOJA` : infoEntregaPresencial.badgeTexto.toUpperCase();
           text += '\x1B\x45\x01'; // Bold ON
-          text += `STATUS: [${infoEntregaPresencial.badgeTexto.toUpperCase()}]\n`;
+          text += `STATUS: [${badgeTerm}]\n`;
           text += '\x1B\x45\x00'; // Bold OFF
-          text += `Forma de Cobranca: Pagamento na entrega (${infoEntregaPresencial.tipo === 'dinheiro' ? 'Dinheiro' : infoEntregaPresencial.tipo === 'debito' ? 'Debito' : 'Credito'})\n`;
+          text += `Forma de Cobranca: Pagamento ${ehRetiradaOuLojaTerm ? 'na loja' : 'na entrega'} (${meioTerm})\n`;
           if (infoEntregaPresencial.temTroco && infoEntregaPresencial.troco) {
             text += `Troco para R$ ${infoEntregaPresencial.pagaCom?.toFixed(2)} (Troco: R$ ${infoEntregaPresencial.troco.toFixed(2)})\n`;
           }
@@ -1497,10 +1508,13 @@ export class PrintService {
       } else {
         const infoEntregaPresencial = extrairInfoPagamentoEntrega(pedido);
         if (infoEntregaPresencial) {
+          const ehRetiradaOuLojaTerm = Boolean(ehRetirada || (dadosRecibo.isSomenteServico && !dadosRecibo.isAtendimentoDomicilio));
+          const meioTerm = infoEntregaPresencial.tipo === 'dinheiro' ? 'Dinheiro' : infoEntregaPresencial.tipo === 'debito' ? 'Debito' : 'Credito';
+          const badgeTerm = ehRetiradaOuLojaTerm ? `${meioTerm.toUpperCase()} NA LOJA` : infoEntregaPresencial.badgeTexto.toUpperCase();
           text += '\x1B\x45\x01'; // Bold ON
-          text += `STATUS: [${infoEntregaPresencial.badgeTexto.toUpperCase()}]\n`;
+          text += `STATUS: [${badgeTerm}]\n`;
           text += '\x1B\x45\x00'; // Bold OFF
-          text += `Forma de Cobranca: Pagamento na entrega (${infoEntregaPresencial.tipo === 'dinheiro' ? 'Dinheiro' : infoEntregaPresencial.tipo === 'debito' ? 'Debito' : 'Credito'})\n`;
+          text += `Forma de Cobranca: Pagamento ${ehRetiradaOuLojaTerm ? 'na loja' : 'na entrega'} (${meioTerm})\n`;
           if (infoEntregaPresencial.temTroco && infoEntregaPresencial.troco) {
             text += `Troco para R$ ${infoEntregaPresencial.pagaCom?.toFixed(2)} (Troco: R$ ${infoEntregaPresencial.troco.toFixed(2)})\n`;
           }
@@ -1570,11 +1584,11 @@ export class PrintService {
     return `RECIBO #${pedido.numero_pedido}\n` +
       `Data do Pedido: ${formatarDataHoraCurtaRecibo(pedido.data_venda || pedido.criado_em) || dataFormatada}\n\n` +
       `${nomeLoja.toUpperCase()}\n` +
-      (loja?.whatsapp ? `WhatsApp: +55 ${loja.whatsapp}\n` : '') +
+      (loja?.whatsapp ? `WhatsApp: ${formatarTelefoneComDdiLimpo(loja.whatsapp)}\n` : '') +
       (loja?.endereco_cidade ? `Local: ${loja.endereco_cidade}\n` : '') +
       `\nVendedor: ${vendedorInfo.valor}\n` +
       `Cliente: ${clienteNome}\n` +
-      (pedido.cliente?.whatsapp ? `Contato: +55 ${pedido.cliente.whatsapp}\n` : '') +
+      (pedido.cliente?.whatsapp ? `Contato: ${formatarTelefoneComDdiLimpo(pedido.cliente.whatsapp)}\n` : '') +
       (dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido
         ? `\n${dadosRecibo.rotuloLocalCabecalho}: ${dadosRecibo.badgeLocalValor}\n${dadosRecibo.rotuloEndereco}: ${dadosRecibo.enderecoFormatado}\n` +
           (dadosRecibo.isPedidoHibrido && dadosRecibo.entregaProdutosDescricao

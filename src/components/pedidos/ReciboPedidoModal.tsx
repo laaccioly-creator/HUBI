@@ -212,8 +212,13 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
   const pe = Array.isArray(rawPe) ? rawPe[0] : rawPe;
   const metaTransp = (pedido as any).metadados?.transportadora_nome;
   const metaTipo = (pedido as any).metadados?.tipo_atendimento;
+  const transpBrutoModal = String(
+    pe?.transportadora_nome || pe?.forma_entrega_nome || metaTransp || pedido.forma_entrega?.nome || (pedido as any).nome_transportadora || ''
+  ).trim();
+  const transpEhRetiradaModal = /retirada|balc[aã]o|retirar\s+na\s+loja/i.test(transpBrutoModal);
   const ehRetirada = pe?.tipo_atendimento === 'retirada' ||
     metaTipo === 'retirada' ||
+    (transpEhRetiradaModal && Number(pedido.valor_frete || 0) === 0) ||
     (!pe && !metaTransp && Number(pedido.valor_frete || 0) === 0 && !pedido.endereco_entrega);
 
   let formaEntregaTexto = 'RETIRADA NA LOJA';
@@ -362,6 +367,7 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
     loja,
     agendamentosCarregados
   );
+  const ehRetiradaOuLoja = Boolean(ehRetirada || (dadosRecibo.isSomenteServico && !dadosRecibo.isAtendimentoDomicilio));
   const obsLimpa = extrairObservacaoLimpa(pedido.observacoes);
 
   return (
@@ -736,7 +742,9 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
                     : pagInfo.foiPago
                     ? '✓ PAGO'
                     : infoEntrega
-                    ? infoEntrega.badgeTexto.toUpperCase()
+                    ? (ehRetiradaOuLoja
+                        ? (infoEntrega.tipo === 'dinheiro' ? 'DINHEIRO NA LOJA' : infoEntrega.tipo === 'debito' ? 'DÉBITO NA LOJA' : 'CRÉDITO NA LOJA')
+                        : infoEntrega.badgeTexto.toUpperCase())
                     : 'AGUARDANDO PAGAMENTO'}
                 </span>
               </div>
@@ -749,7 +757,9 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
               {infoEntrega && !pagInfo.foiPago && (
                 <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-900 text-[11px] leading-relaxed">
                   <div className="font-bold">
-                    Forma de Cobrança: Pagamento presencial na entrega via {infoEntrega.tipo === 'dinheiro' ? 'Dinheiro' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito' : 'Cartão de Crédito'}. Aguarde a chegada do entregador para efetuar o pagamento.
+                    Forma de Cobrança: {ehRetiradaOuLoja
+                      ? `Pagamento presencial na loja via ${infoEntrega.tipo === 'dinheiro' ? 'Dinheiro' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito' : 'Cartão de Crédito'}. Efetue o pagamento diretamente na recepção/caixa da loja.`
+                      : `Pagamento presencial na entrega via ${infoEntrega.tipo === 'dinheiro' ? 'Dinheiro' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito' : 'Cartão de Crédito'}. Aguarde a chegada do entregador para efetuar o pagamento.`}
                   </div>
                   {infoEntrega.tipo === 'dinheiro' && infoEntrega.temTroco && infoEntrega.troco && infoEntrega.troco > 0 && (
                     <div className="text-[10px] text-amber-800 mt-0.5 font-medium">
@@ -765,7 +775,9 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
               )}
               {infoEntrega && pagInfo.foiPago && (
                 <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold text-center">
-                  ✓ Pagamento presencial na entrega realizado com sucesso.
+                  {ehRetiradaOuLoja
+                    ? '✓ Pagamento presencial na loja realizado com sucesso.'
+                    : '✓ Pagamento presencial na entrega realizado com sucesso.'}
                 </div>
               )}
               {pedido.status_pagamento === 'aguardando_pesagem' && (
