@@ -171,6 +171,14 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
   );
 
   const carouselRef = useRef<HTMLDivElement>(null);
+  const autoAvancouDataRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!isOpen) {
+      autoAvancouDataRef.current = false;
+      setDataSelecionada(obterHojeYmdCatalogo());
+    }
+  }, [isOpen, produto?.id]);
 
   useEffect(() => {
     if (!isOpen || !lojaId) return;
@@ -358,8 +366,30 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
           exigeDataEvento ? dataEvento : null
         )
         .then((listaEquipe) => {
-          if (ativo) {
-            setSlotsEquipe(listaEquipe);
+          if (!ativo) return;
+          setSlotsEquipe(listaEquipe);
+          if (
+            listaEquipe.length === 0 &&
+            dataSelecionada === dataHojeStr &&
+            !exigeDataEvento &&
+            !autoAvancouDataRef.current
+          ) {
+            autoAvancouDataRef.current = true;
+            void agendamentoService
+              .buscarPrimeiraDataDisponivel({
+                lojaId,
+                produtoId: produto.id,
+                ehModoEquipe: true,
+                duracaoMinutos: duracao,
+                limiteHorasComboDia,
+                diasBusca: 14,
+                iniciarEmOffsetDias: 1,
+              })
+              .then((proximaData) => {
+                if (ativo && proximaData) {
+                  setDataSelecionada(proximaData);
+                }
+              });
           }
         })
         .catch((err) => {
@@ -389,8 +419,30 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
     agendamentoService
       .calcularSlotsDisponiveis(lojaId, produto.id, profissionalSelecionado.id, dataSelecionada, duracao)
       .then((listaSlots) => {
-        if (ativo) {
-          setSlots(listaSlots);
+        if (!ativo) return;
+        setSlots(listaSlots);
+        if (
+          !listaSlots.some((s) => s.disponivel) &&
+          dataSelecionada === dataHojeStr &&
+          !exigeDataEvento &&
+          !autoAvancouDataRef.current
+        ) {
+          autoAvancouDataRef.current = true;
+          void agendamentoService
+            .buscarPrimeiraDataDisponivel({
+              lojaId,
+              produtoId: produto.id,
+              ehModoEquipe: false,
+              profissionalId: profissionalSelecionado.id,
+              duracaoMinutos: duracao,
+              diasBusca: 14,
+              iniciarEmOffsetDias: 1,
+            })
+            .then((proximaData) => {
+              if (ativo && proximaData) {
+                setDataSelecionada(proximaData);
+              }
+            });
         }
       })
       .catch((err) => {
@@ -1214,7 +1266,9 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                 </span>
               </div>
             ) : ehModoEquipe ? (
-              slotsEquipe.length === 0 ? (
+              (() => {
+                const slotsEquipeValidos = slotsEquipe.filter((slot) => validarSlotEquipeCatalogo(slot) === null);
+                return slotsEquipeValidos.length === 0 ? (
                 <div className={`p-4 rounded-2xl border text-center text-xs font-semibold ${
                   isDark
                     ? 'text-slate-200 bg-slate-800 border border-slate-700'
@@ -1225,7 +1279,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
               ) : (
                 <div className="space-y-3">
                   <div className={`grid ${resumoMultiDias.ehMultiDias ? 'grid-cols-3 sm:grid-cols-4' : 'grid-cols-2 sm:grid-cols-3'} gap-2 max-h-52 overflow-y-auto p-1`}>
-                    {slotsEquipe.map((slot) => {
+                    {slotsEquipeValidos.map((slot) => {
                       const isSel = slotEquipeSelecionado?.hora_inicio === slot.hora_inicio;
                       const ehSlotMultiDias = Boolean(slot.comboMultiDias || resumoMultiDias.ehMultiDias);
                       const slotInviavel = validarSlotEquipeCatalogo(slot) !== null;
@@ -1369,7 +1423,8 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                     </div>
                   )}
                 </div>
-              )
+              );
+              })()
             ) : slots.length === 0 ? (
               <div className={`p-4 rounded-2xl border text-center text-xs font-semibold ${
                 isDark

@@ -862,10 +862,14 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
               </div>
               <div>
                 <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200 block">
-                  Dúvida sobre o produto? Pergunte para a Rubi
+                  {produto.tipo_item === 'servico'
+                    ? 'Dúvida sobre o serviço? Pergunte para a Rubi'
+                    : 'Dúvida sobre o produto? Pergunte para a Rubi'}
                 </span>
                 <span className="text-[11px] text-indigo-600 dark:text-indigo-400/80 block">
-                  Nossa IA responde dúvidas sobre tamanhos, fotos e detalhes
+                  {produto.tipo_item === 'servico'
+                    ? 'Nossa IA responde dúvidas sobre duração, horários e detalhes'
+                    : 'Nossa IA responde dúvidas sobre tamanhos, fotos e detalhes'}
                 </span>
               </div>
             </div>

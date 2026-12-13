@@ -63,6 +63,11 @@ export const ModalEscolhaPagamento: React.FC<ModalEscolhaPagamentoProps> = ({
   const pe = Array.isArray(pedido?.pedido_entregas) ? pedido?.pedido_entregas[0] : (pedido?.pedido_entregas || (pedido as any)?.pedido_entrega);
   const tipoAtendimento = pe?.tipo_atendimento || pedido?.tipo_operacao || (pedido as any)?.tipo_entrega || 'entrega';
   const ehRetirada = tipoAtendimento === 'retirada' || String(pedido?.endereco_entrega || '').toLowerCase().includes('retirada') || pe?.provedor === 'retirada_loja';
+  const itensEscolha = ((pedido as any)?.itens_pedido?.length ? (pedido as any).itens_pedido : (pedido as any)?.itens) || [];
+  const ehSomenteServicoPedido =
+    Array.isArray(itensEscolha) &&
+    itensEscolha.length > 0 &&
+    itensEscolha.every((it: any) => String(it?.tipo_item || it?.produto?.tipo_item || '').toLowerCase() === 'servico' || Boolean(it?.agendamento));
 
   // 2. Trava Geográfica para Pagamentos Presenciais
   const validacaoPresencial = useMemo(() => {
@@ -537,7 +542,7 @@ export const ModalEscolhaPagamento: React.FC<ModalEscolhaPagamentoProps> = ({
                     }`}
                   >
                     <Banknote className="w-5 h-5" />
-                    <span className="text-xs">{ehRetirada ? 'Pagamento na retirada' : 'Pagamento na entrega'}</span>
+                    <span className="text-xs">{ehSomenteServicoPedido ? 'No atendimento / loja' : (ehRetirada ? 'Na retirada' : 'Na entrega')}</span>
                   </button>
                 )}
               </div>
@@ -700,7 +705,7 @@ export const ModalEscolhaPagamento: React.FC<ModalEscolhaPagamentoProps> = ({
             {metodoEscolhido === 'presencial' && (
               <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 space-y-3">
                 <span className="text-xs font-bold text-slate-700 dark:text-slate-300 block">
-                  Como deseja efetuar o {ehRetirada ? 'pagamento na retirada' : 'pagamento na entrega'}?
+                  Como deseja efetuar o {ehSomenteServicoPedido ? 'pagamento no atendimento' : (ehRetirada ? 'pagamento na retirada' : 'pagamento na entrega')}?
                 </span>
 
                 <div className="space-y-2">

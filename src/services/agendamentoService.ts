@@ -314,6 +314,16 @@ export function validarConflitosAgendaLoteLocal(
   return primeiroSimultaneo || { conflito: false };
 }
 
+export interface ProximaDisponibilidadeServico {
+  temProfissionais: boolean;
+  disponivelHoje: boolean;
+  dataYmd?: string;
+  dataFormatada?: string;
+  diaSemanaLabel?: string;
+  primeiroHorario?: string;
+  horariosExemplo: string[];
+}
+
 export interface RegraExpedienteDiaEquipe {
   ativo: boolean;
   hora_inicio: string;
@@ -4646,16 +4656,15 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     // Determinar janela de funcionamento geral da equipe no dia principal
     let minInicio = Infinity;
     let maxFim = 0;
-    ctxPrincipal.expedientePorProfissional.forEach((exp) => {
-      if (exp && exp.ativo) {
+    ctxPrincipal.expedientePorProfissional.forEach((exp, uid) => {
+      if (exp && exp.ativo && !ctxPrincipal.diaInteiroBloqueadoPorProfissional.has(uid)) {
         minInicio = Math.min(minInicio, timeStringToMinutes(exp.hora_inicio));
         maxFim = Math.max(maxFim, timeStringToMinutes(exp.hora_fim));
       }
     });
 
     if (!Number.isFinite(minInicio) || maxFim <= minInicio) {
-      minInicio = 8 * 60;
-      maxFim = 18 * 60;
+      return [];
     }
 
     const duracaoTotalPrincipal =
@@ -4718,38 +4727,27 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
       };
     };
 
-    if (comboMultiDias) {
-      // Pacotes multi-dias ou de duração estendida nunca sofrem falso bloqueio por janela contínua única:
-      // oferecem horários preferenciais de início dentro do expediente e pré-montam a pré-agenda.
-      const ultimoInicioPref = Math.max(minInicio, Math.min(20 * 60, maxFim - 60));
-      for (let inicio = minInicio; inicio <= ultimoInicioPref; inicio += stepMin) {
-        const horaIniStr = minutesToTimeString(inicio);
-        const slotInicioMs = new Date(`${dataStr}T${horaIniStr}:00-03:00`).getTime();
-        if (slotInicioMs <= agoraMs || (horasAntecedencia > 0 && slotInicioMs < limiteAntecedenciaMs)) {
-          continue;
-        }
-        slots.push(criarSlotCandidato(inicio));
-      }
+    const duracaoJanelaPrincipal =
+      etapasDiaPrincipal.length > 0
+        ? duracaoTotalPrincipal
+        : Math.min(60, duracaoTotalPrincipal);
+    const ultimoInicioPermitido = maxFim - duracaoJanelaPrincipal;
 
-      if (slots.length === 0) {
-        const horariosPreferenciaFallback = [8 * 60, 8 * 60 + 30, 9 * 60, 10 * 60, 13 * 60, 14 * 60];
-        for (const inicio of horariosPreferenciaFallback) {
-          const horaIniStr = minutesToTimeString(inicio);
-          const slotInicioMs = new Date(`${dataStr}T${horaIniStr}:00-03:00`).getTime();
-          if (slotInicioMs <= agoraMs || (horasAntecedencia > 0 && slotInicioMs < limiteAntecedenciaMs)) {
-            continue;
-          }
-          slots.push(criarSlotCandidato(inicio));
-        }
+    if (ultimoInicioPermitido < minInicio) {
+      return [];
+    }
+
+    for (let inicio = minInicio; inicio <= ultimoInicioPermitido; inicio += stepMin) {
+      const horaIniStr = minutesToTimeString(inicio);
+      const slotInicioMs = new Date(`${dataStr}T${horaIniStr}:00-03:00`).getTime();
+      if (slotInicioMs <= agoraMs || (horasAntecedencia > 0 && slotInicioMs < limiteAntecedenciaMs)) {
+        continue;
       }
-    } else {
-      for (let inicio = minInicio; inicio + duracaoTotalPrincipal <= maxFim; inicio += stepMin) {
-        const horaIniStr = minutesToTimeString(inicio);
-        const slotInicioMs = new Date(`${dataStr}T${horaIniStr}:00-03:00`).getTime();
-        if (slotInicioMs <= agoraMs || (horasAntecedencia > 0 && slotInicioMs < limiteAntecedenciaMs)) {
-          continue;
-        }
-        slots.push(criarSlotCandidato(inicio));
+      const slotCandidato = criarSlotCandidato(inicio);
+      const iniSlotMin = timeStringToMinutes(slotCandidato.hora_inicio);
+      const fimSlotMin = timeStringToMinutes(slotCandidato.hora_fim);
+      if (iniSlotMin >= minInicio && fimSlotMin <= maxFim) {
+        slots.push(slotCandidato);
       }
     }
 
@@ -5369,6 +5367,134 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     }
 
     return primeiroSimultaneo || { conflito: false };
+  },
+
+  /**
+   * Consulta a próxima data e horário disponíveis na agenda para um serviço nos próximos N dias.
+   */
+  async buscarProximaDisponibilidadeServico(
+    lojaId: string,
+    produtoId: string,
+    duracaoMinutos = 30,
+    diasBusca = 14
+  ): Promise<ProximaDisponibilidadeServico> {
+    if (!lojaId || !produtoId) {
+      return { temProfissionais: false, disponivelHoje: false, horariosExemplo: [] };
+    }
+
+    const profissionais = await this.listarProfissionaisHabilitadosPorServico(lojaId, produtoId);
+    if (!profissionais || profissionais.length === 0) {
+      return { temProfissionais: false, disponivelHoje: false, horariosExemplo: [] };
+    }
+
+    const nomesDiasSemana = [
+      'domingo',
+      'segunda-feira',
+      'terça-feira',
+      'quarta-feira',
+      'quinta-feira',
+      'sexta-feira',
+      'sábado',
+    ];
+    const hojeYmd = obterDataHojeBrasilYmd();
+    const totalDias = Math.max(1, diasBusca);
+
+    for (let offset = 0; offset < totalDias; offset++) {
+      const dataYmd = offset === 0 ? hojeYmd : somarDiasYmd(hojeYmd, offset);
+      const resultados = await Promise.all(
+        profissionais.map((prof) =>
+          this.calcularSlotsDisponiveis(lojaId, produtoId, prof.id, dataYmd, duracaoMinutos).catch(() => [])
+        )
+      );
+
+      const horariosLivres = new Set<string>();
+      for (const slots of resultados) {
+        for (const s of slots) {
+          if (s.disponivel && s.hora_inicio) {
+            horariosLivres.add(s.hora_inicio);
+          }
+        }
+      }
+
+      if (horariosLivres.size > 0) {
+        const horariosOrdenados = Array.from(horariosLivres).sort();
+        const [ano, mes, dia] = dataYmd.split('-').map(Number);
+        const diaSemana = ano && mes && dia ? new Date(ano, mes - 1, dia, 12, 0, 0).getDay() : 0;
+        return {
+          temProfissionais: true,
+          disponivelHoje: offset === 0,
+          dataYmd,
+          dataFormatada: formatarDataPtBr(dataYmd),
+          diaSemanaLabel: nomesDiasSemana[diaSemana] || '',
+          primeiroHorario: horariosOrdenados[0],
+          horariosExemplo: horariosOrdenados.slice(0, 4),
+        };
+      }
+    }
+
+    return { temProfissionais: true, disponivelHoje: false, horariosExemplo: [] };
+  },
+
+  /**
+   * Busca a primeira data (a partir do offset informado) com disponibilidade real de atendimento.
+   */
+  async buscarPrimeiraDataDisponivel(params: {
+    lojaId: string;
+    produtoId: string;
+    ehModoEquipe: boolean;
+    profissionalId?: string | null;
+    duracaoMinutos?: number;
+    limiteHorasComboDia?: number;
+    diasBusca?: number;
+    iniciarEmOffsetDias?: number;
+  }): Promise<string | null> {
+    const {
+      lojaId,
+      produtoId,
+      ehModoEquipe,
+      profissionalId,
+      duracaoMinutos = 30,
+      limiteHorasComboDia = 6,
+      diasBusca = 14,
+      iniciarEmOffsetDias = 0,
+    } = params;
+
+    if (!lojaId || !produtoId) return null;
+
+    const hojeYmd = obterDataHojeBrasilYmd();
+    const totalDias = Math.max(1, diasBusca);
+    const inicioOffset = Math.max(0, iniciarEmOffsetDias);
+
+    if (!ehModoEquipe && !profissionalId) {
+      const disp = await this.buscarProximaDisponibilidadeServico(lojaId, produtoId, duracaoMinutos, totalDias);
+      return disp.dataYmd || null;
+    }
+
+    for (let offset = inicioOffset; offset < totalDias; offset++) {
+      const dataYmd = offset === 0 ? hojeYmd : somarDiasYmd(hojeYmd, offset);
+      if (ehModoEquipe) {
+        const slotsEq = await this.calcularDisponibilidadeEquipe(
+          lojaId,
+          produtoId,
+          dataYmd,
+          duracaoMinutos,
+          0,
+          limiteHorasComboDia
+        ).catch(() => []);
+        if (slotsEq.length > 0) return dataYmd;
+      } else if (profissionalId) {
+        const slotsInd = await this.calcularSlotsDisponiveis(
+          lojaId,
+          produtoId,
+          profissionalId,
+          dataYmd,
+          duracaoMinutos
+        ).catch(() => []);
+        if (slotsInd.some((s) => s.disponivel)) return dataYmd;
+      }
+    }
+
+    return null;
   },
 
   /**

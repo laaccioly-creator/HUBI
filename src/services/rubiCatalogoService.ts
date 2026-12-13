@@ -1,5 +1,6 @@
 import { getGeminiApiKey, executarRequisicaoGemini } from './geminiService';
 import { rubiCatalogoJevService } from './rubiCatalogoJevService';
+import { agendamentoService } from './agendamentoService';
 import { Loja, Produto, Categoria, FormaEntrega, RegrasPrecificacaoLoja, Cliente } from '../types';
 import { LojaShippingConfig } from '../types/shipping';
 import { ShippingOrchestrator } from './shippingOrchestrator';
@@ -806,6 +807,52 @@ const detectarPerguntaPortfolioAmpla = (
   return { ehAmpla: false, foco: 'geral' };
 };
 
+const obterResumoDisponibilidadeServico = async (
+  loja: Loja,
+  produto: Produto
+): Promise<{ textoDisponibilidade: string; textoLocal: string }> => {
+  const textoLocal =
+    produto.local_prestacao_servico === 'externo'
+      ? 'Em domicílio (no endereço do cliente)'
+      : produto.local_prestacao_servico === 'ambos'
+      ? 'Realizado presencialmente na loja / salão ou em domicílio'
+      : 'Realizado presencialmente na loja / salão';
+
+  try {
+    const disp = await agendamentoService.buscarProximaDisponibilidadeServico(
+      loja.id,
+      produto.id,
+      Number(produto.duracao_estimada_minutos || 30),
+      14
+    );
+
+    if (disp.disponivelHoje && disp.primeiroHorario) {
+      const extras =
+        disp.horariosExemplo.length > 1
+          ? ` (horários livres: ${disp.horariosExemplo.join(', ')})`
+          : '';
+      return {
+        textoLocal,
+        textoDisponibilidade: `Disponível para agendamento hoje (${disp.dataFormatada}), a partir das ${disp.primeiroHorario}${extras}.`,
+      };
+    }
+
+    if (disp.dataFormatada && disp.primeiroHorario) {
+      return {
+        textoLocal,
+        textoDisponibilidade: `Disponível para agendamento — próxima vaga: ${disp.diaSemanaLabel}, ${disp.dataFormatada}, a partir das ${disp.primeiroHorario}.`,
+      };
+    }
+  } catch {
+    // fallback gracioso abaixo sem marcar serviço como esgotado
+  }
+
+  return {
+    textoLocal,
+    textoDisponibilidade: `Serviço ativo — consulte horários disponíveis diretamente pelo WhatsApp da loja (${loja.whatsapp || loja.telefone || 'botão do catálogo'}).`,
+  };
+};
+
 /**
  * Monta uma resposta fiel ao catálogo real da loja agrupada por categoria, sem cards automáticos.
  */
@@ -1162,6 +1209,13 @@ export const responderPerguntaClienteCatalogo = async (
   // C. Entrega e Frete
   const termosEntrega = ['entrega', 'frete', 'entregar', 'taxa de entrega', 'retirada', 'retirar', 'buscar', 'onde fica', 'endereco'];
   if (termosEntrega.some(t => pNorm.includes(t))) {
+    if (produtoAlvo && String(produtoAlvo.tipo_item || '').toLowerCase() === 'servico') {
+      const { textoDisponibilidade, textoLocal } = await obterResumoDisponibilidadeServico(loja, produtoAlvo);
+      return {
+        texto: `O serviço **${produtoAlvo.nome}** tem atendimento **${textoLocal}**.\n\n${textoDisponibilidade}`,
+        produtosSugeridos: [produtoAlvo]
+      };
+    }
     const respostaEntrega = await formatarRespostaEntregaInteligente(contexto);
     if (produtoAlvo && /\b(disponib|estoque|pronta\s+entrega|tem\s+disponivel)\b/.test(pNorm)) {
       const unidadeProd = (produtoAlvo.tipo_unidade || 'un').trim() || 'un';
@@ -1368,6 +1422,7 @@ export const responderPerguntaClienteCatalogo = async (
       const catalogoResumo = Array.from(catalogoMap.values()).map(p => ({
         id: p.id,
         nome: p.nome,
+        tipo_item: p.tipo_item || 'produto',
         categoria: p.categoria?.nome || '',
         preco: Number(p.preco_promocional || p.preco_venda_varejo || 0).toFixed(2),
         descricao: p.descricao ? p.descricao.slice(0, 100) : ''
@@ -1383,6 +1438,7 @@ export const responderPerguntaClienteCatalogo = async (
 
       let infoProdutoAlvo = '';
       if (produtoAlvo) {
+        const ehServicoAlvo = String(produtoAlvo.tipo_item || '').toLowerCase() === 'servico';
         const catNomes = [
           produtoAlvo.categoria_id ? categorias.find((c) => c.id === produtoAlvo.categoria_id)?.nome : undefined,
           produtoAlvo.subcategoria_id ? categorias.find((c) => c.id === produtoAlvo.subcategoria_id)?.nome : undefined,
@@ -1395,24 +1451,7 @@ export const responderPerguntaClienteCatalogo = async (
           produtoAlvo.tem_variacoes && Array.isArray(produtoAlvo.variacoes)
             ? produtoAlvo.variacoes.filter((v) => v.ativo !== false)
             : [];
-        const estoqueAlvoTexto =
-          varsAtivasAlvo.length > 0
-            ? varsAtivasAlvo
-                .map(
-                  (v) =>
-                    `${v.valor_variacao_1}${v.valor_variacao_2 ? ` / ${v.valor_variacao_2}` : ''}: ${Number(
-                      v.quantidade_estoque || 0
-                    )} ${unidadeAlvo} (R$ ${Number(v.preco_venda_varejo || produtoAlvo.preco_venda_varejo || 0).toFixed(2)})`
-                )
-                .join(' | ')
-            : Number(produtoAlvo.quantidade_estoque || 0) > 0
-            ? `${Number(produtoAlvo.quantidade_estoque)} ${unidadeAlvo} disponíveis`
-            : 'Esgotado no momento';
         const descricaoIntegralAlvo = sanitizarCaixaTexto(produtoAlvo.descricao || '').slice(0, 2500);
-        const formasEntregaNomes = formasEntrega
-          .filter((f) => f.ativo !== false)
-          .map((f) => f.nome)
-          .filter(Boolean);
         const mpAtivoLoja = Boolean(loja.configuracoes_extras?.pagamentos_digitais?.mercado_pago?.ativo);
         const pagamentosLoja = [
           mpAtivoLoja ? 'Pix imediato' : 'Pix',
@@ -1420,7 +1459,50 @@ export const responderPerguntaClienteCatalogo = async (
           'Dinheiro'
         ].join(', ');
 
-        infoProdutoAlvo = `
+        if (ehServicoAlvo) {
+          const { textoDisponibilidade, textoLocal } = await obterResumoDisponibilidadeServico(loja, produtoAlvo);
+          const duracaoMin = Number(produtoAlvo.duracao_estimada_minutos || 30);
+
+          infoProdutoAlvo = `
+SERVIÇO ESPECÍFICO EM CONSULTA / DÚVIDA DO CLIENTE:
+- ID: "${produtoAlvo.id}"
+- Nome Exato: "${produtoAlvo.nome}"
+- Categoria / Subcategoria: "${trilhaCategoriaAlvo}"
+- Duração Estimada: ${duracaoMin} minutos
+- Preço: R$ ${Number(produtoAlvo.preco_venda_varejo || 0).toFixed(2)}
+${produtoAlvo.promocao_ativa && produtoAlvo.preco_promocional ? `- Preço Promocional Atual: R$ ${Number(produtoAlvo.preco_promocional).toFixed(2)} (OFERTA ESPECIAL ATIVA)` : ''}
+- Disponibilidade Real na Agenda: ${textoDisponibilidade}
+- Local de Atendimento: ${textoLocal}
+- Descrição Cadastrada na Loja: ${descricaoIntegralAlvo ? `"${descricaoIntegralAlvo}"` : '(Descrição curta/não detalhada no cadastro)'}
+- Pagamentos Aceitos: ${pagamentosLoja}
+
+INSTRUÇÃO CRÍTICA PARA RESPOSTA SOBRE ESTE SERVIÇO:
+- Este item é um SERVIÇO (NÃO possui controle de estoque físico).
+- É TERMINANTEMENTE PROIBIDO dizer que o serviço está "esgotado", "sem estoque", "indisponível para agendamento", "Assim que estiver liberado novamente" ou mencionar "(Retirada no Balcão)".
+- Informe exatamente a disponibilidade real na agenda acima (incluindo a próxima data e horário disponíveis caso não haja vaga hoje) e o local de atendimento ("${textoLocal}").
+- Convide o cliente a tocar em "Agendar" no card abaixo para escolher o horário.
+- OBRIGATÓRIO: Na última linha isolada adicione: [PRODUTOS_RECOMENDADOS: ${produtoAlvo.id}]
+`;
+        } else {
+          const estoqueAlvoTexto =
+            varsAtivasAlvo.length > 0
+              ? varsAtivasAlvo
+                  .map(
+                    (v) =>
+                      `${v.valor_variacao_1}${v.valor_variacao_2 ? ` / ${v.valor_variacao_2}` : ''}: ${Number(
+                        v.quantidade_estoque || 0
+                      )} ${unidadeAlvo} (R$ ${Number(v.preco_venda_varejo || produtoAlvo.preco_venda_varejo || 0).toFixed(2)})`
+                  )
+                  .join(' | ')
+              : Number(produtoAlvo.quantidade_estoque || 0) > 0
+              ? `${Number(produtoAlvo.quantidade_estoque)} ${unidadeAlvo} disponíveis`
+              : 'Esgotado no momento';
+          const formasEntregaNomes = formasEntrega
+            .filter((f) => f.ativo !== false)
+            .map((f) => f.nome)
+            .filter(Boolean);
+
+          infoProdutoAlvo = `
 PRODUTO ESPECÍFICO EM CONSULTA / DÚVIDA DO CLIENTE:
 - ID: "${produtoAlvo.id}"
 - Nome Exato: "${produtoAlvo.nome}"
@@ -1442,6 +1524,7 @@ INSTRUÇÃO CRÍTICA PARA RESPOSTA SOBRE ESTE PRODUTO:
 - Convide o cliente a tocar em "+ Adicionar" no card abaixo caso deseje comprar.
 - OBRIGATÓRIO: Na última linha isolada adicione: [PRODUTOS_RECOMENDADOS: ${produtoAlvo.id}]
 `;
+        }
       }
 
       const prompt = `
@@ -1510,11 +1593,25 @@ PERGUNTA ATUAL DO CLIENTE:
   }
 
   // 8. MOTOR LOCAL INTELIGENTE (QUANDO GEMINI NÃO ESTÁ ATIVO OU FALHA)
-  // A. Resposta Rápida e Sucinta sobre Produto Específico
+  // A. Resposta Rápida e Sucinta sobre Produto/Serviço Específico
   if (produtoAlvo) {
     const precoNormal = Number(produtoAlvo.preco_venda_varejo || 0);
     const temPromocao = Boolean(produtoAlvo.promocao_ativa && produtoAlvo.preco_promocional && Number(produtoAlvo.preco_promocional) > 0);
     const precoFinal = temPromocao ? Number(produtoAlvo.preco_promocional) : precoNormal;
+    const descResumo = sanitizarCaixaTexto(produtoAlvo.descricao || '').slice(0, 320);
+
+    if (String(produtoAlvo.tipo_item || '').toLowerCase() === 'servico') {
+      const { textoDisponibilidade, textoLocal } = await obterResumoDisponibilidadeServico(loja, produtoAlvo);
+      const duracaoMin = Number(produtoAlvo.duracao_estimada_minutos || 30);
+      const textoServico = `O serviço **${produtoAlvo.nome}** (${duracaoMin} min) está por **R$ ${precoFinal.toFixed(2).replace('.', ',')}**${temPromocao ? ' (oferta especial)' : ''}.\n\n${textoDisponibilidade}\nLocal: ${textoLocal}.${descResumo ? `\n\n${descResumo}` : ''}\n\nToque em **Agendar** no card abaixo para escolher seu horário!`;
+
+      return {
+        texto: textoServico,
+        produtosSugeridos: [produtoAlvo],
+        dadosCadastroDetectados: Object.keys(dadosCadastro).length > 0 ? dadosCadastro : undefined
+      };
+    }
+
     const unidadeAlvo = (produtoAlvo.tipo_unidade || 'un').trim() || 'un';
     const estoqueTotal =
       produtoAlvo.tem_variacoes && Array.isArray(produtoAlvo.variacoes)
@@ -1522,7 +1619,6 @@ PERGUNTA ATUAL DO CLIENTE:
             .filter((v) => v.ativo !== false)
             .reduce((acc, v) => acc + Math.max(0, Number(v.quantidade_estoque || 0)), 0)
         : Number(produtoAlvo.quantidade_estoque || 0);
-    const descResumo = sanitizarCaixaTexto(produtoAlvo.descricao || '').slice(0, 320);
 
     const textoResposta = `O **${produtoAlvo.nome}** está por **R$ ${precoFinal.toFixed(2)}**${temPromocao ? ' (oferta especial)' : ''} • ${
       estoqueTotal > 0 ? `Disponível (${estoqueTotal} ${unidadeAlvo})` : 'Sem estoque no momento'

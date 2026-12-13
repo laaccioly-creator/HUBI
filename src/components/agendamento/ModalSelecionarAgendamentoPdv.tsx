@@ -283,6 +283,13 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
   const [observacoes, setObservacoes] = useState<string>(agendamentoExistente?.observacoes || '');
   const [validandoConflito, setValidandoConflito] = useState<boolean>(false);
   const [erro, setErro] = useState<string | null>(null);
+  const autoAvancouDataPdvRef = useRef<boolean>(false);
+
+  useEffect(() => {
+    if (!isOpen) {
+      autoAvancouDataPdvRef.current = false;
+    }
+  }, [isOpen, produto?.id]);
 
   useEffect(() => {
     if (!isOpen || !lojaId) return;
@@ -771,6 +778,31 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
           if (!montado) return;
           setSlotsEquipe(listaEquipe);
 
+          if (
+            listaEquipe.length === 0 &&
+            dataSelecionada === dataHojeStr &&
+            !agendamentoExistente?.data_agendamento &&
+            !exigeDataEvento &&
+            !autoAvancouDataPdvRef.current
+          ) {
+            autoAvancouDataPdvRef.current = true;
+            void agendamentoService
+              .buscarPrimeiraDataDisponivel({
+                lojaId,
+                produtoId: produto.id,
+                ehModoEquipe: true,
+                duracaoMinutos: duracao,
+                limiteHorasComboDia,
+                diasBusca: 14,
+                iniciarEmOffsetDias: 1,
+              })
+              .then((proximaData) => {
+                if (montado && proximaData) {
+                  setDataSelecionada(proximaData);
+                }
+              });
+          }
+
           const horasDisponiveis = new Set(listaEquipe.map((s) => s.hora_inicio));
           setHorariosPorSequencia((prev) => {
             const validado: Record<number, string> = {};
@@ -829,6 +861,31 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
       .then((resultadoSlots) => {
         if (!montado) return;
         setSlots(resultadoSlots);
+
+        if (
+          !resultadoSlots.some((s) => s.disponivel) &&
+          dataSelecionada === dataHojeStr &&
+          !agendamentoExistente?.data_agendamento &&
+          !exigeDataEvento &&
+          !autoAvancouDataPdvRef.current
+        ) {
+          autoAvancouDataPdvRef.current = true;
+          void agendamentoService
+            .buscarPrimeiraDataDisponivel({
+              lojaId,
+              produtoId: produto.id,
+              ehModoEquipe: false,
+              profissionalId,
+              duracaoMinutos: duracao,
+              diasBusca: 14,
+              iniciarEmOffsetDias: 1,
+            })
+            .then((proximaData) => {
+              if (montado && proximaData) {
+                setDataSelecionada(proximaData);
+              }
+            });
+        }
 
         // Se tínhamos um slot selecionado anteriormente, tenta mantê-lo se ainda estiver disponível
         if (agendamentoExistente?.hora_inicio) {
@@ -2045,7 +2102,11 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                 </span>
               </div>
             ) : ehModoEquipe ? (
-              slotsEquipe.length === 0 ? (
+              (() => {
+                const slotsEquipeValidos = slotsEquipe.filter(
+                  (slot) => timeStringToMinutesPdv(slot.hora_inicio) <= limiteAtivoGrid.ultimoInicioValidoMin
+                );
+                return slotsEquipeValidos.length === 0 ? (
                 <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-center text-sm text-slate-600 dark:text-slate-300 space-y-1">
                   <p className="font-semibold text-slate-900 dark:text-slate-100">
                     Nenhum horário disponível para equipe nesta data.
@@ -2057,7 +2118,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
               ) : (
                 <div className="space-y-3">
                   <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 max-h-52 overflow-y-auto p-1">
-                    {slotsEquipe.map((slot) => {
+                    {slotsEquipeValidos.map((slot) => {
                       const ehMulti = resumoMultiDias.ehMultiDias && sequenciaAtiva !== null;
                       const ehSel = ehMulti
                         ? horariosPorSequencia[sequenciaAtiva.diasAnt] === slot.hora_inicio
@@ -2255,7 +2316,8 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                     </div>
                   )}
                 </div>
-              )
+              );
+              })()
             ) : slots.length === 0 ? (
               <div className="p-4 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/40 text-center text-sm text-slate-600 dark:text-slate-300 space-y-1">
                 <p className="font-semibold text-slate-900 dark:text-slate-100">

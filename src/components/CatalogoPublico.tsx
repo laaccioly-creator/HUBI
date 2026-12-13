@@ -1676,8 +1676,32 @@ export const CatalogoPublico: React.FC = () => {
   const apenasServicosNaLoja = carrinho.length > 0 && carrinho.every(
     it => it.produto.tipo_item === 'servico' && (!it.agendamento || it.agendamento.modalidade_local === 'loja')
   );
-  const temProdutoFisicoCatalogo = carrinho.some(it => it.produto.tipo_item !== 'servico');
-  const temServicoCatalogo = carrinho.some(it => it.produto.tipo_item === 'servico');
+  const isItemServicoCatalogo = (it: (typeof carrinho)[number]): boolean =>
+    String(it.produto?.tipo_item || '').toLowerCase() === 'servico' || Boolean(it.agendamento);
+  const temProdutoFisicoCatalogo = carrinho.some((it) => !isItemServicoCatalogo(it));
+  const temServicoCatalogo = carrinho.some((it) => isItemServicoCatalogo(it));
+  const subtotalProdutosFisicosCatalogo = useMemo(() => {
+    const descTabela =
+      avaliacaoCarrinho.tabelaAtiva === 'autoatacado'
+        ? regrasAtivas.descontoAutoatacado
+        : regrasAtivas.descontoAtacado;
+    return Number(
+      carrinho
+        .filter((it) => !isItemServicoCatalogo(it))
+        .reduce((acc, it) => {
+          const precoUnit = calcularPrecoUnitarioPorTabela(
+            it.produto,
+            it.variacao,
+            avaliacaoCarrinho.tabelaAtiva,
+            descTabela,
+            it.quantidade,
+            regrasAtivas
+          );
+          return acc + precoUnit * it.quantidade;
+        }, 0)
+        .toFixed(2)
+    );
+  }, [carrinho, avaliacaoCarrinho.tabelaAtiva, regrasAtivas]);
   const isPedidoHibridoCatalogo = temProdutoFisicoCatalogo && temServicoCatalogo;
   const temServicoDomicilioCatalogo = carrinho.some(
     it => it.produto.tipo_item === 'servico' && it.agendamento?.modalidade_local === 'externo'
@@ -1694,7 +1718,11 @@ export const CatalogoPublico: React.FC = () => {
 
   const freteGratisAtivoLoja = Boolean(configShippingLoja?.frete_gratis_ativo ?? loja?.frete_gratis_ativo ?? cartContext?.freteGratisAtivo);
   const freteGratisMinimoLoja = Number(configShippingLoja?.frete_gratis_valor_minimo ?? loja?.frete_gratis_valor_minimo ?? cartContext?.freteGratisValorMinimo ?? 0);
-  const elegivelFreteGratisLoja = freteGratisAtivoLoja && freteGratisMinimoLoja > 0 && subtotal >= freteGratisMinimoLoja;
+  const elegivelFreteGratisLoja =
+    temProdutoFisicoCatalogo &&
+    freteGratisAtivoLoja &&
+    freteGratisMinimoLoja > 0 &&
+    subtotalProdutosFisicosCatalogo >= freteGratisMinimoLoja;
 
   const valorFrete = pedidoEntrega 
     ? Number(pedidoEntrega.valor_frete || 0) 
@@ -2448,6 +2476,13 @@ export const CatalogoPublico: React.FC = () => {
       const ehFiado = formaPagamentoEfetiva === 'fiado';
       const ehCaderneta = formaPagamentoEfetiva === 'caderneta';
 
+      const ehSomenteServicoCheckout = temServicoCatalogo && !temProdutoFisicoCatalogo;
+      const enderecoEntregaCheckout = ehSomenteServicoCheckout
+        ? (temServicoDomicilioCatalogo ? (enderecoEntrega?.trim() || null) : null)
+        : (pedidoEntrega?.destino_logradouro
+            ? `${pedidoEntrega.destino_logradouro}, ${pedidoEntrega.destino_numero || 'S/N'}${pedidoEntrega.destino_complemento ? ` - ${pedidoEntrega.destino_complemento}` : ''}, ${pedidoEntrega.destino_bairro}, ${pedidoEntrega.destino_cidade}-${pedidoEntrega.destino_uf}`
+            : `${formaEntregaEscolhida?.nome || 'Entrega'} - ${enderecoEntrega || 'Retirada'}`);
+
       const payloadPedido = {
         loja_id: loja.id,
         cliente_id: (clienteFinalId && isUuidValido(clienteFinalId)) ? clienteFinalId : null,
@@ -2476,17 +2511,21 @@ export const CatalogoPublico: React.FC = () => {
         cupom_id: (cupomAplicado?.id && isUuidValido(cupomAplicado.id)) ? cupomAplicado.id : null,
         cupom_codigo: cupomAplicado?.codigo || null,
         valor_desconto_cupom: Number(descontoCupom || 0),
-        endereco_entrega: pedidoEntrega?.destino_logradouro 
-          ? `${pedidoEntrega.destino_logradouro}, ${pedidoEntrega.destino_numero || 'S/N'}${pedidoEntrega.destino_complemento ? ` - ${pedidoEntrega.destino_complemento}` : ''}, ${pedidoEntrega.destino_bairro}, ${pedidoEntrega.destino_cidade}-${pedidoEntrega.destino_uf}`
-          : `${formaEntregaEscolhida?.nome || 'Entrega'} - ${enderecoEntrega || 'Retirada'}`,
+        endereco_entrega: enderecoEntregaCheckout,
         observacoes: observacoes?.trim() || null,
-        forma_entrega_id: formaEntregaIdSanitizada,
-        nome_transportadora: pedidoEntrega?.transportadora_nome || (formaEntregaEscolhida?.nome || null),
-        servico_correios: pedidoEntrega?.servico_correios || (
-          pedidoEntrega?.transportadora_nome?.toUpperCase().includes('SEDEX') ? 'SEDEX' :
-          pedidoEntrega?.transportadora_nome?.toUpperCase().includes('PAC') ? 'PAC' : null
-        ),
-        tipo_operacao: (pedidoEntrega?.tipo_atendimento || (formaEntregaEscolhida?.tipo === 'entrega' ? 'entrega' : 'retirada')) as any,
+        forma_entrega_id: ehSomenteServicoCheckout ? null : formaEntregaIdSanitizada,
+        nome_transportadora: ehSomenteServicoCheckout
+          ? null
+          : (pedidoEntrega?.transportadora_nome || (formaEntregaEscolhida?.nome || null)),
+        servico_correios: ehSomenteServicoCheckout
+          ? null
+          : (pedidoEntrega?.servico_correios || (
+              pedidoEntrega?.transportadora_nome?.toUpperCase().includes('SEDEX') ? 'SEDEX' :
+              pedidoEntrega?.transportadora_nome?.toUpperCase().includes('PAC') ? 'PAC' : null
+            )),
+        tipo_operacao: ehSomenteServicoCheckout
+          ? (temServicoDomicilioCatalogo ? 'entrega' : 'retirada') as any
+          : (pedidoEntrega?.tipo_atendimento || (formaEntregaEscolhida?.tipo === 'entrega' ? 'entrega' : 'retirada')) as any,
         cliente_nome_avulso: nomeCliente || null,
         cliente_telefone_avulso: whatsappCliente || null,
         cliente_documento_avulso: dadosContato.cpfCnpj || null,
@@ -2737,8 +2776,8 @@ export const CatalogoPublico: React.FC = () => {
           ...pedidoCriado,
           cliente: clienteSelecionado || undefined,
           itens: itensFormatados,
-          pedido_entrega: entregaPayload,
-          pedido_entregas: [entregaPayload]
+          pedido_entrega: deveGravarEntrega ? entregaPayload : undefined,
+          pedido_entregas: deveGravarEntrega ? [entregaPayload] : []
         } as unknown as Pedido;
 
         setPedidoParaPagamento(pedidoCompleto);
@@ -4659,10 +4698,11 @@ Fico no aguardo da confirmação! ✨`;
               const freteGratisAtivo = Boolean(configShippingLoja?.frete_gratis_ativo ?? loja?.frete_gratis_ativo ?? cartContext?.freteGratisAtivo);
               const valorMinimoFreteGratis = Number(configShippingLoja?.frete_gratis_valor_minimo ?? loja?.frete_gratis_valor_minimo ?? cartContext?.freteGratisValorMinimo) || 0;
               const isRetiradaSelecionada = pedidoEntrega?.tipo_atendimento === 'retirada';
-              const temRegraFreteGratis = !isRetiradaSelecionada && freteGratisAtivo && valorMinimoFreteGratis > 0;
-              const valorFaltante = Math.max(0, valorMinimoFreteGratis - subtotal);
+              const temRegraFreteGratis =
+                temProdutoFisicoCatalogo && !isRetiradaSelecionada && freteGratisAtivo && valorMinimoFreteGratis > 0;
+              const valorFaltante = Math.max(0, valorMinimoFreteGratis - subtotalProdutosFisicosCatalogo);
               const percentual = valorMinimoFreteGratis > 0 
-                ? Math.min(100, Math.round((subtotal / valorMinimoFreteGratis) * 100)) 
+                ? Math.min(100, Math.round((subtotalProdutosFisicosCatalogo / valorMinimoFreteGratis) * 100)) 
                 : 0;
 
               if (!temRegraAtacado && !temRegraFreteGratis) return null;

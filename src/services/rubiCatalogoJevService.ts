@@ -209,7 +209,7 @@ export const rubiCatalogoJevService = {
     // 5.1. DÚVIDA TÉCNICA OU INFORMATIVA SOBRE PRODUTO EM CONSULTA
     if (
       contexto.produtoConsultado &&
-      /\b(mais\s+informa|especificac|detalhe|caracteristica|ficha\s+tecnica|como\s+funciona|para\s+que\s+serve|compatib|duvida\s+sobre\s+o\s+produto)\b/i.test(
+      /\b(mais\s+informa|especificac|detalhe|caracteristica|ficha\s+tecnica|como\s+funciona|para\s+que\s+serve|compatib|duvida\s+sobre\s+o\s+(?:produto|servico))\b/i.test(
         tLower
       )
     ) {

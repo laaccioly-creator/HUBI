@@ -20,7 +20,8 @@ import {
   Eye,
   Package,
   ExternalLink,
-  Radio
+  Radio,
+  Calendar
 } from 'lucide-react';
 import { audioService } from '../services/audioService';
 import { falarComGeminiTTS, pararGeminiTTS } from '../services/geminiTtsService';
@@ -777,11 +778,19 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
       } else {
         setProdutoEmFoco(null);
       }
-      enviarMensagem(mensagemExterna.texto, mensagemExterna.produto ?? null);
+      const ehServicoExterno = Boolean(
+        mensagemExterna.produto &&
+        String(mensagemExterna.produto.tipo_item || '').toLowerCase() === 'servico'
+      );
+      const textoAjustado = ehServicoExterno
+        ? mensagemExterna.texto.replace(/sobre o produto\b/i, 'sobre o serviço')
+        : mensagemExterna.texto;
+      enviarMensagem(textoAjustado, mensagemExterna.produto ?? null);
     }
   }, [mensagemExterna]);
 
   const handleAdicionarProdutoClick = (produto: Produto) => {
+    const ehServico = String(produto.tipo_item || '').toLowerCase() === 'servico';
     if (produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0) {
       if (onAbrirModalVariacao) {
         onAbrirModalVariacao(produto);
@@ -790,7 +799,11 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     } else {
       if (onAdicionarAoCarrinho) {
         onAdicionarAoCarrinho(produto, null, 1);
-        mostrarToastFeedback(`"${produto.nome}" adicionado à sacola! 🛍️`);
+        mostrarToastFeedback(
+          ehServico
+            ? `"${produto.nome}" selecionado para agendamento!`
+            : `"${produto.nome}" adicionado à sacola! 🛍️`
+        );
       }
     }
   };
@@ -1060,7 +1073,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                                       ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-slate-700/80'
                                       : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-950 border-slate-300'
                                   }`}
-                                  title="Ver detalhes do produto"
+                                  title={String(prod.tipo_item || '').toLowerCase() === 'servico' ? 'Ver detalhes do serviço' : 'Ver detalhes do produto'}
                                 >
                                   <Eye className="w-4 h-4 text-slate-500 dark:text-slate-300" />
                                 </button>
@@ -1069,10 +1082,19 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                                   type="button"
                                   onClick={() => handleAdicionarProdutoClick(prod)}
                                   className="px-2.5 h-8 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center justify-center gap-1 transition shrink-0 cursor-pointer shadow-xs hover:scale-105"
-                                  title="Adicionar este produto à sacola"
+                                  title={String(prod.tipo_item || '').toLowerCase() === 'servico' ? 'Agendar este serviço' : 'Adicionar este produto à sacola'}
                                 >
-                                  <Plus className="w-3.5 h-3.5" />
-                                  <span>Adicionar</span>
+                                  {String(prod.tipo_item || '').toLowerCase() === 'servico' ? (
+                                    <>
+                                      <Calendar className="w-3.5 h-3.5" />
+                                      <span>Agendar</span>
+                                    </>
+                                  ) : (
+                                    <>
+                                      <Plus className="w-3.5 h-3.5" />
+                                      <span>Adicionar</span>
+                                    </>
+                                  )}
                                 </button>
                               </div>
                             </div>
@@ -1263,21 +1285,35 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                 className="w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
-                <span>Adicionar à Sacola</span>
+                <span>
+                  {String(produtoModalDetalhe.tipo_item || '').toLowerCase() === 'servico'
+                    ? 'Agendar Horário'
+                    : 'Adicionar à Sacola'}
+                </span>
               </button>
 
               <button
                 type="button"
                 onClick={() => {
                   const prod = produtoModalDetalhe;
+                  const ehServ = String(prod.tipo_item || '').toLowerCase() === 'servico';
                   setProdutoModalDetalhe(null);
                   setProdutoEmFoco(prod);
-                  enviarMensagem(`Rubi, me explica melhor sobre o produto ${prod.nome}?`, prod);
+                  enviarMensagem(
+                    ehServ
+                      ? `Olá Rubi! Gostaria de tirar uma dúvida sobre o serviço "${prod.nome}". Pode me dar mais informações sobre ele?`
+                      : `Olá Rubi! Gostaria de tirar uma dúvida sobre o produto "${prod.nome}". Pode me dar mais informações sobre ele?`,
+                    prod
+                  );
                 }}
                 className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-emerald-400 font-bold text-xs flex items-center justify-center gap-2 border border-emerald-500/30 transition cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                <span>Tirar dúvida sobre este produto com a Rubi</span>
+                <span>
+                  {String(produtoModalDetalhe.tipo_item || '').toLowerCase() === 'servico'
+                    ? 'Tirar dúvida sobre este serviço com a Rubi'
+                    : 'Tirar dúvida sobre este produto com a Rubi'}
+                </span>
               </button>
             </div>
           </div>

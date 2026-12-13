@@ -753,7 +753,7 @@ export class PrintService {
           <div style="margin-bottom: 14px; padding: 8px 10px; background: #f8fafc; border: 1px solid #e2e8f0; border-radius: 6px;">
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 3px;">
               <span style="font-size: ${isA4 ? '11px' : '9px'}; font-weight: 700; color: #475569; text-transform: uppercase; letter-spacing: 0.5px;">
-                ${dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido ? 'LOCAL DO SERVIÇO:' : 'Forma de Entrega:'}
+                ${dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido ? 'LOCAL DO ATENDIMENTO:' : 'Forma de Entrega:'}
               </span>
               <span style="font-size: ${isA4 ? '11px' : '9px'}; font-weight: 800; color: ${dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido ? '#047857' : (ehRetirada ? '#7e22ce' : '#047857')}; background: ${dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido ? '#d1fae5' : (ehRetirada ? '#f3e8ff' : '#d1fae5')}; padding: 1px 6px; border-radius: 4px;">
                 ${dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido ? dadosRecibo.badgeLocalValor : formaEntregaTexto}
@@ -766,7 +766,7 @@ export class PrintService {
             ` : ''}
             ${dadosRecibo.isPedidoHibrido && dadosRecibo.entregaProdutosDescricao ? `
               <div style="font-size: ${isA4 ? '11px' : '9px'}; color: #334155; margin-top: 4px; border-top: 1px dashed #cbd5e1; padding-top: 4px; line-height: 1.3;">
-                <strong>ENTREGA DOS PRODUTOS:</strong> ${dadosRecibo.entregaProdutosDescricao}
+                <strong>ENTREGA / RETIRADA DOS PRODUTOS:</strong> ${dadosRecibo.entregaProdutosDescricao}
                 ${dadosRecibo.entregaProdutosEndereco ? `<br/><span style="color:#475569;">Destino: ${dadosRecibo.entregaProdutosEndereco}</span>` : ''}
               </div>
             ` : ''}
@@ -1349,12 +1349,12 @@ export class PrintService {
       if (telCli) text += `Contato: ${telCli}\n`;
     }
     if (dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido) {
-      text += `LOCAL DO SERVICO: ${dadosRecibo.isAtendimentoDomicilio ? 'EM DOMICILIO' : 'NA LOJA'}\n`;
+      text += `LOCAL DO ATENDIMENTO: ${dadosRecibo.isAtendimentoDomicilio ? 'Em Domicilio' : 'Na Loja'}\n`;
       if (dadosRecibo.enderecoFormatado) {
-        text += `Local da Prestacao: ${dadosRecibo.enderecoFormatado.slice(0, cols - 20)}\n`;
+        text += `Local do Atendimento: ${dadosRecibo.enderecoFormatado.slice(0, cols - 22)}\n`;
       }
       if (dadosRecibo.isPedidoHibrido && dadosRecibo.entregaProdutosDescricao) {
-        text += `ENTREGA PRODUTOS: ${dadosRecibo.entregaProdutosDescricao}\n`;
+        text += `ENTREGA/RETIRADA PRODUTOS: ${dadosRecibo.entregaProdutosDescricao}\n`;
         if (dadosRecibo.entregaProdutosEndereco) {
           text += `Destino Produtos: ${dadosRecibo.entregaProdutosEndereco.slice(0, cols - 18)}\n`;
         }
@@ -1578,11 +1578,11 @@ export class PrintService {
       (dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido
         ? `\n${dadosRecibo.rotuloLocalCabecalho}: ${dadosRecibo.badgeLocalValor}\n${dadosRecibo.rotuloEndereco}: ${dadosRecibo.enderecoFormatado}\n` +
           (dadosRecibo.isPedidoHibrido && dadosRecibo.entregaProdutosDescricao
-            ? `ENTREGA DOS PRODUTOS: ${dadosRecibo.entregaProdutosDescricao}\n` +
+            ? `ENTREGA / RETIRADA DOS PRODUTOS: ${dadosRecibo.entregaProdutosDescricao}\n` +
               (dadosRecibo.entregaProdutosEndereco ? `Destino: ${dadosRecibo.entregaProdutosEndereco}\n` : '')
             : '')
         : infoVisita.temServicoExterno
-        ? `\nLOCAL DO SERVIÇO: EM DOMICÍLIO\nLocal da Prestação: ${infoVisita.enderecoVisita || pedido.endereco_entrega || 'A combinar'}\n`
+        ? `\nLOCAL DO ATENDIMENTO: Em Domicílio\nLocal do Atendimento: ${infoVisita.enderecoVisita || pedido.endereco_entrega || 'A combinar'}\n`
         : '') +
       `\n${itens.length} itens (Qtd.: ${totalQtd})\n` +
       `--------------------------------------------------\n` +
@@ -1675,7 +1675,7 @@ export class PrintService {
       ? `\n📍 ${dadosRecibo.rotuloLocalCabecalho}: ${dadosRecibo.badgeLocalValor}` +
         `\n${dadosRecibo.rotuloEndereco}: ${dadosRecibo.enderecoFormatado}` +
         (dadosRecibo.entregaProdutosDescricao
-          ? `\n📦 ENTREGA DOS PRODUTOS: ${dadosRecibo.entregaProdutosDescricao}` +
+          ? `\n📦 ENTREGA / RETIRADA DOS PRODUTOS: ${dadosRecibo.entregaProdutosDescricao}` +
             (dadosRecibo.entregaProdutosEndereco ? `\nDestino: ${dadosRecibo.entregaProdutosEndereco}` : '')
           : '') +
         `\nSubtotal dos Produtos: R$ ${Number(dadosRecibo.subtotalProdutos).toFixed(2).replace('.', ',')}` +

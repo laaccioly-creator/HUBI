@@ -69,9 +69,9 @@ export interface DadosReciboPedidoResolvido {
   isPedidoHibrido: boolean;
   isAtendimentoDomicilio: boolean;
   levarProdutoNoAtendimento: boolean;
-  rotuloLocalCabecalho: 'LOCAL DO SERVIÇO' | 'FORMA DE ENTREGA';
+  rotuloLocalCabecalho: 'LOCAL DO ATENDIMENTO' | 'FORMA DE ENTREGA';
   badgeLocalValor: string;
-  rotuloEndereco: 'Local da Prestação' | 'Endereço de Entrega' | 'Local de Retirada';
+  rotuloEndereco: 'Local do Atendimento' | 'Endereço de Entrega' | 'Local de Retirada';
   enderecoFormatado: string;
   entregaProdutosDescricao: string | null;
   entregaProdutosEndereco: string | null;
@@ -155,7 +155,16 @@ export const formatarEnderecoCliente = (cliente?: Cliente | null): string | null
 
 const isSnapshotGenerico = (texto?: string | null): boolean => {
   const norm = normalizarTextoEndereco(texto);
-  return !norm || norm === 'enderecodocliente' || norm === 'noenderecodocliente';
+  return (
+    !norm ||
+    norm === 'enderecodocliente' ||
+    norm === 'noenderecodocliente' ||
+    norm === 'retirada' ||
+    norm === 'balcao' ||
+    norm === 'entrega' ||
+    norm.includes('retiradanobalcao') ||
+    norm.includes('retiradanaloja')
+  );
 };
 
 const formatarDataAgendamentoRecibo = (dataStr?: string | null): string => {
@@ -285,10 +294,11 @@ export const resolverDadosReciboPedido = (
 
   const temAgendamentoExterno = listaAgendamentos.some((ag) => ag.modalidade_local === 'externo');
 
-  const isAtendimentoDomicilio =
-    temAgendamentoExterno ||
-    taxaVisitaDomicilio > 0 ||
-    (!isPedidoHibrido && temDestinoDiferenteDaLoja);
+  const isAtendimentoDomicilio = isSomenteServico
+    ? temAgendamentoExterno || taxaVisitaDomicilio > 0
+    : temAgendamentoExterno ||
+      taxaVisitaDomicilio > 0 ||
+      (!isPedidoHibrido && temDestinoDiferenteDaLoja);
 
   const snapshotBruto =
     listaAgendamentos.find(
@@ -391,9 +401,9 @@ export const resolverDadosReciboPedido = (
       isPedidoHibrido: true,
       isAtendimentoDomicilio,
       levarProdutoNoAtendimento,
-      rotuloLocalCabecalho: 'LOCAL DO SERVIÇO',
-      badgeLocalValor: isAtendimentoDomicilio ? 'EM DOMICÍLIO' : 'NA LOJA',
-      rotuloEndereco: 'Local da Prestação',
+      rotuloLocalCabecalho: 'LOCAL DO ATENDIMENTO',
+      badgeLocalValor: isAtendimentoDomicilio ? 'Em Domicílio' : 'Na Loja',
+      rotuloEndereco: 'Local do Atendimento',
       enderecoFormatado: enderecoServico,
       entregaProdutosDescricao,
       entregaProdutosEndereco,
@@ -412,6 +422,8 @@ export const resolverDadosReciboPedido = (
   if (isSomenteServico) {
     const enderecoFormatado = isAtendimentoDomicilio
       ? snapshotBruto || enderecoPe || enderecoPedidoDireto || enderecoCadastroCliente || 'A confirmar com o cliente'
+      : enderecoLoja === 'Balcão da Loja Física'
+      ? 'Na Loja'
       : enderecoLoja;
 
     return {
@@ -420,9 +432,9 @@ export const resolverDadosReciboPedido = (
       isPedidoHibrido: false,
       isAtendimentoDomicilio,
       levarProdutoNoAtendimento: false,
-      rotuloLocalCabecalho: 'LOCAL DO SERVIÇO',
-      badgeLocalValor: isAtendimentoDomicilio ? 'EM DOMICÍLIO' : 'NA LOJA',
-      rotuloEndereco: 'Local da Prestação',
+      rotuloLocalCabecalho: 'LOCAL DO ATENDIMENTO',
+      badgeLocalValor: isAtendimentoDomicilio ? 'Em Domicílio' : 'Na Loja',
+      rotuloEndereco: 'Local do Atendimento',
       enderecoFormatado,
       entregaProdutosDescricao: null,
       entregaProdutosEndereco: null,

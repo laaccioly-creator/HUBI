@@ -474,7 +474,7 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
                   {dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido
                     ? dadosRecibo.badgeLocalValor
                     : infoVisita.temServicoExterno
-                    ? 'EM DOMICÍLIO'
+                    ? 'Em Domicílio'
                     : formaEntregaTexto}
                 </span>
               </div>
@@ -483,7 +483,7 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
                   {dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido
                     ? `${dadosRecibo.rotuloEndereco}:`
                     : infoVisita.temServicoExterno
-                    ? 'Local da Prestação:'
+                    ? 'Local do Atendimento:'
                     : (ehRetirada ? 'Local de Retirada:' : 'Endereço de Entrega:')}{' '}
                 </strong>
                 <span className="text-slate-700">
@@ -496,7 +496,7 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
               </div>
               {dadosRecibo.isPedidoHibrido && dadosRecibo.entregaProdutosDescricao && (
                 <div className="text-slate-700 pt-1 border-t border-slate-200/80">
-                  <strong className="text-slate-900 uppercase text-[10px] tracking-wider">ENTREGA DOS PRODUTOS: </strong>
+                  <strong className="text-slate-900 uppercase text-[10px] tracking-wider">ENTREGA / RETIRADA DOS PRODUTOS: </strong>
                   <span className="text-slate-800 font-semibold">{dadosRecibo.entregaProdutosDescricao}</span>
                   {dadosRecibo.entregaProdutosEndereco && (
                     <div className="text-slate-800 mt-0.5">

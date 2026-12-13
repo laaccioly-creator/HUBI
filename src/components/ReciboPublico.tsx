@@ -444,7 +444,7 @@ export const ReciboPublico: React.FC = () => {
             </div>
             {dadosRecibo.isPedidoHibrido && dadosRecibo.entregaProdutosDescricao && (
               <div className="text-slate-600 pt-1 border-t border-slate-200/80">
-                <strong className="text-slate-800 uppercase text-[10px]">ENTREGA DOS PRODUTOS: </strong>
+                <strong className="text-slate-800 uppercase text-[10px]">ENTREGA / RETIRADA DOS PRODUTOS: </strong>
                 <span className="font-semibold text-slate-800">{dadosRecibo.entregaProdutosDescricao}</span>
                 {dadosRecibo.entregaProdutosEndereco && (
                   <div className="text-slate-600 mt-0.5">Destino: {dadosRecibo.entregaProdutosEndereco}</div>

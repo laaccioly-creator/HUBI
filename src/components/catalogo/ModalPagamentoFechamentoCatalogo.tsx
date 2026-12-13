@@ -526,12 +526,18 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
       })
       .map((fp: FormaPagamento) => {
         let nomeLimpo = fp.nome || '';
-        if (fp.tipo === 'cartao_debito' && (!nomeLimpo || nomeLimpo.toLowerCase().includes('maquininha'))) {
+        if (fp.tipo === 'pix') {
+          nomeLimpo = 'Pix';
+        } else if (fp.tipo === 'cartao_debito' && (!nomeLimpo || nomeLimpo.toLowerCase().includes('maquininha'))) {
           nomeLimpo = 'Cartão de Débito';
         } else if (fp.tipo === 'cartao_credito' && (!nomeLimpo || nomeLimpo.toLowerCase().includes('maquininha'))) {
           nomeLimpo = 'Cartão de Crédito';
         } else {
-          nomeLimpo = nomeLimpo.replace(/\s*\([Mm]aquininha\)/g, '').replace(/\s*[Mm]aquininha/g, '').trim();
+          nomeLimpo = nomeLimpo
+            .replace(/\s*\([Mm]aquininha\)/g, '')
+            .replace(/\s*[Mm]aquininha/g, '')
+            .replace(/\s*\([Ii]mediato\)/g, '')
+            .trim();
         }
         return {
           ...fp,
@@ -547,6 +553,85 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
   const saldoDevedorAtual = saldoDevedorAvulso != null && saldoDevedorAvulso > 0
     ? saldoDevedorAvulso
     : Math.max(0, Number(pedSeguro.saldo_devedor ?? (valorTotal - valorJaPago)));
+
+  const itensPedidoCatalogo = useMemo(() => {
+    const lista =
+      pedSeguro.itens_pedido && pedSeguro.itens_pedido.length > 0
+        ? pedSeguro.itens_pedido
+        : pedSeguro.itens || [];
+    return Array.isArray(lista) ? lista : [];
+  }, [pedSeguro]);
+
+  const agendamentosPedidoCatalogo = useMemo(
+    () => (Array.isArray(pedSeguro.agendamentos) ? pedSeguro.agendamentos : []),
+    [pedSeguro]
+  );
+
+  const isItemServicoCatalogo = (item: any): boolean => {
+    if (
+      String(item?.tipo_item || item?.produto?.tipo_item || '').toLowerCase() === 'servico' ||
+      Boolean(item?.agendamento)
+    ) {
+      return true;
+    }
+    return agendamentosPedidoCatalogo.some(
+      (ag: any) =>
+        (Boolean(ag?.item_pedido_id) && ag.item_pedido_id === item?.id) ||
+        (Boolean(ag?.produto_id) && ag.produto_id === item?.produto_id)
+    );
+  };
+
+  const calcularSubtotalItemCatalogo = (item: any): number => {
+    const sub = Number(item?.subtotal);
+    if (!Number.isNaN(sub) && item?.subtotal !== undefined && item?.subtotal !== null) {
+      return sub;
+    }
+    return Number(item?.preco_venda_unitario || item?.preco_unitario || 0) * Number(item?.quantidade || 0);
+  };
+
+  const subtotalBasePedido = Number(
+    pedSeguro.subtotal ||
+      Math.max(
+        0,
+        valorTotal -
+          Number(pedSeguro.valor_frete || 0) -
+          Number(pedSeguro.valor_taxa_domicilio || 0) +
+          Number(pedSeguro.valor_desconto || 0)
+      )
+  );
+
+  const subtotalServicosCatalogo =
+    itensPedidoCatalogo.length > 0
+      ? Number(
+          itensPedidoCatalogo
+            .filter((item) => isItemServicoCatalogo(item))
+            .reduce((acc, item) => acc + calcularSubtotalItemCatalogo(item), 0)
+            .toFixed(2)
+        )
+      : 0;
+
+  const subtotalProdutosCatalogo =
+    itensPedidoCatalogo.length > 0
+      ? Number(
+          itensPedidoCatalogo
+            .filter((item) => !isItemServicoCatalogo(item))
+            .reduce((acc, item) => acc + calcularSubtotalItemCatalogo(item), 0)
+            .toFixed(2)
+        )
+      : subtotalBasePedido;
+
+  const temProdutosCatalogo =
+    itensPedidoCatalogo.length > 0
+      ? itensPedidoCatalogo.some((item) => !isItemServicoCatalogo(item))
+      : subtotalProdutosCatalogo > 0;
+  const temServicosCatalogo =
+    itensPedidoCatalogo.length > 0
+      ? itensPedidoCatalogo.some((item) => isItemServicoCatalogo(item))
+      : agendamentosPedidoCatalogo.length > 0;
+  const ehSomenteServicoCatalogo = temServicosCatalogo && !temProdutosCatalogo;
+  const ehServicoDomicilioPedido =
+    agendamentosPedidoCatalogo.some((ag: any) => ag?.modalidade_local === 'externo') ||
+    Number(pedSeguro.valor_taxa_domicilio || 0) > 0;
 
   // Limpar e redefinir ao fechar
   useEffect(() => {
@@ -1360,10 +1445,16 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
                 >
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-                      <span className="w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-950 border border-emerald-300 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400 flex items-center justify-center text-[10px] font-black">
-                        {idx + 1}
-                      </span>
-                      Pagamento #{idx + 1}
+                      {linhasPagamento.length > 1 ? (
+                        <>
+                          <span className="w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-950 border border-emerald-300 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400 flex items-center justify-center text-[10px] font-black">
+                            {idx + 1}
+                          </span>
+                          <span>Pagamento #{idx + 1}</span>
+                        </>
+                      ) : (
+                        <span>Pagamento</span>
+                      )}
                     </span>
                     {linhasPagamento.length > 1 && (
                       <button
@@ -1386,7 +1477,9 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
                       );
                       const ehPresencial = fp.tipo === 'dinheiro' || fp.tipo === 'cartao_debito' || fp.tipo === 'cartao_credito';
                       const textoContextual = ehPresencial
-                        ? (ehRetirada ? 'Pagamento na retirada' : 'Pagamento na entrega')
+                        ? ehSomenteServicoCatalogo
+                          ? (ehServicoDomicilioPedido ? 'No atendimento' : 'No atendimento / loja')
+                          : (ehRetirada ? 'Na retirada' : 'Na entrega')
                         : null;
 
                       return (
@@ -1738,15 +1831,41 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
             <div className={`p-4 rounded-2xl border space-y-2.5 shadow-2xs ${
               isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
             }`}>
-              {/* Subtotal dos Produtos / Saldo Devedor */}
-              <div className="flex justify-between items-center">
-                <span className={`text-xs sm:text-sm font-semibold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  {ehModoCaderneta ? 'Saldo Devedor na Caderneta:' : 'Subtotal dos Produtos:'}
-                </span>
-                <span className={`text-sm sm:text-base font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
-                  {formatarMoeda(Number(pedSeguro.subtotal || (valorTotal - Number(pedSeguro.valor_frete || 0) - Number(pedSeguro.valor_taxa_domicilio || 0) + Number(pedSeguro.valor_desconto || 0))))}
-                </span>
-              </div>
+              {/* Subtotal dos Produtos / Serviços / Saldo Devedor */}
+              {ehModoCaderneta ? (
+                <div className="flex justify-between items-center">
+                  <span className={`text-xs sm:text-sm font-semibold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                    Saldo Devedor na Caderneta:
+                  </span>
+                  <span className={`text-sm sm:text-base font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                    {formatarMoeda(subtotalBasePedido)}
+                  </span>
+                </div>
+              ) : (
+                <>
+                  {(subtotalProdutosCatalogo > 0 || (temProdutosCatalogo && !temServicosCatalogo)) && (
+                    <div className="flex justify-between items-center">
+                      <span className={`text-xs sm:text-sm font-semibold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                        Subtotal dos Produtos:
+                      </span>
+                      <span className={`text-sm sm:text-base font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                        {formatarMoeda(subtotalProdutosCatalogo > 0 ? subtotalProdutosCatalogo : subtotalBasePedido)}
+                      </span>
+                    </div>
+                  )}
+
+                  {(subtotalServicosCatalogo > 0 || temServicosCatalogo) && (
+                    <div className="flex justify-between items-center">
+                      <span className={`text-xs sm:text-sm font-semibold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                        Subtotal dos Serviços:
+                      </span>
+                      <span className={`text-sm sm:text-base font-bold ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                        {formatarMoeda(subtotalServicosCatalogo > 0 ? subtotalServicosCatalogo : subtotalBasePedido)}
+                      </span>
+                    </div>
+                  )}
+                </>
+              )}
 
               {/* Desconto (se houver e não for caderneta) */}
               {!ehModoCaderneta && Number(pedSeguro.valor_desconto || 0) > 0 && (
@@ -1772,8 +1891,8 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
                 </div>
               )}
 
-              {/* Discriminação do Frete com Botão de Alteração (Apenas se não for caderneta) */}
-              {!ehModoCaderneta && (
+              {/* Discriminação do Frete com Botão de Alteração (Apenas se não for caderneta e houver produtos físicos) */}
+              {!ehModoCaderneta && temProdutosCatalogo && (
                 <div className="flex justify-between items-center">
                   <span className={`flex items-center gap-1.5 text-xs sm:text-sm font-semibold ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                     <Truck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
