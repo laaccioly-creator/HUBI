@@ -27,7 +27,7 @@ export const CardConexaoMercadoLivre: React.FC<CardConexaoMercadoLivreProps> = (
   lojaId,
   isDark = true,
 }) => {
-  const { mostrarErro, mostrarSucesso, mostrarAviso } = useFeedbackModal();
+  const { mostrarErro, mostrarSucesso, mostrarAviso, confirmar } = useFeedbackModal();
   const [conta, setConta] = useState<MarketplaceContaLoja | null>(null);
   const [carregando, setCarregando] = useState<boolean>(true);
   const [conectando, setConectando] = useState<boolean>(false);
@@ -143,12 +143,8 @@ export const CardConexaoMercadoLivre: React.FC<CardConexaoMercadoLivreProps> = (
     }
   };
 
-  const handleDesconectar = async () => {
+  const executarDesconexao = async () => {
     if (!lojaId) return;
-    if (!window.confirm('Tem certeza de que deseja desconectar o Mercado Livre desta loja? A baixa automática de estoque físico será pausada.')) {
-      return;
-    }
-
     try {
       setDesconectando(true);
       await mercadoLivreService.desconectarConta(lojaId);
@@ -159,6 +155,19 @@ export const CardConexaoMercadoLivre: React.FC<CardConexaoMercadoLivreProps> = (
     } finally {
       setDesconectando(false);
     }
+  };
+
+  const handleDesconectar = () => {
+    if (!lojaId) return;
+    confirmar({
+      titulo: 'Desconectar Mercado Livre',
+      mensagem: 'Tem certeza que deseja desconectar a conta do Mercado Livre desta loja? A baixa automática de estoque físico e o recebimento de pedidos serão pausados.',
+      textoConfirmar: 'Sim, desconectar',
+      textoCancelar: 'Cancelar',
+      onConfirmar: () => {
+        void executarDesconexao();
+      },
+    });
   };
 
   const handleSalvarPreferencias = async () => {

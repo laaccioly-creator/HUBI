@@ -26,7 +26,7 @@ export const CardConexaoShopee: React.FC<CardConexaoShopeeProps> = ({
   lojaId,
   isDark = true,
 }) => {
-  const { mostrarErro, mostrarSucesso } = useFeedbackModal();
+  const { mostrarErro, mostrarSucesso, confirmar } = useFeedbackModal();
   const [conta, setConta] = useState<ShopeeContaLoja | null>(null);
   const [carregando, setCarregando] = useState<boolean>(true);
   const [conectando, setConectando] = useState<boolean>(false);
@@ -140,16 +140,8 @@ export const CardConexaoShopee: React.FC<CardConexaoShopeeProps> = ({
     }
   };
 
-  const handleDesconectar = async () => {
+  const executarDesconexao = async () => {
     if (!lojaId) return;
-    if (
-      !window.confirm(
-        'Tem certeza de que deseja desconectar a Shopee desta loja? A sincronização automática de estoque e pedidos será pausada.'
-      )
-    ) {
-      return;
-    }
-
     try {
       setDesconectando(true);
       await shopeeService.desconectarConta(lojaId);
@@ -160,6 +152,19 @@ export const CardConexaoShopee: React.FC<CardConexaoShopeeProps> = ({
     } finally {
       setDesconectando(false);
     }
+  };
+
+  const handleDesconectar = () => {
+    if (!lojaId) return;
+    confirmar({
+      titulo: 'Desconectar Shopee',
+      mensagem: 'Tem certeza que deseja desconectar a conta da Shopee desta loja? A sincronização automática de estoque e pedidos será pausada.',
+      textoConfirmar: 'Sim, desconectar',
+      textoCancelar: 'Cancelar',
+      onConfirmar: () => {
+        void executarDesconexao();
+      },
+    });
   };
 
   const handleSalvarPreferencias = async () => {
