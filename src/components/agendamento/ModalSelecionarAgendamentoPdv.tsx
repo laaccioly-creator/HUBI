@@ -25,8 +25,15 @@ import {
 } from 'lucide-react';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { useTheme } from '../../contexts/ThemeContext';
+import { useAuth } from '../../contexts/AuthContext';
+import { useCart } from '../../contexts/CartContext';
 import { supabase } from '../../lib/supabase';
-import { agendamentoService, formatarDataPtBr } from '../../services/agendamentoService';
+import {
+  agendamentoService,
+  formatarDataPtBr,
+  type DetalheConflitoHorarioCliente,
+  type ItemLoteConflitoClienteInput,
+} from '../../services/agendamentoService';
 import { ShippingOrchestrator } from '../../services/shippingOrchestrator';
 import { ModalNovoCliente } from '../ModalNovoCliente';
 import { ModalAtualizarEnderecoCliente } from '../shipping/ModalAtualizarEnderecoCliente';
@@ -125,6 +132,8 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
 }) => {
   useRegisterOverlay(isOpen, onClose, 'modal-selecionar-agendamento-pdv');
   const { isDark } = useTheme();
+  const { loja } = useAuth();
+  const { itens: itensCarrinhoPdv } = useCart();
 
   // 0. Identificação do Cliente e Endereços
   const [listaClientes, setListaClientes] = useState<Cliente[]>(clientesDisponiveis || []);
@@ -141,24 +150,85 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
   const [enderecoSelecionado, setEnderecoSelecionado] = useState<ClienteEndereco | null>(null);
   const [modalAtualizarEnderecoAberto, setModalAtualizarEnderecoAberto] = useState<boolean>(false);
   const [modalEscolherEnderecoAberto, setModalEscolherEnderecoAberto] = useState<boolean>(false);
+  const [conflitoSimultaneoPendente, setConflitoSimultaneoPendente] = useState<{
+    detalhe: DetalheConflitoHorarioCliente;
+    dadosPendentes: ItemAgendamentoInfo;
+    nomeCliente: string;
+  } | null>(null);
 
   useRegisterOverlay(
     modalEscolherEnderecoAberto,
     () => setModalEscolherEnderecoAberto(false),
     'modal-escolher-endereco-agendamento-pdv'
   );
+  useRegisterOverlay(
+    Boolean(conflitoSimultaneoPendente),
+    () => setConflitoSimultaneoPendente(null),
+    'modal-confirmar-simultaneo-agendamento-pdv',
+    'modal'
+  );
+
+  const itensCarrinhoParaValidacao = useMemo<ItemLoteConflitoClienteInput[]>(() => {
+    return (itensCarrinhoPdv || [])
+      .filter((it) => {
+        const ag = it.agendamento;
+        if (!ag?.data_agendamento || !ag?.hora_inicio || !ag?.hora_fim) return false;
+        if (agendamentoExistente) {
+          const mesmoRef = ag === agendamentoExistente;
+          const mesmosDados =
+            it.produto?.id === produto.id &&
+            ag.data_agendamento === agendamentoExistente.data_agendamento &&
+            ag.hora_inicio === agendamentoExistente.hora_inicio &&
+            ag.hora_fim === agendamentoExistente.hora_fim;
+          if (mesmoRef || mesmosDados) return false;
+        }
+        return true;
+      })
+      .map((it) => ({
+        produtoId: it.produto.id,
+        produtoNome: it.produto.nome,
+        profissionalId: it.agendamento?.profissional_id || null,
+        profissionalNome: it.agendamento?.profissional_nome || null,
+        modoAtendimento: it.agendamento?.modo_atendimento || 'individual',
+        dataAgendamento: it.agendamento!.data_agendamento,
+        horaInicio: it.agendamento!.hora_inicio,
+        horaFim: it.agendamento!.hora_fim,
+      }));
+  }, [itensCarrinhoPdv, agendamentoExistente, produto.id]);
 
   // 1. Determinação da modalidade de local e modo de atendimento (combos sempre em equipe automática)
   const ehModoEquipe = Boolean(produto.eh_combo || produto.modo_atendimento === 'equipe');
-  const modoFixo = produto.local_prestacao_servico === 'loja' || produto.local_prestacao_servico === 'externo'
-    ? (produto.local_prestacao_servico as ModalidadeLocalPrestacao)
-    : null;
+  const localServico = produto.local_prestacao_servico;
+  const atendimentoDomicilioLojaAtivo = Boolean(loja?.atendimento_domicilio_ativo);
+  const podeNaLoja = localServico !== 'externo';
+  const podeEmDomicilio =
+    localServico === 'externo' ||
+    (localServico === 'ambos' && atendimentoDomicilioLojaAtivo);
+  const temMultiplasOpcoesLocal = podeNaLoja && podeEmDomicilio;
+  const modalidadeUnica: ModalidadeLocalPrestacao | null = temMultiplasOpcoesLocal
+    ? null
+    : podeEmDomicilio
+      ? 'externo'
+      : 'loja';
+
+  const passoProfissional = temMultiplasOpcoesLocal ? 2 : 1;
+  const passoData = (temMultiplasOpcoesLocal ? 1 : 0) + (ehModoEquipe ? 1 : 2);
+  const passoHorario = passoData + 1;
 
   const [modalidadeLocal, setModalidadeLocal] = useState<ModalidadeLocalPrestacao>(() => {
+    if (modalidadeUnica) return modalidadeUnica;
     if (agendamentoExistente?.modalidade_local) return agendamentoExistente.modalidade_local;
-    if (modoFixo) return modoFixo;
     return 'loja';
   });
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (modalidadeUnica) {
+      setModalidadeLocal(modalidadeUnica);
+    } else if (agendamentoExistente?.modalidade_local) {
+      setModalidadeLocal(agendamentoExistente.modalidade_local);
+    }
+  }, [isOpen, modalidadeUnica, agendamentoExistente?.modalidade_local]);
 
   // 2. Profissionais habilitados (individual) e etapas/prestadores (equipe)
   const [profissionais, setProfissionais] = useState<UsuarioLoja[]>([]);
@@ -1055,9 +1125,6 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         setErro('Selecione um horário para o atendimento em equipe.');
         return;
       }
-      if (clienteSelecionadoModal && onSincronizarClienteCarrinho) {
-        onSincronizarClienteCarrinho(clienteSelecionadoModal);
-      }
 
       const ehMultiDias = Boolean(slotEquipeSelecionado.comboMultiDias || resumoMultiDias.ehMultiDias);
       const listaFinal = ehMultiDias
@@ -1146,19 +1213,32 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         whatsappClienteAvulso.trim() ||
         null;
 
-      if (lojaId && (clienteIdValidar || clienteFoneValidar)) {
+      if (itensCarrinhoParaValidacao.length > 0 || (lojaId && (clienteIdValidar || clienteFoneValidar))) {
         setValidandoConflito(true);
         try {
-          const resConflito = await agendamentoService.validarConflitosAgendaCliente({
+          const resConflito = await agendamentoService.verificarConflitoHorarioCliente({
             lojaId,
             produtoId: produto.id,
+            produtoNome: produto.nome,
+            profissionalId: primeiraAlocada?.profissional_id || null,
+            profissionalNome: dadosEquipe.profissional_nome,
+            modoAtendimento: 'equipe',
             dataAgendamento: dataSelecionada,
             horaInicio: horaInicioPrincipal,
             horaFim: horaFimPrincipal,
             clienteId: clienteIdValidar,
-            clienteWhatsapp: clienteFoneValidar
+            clienteWhatsapp: clienteFoneValidar,
+            itensCarrinho: itensCarrinhoParaValidacao,
           });
           if (resConflito.conflito) {
+            if (resConflito.permiteConfirmacaoSimultanea && resConflito.detalhe) {
+              setConflitoSimultaneoPendente({
+                detalhe: resConflito.detalhe,
+                dadosPendentes: dadosEquipe,
+                nomeCliente: clienteSelecionadoModal?.nome || nomeClienteAvulso.trim() || 'Este cliente',
+              });
+              return;
+            }
             setErro(resConflito.mensagem || 'Conflito de horário na agenda do cliente.');
             return;
           }
@@ -1167,6 +1247,9 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
         }
       }
 
+      if (clienteSelecionadoModal && onSincronizarClienteCarrinho) {
+        onSincronizarClienteCarrinho(clienteSelecionadoModal);
+      }
       onConfirmar(dadosEquipe);
       onClose();
       return;
@@ -1189,38 +1272,6 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
       return;
     }
 
-    const clienteIdValidarInd = clienteSelecionadoModal?.id || null;
-    const clienteFoneValidarInd =
-      clienteSelecionadoModal?.whatsapp ||
-      clienteSelecionadoModal?.telefone ||
-      whatsappClienteAvulso.trim() ||
-      null;
-
-    if (lojaId && (clienteIdValidarInd || clienteFoneValidarInd)) {
-      setValidandoConflito(true);
-      try {
-        const resConflito = await agendamentoService.validarConflitosAgendaCliente({
-          lojaId,
-          produtoId: produto.id,
-          dataAgendamento: dataSelecionada,
-          horaInicio: slotSelecionado.hora_inicio,
-          horaFim: slotSelecionado.hora_fim,
-          clienteId: clienteIdValidarInd,
-          clienteWhatsapp: clienteFoneValidarInd
-        });
-        if (resConflito.conflito) {
-          setErro(resConflito.mensagem || 'Conflito de horário na agenda do cliente.');
-          return;
-        }
-      } finally {
-        setValidandoConflito(false);
-      }
-    }
-
-    if (clienteSelecionadoModal && onSincronizarClienteCarrinho) {
-      onSincronizarClienteCarrinho(clienteSelecionadoModal);
-    }
-
     const dados: ItemAgendamentoInfo = {
       profissional_id: profissionalId,
       profissional_nome: profissionalAtivo.nome_completo || profissionalAtivo.nome || 'Profissional',
@@ -1241,6 +1292,51 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
           : null,
       observacoes: observacoes.trim() || null
     };
+
+    const clienteIdValidarInd = clienteSelecionadoModal?.id || null;
+    const clienteFoneValidarInd =
+      clienteSelecionadoModal?.whatsapp ||
+      clienteSelecionadoModal?.telefone ||
+      whatsappClienteAvulso.trim() ||
+      null;
+
+    if (itensCarrinhoParaValidacao.length > 0 || (lojaId && (clienteIdValidarInd || clienteFoneValidarInd))) {
+      setValidandoConflito(true);
+      try {
+        const resConflito = await agendamentoService.verificarConflitoHorarioCliente({
+          lojaId,
+          produtoId: produto.id,
+          produtoNome: produto.nome,
+          profissionalId,
+          profissionalNome: dados.profissional_nome,
+          modoAtendimento: 'individual',
+          dataAgendamento: dataSelecionada,
+          horaInicio: slotSelecionado.hora_inicio,
+          horaFim: slotSelecionado.hora_fim,
+          clienteId: clienteIdValidarInd,
+          clienteWhatsapp: clienteFoneValidarInd,
+          itensCarrinho: itensCarrinhoParaValidacao,
+        });
+        if (resConflito.conflito) {
+          if (resConflito.permiteConfirmacaoSimultanea && resConflito.detalhe) {
+            setConflitoSimultaneoPendente({
+              detalhe: resConflito.detalhe,
+              dadosPendentes: dados,
+              nomeCliente: clienteSelecionadoModal?.nome || nomeClienteAvulso.trim() || 'Este cliente',
+            });
+            return;
+          }
+          setErro(resConflito.mensagem || 'Conflito de horário na agenda do cliente.');
+          return;
+        }
+      } finally {
+        setValidandoConflito(false);
+      }
+    }
+
+    if (clienteSelecionadoModal && onSincronizarClienteCarrinho) {
+      onSincronizarClienteCarrinho(clienteSelecionadoModal);
+    }
 
     onConfirmar(dados);
     onClose();
@@ -1473,47 +1569,62 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
 
           {/* PASSO 1: Local de Prestação do Serviço */}
           <div className="space-y-2">
-            <label className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
-              <MapPin size={15} className="text-emerald-600 dark:text-emerald-400" />
-              <span>1. Onde o serviço será realizado?</span>
-            </label>
+            {temMultiplasOpcoesLocal ? (
+              <>
+                <label className="text-sm font-bold text-black dark:text-slate-100 flex items-center gap-1.5">
+                  <MapPin size={15} className="text-emerald-600 dark:text-emerald-400" />
+                  <span>1. Onde o serviço será realizado?</span>
+                </label>
 
-            {modoFixo ? (
-              <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 text-sm font-semibold flex items-center gap-2 text-slate-800 dark:text-slate-200">
-                {modoFixo === 'loja' ? <Building2 size={16} className="text-emerald-600 dark:text-emerald-400" /> : <Home size={16} className="text-emerald-600 dark:text-emerald-400" />}
-                <span>
-                  {modoFixo === 'loja'
-                    ? 'Prestação na própria loja (Balcão)'
-                    : 'Prestação externa (No endereço do cliente)'}
-                </span>
-                <span className="text-xs text-slate-500 dark:text-slate-400 font-bold ml-auto">(Fixo para este serviço)</span>
-              </div>
+                <div className="grid grid-cols-2 gap-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setModalidadeLocal('loja')}
+                    className={`p-3 rounded-xl border text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
+                      modalidadeLocal === 'loja'
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                        : isDark
+                          ? 'bg-slate-900 border-slate-700 text-slate-200 hover:border-slate-500'
+                          : 'bg-white border-slate-300 text-black hover:border-slate-400'
+                    }`}
+                  >
+                    <Building2 size={16} />
+                    <span>Na Loja</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setModalidadeLocal('externo')}
+                    className={`p-3 rounded-xl border text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
+                      modalidadeLocal === 'externo'
+                        ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
+                        : isDark
+                          ? 'bg-slate-900 border-slate-700 text-slate-200 hover:border-slate-500'
+                          : 'bg-white border-slate-300 text-black hover:border-slate-400'
+                    }`}
+                  >
+                    <Home size={16} />
+                    <span>Em Domicílio</span>
+                  </button>
+                </div>
+              </>
             ) : (
-              <div className="grid grid-cols-2 gap-2.5">
-                <button
-                  type="button"
-                  onClick={() => setModalidadeLocal('loja')}
-                  className={`p-3 rounded-xl border text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
-                    modalidadeLocal === 'loja'
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                      : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-slate-400'
-                  }`}
-                >
-                  <Building2 size={16} />
-                  <span>Na Loja (Presencial)</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setModalidadeLocal('externo')}
-                  className={`p-3 rounded-xl border text-sm font-bold flex items-center justify-center gap-2 transition cursor-pointer ${
-                    modalidadeLocal === 'externo'
-                      ? 'bg-emerald-600 text-white border-emerald-600 shadow-xs'
-                      : 'bg-slate-50 dark:bg-slate-800 border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-200 hover:border-slate-400'
-                  }`}
-                >
-                  <Home size={16} />
-                  <span>Externo (Domicílio)</span>
-                </button>
+              <div
+                className={`px-3.5 py-2.5 rounded-xl border text-sm font-semibold flex items-center gap-2.5 ${
+                  isDark
+                    ? 'bg-slate-900 border-slate-800 text-slate-200'
+                    : 'bg-white border-slate-200 text-black'
+                }`}
+              >
+                {modalidadeUnica === 'externo' ? (
+                  <Home size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                ) : (
+                  <Building2 size={16} className="text-emerald-600 dark:text-emerald-400 shrink-0" />
+                )}
+                <span>
+                  {modalidadeUnica === 'externo'
+                    ? 'Atendimento realizado no endereço do cliente (domicílio).'
+                    : 'Atendimento presencial na própria loja.'}
+                </span>
               </div>
             )}
 
@@ -1613,7 +1724,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
           <div className="space-y-2">
             <label className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
               <UserCheck size={15} className="text-emerald-600 dark:text-emerald-400" />
-              <span>2. Escolha o Profissional / Atendente:</span>
+              <span>{passoProfissional}. Escolha o Profissional / Atendente:</span>
             </label>
 
             {carregandoProfissionais ? (
@@ -1713,7 +1824,7 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <label className="text-sm font-bold text-slate-900 dark:text-slate-100 flex items-center gap-1.5">
                   <Calendar size={16} className="text-emerald-600 dark:text-emerald-400" />
-                  <span>{ehModoEquipe ? '2A. Data do Evento (Obrigatória)' : '3A. Data do Evento (Obrigatória)'}</span>
+                  <span>{`${passoData}A. Data do Evento (Obrigatória)`}</span>
                 </label>
                 {dataEvento && (
                   <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
@@ -1774,12 +1885,8 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                 <Calendar size={16} className="text-emerald-600 dark:text-emerald-400" />
                 <span>
                   {exigeDataEvento
-                    ? ehModoEquipe
-                      ? '2B. Data de Início (livre):'
-                      : '3B. Data de Início (livre):'
-                    : ehModoEquipe
-                      ? '2. Data do Serviço:'
-                      : '3. Data do Serviço:'}
+                    ? `${passoData}B. Data de Início (livre):`
+                    : `${passoData}. Data do Serviço:`}
                 </span>
               </label>
               <div className="flex items-center gap-1.5">
@@ -1845,9 +1952,9 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
                 <span>
                   {ehModoEquipe
                     ? resumoMultiDias.ehMultiDias
-                      ? '3. Horários por Dia / Sequência:'
-                      : '3. Horário de Início do Pacote:'
-                    : '4. Horário do Atendimento:'}
+                      ? `${passoHorario}. Horários por Dia / Sequência:`
+                      : `${passoHorario}. Horário de Início do Pacote:`
+                    : `${passoHorario}. Horário do Atendimento:`}
                 </span>
               </label>
               {ehModoEquipe && resumoMultiDias.ehMultiDias ? (
@@ -2396,6 +2503,85 @@ export const ModalSelecionarAgendamentoPdv: React.FC<ModalSelecionarAgendamentoP
       profissional={profissionalCurriculo}
       onSelecionar={(prof) => setProfissionalId(prof.id)}
     />
+
+    {/* Submodal: Confirmação de Atendimento Simultâneo */}
+    {conflitoSimultaneoPendente && (
+      <div
+        className="fixed inset-0 z-[70] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
+        onClick={() => setConflitoSimultaneoPendente(null)}
+      >
+        <div
+          className={`w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 ${
+            isDark
+              ? 'bg-[#0f172a] border-slate-700 text-white'
+              : 'bg-white border-slate-200 text-black'
+          }`}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div className="p-5 pb-3 flex items-start justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                <AlertTriangle size={20} />
+              </div>
+              <h3 className={`text-base font-extrabold leading-snug ${isDark ? 'text-white' : 'text-black'}`}>
+                Atendimento Simultâneo no Mesmo Horário
+              </h3>
+            </div>
+            <button
+              type="button"
+              onClick={() => setConflitoSimultaneoPendente(null)}
+              aria-label="Fechar"
+              className="p-1.5 rounded-xl bg-transparent hover:bg-slate-100 dark:hover:bg-slate-800 text-black dark:text-slate-200 transition cursor-pointer shrink-0"
+              title="Fechar"
+            >
+              <X size={18} />
+            </button>
+          </div>
+
+          <div className="px-5 pb-5 space-y-3 text-sm leading-relaxed">
+            <p className={isDark ? 'text-slate-200' : 'text-black'}>
+              O cliente já possui{' '}
+              <strong>&quot;{conflitoSimultaneoPendente.detalhe.servicoNome}&quot;</strong> marcado para{' '}
+              <strong>{formatarDataPtBr(conflitoSimultaneoPendente.detalhe.dataAgendamento)}</strong> das{' '}
+              <strong>{conflitoSimultaneoPendente.detalhe.horaInicio}</strong> às{' '}
+              <strong>{conflitoSimultaneoPendente.detalhe.horaFim}</strong> (com{' '}
+              <strong>{conflitoSimultaneoPendente.detalhe.profissionalNome}</strong>). Confirma que os dois procedimentos serão realizados ao mesmo tempo por profissionais diferentes?
+            </p>
+          </div>
+
+          <div className={`px-5 py-3.5 border-t flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 ${
+            isDark ? 'border-slate-800 bg-slate-900/50' : 'border-slate-200 bg-slate-50'
+          }`}>
+            <button
+              type="button"
+              onClick={() => setConflitoSimultaneoPendente(null)}
+              className={`px-4 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                isDark
+                  ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+                  : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-black'
+              }`}
+            >
+              Escolher outro horário
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const { dadosPendentes } = conflitoSimultaneoPendente;
+                setConflitoSimultaneoPendente(null);
+                if (clienteSelecionadoModal && onSincronizarClienteCarrinho) {
+                  onSincronizarClienteCarrinho(clienteSelecionadoModal);
+                }
+                onConfirmar({ ...dadosPendentes, atendimentoSimultaneoConfirmado: true });
+                onClose();
+              }}
+              className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+            >
+              Sim, confirmar simultâneo
+            </button>
+          </div>
+        </div>
+      </div>
+    )}
     </>
   );
 };

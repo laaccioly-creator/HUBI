@@ -213,16 +213,32 @@ export function normalizarTelefoneWhatsappBrasilValido(raw?: string | null): str
   return '';
 }
 
+export interface DetalheConflitoHorarioCliente {
+  origem: 'carrinho' | 'banco';
+  servicoNome: string;
+  profissionalId?: string | null;
+  profissionalNome: string;
+  dataAgendamento: string;
+  horaInicio: string;
+  horaFim: string;
+  mesmoProduto: boolean;
+  mesmoProfissional: boolean;
+}
+
 export interface ResultadoValidacaoConflitoCliente {
   conflito: boolean;
   tipo?: 'horario_sobreposto' | 'servico_duplicado_dia';
+  permiteConfirmacaoSimultanea?: boolean;
+  detalhe?: DetalheConflitoHorarioCliente;
   mensagem?: string;
 }
 
 export interface ItemLoteConflitoClienteInput {
   produtoId: string;
   produtoNome?: string | null;
+  profissionalId?: string | null;
   profissionalNome?: string | null;
+  modoAtendimento?: 'individual' | 'equipe' | null;
   dataAgendamento: string;
   horaInicio: string;
   horaFim: string;
@@ -231,6 +247,8 @@ export interface ItemLoteConflitoClienteInput {
 export function validarConflitosAgendaLoteLocal(
   itens: ItemLoteConflitoClienteInput[]
 ): ResultadoValidacaoConflitoCliente {
+  let primeiroSimultaneo: ResultadoValidacaoConflitoCliente | null = null;
+
   for (let i = 0; i < itens.length; i++) {
     const a = itens[i];
     if (!a?.dataAgendamento || !a?.horaInicio || !a?.horaFim) continue;
@@ -249,23 +267,51 @@ export function validarConflitosAgendaLoteLocal(
       const bFimFmt = b.horaFim.slice(0, 5);
 
       if (aIni < bFim && aFim > bIni) {
-        return {
+        const mesmoProduto = Boolean(a.produtoId && b.produtoId && a.produtoId === b.produtoId);
+        const mesmoProfissional = Boolean(a.profissionalId && b.profissionalId && a.profissionalId === b.profissionalId);
+        const permiteConfirmacaoSimultanea = !mesmoProduto && !mesmoProfissional;
+        const resultado: ResultadoValidacaoConflitoCliente = {
           conflito: true,
           tipo: 'horario_sobreposto',
-          mensagem: `Você já possui ${servicoExistente} agendado com ${profExistente} no dia ${dataFmt} das ${bIniFmt} às ${bFimFmt}. Escolha outro horário.`
+          permiteConfirmacaoSimultanea,
+          detalhe: {
+            origem: 'carrinho',
+            servicoNome: servicoExistente,
+            profissionalId: b.profissionalId || null,
+            profissionalNome: profExistente,
+            dataAgendamento: b.dataAgendamento,
+            horaInicio: bIniFmt,
+            horaFim: bFimFmt,
+            mesmoProduto,
+            mesmoProfissional,
+          },
+          mensagem: mesmoProfissional
+            ? `O profissional ${profExistente} já está alocado para ${servicoExistente} no dia ${dataFmt} das ${bIniFmt} às ${bFimFmt}. Escolha outro horário ou outro profissional.`
+            : mesmoProduto
+              ? `Você já possui ${servicoExistente} agendado com ${profExistente} no dia ${dataFmt} das ${bIniFmt} às ${bFimFmt}. Escolha outro horário.`
+              : `Você já possui ${servicoExistente} agendado com ${profExistente} no dia ${dataFmt} das ${bIniFmt} às ${bFimFmt}. Escolha outro horário.`,
         };
+
+        if (!permiteConfirmacaoSimultanea) {
+          return resultado;
+        }
+        if (!primeiroSimultaneo) {
+          primeiroSimultaneo = resultado;
+        }
+        continue;
       }
 
       if (a.produtoId && b.produtoId && a.produtoId === b.produtoId) {
         return {
           conflito: true,
           tipo: 'servico_duplicado_dia',
+          permiteConfirmacaoSimultanea: false,
           mensagem: `Você já tem ${servicoExistente} agendado com ${profExistente} no dia ${dataFmt} às ${bIniFmt}.`
         };
       }
     }
   }
-  return { conflito: false };
+  return primeiroSimultaneo || { conflito: false };
 }
 
 export interface RegraExpedienteDiaEquipe {
@@ -5125,6 +5171,8 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
   async validarConflitosAgendaCliente(params: {
     lojaId: string;
     produtoId: string;
+    profissionalId?: string | null;
+    permitirSimultaneoCliente?: boolean;
     dataAgendamento: string;
     horaInicio: string;
     horaFim: string;
@@ -5136,6 +5184,8 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     const {
       lojaId,
       produtoId,
+      profissionalId,
+      permitirSimultaneoCliente = false,
       dataAgendamento,
       horaInicio,
       horaFim,
@@ -5160,7 +5210,7 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
         .select('*')
         .eq('loja_id', lojaId)
         .eq('data_agendamento', dataAgendamento)
-        .in('status_agendamento', ['agendado', 'confirmado', 'em_atendimento', 'pre_agendado']);
+        .not('status_agendamento', 'in', '(cancelado,concluido,nao_compareceu)');
 
       if (error || !rows || rows.length === 0) {
         return { conflito: false };
@@ -5190,6 +5240,7 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
       const novoIniMin = timeStringToMinutes(horaInicio.slice(0, 5));
       const novoFimMin = timeStringToMinutes(horaFim.slice(0, 5));
       const dataFmt = formatarDataPtBr(dataAgendamento);
+      let primeiroSimultaneo: ResultadoValidacaoConflitoCliente | null = null;
 
       for (const ag of hidratados) {
         const exIniStr = (ag.hora_inicio || '').slice(0, 5);
@@ -5203,11 +5254,36 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
 
         // Regra A: Sobreposição de horário (qualquer serviço)
         if (novoIniMin < exFimMin && novoFimMin > exIniMin) {
-          return {
+          const mesmoProduto = Boolean(produtoId && ag.produto_id && ag.produto_id === produtoId);
+          const mesmoProfissional = Boolean(profissionalId && ag.profissional_id && ag.profissional_id === profissionalId);
+          const permiteConfirmacaoSimultanea = !mesmoProduto && !mesmoProfissional;
+          const resultado: ResultadoValidacaoConflitoCliente = {
             conflito: true,
             tipo: 'horario_sobreposto',
-            mensagem: `Você já possui ${servicoExistente} agendado com ${profExistente} no dia ${dataFmt} das ${exIniStr} às ${exFimStr}. Escolha outro horário.`
+            permiteConfirmacaoSimultanea,
+            detalhe: {
+              origem: 'banco',
+              servicoNome: servicoExistente,
+              profissionalId: ag.profissional_id || null,
+              profissionalNome: profExistente,
+              dataAgendamento,
+              horaInicio: exIniStr,
+              horaFim: exFimStr,
+              mesmoProduto,
+              mesmoProfissional,
+            },
+            mensagem: mesmoProfissional
+              ? `O profissional ${profExistente} já possui atendimento de ${servicoExistente} no dia ${dataFmt} das ${exIniStr} às ${exFimStr}. Escolha outro horário ou outro profissional.`
+              : `Você já possui ${servicoExistente} agendado com ${profExistente} no dia ${dataFmt} das ${exIniStr} às ${exFimStr}. Escolha outro horário.`
           };
+
+          if (!permiteConfirmacaoSimultanea) {
+            return resultado;
+          }
+          if (!permitirSimultaneoCliente && !primeiroSimultaneo) {
+            primeiroSimultaneo = resultado;
+          }
+          continue;
         }
 
         // Regra B: Mesmo serviço duplicado no mesmo dia (mesmo com outro profissional/horário)
@@ -5215,15 +5291,84 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
           return {
             conflito: true,
             tipo: 'servico_duplicado_dia',
+            permiteConfirmacaoSimultanea: false,
             mensagem: `Você já tem ${servicoExistente} agendado com ${profExistente} no dia ${dataFmt} às ${exIniStr}.`
           };
         }
       }
 
-      return { conflito: false };
+      return primeiroSimultaneo || { conflito: false };
     } catch {
       return { conflito: false };
     }
+  },
+
+  /**
+   * Verifica colisões de horário do cliente combinando itens do carrinho atual e agendamentos ativos no banco.
+   * Permite confirmação explícita de atendimento simultâneo quando forem serviços distintos e profissionais distintos.
+   */
+  async verificarConflitoHorarioCliente(params: {
+    lojaId: string;
+    produtoId: string;
+    produtoNome?: string | null;
+    profissionalId?: string | null;
+    profissionalNome?: string | null;
+    modoAtendimento?: 'individual' | 'equipe' | null;
+    dataAgendamento: string;
+    horaInicio: string;
+    horaFim: string;
+    clienteId?: string | null;
+    clienteWhatsapp?: string | null;
+    itensCarrinho?: ItemLoteConflitoClienteInput[];
+    ignorarAgendamentoId?: string | null;
+    ignorarPedidoId?: string | null;
+  }): Promise<ResultadoValidacaoConflitoCliente> {
+    let primeiroSimultaneo: ResultadoValidacaoConflitoCliente | null = null;
+
+    if (params.itensCarrinho && params.itensCarrinho.length > 0) {
+      const novoItem: ItemLoteConflitoClienteInput = {
+        produtoId: params.produtoId,
+        produtoNome: params.produtoNome,
+        profissionalId: params.profissionalId,
+        profissionalNome: params.profissionalNome,
+        modoAtendimento: params.modoAtendimento,
+        dataAgendamento: params.dataAgendamento,
+        horaInicio: params.horaInicio,
+        horaFim: params.horaFim,
+      };
+      const resCarrinho = validarConflitosAgendaLoteLocal([...params.itensCarrinho, novoItem]);
+      if (resCarrinho.conflito) {
+        if (!resCarrinho.permiteConfirmacaoSimultanea) {
+          return resCarrinho;
+        }
+        primeiroSimultaneo = resCarrinho;
+      }
+    }
+
+    if (params.lojaId && (params.clienteId || params.clienteWhatsapp)) {
+      const resBanco = await this.validarConflitosAgendaCliente({
+        lojaId: params.lojaId,
+        produtoId: params.produtoId,
+        profissionalId: params.profissionalId,
+        dataAgendamento: params.dataAgendamento,
+        horaInicio: params.horaInicio,
+        horaFim: params.horaFim,
+        clienteId: params.clienteId,
+        clienteWhatsapp: params.clienteWhatsapp,
+        ignorarAgendamentoId: params.ignorarAgendamentoId,
+        ignorarPedidoId: params.ignorarPedidoId,
+      });
+      if (resBanco.conflito) {
+        if (!resBanco.permiteConfirmacaoSimultanea) {
+          return resBanco;
+        }
+        if (!primeiroSimultaneo) {
+          primeiroSimultaneo = resBanco;
+        }
+      }
+    }
+
+    return primeiroSimultaneo || { conflito: false };
   },
 
   /**

@@ -505,8 +505,24 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
     return Array.isArray(lista) ? lista : [];
   }, [pedRaw]);
 
-  const isItemServico = (item: ItemPedido): boolean =>
-    String(item.tipo_item || item.produto?.tipo_item || '').toLowerCase() === 'servico';
+  const agendamentosDoPedido = useMemo(
+    () => (Array.isArray(pedRaw?.agendamentos) ? pedRaw.agendamentos : []),
+    [pedRaw]
+  );
+
+  const isItemServico = (item: ItemPedido): boolean => {
+    if (
+      String(item.tipo_item || item.produto?.tipo_item || '').toLowerCase() === 'servico' ||
+      Boolean((item as ItemPedido & { agendamento?: unknown }).agendamento)
+    ) {
+      return true;
+    }
+    return agendamentosDoPedido.some(
+      (ag) =>
+        (Boolean(ag.item_pedido_id) && ag.item_pedido_id === item.id) ||
+        (Boolean(ag.produto_id) && ag.produto_id === item.produto_id)
+    );
+  };
 
   const calcularSubtotalItem = (item: ItemPedido): number => {
     const sub = Number(item.subtotal);
@@ -552,7 +568,11 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
         )
       : subtotalBasePedido;
 
-  const temProdutoFisico = subtotalProdutos > 0;
+  const temProdutos = itensDoPedido.length > 0
+    ? itensDoPedido.some((item) => !isItemServico(item))
+    : subtotalProdutos > 0;
+  const temServicos = itensDoPedido.some((item) => isItemServico(item));
+  const temProdutoFisico = temProdutos;
   const taxaVisitaEfetiva = !temProdutoFisico
     ? valorTaxaDomicilioNum > 0
       ? valorTaxaDomicilioNum
@@ -1582,7 +1602,7 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
             <div className={`p-3 rounded-2xl border space-y-1.5 text-xs ${
               isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
             }`}>
-              {subtotalProdutos > 0 && (
+              {(subtotalProdutos > 0 || (temProdutos && !temServicos)) && (
                 <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
                   <span className="font-medium">Subtotal dos Produtos:</span>
                   <span className={`font-semibold ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
@@ -1591,7 +1611,7 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
                 </div>
               )}
 
-              {subtotalServicos > 0 && (
+              {(subtotalServicos > 0 || temServicos) && (
                 <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
                   <span className="font-medium">Subtotal dos Serviços:</span>
                   <span className={`font-semibold ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>

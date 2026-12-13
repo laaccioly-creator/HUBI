@@ -369,7 +369,9 @@ export const resolverDadosReciboPedido = (
       (pe?.tipo_atendimento === 'entrega' || valorFreteProdutos > 0 || temDestinoDiferenteDaLoja);
 
     const entregaProdutosDescricao = levarProdutoNoAtendimento
-      ? 'Levar junto no atendimento técnico'
+      ? isAtendimentoDomicilio
+        ? 'Levar junto no atendimento técnico'
+        : 'Entregar no atendimento (na loja)'
       : envioProdutosSeparado
       ? pe?.transportadora_nome || pedido.nome_transportadora || 'Entrega / Frete'
       : 'Retirada na Loja';

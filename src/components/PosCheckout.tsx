@@ -1211,13 +1211,15 @@ export const PosCheckout: React.FC = () => {
       itensAgendados.map((it) => ({
         produtoId: it.produto.id,
         produtoNome: it.produto.nome,
+        profissionalId: it.agendamento!.profissional_id || null,
         profissionalNome: it.agendamento!.profissional_nome,
+        modoAtendimento: it.agendamento!.modo_atendimento || 'individual',
         dataAgendamento: it.agendamento!.data_agendamento,
         horaInicio: it.agendamento!.hora_inicio,
         horaFim: it.agendamento!.hora_fim
       }))
     );
-    if (loteLocal.conflito) {
+    if (loteLocal.conflito && !loteLocal.permiteConfirmacaoSimultanea) {
       return loteLocal.mensagem || 'Conflito entre agendamentos no mesmo carrinho.';
     }
 
@@ -1236,6 +1238,8 @@ export const PosCheckout: React.FC = () => {
       const resConflito = await agendamentoService.validarConflitosAgendaCliente({
         lojaId: loja.id,
         produtoId: it.produto.id,
+        profissionalId: it.agendamento!.profissional_id || null,
+        permitirSimultaneoCliente: true,
         dataAgendamento: it.agendamento!.data_agendamento,
         horaInicio: it.agendamento!.hora_inicio,
         horaFim: it.agendamento!.hora_fim,
@@ -1243,7 +1247,7 @@ export const PosCheckout: React.FC = () => {
         clienteWhatsapp: foneVal,
         ignorarPedidoId: pedidoEmEdicao?.id || null
       });
-      if (resConflito.conflito) {
+      if (resConflito.conflito && !resConflito.permiteConfirmacaoSimultanea) {
         return resConflito.mensagem || 'Conflito na agenda do cliente.';
       }
     }
@@ -4616,13 +4620,42 @@ export const PosCheckout: React.FC = () => {
             </div>
 
             {/* Resumo de Conferência dos Valores com Discriminação de Frete */}
+            {(() => {
+              const isCartItemServico = (it: (typeof itens)[number]): boolean =>
+                String(it.produto?.tipo_item || '').toLowerCase() === 'servico' ||
+                Boolean(it.agendamento);
+              const itensProdutosResumo = itens.filter((it) => !isCartItemServico(it));
+              const itensServicosResumo = itens.filter((it) => isCartItemServico(it));
+              const temProdutosResumo = itensProdutosResumo.length > 0;
+              const temServicosResumo = itensServicosResumo.length > 0;
+              const subtotalProdutosResumo = Number(
+                itensProdutosResumo.reduce((acc, it) => acc + Number(it.subtotal || 0), 0).toFixed(2)
+              );
+              const subtotalServicosResumo = Number(
+                itensServicosResumo.reduce((acc, it) => acc + Number(it.subtotal || 0), 0).toFixed(2)
+              );
+
+              return (
             <div className={`p-3.5 rounded-2xl space-y-2 text-xs ${
               isDark ? 'bg-[#000000] border border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'
             }`}>
-              <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
-                <span className="font-semibold">Subtotal dos Produtos:</span>
-                <span className={`font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>{formatarMoeda(subtotal)}</span>
-              </div>
+              {(temProdutosResumo || !temServicosResumo) && (
+                <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
+                  <span className="font-semibold">Subtotal dos Produtos:</span>
+                  <span className={`font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
+                    {formatarMoeda(temProdutosResumo ? subtotalProdutosResumo : subtotal)}
+                  </span>
+                </div>
+              )}
+
+              {temServicosResumo && (
+                <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
+                  <span className="font-semibold">Subtotal dos Serviços:</span>
+                  <span className={`font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
+                    {formatarMoeda(temProdutosResumo ? subtotalServicosResumo : (subtotalServicosResumo || subtotal))}
+                  </span>
+                </div>
+              )}
 
               {desconto > 0 && (
                 <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
@@ -4638,7 +4671,8 @@ export const PosCheckout: React.FC = () => {
                 </div>
               )}
 
-              {/* Discriminação explícita do Frete / Retirada */}
+              {/* Discriminação explícita do Frete / Retirada (somente se houver produtos físicos) */}
+              {temProdutosResumo && (
               <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
                 <span className="flex items-center gap-1.5 font-semibold">
                   <Truck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
@@ -4697,6 +4731,7 @@ export const PosCheckout: React.FC = () => {
                   </span>
                 )}
               </div>
+              )}
 
               {valorTaxaDomicilio > 0 && (
                 <div className="flex justify-between items-center text-xs">
@@ -4706,7 +4741,7 @@ export const PosCheckout: React.FC = () => {
               )}
 
               {/* Alerta de Frete a Definir no Modal de Fechamento */}
-              {ehEnvio && !isFreteConfirmado && (
+              {temProdutosResumo && ehEnvio && !isFreteConfirmado && (
                 <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
                   <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
                   <span>Para efetuar o pagamento, primeiro é necessário definir a opção de frete.</span>
@@ -4748,6 +4783,8 @@ export const PosCheckout: React.FC = () => {
                 ) : null}
               </div>
             </div>
+              );
+            })()}
 
             {temItemAguardandoGerenciaAgenda && (
               <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-black text-sm font-medium flex items-start gap-2">

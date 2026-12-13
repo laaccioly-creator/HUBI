@@ -455,4 +455,5 @@ export interface ItemAgendamentoInfo {
   cliente_endereco_id?: string | null;
   endereco_prestacao_snapshot?: string | null;
   observacoes?: string | null;
+  atendimentoSimultaneoConfirmado?: boolean;
 }

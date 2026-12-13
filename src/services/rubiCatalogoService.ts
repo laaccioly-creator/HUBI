@@ -759,6 +759,139 @@ export const formatarRespostaEntregaInteligente = async (
 };
 
 /**
+ * Identifica perguntas amplas de portfólio (sem pedido de recomendação nem item específico).
+ */
+const detectarPerguntaPortfolioAmpla = (
+  pNorm: string
+): { ehAmpla: boolean; foco: 'servicos' | 'produtos' | 'geral' } => {
+  if (!pNorm) return { ehAmpla: false, foco: 'geral' };
+
+  if (/\b(recomend|indica|melhor\s+para|qual\s+(?:voce|vc)\s+sugere|o\s+que\s+(?:voce|vc)\s+sugere)\b/.test(pNorm)) {
+    return { ehAmpla: false, foco: 'geral' };
+  }
+
+  const padroesServicos = [
+    /\bquais\s+(?:os\s+)?servicos\b/,
+    /\bquais\s+(?:os\s+)?procedimentos\b/,
+    /\bquais\s+atendimentos\b/,
+    /\bo\s+que\s+(?:voces|vcs)\s+(?:fazem|oferecem|realizam|atendem)\b/,
+    /\bque\s+(?:servicos|procedimentos)\s+(?:voces|vcs)\s+(?:tem|oferecem|fazem)\b/,
+    /\b(?:lista|menu|catalogo)\s+de\s+(?:servicos|procedimentos)\b/,
+    /\bservicos\s+(?:disponiveis|oferecidos|da\s+loja)\b/,
+  ];
+  if (padroesServicos.some((rx) => rx.test(pNorm))) {
+    return { ehAmpla: true, foco: 'servicos' };
+  }
+
+  const padroesProdutos = [
+    /\bquais\s+(?:os\s+)?produtos\b/,
+    /\bque\s+produtos\s+(?:voces|vcs)\s+(?:tem|vendem|oferecem)\b/,
+    /\bo\s+que\s+(?:voces|vcs)\s+vendem\b/,
+    /\b(?:lista|catalogo)\s+de\s+produtos\b/,
+    /\bprodutos\s+(?:disponiveis|da\s+loja)\b/,
+  ];
+  if (padroesProdutos.some((rx) => rx.test(pNorm))) {
+    return { ehAmpla: true, foco: 'produtos' };
+  }
+
+  const padroesGerais = [
+    /\bquais\s+(?:as\s+)?categorias\b/,
+    /\bo\s+que\s+(?:voces|vcs)\s+tem\b/,
+    /\b(?:ver|mostrar|quais\s+sao\s+as\s+opcoes\s+do)\s+catalogo\b/,
+  ];
+  if (padroesGerais.some((rx) => rx.test(pNorm))) {
+    return { ehAmpla: true, foco: 'geral' };
+  }
+
+  return { ehAmpla: false, foco: 'geral' };
+};
+
+/**
+ * Monta uma resposta fiel ao catálogo real da loja agrupada por categoria, sem cards automáticos.
+ */
+const montarRespostaPortfolioReal = (
+  contexto: ContextoLojaCatalogo,
+  foco: 'servicos' | 'produtos' | 'geral'
+): RespostaRubiCatalogo => {
+  const nomeLoja = contexto.loja.nome_fantasia || 'nossa loja';
+  const itensVisiveis = (contexto.produtos || []).filter(
+    (p) =>
+      p.ativo !== false &&
+      p.exibir_catalogo !== false &&
+      p.exclusivo_combo !== true &&
+      (!p.loja_id || p.loja_id === contexto.loja.id)
+  );
+
+  const isServicoItem = (p: Produto) => String(p.tipo_item || '').toLowerCase() === 'servico';
+  const itensServicos = itensVisiveis.filter(isServicoItem);
+  const itensProdutos = itensVisiveis.filter((p) => !isServicoItem(p));
+
+  const listaAlvo =
+    foco === 'servicos'
+      ? itensServicos.length > 0
+        ? itensServicos
+        : itensVisiveis
+      : foco === 'produtos'
+      ? itensProdutos.length > 0
+        ? itensProdutos
+        : itensVisiveis
+      : itensVisiveis;
+
+  if (listaAlvo.length === 0) {
+    return {
+      texto: `No momento não há ${foco === 'servicos' ? 'serviços' : 'itens'} disponíveis no catálogo da **${nomeLoja}**. Posso ajudar com outra informação?`,
+    };
+  }
+
+  const categoriasPorId = new Map<string, string>();
+  for (const cat of contexto.categorias || []) {
+    if (cat?.id && cat?.nome) {
+      categoriasPorId.set(cat.id, cat.nome);
+    }
+  }
+
+  const grupos = new Map<string, Produto[]>();
+  for (const item of listaAlvo) {
+    const nomeCat =
+      (item.categoria_id ? categoriasPorId.get(item.categoria_id) : undefined) ||
+      item.categoria?.nome ||
+      'Geral';
+    const arr = grupos.get(nomeCat) || [];
+    arr.push(item);
+    grupos.set(nomeCat, arr);
+  }
+
+  const linhasGrupos = Array.from(grupos.entries()).map(([catNome, itensGrupo]) => {
+    const exibidos = itensGrupo.slice(0, 8);
+    const resumoItens = exibidos
+      .map((it) => {
+        const preco = Number(it.preco_promocional || it.preco_venda_varejo || 0);
+        return preco > 0 ? `${it.nome} (R$ ${preco.toFixed(2).replace('.', ',')})` : it.nome;
+      })
+      .join(', ');
+    const restante = itensGrupo.length > 8 ? ` e mais ${itensGrupo.length - 8} opções` : '';
+    return `• **${catNome}:** ${resumoItens}${restante}`;
+  });
+
+  const apenasServicos = listaAlvo.every(isServicoItem);
+  const cabecalho = apenasServicos
+    ? `Na **${nomeLoja}**, oferecemos os seguintes serviços e procedimentos:`
+    : foco === 'produtos' && !apenasServicos
+    ? `Na **${nomeLoja}**, temos os seguintes produtos disponíveis:`
+    : `Confira o que temos disponível na **${nomeLoja}**:`;
+
+  const fechamento = apenasServicos
+    ? 'Qual desses procedimentos você gostaria de conhecer melhor ou agendar?'
+    : foco === 'produtos'
+    ? 'Qual desses produtos você gostaria de conhecer melhor?'
+    : 'Qual dessas opções você gostaria de conhecer melhor?';
+
+  return {
+    texto: `${cabecalho}\n\n${linhasGrupos.join('\n')}\n\n${fechamento}`,
+  };
+};
+
+/**
  * Motor Principal da Rubi IA: Consultora de Vendas Especializada no Catálogo
  */
 export const responderPerguntaClienteCatalogo = async (
@@ -780,9 +913,13 @@ export const responderPerguntaClienteCatalogo = async (
     resumoCarrinho
   } = contexto;
 
-  // Isolamento estrito multi-tenant: considerar apenas produtos ativos da loja atual
+  // Isolamento estrito multi-tenant: considerar apenas produtos ativos e visíveis no catálogo da loja atual
   const produtos = produtosBrutos.filter(
-    p => p.ativo !== false && (!p.loja_id || p.loja_id === loja.id)
+    p =>
+      p.ativo !== false &&
+      p.exibir_catalogo !== false &&
+      p.exclusivo_combo !== true &&
+      (!p.loja_id || p.loja_id === loja.id)
   );
 
   const perguntaCorrigida = corrigirTranscricaoVoz(pergunta);
@@ -1081,6 +1218,17 @@ export const responderPerguntaClienteCatalogo = async (
     };
   }
 
+  // F.2 Perguntas amplas de portfólio ("Quais serviços vocês oferecem?", "Quais produtos vocês têm?")
+  if (!produtoAlvo) {
+    const portfolioCheck = detectarPerguntaPortfolioAmpla(pNorm);
+    if (portfolioCheck.ehAmpla) {
+      return montarRespostaPortfolioReal(
+        { ...contexto, produtos },
+        portfolioCheck.foco
+      );
+    }
+  }
+
   // 4. TRIAGEM OPERACIONAL INSTANTÂNEA VIA JEV (SYSTEM ONE - FASE 3)
   const triagemJev = await rubiCatalogoJevService.classificarIntencao(pergunta, contexto);
 
@@ -1203,7 +1351,13 @@ export const responderPerguntaClienteCatalogo = async (
         }
       }
 
-      const produtosAtivos = produtos.filter(p => p.ativo !== false);
+      const produtosAtivos = produtos.filter(
+        p =>
+          p.ativo !== false &&
+          p.exibir_catalogo !== false &&
+          p.exclusivo_combo !== true &&
+          (!p.loja_id || p.loja_id === loja.id)
+      );
       for (const p of produtosAtivos) {
         if (catalogoMap.size >= 50) break;
         if (!catalogoMap.has(p.id)) {
@@ -1314,8 +1468,8 @@ ${JSON.stringify(catalogoResumo)}
 1. ${produtoAlvo ? 'Para dúvidas sobre o produto em foco, dê uma resposta completa, organizada em tópicos curtos quando necessário, sem cortar informações técnicas importantes.' : 'Responda de forma objetiva e direta (2 a 4 frases curtas).'}
 2. Diga saudações APENAS na primeira mensagem. A partir da segunda mensagem, vá direto ao ponto sem repetir saudações ou o nome do cliente.
 3. NUNCA diga que adicionou produtos sozinha ao carrinho. Quando o cliente buscar produtos ou recomendações, apresente os itens encontrados e oriente o cliente a tocar em "+ Adicionar" nos cards exibidos abaixo.
-4. Se algum item pedido NÃO existir em "CATÁLOGO REAL DA LOJA ATIVA", informe claramente que aquele item não está disponível no momento, sem inventar substitutos aleatórios.
-5. OBRIGATÓRIO: Quando apresentar produtos reais do catálogo da loja ativa, adicione na última linha isolada: [PRODUTOS_RECOMENDADOS: id1, id2].
+4. Se algum item pedido NÃO existir em "CATÁLOGO REAL DA LOJA ATIVA", informe claramente que aquele item não está disponível no momento, sem inventar serviços ou substitutos aleatórios.
+5. OBRIGATÓRIO: Adicione na última linha isolada [PRODUTOS_RECOMENDADOS: id1, id2] SOMENTE quando o cliente pedir recomendação explícita ou buscar um item/categoria específica — NUNCA em perguntas amplas de portfólio ("quais serviços oferecem", "quais produtos têm").
 
 PERGUNTA ATUAL DO CLIENTE:
 "${perguntaCorrigida}"

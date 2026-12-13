@@ -25,7 +25,12 @@ import {
 } from 'lucide-react';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { useTheme } from '../../contexts/ThemeContext';
-import { agendamentoService, formatarDataPtBr, validarConflitosAgendaLoteLocal } from '../../services/agendamentoService';
+import {
+  agendamentoService,
+  formatarDataPtBr,
+  type DetalheConflitoHorarioCliente,
+  type ItemLoteConflitoClienteInput,
+} from '../../services/agendamentoService';
 import { ModalMiniCurriculoProfissional } from '../agendamento/ModalMiniCurriculoProfissional';
 import type {
   ItemAgendamentoInfo,
@@ -153,6 +158,17 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
   const [tetoExpedientePorDiaSemana, setTetoExpedientePorDiaSemana] = useState<Record<number, number>>({});
   const [carregandoSlots, setCarregandoSlots] = useState<boolean>(false);
   const [observacoesCliente, setObservacoesCliente] = useState<string>('');
+  const [conflitoSimultaneoPendente, setConflitoSimultaneoPendente] = useState<{
+    detalhe: DetalheConflitoHorarioCliente;
+    dadosPendentes: ItemAgendamentoInfo;
+  } | null>(null);
+
+  useRegisterOverlay(
+    Boolean(conflitoSimultaneoPendente),
+    () => setConflitoSimultaneoPendente(null),
+    'modal-confirmar-simultaneo-agendamento-catalogo',
+    'modal'
+  );
 
   const carouselRef = useRef<HTMLDivElement>(null);
 
@@ -629,49 +645,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
 
       const horarioIniEfetivo = slotEquipeSelecionado.hora_inicio;
       const horarioFimEfetivo = slotEquipeSelecionado.hora_fim;
-      const itensLoteCheck = [
-        ...(itensCarrinhoExistentes || [])
-          .filter((it) => Boolean(it.agendamento?.data_agendamento && it.agendamento?.hora_inicio && it.agendamento?.hora_fim))
-          .map((it) => ({
-            produtoId: it.produtoId,
-            produtoNome: it.produtoNome,
-            profissionalNome: it.agendamento!.profissional_nome,
-            dataAgendamento: it.agendamento!.data_agendamento,
-            horaInicio: it.agendamento!.hora_inicio,
-            horaFim: it.agendamento!.hora_fim
-          })),
-        {
-          produtoId: produto.id,
-          produtoNome: produto.nome,
-          profissionalNome: 'Equipe Especializada',
-          dataAgendamento: dataSelecionada,
-          horaInicio: horarioIniEfetivo,
-          horaFim: horarioFimEfetivo
-        }
-      ];
-      const loteConflito = validarConflitosAgendaLoteLocal(itensLoteCheck);
-      if (loteConflito.conflito) {
-        alert(loteConflito.mensagem || 'Conflito com outro serviço já adicionado no carrinho.');
-        return;
-      }
-
-      if (lojaId && (clienteId || clienteWhatsapp)) {
-        const resConflitoDb = await agendamentoService.validarConflitosAgendaCliente({
-          lojaId,
-          produtoId: produto.id,
-          dataAgendamento: dataSelecionada,
-          horaInicio: horarioIniEfetivo,
-          horaFim: horarioFimEfetivo,
-          clienteId,
-          clienteWhatsapp
-        });
-        if (resConflitoDb.conflito) {
-          alert(resConflitoDb.mensagem || 'Conflito na agenda do cliente.');
-          return;
-        }
-      }
-
-      onConfirmarAgendamento({
+      const dadosEquipe: ItemAgendamentoInfo = {
         profissional_id: primeiraAlocada?.profissional_id || null,
         profissional_nome: requerGerencia
           ? ehMultiDias
@@ -692,7 +666,50 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
         hora_fim: slotEquipeSelecionado.hora_fim,
         modalidade_local: modalidadeLocal,
         observacoes: observacoesCliente.trim() || null
-      });
+      };
+
+      const itensCarrinhoCheck: ItemLoteConflitoClienteInput[] = (itensCarrinhoExistentes || [])
+        .filter((it) => Boolean(it.agendamento?.data_agendamento && it.agendamento?.hora_inicio && it.agendamento?.hora_fim))
+        .map((it) => ({
+          produtoId: it.produtoId,
+          produtoNome: it.produtoNome,
+          profissionalId: it.agendamento!.profissional_id || null,
+          profissionalNome: it.agendamento!.profissional_nome,
+          modoAtendimento: it.agendamento!.modo_atendimento || 'individual',
+          dataAgendamento: it.agendamento!.data_agendamento,
+          horaInicio: it.agendamento!.hora_inicio,
+          horaFim: it.agendamento!.hora_fim
+        }));
+
+      if (itensCarrinhoCheck.length > 0 || (lojaId && (clienteId || clienteWhatsapp))) {
+        const resConflito = await agendamentoService.verificarConflitoHorarioCliente({
+          lojaId,
+          produtoId: produto.id,
+          produtoNome: produto.nome,
+          profissionalId: primeiraAlocada?.profissional_id || null,
+          profissionalNome: dadosEquipe.profissional_nome,
+          modoAtendimento: 'equipe',
+          dataAgendamento: dataSelecionada,
+          horaInicio: horarioIniEfetivo,
+          horaFim: horarioFimEfetivo,
+          clienteId,
+          clienteWhatsapp,
+          itensCarrinho: itensCarrinhoCheck,
+        });
+        if (resConflito.conflito) {
+          if (resConflito.permiteConfirmacaoSimultanea && resConflito.detalhe) {
+            setConflitoSimultaneoPendente({
+              detalhe: resConflito.detalhe,
+              dadosPendentes: dadosEquipe,
+            });
+            return;
+          }
+          alert(resConflito.mensagem || 'Conflito na agenda do cliente.');
+          return;
+        }
+      }
+
+      onConfirmarAgendamento(dadosEquipe);
       onClose();
       return;
     }
@@ -706,49 +723,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
       return;
     }
 
-    const itensLoteInd = [
-      ...(itensCarrinhoExistentes || [])
-        .filter((it) => Boolean(it.agendamento?.data_agendamento && it.agendamento?.hora_inicio && it.agendamento?.hora_fim))
-        .map((it) => ({
-          produtoId: it.produtoId,
-          produtoNome: it.produtoNome,
-          profissionalNome: it.agendamento!.profissional_nome,
-          dataAgendamento: it.agendamento!.data_agendamento,
-          horaInicio: it.agendamento!.hora_inicio,
-          horaFim: it.agendamento!.hora_fim
-        })),
-      {
-        produtoId: produto.id,
-        produtoNome: produto.nome,
-        profissionalNome: profissionalSelecionado.nome_completo,
-        dataAgendamento: dataSelecionada,
-        horaInicio: slotSelecionado.hora_inicio,
-        horaFim: slotSelecionado.hora_fim
-      }
-    ];
-    const loteConflitoInd = validarConflitosAgendaLoteLocal(itensLoteInd);
-    if (loteConflitoInd.conflito) {
-      alert(loteConflitoInd.mensagem || 'Conflito com outro serviço já adicionado no carrinho.');
-      return;
-    }
-
-    if (lojaId && (clienteId || clienteWhatsapp)) {
-      const resConflitoInd = await agendamentoService.validarConflitosAgendaCliente({
-        lojaId,
-        produtoId: produto.id,
-        dataAgendamento: dataSelecionada,
-        horaInicio: slotSelecionado.hora_inicio,
-        horaFim: slotSelecionado.hora_fim,
-        clienteId,
-        clienteWhatsapp
-      });
-      if (resConflitoInd.conflito) {
-        alert(resConflitoInd.mensagem || 'Conflito na agenda do cliente.');
-        return;
-      }
-    }
-
-    onConfirmarAgendamento({
+    const dadosInd: ItemAgendamentoInfo = {
       profissional_id: profissionalSelecionado.id,
       profissional_nome: profissionalSelecionado.nome_completo,
       modo_atendimento: 'individual',
@@ -759,7 +734,50 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
       hora_fim: slotSelecionado.hora_fim,
       modalidade_local: modalidadeLocal,
       observacoes: observacoesCliente.trim() || null
-    });
+    };
+
+    const itensCarrinhoInd: ItemLoteConflitoClienteInput[] = (itensCarrinhoExistentes || [])
+      .filter((it) => Boolean(it.agendamento?.data_agendamento && it.agendamento?.hora_inicio && it.agendamento?.hora_fim))
+      .map((it) => ({
+        produtoId: it.produtoId,
+        produtoNome: it.produtoNome,
+        profissionalId: it.agendamento!.profissional_id || null,
+        profissionalNome: it.agendamento!.profissional_nome,
+        modoAtendimento: it.agendamento!.modo_atendimento || 'individual',
+        dataAgendamento: it.agendamento!.data_agendamento,
+        horaInicio: it.agendamento!.hora_inicio,
+        horaFim: it.agendamento!.hora_fim
+      }));
+
+    if (itensCarrinhoInd.length > 0 || (lojaId && (clienteId || clienteWhatsapp))) {
+      const resConflitoInd = await agendamentoService.verificarConflitoHorarioCliente({
+        lojaId,
+        produtoId: produto.id,
+        produtoNome: produto.nome,
+        profissionalId: profissionalSelecionado.id,
+        profissionalNome: profissionalSelecionado.nome_completo,
+        modoAtendimento: 'individual',
+        dataAgendamento: dataSelecionada,
+        horaInicio: slotSelecionado.hora_inicio,
+        horaFim: slotSelecionado.hora_fim,
+        clienteId,
+        clienteWhatsapp,
+        itensCarrinho: itensCarrinhoInd,
+      });
+      if (resConflitoInd.conflito) {
+        if (resConflitoInd.permiteConfirmacaoSimultanea && resConflitoInd.detalhe) {
+          setConflitoSimultaneoPendente({
+            detalhe: resConflitoInd.detalhe,
+            dadosPendentes: dadosInd,
+          });
+          return;
+        }
+        alert(resConflitoInd.mensagem || 'Conflito na agenda do cliente.');
+        return;
+      }
+    }
+
+    onConfirmarAgendamento(dadosInd);
     onClose();
   };
 
@@ -1512,6 +1530,82 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
         profissional={profissionalCurriculo}
         onSelecionar={(prof) => setProfissionalSelecionado(prof)}
       />
+
+      {/* Submodal: Confirmação de Atendimento Simultâneo */}
+      {conflitoSimultaneoPendente && (
+        <div
+          className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
+          onClick={() => setConflitoSimultaneoPendente(null)}
+        >
+          <div
+            className={`w-full max-w-md rounded-2xl border shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 ${
+              isDark
+                ? 'bg-[#0f172a] border-slate-700 text-white'
+                : 'bg-white border-slate-200 text-black'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="p-5 pb-3 flex items-start justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="w-10 h-10 rounded-xl bg-amber-500/15 border border-amber-500/30 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <h3 className={`text-base font-extrabold leading-snug ${isDark ? 'text-white' : 'text-black'}`}>
+                  Atendimento Simultâneo no Mesmo Horário
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConflitoSimultaneoPendente(null)}
+                aria-label="Fechar"
+                className="p-1.5 rounded-xl bg-transparent hover:bg-slate-100 dark:hover:bg-slate-800 text-black dark:text-slate-200 transition cursor-pointer shrink-0"
+                title="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="px-5 pb-5 space-y-3 text-sm leading-relaxed">
+              <p className={isDark ? 'text-slate-200' : 'text-black'}>
+                O cliente já possui{' '}
+                <strong>&quot;{conflitoSimultaneoPendente.detalhe.servicoNome}&quot;</strong> marcado para{' '}
+                <strong>{formatarDataPtBr(conflitoSimultaneoPendente.detalhe.dataAgendamento)}</strong> das{' '}
+                <strong>{conflitoSimultaneoPendente.detalhe.horaInicio}</strong> às{' '}
+                <strong>{conflitoSimultaneoPendente.detalhe.horaFim}</strong> (com{' '}
+                <strong>{conflitoSimultaneoPendente.detalhe.profissionalNome}</strong>). Confirma que os dois procedimentos serão realizados ao mesmo tempo por profissionais diferentes?
+              </p>
+            </div>
+
+            <div className={`px-5 py-3.5 border-t flex flex-col-reverse sm:flex-row items-stretch sm:items-center justify-end gap-2 ${
+              isDark ? 'border-slate-800 bg-slate-900/50' : 'border-slate-200 bg-slate-50'
+            }`}>
+              <button
+                type="button"
+                onClick={() => setConflitoSimultaneoPendente(null)}
+                className={`px-4 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                  isDark
+                    ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+                    : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-black'
+                }`}
+              >
+                Escolher outro horário
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const { dadosPendentes } = conflitoSimultaneoPendente;
+                  setConflitoSimultaneoPendente(null);
+                  onConfirmarAgendamento({ ...dadosPendentes, atendimentoSimultaneoConfirmado: true });
+                  onClose();
+                }}
+                className="px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-xs transition cursor-pointer"
+              >
+                Sim, confirmar simultâneo
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

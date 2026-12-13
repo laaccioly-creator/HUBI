@@ -977,13 +977,21 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                     )}
                   </div>
 
-                  {/* CARDS INTERATIVOS DE PRODUTOS SUGERIDOS */}
+                  {/* CARDS INTERATIVOS DE PRODUTOS / SERVIÇOS SUGERIDOS */}
                   {msg.produtosSugeridos && msg.produtosSugeridos.length > 0 && (
                     <div className="pl-9 pr-2 space-y-2 animate-in fade-in">
                       <span className={`text-[10px] font-bold uppercase tracking-wider block ${
                         isDark ? 'text-slate-400' : 'text-slate-600'
                       }`}>
-                        Produtos Recomendados:
+                        {msg.produtosSugeridos.every(
+                          (item) => String(item.tipo_item || '').toLowerCase() === 'servico'
+                        )
+                          ? 'Serviços Recomendados:'
+                          : msg.produtosSugeridos.some(
+                              (item) => String(item.tipo_item || '').toLowerCase() === 'servico'
+                            )
+                          ? 'Opções Encontradas:'
+                          : 'Produtos Recomendados:'}
                       </span>
                       <div className={`grid ${telaCheia ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3' : 'grid-cols-1'} gap-2.5`}>
                         {msg.produtosSugeridos.map(prod => {

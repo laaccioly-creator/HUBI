@@ -1686,7 +1686,8 @@ export const AgendaServicosLoja: React.FC = () => {
                       </div>
 
                       {/* Alerta Operacional de Material para Levar (Pedido Híbrido) */}
-                      {item.pedido?.levar_produto_no_atendimento === true &&
+                      {['agendado', 'confirmado', 'em_atendimento'].includes(item.status_agendamento) &&
+                        item.pedido?.levar_produto_no_atendimento === true &&
                         (item.itens_fisicos_levar?.length || 0) > 0 && (
                           <div className={`mt-1 px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold flex items-start gap-1.5 ${
                             isDark
@@ -1695,7 +1696,9 @@ export const AgendaServicosLoja: React.FC = () => {
                           }`}>
                             <span className="shrink-0">📦</span>
                             <span>
-                              Material para levar na visita (Pedido #{item.pedido.numero_pedido}):{' '}
+                              {item.modalidade_local === 'externo'
+                                ? `Material para levar na visita (Pedido #${item.pedido.numero_pedido}): `
+                                : `Produto para entregar no atendimento (Pedido #${item.pedido.numero_pedido}): `}
                               {item.itens_fisicos_levar!
                                 .map(
                                   (prod) =>
