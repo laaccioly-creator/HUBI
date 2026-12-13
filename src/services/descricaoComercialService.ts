@@ -40,6 +40,7 @@ export interface ParametrosDescricaoComercialProfissional {
   loja?: (Partial<Loja> & { id?: string; serper_api_key?: string | null; segmento?: string | null; sobre_loja?: string | null }) | null;
   canal?: CanalDescricaoComercial;
   forcarRegeneracao?: boolean;
+  snippetsWebExternos?: Array<{ titulo: string; snippet: string; fonte: string }>;
 }
 
 const TAMANHO_MINIMO_DESCRICAO_EXISTENTE = 350;
@@ -190,7 +191,7 @@ async function invocarGeminiDescricao(
 
   const requisicao = supabase.functions.invoke('gemini-proxy', {
     body: {
-      model: 'gemini-3.8-flash',
+      model: 'gemini-2.5-flash',
       action: 'generateContent',
       ...(lojaId ? { loja_id: lojaId } : {}),
       requestBody,
@@ -409,7 +410,8 @@ REGRAS ESTRITAS (PROIBIÇÃO ABSOLUTA — NÃO VIOLE):
       throw new Error('Não foi possível gerar a descrição do serviço com IA no momento.');
     }
 
-    if (textoServico.length < 650) {
+    const limiteMinimoExpansaoServico = params.canal === 'cadastro' ? 420 : 650;
+    if (textoServico.length < limiteMinimoExpansaoServico) {
       try {
         const promptExpansaoServico = `Expanda e enriqueça a apresentação do SERVIÇO abaixo para que ela fique entre 850 e 1.600 caracteres em TEXTO PURO (plain_text) e português do Brasil impecável (sem neologismos ou erros de digitação), mantendo EXATAMENTE as 4 seções (Abertura / Proposta de Valor, COMO FUNCIONA / ETAPAS DO ATENDIMENTO:, PRINCIPAIS BENEFÍCIOS: e RECOMENDAÇÕES E CUIDADOS:), SEM HTML, SEM Markdown (** ou ##) e PROIBINDO termos de produto físico ("Conteúdo da embalagem", "Envio", "Frete", "Embalagem reforçada", "Produto novo", "Nota fiscal de envio", "Marca", "Modelo", "Garantia de fábrica"):\n\n${blocoContextoServico}\n\nRASCUNHO ATUAL (${textoServico.length} caracteres):\n${textoServico}`;
         const textoExpandido = await invocarGeminiDescricao(
@@ -446,7 +448,9 @@ REGRAS ESTRITAS (PROIBIÇÃO ABSOLUTA — NÃO VIOLE):
 
   let snippetsValidados: string[] = [];
   try {
-    const resultadosWeb = await buscarEspecificacoesProdutoSerper(termoBusca, params.loja);
+    const resultadosWeb = Array.isArray(params.snippetsWebExternos)
+      ? params.snippetsWebExternos
+      : await buscarEspecificacoesProdutoSerper(termoBusca, params.loja);
     const filtrados = resultadosWeb
       .map((item) => {
         const avaliacao = calcularScoreEstritoModeloJev(nomeLimpo, `${item.titulo} ${item.snippet}`);
@@ -539,8 +543,9 @@ REGRAS ESTRITAS (NÃO VIOLE):
     throw new Error('Não foi possível gerar a descrição comercial com IA no momento.');
   }
 
-  // Se veio abaixo de 850 caracteres, solicita uma segunda passagem de expansão mantendo o layout plain_text
-  if (textoGerado.length < 850) {
+  // Se veio abaixo do limite mínimo para o canal, solicita uma segunda passagem de expansão mantendo o layout plain_text
+  const limiteMinimoExpansaoProduto = params.canal === 'cadastro' ? 450 : 850;
+  if (textoGerado.length < limiteMinimoExpansaoProduto) {
     try {
       const promptExpansao = `Expanda e enriqueça a descrição abaixo para que ela fique entre 1.150 e 1.850 caracteres em TEXTO PURO (plain_text), mantendo EXATAMENTE as mesmas seções (título de impacto, parágrafo introdutório, PRINCIPAIS DIFERENCIAIS:, ESPECIFICAÇÕES TÉCNICAS:, CONTEÚDO DA EMBALAGEM: e GARANTIA E ENVIO:), sem HTML, sem Markdown (** ou ##), sem links e sem inventar dados técnicos falsos:\n\n${blocoContexto}\n\nRASCUNHO ATUAL (${textoGerado.length} caracteres):\n${textoGerado}`;
       const textoExpandido = await invocarGeminiDescricao(

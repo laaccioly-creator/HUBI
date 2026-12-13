@@ -666,7 +666,7 @@ export const extrairProdutosDaResposta = (
 
   // Limpar conectivos ou pontuações suspensas que possam ter ficado no final
   textoLimpo = textoLimpo.replace(/\s+(e|ou|com|de|para|que)\s*$/i, '.').trim();
-  if (!/[.!?]$/.test(textoLimpo) && textoLimpo.length > 20) {
+  if (!/[.!?*)\]]$/.test(textoLimpo) && textoLimpo.length > 20) {
     textoLimpo = textoLimpo.replace(/[,;:\s]+$/, '') + '.';
   }
 
@@ -828,6 +828,15 @@ export const responderPerguntaClienteCatalogo = async (
     'sobre ele', 'tem foto dele', 'cade a foto dele', 'manda foto desse', 'ver esse'
   ];
   if (!produtoAlvo && ultimoProdutoSugerido && termosReferenciaAoUltimo.some(t => pNorm.includes(t))) {
+    produtoAlvo = ultimoProdutoSugerido;
+  }
+  if (
+    !produtoAlvo &&
+    ultimoProdutoSugerido &&
+    /\b(especificac|detalhe|mais\s+informa|caracteristica|ficha\s+tecnica|disponib|estoque|como\s+funciona|para\s+que\s+serve|compatib|voltagem|material|peso|dimens|garantia|tamanho|cor|cores|valor|preco)\b/i.test(
+      pNorm
+    )
+  ) {
     produtoAlvo = ultimoProdutoSugerido;
   }
 
@@ -1016,7 +1025,34 @@ export const responderPerguntaClienteCatalogo = async (
   // C. Entrega e Frete
   const termosEntrega = ['entrega', 'frete', 'entregar', 'taxa de entrega', 'retirada', 'retirar', 'buscar', 'onde fica', 'endereco'];
   if (termosEntrega.some(t => pNorm.includes(t))) {
-    return await formatarRespostaEntregaInteligente(contexto);
+    const respostaEntrega = await formatarRespostaEntregaInteligente(contexto);
+    if (produtoAlvo && /\b(disponib|estoque|pronta\s+entrega|tem\s+disponivel)\b/.test(pNorm)) {
+      const unidadeProd = (produtoAlvo.tipo_unidade || 'un').trim() || 'un';
+      const varsAtivas = produtoAlvo.tem_variacoes && Array.isArray(produtoAlvo.variacoes)
+        ? produtoAlvo.variacoes.filter((v) => v.ativo !== false)
+        : [];
+      let textoDisponibilidade = '';
+      if (varsAtivas.length > 0) {
+        const estoqueTotalVar = varsAtivas.reduce((acc, v) => acc + Math.max(0, Number(v.quantidade_estoque || 0)), 0);
+        const opcoesDisp = varsAtivas
+          .filter((v) => Number(v.quantidade_estoque || 0) > 0)
+          .slice(0, 8)
+          .map((v) => `${v.valor_variacao_1}${v.valor_variacao_2 ? ` / ${v.valor_variacao_2}` : ''} (${Number(v.quantidade_estoque)} ${unidadeProd})`);
+        textoDisponibilidade = estoqueTotalVar > 0
+          ? `O item **${produtoAlvo.nome}** está disponível em estoque (${estoqueTotalVar} ${unidadeProd} no total${opcoesDisp.length > 0 ? `: ${opcoesDisp.join(', ')}` : ''}).`
+          : `No momento o item **${produtoAlvo.nome}** está sem estoque disponível.`;
+      } else {
+        const saldoSimples = Number(produtoAlvo.quantidade_estoque || 0);
+        textoDisponibilidade = saldoSimples > 0
+          ? `O item **${produtoAlvo.nome}** está disponível em estoque (**${saldoSimples} ${unidadeProd}**).`
+          : `No momento o item **${produtoAlvo.nome}** está sem estoque disponível.`;
+      }
+      return {
+        texto: `${textoDisponibilidade}\n\n${respostaEntrega.texto}`,
+        produtosSugeridos: [produtoAlvo]
+      };
+    }
+    return respostaEntrega;
   }
 
   // D. Dúvidas sobre Embalagem Discreta e Sigilo
@@ -1148,9 +1184,9 @@ export const responderPerguntaClienteCatalogo = async (
   // 7. BUSCA PRELIMINAR DE PRODUTOS RECOMENDADOS (Fallback local)
   const produtosSugeridosPre = buscarProdutosPorIntencao(perguntaCorrigida, produtos, 3, produtosJaSugeridosIds, segmento);
 
-  // 8. CONSULTA À IA GENERATIVA GEMINI (SE HOUVER CHAVE CONFIGURADA)
+  // 8. CONSULTA À IA GENERATIVA GEMINI (VIA CHAVE LOCAL OU EDGE FUNCTION ZERO-TRUST)
   const apiKey = getGeminiApiKey(loja);
-  if (apiKey) {
+  if (apiKey || loja?.id) {
     try {
       const prodsRelevantes = buscarProdutosPorIntencao(perguntaCorrigida, produtos, 30, [], segmento);
       const catalogoMap = new Map<string, Produto>();
@@ -1191,23 +1227,71 @@ export const responderPerguntaClienteCatalogo = async (
         ? `CARRINHO ATUAL DO CLIENTE: ${resumoCarrinho.itens.map(i => `${i.quantidade}x ${i.nome}`).join(', ')} (Total: R$ ${resumoCarrinho.total.toFixed(2)})`
         : 'CARRINHO ATUAL DO CLIENTE: Vazio';
 
-      const infoProdutoAlvo = produtoAlvo ? `
+      let infoProdutoAlvo = '';
+      if (produtoAlvo) {
+        const catNomes = [
+          produtoAlvo.categoria_id ? categorias.find((c) => c.id === produtoAlvo.categoria_id)?.nome : undefined,
+          produtoAlvo.subcategoria_id ? categorias.find((c) => c.id === produtoAlvo.subcategoria_id)?.nome : undefined,
+          produtoAlvo.sub_subcategoria_id ? categorias.find((c) => c.id === produtoAlvo.sub_subcategoria_id)?.nome : undefined
+        ].filter((n): n is string => Boolean(n && n.trim()));
+        const trilhaCategoriaAlvo =
+          catNomes.length > 0 ? catNomes.join(' > ') : produtoAlvo.categoria?.nome || 'Geral';
+        const unidadeAlvo = (produtoAlvo.tipo_unidade || 'un').trim() || 'un';
+        const varsAtivasAlvo =
+          produtoAlvo.tem_variacoes && Array.isArray(produtoAlvo.variacoes)
+            ? produtoAlvo.variacoes.filter((v) => v.ativo !== false)
+            : [];
+        const estoqueAlvoTexto =
+          varsAtivasAlvo.length > 0
+            ? varsAtivasAlvo
+                .map(
+                  (v) =>
+                    `${v.valor_variacao_1}${v.valor_variacao_2 ? ` / ${v.valor_variacao_2}` : ''}: ${Number(
+                      v.quantidade_estoque || 0
+                    )} ${unidadeAlvo} (R$ ${Number(v.preco_venda_varejo || produtoAlvo.preco_venda_varejo || 0).toFixed(2)})`
+                )
+                .join(' | ')
+            : Number(produtoAlvo.quantidade_estoque || 0) > 0
+            ? `${Number(produtoAlvo.quantidade_estoque)} ${unidadeAlvo} disponíveis`
+            : 'Esgotado no momento';
+        const descricaoIntegralAlvo = sanitizarCaixaTexto(produtoAlvo.descricao || '').slice(0, 2500);
+        const formasEntregaNomes = formasEntrega
+          .filter((f) => f.ativo !== false)
+          .map((f) => f.nome)
+          .filter(Boolean);
+        const mpAtivoLoja = Boolean(loja.configuracoes_extras?.pagamentos_digitais?.mercado_pago?.ativo);
+        const pagamentosLoja = [
+          mpAtivoLoja ? 'Pix imediato' : 'Pix',
+          'Cartão de crédito e débito',
+          'Dinheiro'
+        ].join(', ');
+
+        infoProdutoAlvo = `
 PRODUTO ESPECÍFICO EM CONSULTA / DÚVIDA DO CLIENTE:
 - ID: "${produtoAlvo.id}"
 - Nome Exato: "${produtoAlvo.nome}"
-- Categoria: "${produtoAlvo.categoria?.nome || 'Geral'}"
-- Preço Normal: R$ ${Number(produtoAlvo.preco_venda_varejo || 0).toFixed(2)}
+- Categoria / Subcategoria: "${trilhaCategoriaAlvo}"
+${produtoAlvo.codigo_interno ? `- SKU: "${produtoAlvo.codigo_interno}"` : ''}
+${produtoAlvo.codigo_barras ? `- Código de Barras (EAN): "${produtoAlvo.codigo_barras}"` : ''}
+- Preço Varejo: R$ ${Number(produtoAlvo.preco_venda_varejo || 0).toFixed(2)}
 ${produtoAlvo.promocao_ativa && produtoAlvo.preco_promocional ? `- Preço Promocional Atual: R$ ${Number(produtoAlvo.preco_promocional).toFixed(2)} (OFERTA ESPECIAL ATIVA)` : ''}
-- Descrição: "${sanitizarCaixaTexto(produtoAlvo.descricao || '').slice(0, 140)}"
-${produtoAlvo.tem_variacoes && produtoAlvo.variacoes?.length ? `- Variações: ${produtoAlvo.variacoes.map(v => `${v.valor_variacao_1}${v.valor_variacao_2 ? ` / ${v.valor_variacao_2}` : ''}`).join(', ')}` : ''}
+${Number(produtoAlvo.preco_venda_atacado || 0) > 0 ? `- Preço Atacado (${produtoAlvo.qtd_minima_atacado || 1}+ ${unidadeAlvo}): R$ ${Number(produtoAlvo.preco_venda_atacado).toFixed(2)}` : ''}
+- Disponibilidade / Estoque Real na Loja: ${estoqueAlvoTexto}
+- Descrição Cadastrada na Loja: ${descricaoIntegralAlvo ? `"${descricaoIntegralAlvo}"` : '(Descrição curta/não detalhada no cadastro)'}
+- Condições Reais da Loja: Entrega/Retirada (${formasEntregaNomes.length > 0 ? formasEntregaNomes.join(', ') : 'combinar ao finalizar pedido'}) | Pagamentos (${pagamentosLoja})
 
-INSTRUÇÃO CRÍTICA PARA ESTE PRODUTO:
-Responda em no máximo 2 frases curtas dizendo o valor atual de R$ ${Number(produtoAlvo.preco_promocional || produtoAlvo.preco_venda_varejo || 0).toFixed(2)} e convide o cliente a tocar em "+ Adicionar" no card abaixo.
-OBRIGATÓRIO: Na última linha isolada adicione: [PRODUTOS_RECOMENDADOS: ${produtoAlvo.id}]
-` : '';
+INSTRUÇÃO CRÍTICA PARA RESPOSTA SOBRE ESTE PRODUTO:
+- Responda de forma clara, bem estruturada e objetiva (use tópicos curtos quando listar especificações).
+- Use PRIORITARIAMENTE os dados reais cadastrados na loja (preço, variações, disponibilidade em estoque, entrega e pagamentos).
+- Se o cliente pedir "mais informações", detalhes ou especificações técnicas que não estejam detalhadas na descrição cadastrada da loja, complemente com as **especificações técnicas oficiais conhecidas do produto/modelo/fabricante** (características principais, aplicações e compatibilidade), deixando explícito o que são especificações técnicas do modelo/equipamento.
+- NUNCA invente garantias extras, brindes, parcelamentos específicos ou prazos de entrega que não estejam nos dados reais da loja.
+- Convide o cliente a tocar em "+ Adicionar" no card abaixo caso deseje comprar.
+- OBRIGATÓRIO: Na última linha isolada adicione: [PRODUTOS_RECOMENDADOS: ${produtoAlvo.id}]
+`;
+      }
 
       const prompt = `
-Você é a **Rubi**, consultora visual da loja **${nomeLoja}** no catálogo online.
+Você é a **Rubi**, consultora visual e técnica da loja **${nomeLoja}** no catálogo online.
 ISOLAMENTO ESTRITO DE LOJA E SEGMENTO:
 - loja_id: "${loja.id}"
 - nome_loja: "${nomeLoja}"
@@ -1226,10 +1310,10 @@ ${infoProdutoAlvo}
 CATÁLOGO REAL DA LOJA ATIVA (${nomeLoja}):
 ${JSON.stringify(catalogoResumo)}
 
-🚨 REGRA DA VITRINE ASSISTIDA (CONSULTORA VISUAL):
-1. Responda sempre em texto curto e direto (no máximo 2 frases curtas).
+🚨 REGRAS DA CONSULTORA VISUAL:
+1. ${produtoAlvo ? 'Para dúvidas sobre o produto em foco, dê uma resposta completa, organizada em tópicos curtos quando necessário, sem cortar informações técnicas importantes.' : 'Responda de forma objetiva e direta (2 a 4 frases curtas).'}
 2. Diga saudações APENAS na primeira mensagem. A partir da segunda mensagem, vá direto ao ponto sem repetir saudações ou o nome do cliente.
-3. NUNCA diga que adicionou produtos sozinha ao carrinho. Quando o cliente buscar produtos ou recomendações, apresente os itens encontrados em até 2 frases e oriente o cliente a tocar em "+ Adicionar" nos cards exibidos abaixo.
+3. NUNCA diga que adicionou produtos sozinha ao carrinho. Quando o cliente buscar produtos ou recomendações, apresente os itens encontrados e oriente o cliente a tocar em "+ Adicionar" nos cards exibidos abaixo.
 4. Se algum item pedido NÃO existir em "CATÁLOGO REAL DA LOJA ATIVA", informe claramente que aquele item não está disponível no momento, sem inventar substitutos aleatórios.
 5. OBRIGATÓRIO: Quando apresentar produtos reais do catálogo da loja ativa, adicione na última linha isolada: [PRODUTOS_RECOMENDADOS: id1, id2].
 
@@ -1238,15 +1322,24 @@ PERGUNTA ATUAL DO CLIENTE:
 `;
 
       const requestBody = {
+        model: 'gemini-2.5-flash',
         contents: [{ parts: [{ text: prompt }] }],
-        generationConfig: { temperature: 0.25, maxOutputTokens: 120 }
+        generationConfig: {
+          temperature: 0.3,
+          maxOutputTokens: 1024,
+          thinkingConfig: { thinkingBudget: 0 }
+        }
       };
 
-      const resData = await executarRequisicaoGemini(apiKey, requestBody);
-      const respostaIA = resData?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (respostaIA && respostaIA.trim()) {
+      const resData = await executarRequisicaoGemini(apiKey || '', requestBody, loja.id);
+      const respostaIA = (resData?.candidates?.[0]?.content?.parts || [])
+        .filter((p: any) => !p?.thought && typeof p?.text === 'string')
+        .map((p: any) => p.text)
+        .join('')
+        .trim();
+      if (respostaIA) {
         const { textoLimpo, produtos: prodsSincronizados } = extrairProdutosDaResposta(
-          respostaIA.trim(),
+          respostaIA,
           produtos,
           produtoAlvo ? [produtoAlvo] : []
         );
@@ -1268,8 +1361,18 @@ PERGUNTA ATUAL DO CLIENTE:
     const precoNormal = Number(produtoAlvo.preco_venda_varejo || 0);
     const temPromocao = Boolean(produtoAlvo.promocao_ativa && produtoAlvo.preco_promocional && Number(produtoAlvo.preco_promocional) > 0);
     const precoFinal = temPromocao ? Number(produtoAlvo.preco_promocional) : precoNormal;
+    const unidadeAlvo = (produtoAlvo.tipo_unidade || 'un').trim() || 'un';
+    const estoqueTotal =
+      produtoAlvo.tem_variacoes && Array.isArray(produtoAlvo.variacoes)
+        ? produtoAlvo.variacoes
+            .filter((v) => v.ativo !== false)
+            .reduce((acc, v) => acc + Math.max(0, Number(v.quantidade_estoque || 0)), 0)
+        : Number(produtoAlvo.quantidade_estoque || 0);
+    const descResumo = sanitizarCaixaTexto(produtoAlvo.descricao || '').slice(0, 320);
 
-    const textoResposta = `O **${produtoAlvo.nome}** está saindo por **R$ ${precoFinal.toFixed(2)}**${temPromocao ? ' em oferta' : ''}. Deseja adicionar na sua cesta?`;
+    const textoResposta = `O **${produtoAlvo.nome}** está por **R$ ${precoFinal.toFixed(2)}**${temPromocao ? ' (oferta especial)' : ''} • ${
+      estoqueTotal > 0 ? `Disponível (${estoqueTotal} ${unidadeAlvo})` : 'Sem estoque no momento'
+    }.${descResumo ? `\n\n${descResumo}` : ''} Deseja adicionar na sua cesta?`;
 
     return {
       texto: textoResposta,

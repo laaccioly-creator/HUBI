@@ -11,18 +11,19 @@ const corsHeaders = {
 };
 
 const MODELOS_RAPIDOS_HOMOLOGADOS = [
-  "gemini-3.5-flash-lite",
-  "gemini-3.8-flash-lite",
-  "gemini-3.8-flash",
   "gemini-2.5-flash",
+  "gemini-2.5-flash-lite",
+  "gemini-2.0-flash",
 ] as const;
 
 const CONTENTS_TESTE_MINIMO = [
   { role: "user", parts: [{ text: "Responda apenas OK" }] },
 ];
 
-const TIMEOUT_CHAMADA_GOOGLE_MS = 4000;
+const TIMEOUT_CHAMADA_GOOGLE_MS = 7000;
 const TIMEOUT_HANDLER_GLOBAL_MS = 13500;
+const TTL_CACHE_CHAVE_LOJA_MS = 300_000;
+const cacheChaveLoja = new Map<string, { chave: string; expiraEm: number }>();
 
 interface ResultadoChamadaGoogle {
   ok: boolean;
@@ -91,6 +92,8 @@ function sanitizarPayloadParaModelo(
   // Preserva thinkingConfig no gemini-2.5-flash (ex: thinkingBudget: 0 para resposta em 3-5s); remove nos demais modelos
   if (!modelo.toLowerCase().includes("gemini-2.5-flash")) {
     delete genCfgAtual.thinkingConfig;
+  } else if (!ehTts && genCfgAtual.thinkingConfig === undefined) {
+    genCfgAtual.thinkingConfig = { thinkingBudget: 0 };
   }
 
   if (!ehTts) {
@@ -144,7 +147,8 @@ async function chamarGoogleGemini(
   const googleUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:${action}?key=${apiKey}`;
   let payloadAtual = sanitizarPayloadParaModelo(payloadBase, modelo);
   const temTools = Array.isArray(payloadAtual.tools) && payloadAtual.tools.length > 0;
-  const timeoutChamadaMs = temTools ? 9000 : TIMEOUT_CHAMADA_GOOGLE_MS;
+  const maxOut = Number((payloadAtual.generationConfig as Record<string, unknown> | undefined)?.maxOutputTokens || 0);
+  const timeoutChamadaMs = temTools ? 9000 : maxOut >= 768 ? 8500 : TIMEOUT_CHAMADA_GOOGLE_MS;
 
   try {
     let response = await fetchComTimeout(
@@ -391,8 +395,14 @@ serve(async (req: Request) => {
 
       let resolvedApiKey = apiKeyPayload;
 
-      // 1. Consulta rápida da chave BYOK (própria ou herdada da mesma organizacao_id)
+      // 1. Consulta rápida da chave BYOK (cache em memória TTL 5 min, própria ou herdada da mesma organizacao_id)
       etapaAtual = "buscando_chave_db";
+      if (!resolvedApiKey && lojaIdResolvido) {
+        const entradaCache = cacheChaveLoja.get(lojaIdResolvido);
+        if (entradaCache && entradaCache.expiraEm > Date.now()) {
+          resolvedApiKey = entradaCache.chave;
+        }
+      }
       if (!resolvedApiKey && lojaIdResolvido) {
         try {
           const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
@@ -440,6 +450,13 @@ serve(async (req: Request) => {
                     }
                   }
                 }
+              }
+
+              if (resolvedApiKey) {
+                cacheChaveLoja.set(lojaIdResolvido, {
+                  chave: resolvedApiKey,
+                  expiraEm: Date.now() + TTL_CACHE_CHAVE_LOJA_MS,
+                });
               }
             }
           }

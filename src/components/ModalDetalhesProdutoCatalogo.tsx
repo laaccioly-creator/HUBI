@@ -415,11 +415,11 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
 
       {/* Layout Salvatore: 2 colunas largas no Desktop, empilhado no Mobile */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-        {/* COLUNA ESQUERDA: Galeria (Miniaturas verticais + Foto principal 3:4 sem cortes) */}
-        <div className="lg:col-span-7 flex flex-col md:flex-row gap-3.5">
+        {/* COLUNA ESQUERDA: Galeria (Miniaturas verticais + Foto principal adaptativa sem cortes) */}
+        <div className="lg:col-span-7 flex flex-col md:flex-row gap-3.5 items-start">
           {/* Miniaturas Verticais Desktop */}
           {temMaisDeUmaFoto && (
-            <div className="hidden md:flex flex-col gap-2.5 w-20 shrink-0 max-h-[640px] overflow-y-auto pr-1 custom-scrollbar">
+            <div className="hidden md:flex flex-col gap-2.5 w-20 shrink-0 max-h-[540px] self-start overflow-y-auto pr-1 custom-scrollbar">
               {fotos.map((url, idx) => (
                 <button
                   key={`${url}-${idx}`}
@@ -438,16 +438,16 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
             </div>
           )}
 
-          {/* Foto Principal 3:4 */}
-          <div className="relative flex-1 aspect-[3/4] w-full rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 select-none shadow-xs flex items-center justify-center">
+          {/* Foto Principal Adaptativa (preserva altura em verticais e evita espaço vazio em quadradas/horizontais) */}
+          <div className="relative flex-1 w-full rounded-2xl overflow-hidden bg-slate-100 dark:bg-slate-900/60 border border-slate-200 dark:border-slate-800 select-none shadow-xs flex items-start justify-center self-start">
             {fotoAtiva ? (
               <img
                 src={fotoAtiva}
                 alt={`${produto.nome} - Foto ${fotoIdxSeguro + 1}`}
-                className="w-full h-full object-contain p-2 transition duration-300"
+                className="w-full h-auto max-h-[540px] object-contain p-2 transition duration-300"
               />
             ) : (
-              <div className="w-full h-full flex items-center justify-center p-4 text-slate-400 dark:text-slate-500">
+              <div className="w-full aspect-[4/3] max-h-[420px] flex items-center justify-center p-4 text-slate-400 dark:text-slate-500">
                 <span className="text-xs font-medium">Sem foto cadastrada</span>
               </div>
             )}

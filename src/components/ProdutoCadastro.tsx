@@ -2872,7 +2872,7 @@ export const ProdutoCadastro: React.FC = () => {
   // Aplicar dados retornados pela IA nos estados do produto
   const aplicarDadosSugeridosIA = async (
     dadosSugeridos: ProdutoSugeridoIA,
-    opcoes?: { preservarNome?: boolean; preservarDescricao?: boolean; preservarPrecos?: boolean }
+    opcoes?: { preservarNome?: boolean; preservarDescricao?: boolean; preservarPrecos?: boolean; pularClassificacaoJev?: boolean }
   ) => {
     const nomeExistente = nome.trim();
     const devePreservarNome = opcoes?.preservarNome ?? (nomeExistente.length > 0);
@@ -2990,8 +2990,8 @@ export const ProdutoCadastro: React.FC = () => {
           )
         : undefined;
 
-      // 2. Se não encontrou direta, solicita classificação ao Jev usando o nome exato do usuário
-      if (!catPrincipalEncontrada) {
+      // 2. Se não encontrou direta, solicita classificação ao Jev usando o nome exato do usuário (pulando no Estágio 1 parcial)
+      if (!catPrincipalEncontrada && !opcoes?.pularClassificacaoJev) {
         const tEtapa3 = performance.now();
         try {
           const catClassificada = await catalogJevService.classificarCategoriaLoja(
@@ -3166,10 +3166,14 @@ export const ProdutoCadastro: React.FC = () => {
           void aplicarDadosSugeridosIA(parcialEstagio1, {
             preservarNome: true,
             preservarDescricao: true,
-            preservarPrecos: devePreservarPrecos
+            preservarPrecos: devePreservarPrecos,
+            pularClassificacaoJev: true
           });
           setAnalisandoIA(false);
           setRedigindoDescricaoIA(true);
+        },
+        onEanDescoberto: (ean) => {
+          setCodigoBarras(prev => (prev.trim() ? prev : ean));
         }
       });
 

@@ -1080,8 +1080,12 @@ export const catalogJevService = {
       item => item.bloqueadoServico || item.scoreDeterministico < 0.30
     ).length;
 
+    const aprovadasDeterministicasFortes = preAvaliadas.filter(
+      item => !item.bloqueadoServico && item.scoreDeterministico >= 0.70
+    );
+
     const scoresJevMap = new Map<number, number>();
-    if (candidatas.length > 0) {
+    if (candidatas.length > 0 && aprovadasDeterministicasFortes.length < 10) {
       const questions: Record<string, PerguntaTypeSafe> = {};
       candidatas.forEach((item) => {
         questions[`f_${item.idx}`] = {
@@ -1109,7 +1113,7 @@ export const catalogJevService = {
           contextoJev,
           questions,
           'jev-latest',
-          1200
+          900
         );
 
         if (resultado?.answers) {

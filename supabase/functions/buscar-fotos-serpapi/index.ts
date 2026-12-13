@@ -11,6 +11,18 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
 };
 
+const TTL_CACHE_LOJA_SERPER_MS = 300_000;
+const cacheConfigLojaSerper = new Map<
+  string,
+  {
+    apiKey: string;
+    ramoAtividade: string;
+    especialidadeLoja: string;
+    sobreLoja: string;
+    expiraEm: number;
+  }
+>();
+
 const MAPA_SEGMENTOS_LOJA: Record<string, string> = {
   sexshop: "Sex Shop",
   moda: "Moda",
@@ -113,7 +125,7 @@ function montarQueryHierarquicaFotos(
     let countCampo = 0;
     const maxCampo = opts?.maxCampo ?? Infinity;
     for (const tok of tokens) {
-      if (complemento.length >= 8 || countCampo >= maxCampo) break;
+      if (complemento.length >= 4 || countCampo >= maxCampo) break;
       const norm = normalizarSemAcentos(tok);
       if (!norm || STOPWORDS_CONTEXTO_BUSCA.has(norm)) continue;
       if (opts?.ignorarGenericas && REGEX_CATEGORIA_GENERICA_BUSCA.test(norm)) continue;
@@ -282,7 +294,17 @@ serve(async (req: Request) => {
     const supabaseAdmin =
       supabaseUrl && serviceRoleKey ? createClient(supabaseUrl, serviceRoleKey) : null;
 
-    if (lojaId && supabaseAdmin && (!apiKey || !ramoAtividade || safeParam !== "off")) {
+    if (lojaId) {
+      const configEmCache = cacheConfigLojaSerper.get(lojaId);
+      if (configEmCache && configEmCache.expiraEm > Date.now()) {
+        if (!apiKey && configEmCache.apiKey) apiKey = configEmCache.apiKey;
+        if (!ramoAtividade && configEmCache.ramoAtividade) ramoAtividade = configEmCache.ramoAtividade;
+        if (!especialidadeLoja && configEmCache.especialidadeLoja) especialidadeLoja = configEmCache.especialidadeLoja;
+        if (!sobreLoja && configEmCache.sobreLoja) sobreLoja = configEmCache.sobreLoja;
+      }
+    }
+
+    if (lojaId && supabaseAdmin && (!apiKey || (!ramoAtividade && !safeParam))) {
       const { data: loja } = await supabaseAdmin
         .from("lojas")
         .select("id, organizacao_id, serper_api_key, configuracoes_extras, sobre_loja")
@@ -335,6 +357,16 @@ serve(async (req: Request) => {
       const espDb = String(extrasLoja?.perfil_negocio?.descricao_especialidade || "").trim();
       if (!especialidadeLoja && espDb) {
         especialidadeLoja = espDb;
+      }
+
+      if (loja) {
+        cacheConfigLojaSerper.set(lojaId, {
+          apiKey,
+          ramoAtividade,
+          especialidadeLoja,
+          sobreLoja,
+          expiraEm: Date.now() + TTL_CACHE_LOJA_SERPER_MS,
+        });
       }
     }
 
@@ -646,17 +678,25 @@ serve(async (req: Request) => {
 
     let results = filtrarERanquearImagens(serperData, queryFinal);
 
-    // Fallback inteligente no servidor: se a consulta ancorada entre aspas retornou 0 imagens,
-    // repete automaticamente mantendo a mesma ordem hierárquica sem aspas.
+    // Fallback inteligente no servidor: se a consulta ancorada entre aspas retornou menos de 6 imagens,
+    // complementa automaticamente mantendo a mesma ordem hierárquica sem aspas e mesclando sem duplicatas.
     if (
-      results.length === 0 &&
+      results.length < 6 &&
       queryFinal.includes('"') &&
       querySemAspas &&
       querySemAspas.toLowerCase() !== queryFinal.toLowerCase()
     ) {
       const consultaFallback = await consultarSerper(querySemAspas);
       if (!consultaFallback.erroResponse && consultaFallback.serperData) {
-        results = filtrarERanquearImagens(consultaFallback.serperData, querySemAspas);
+        const extras = filtrarERanquearImagens(consultaFallback.serperData, querySemAspas);
+        const urlsExistentes = new Set(results.map((r: any) => String(r?.url || r?.imageUrl || "")));
+        for (const item of extras) {
+          const urlItem = String(item?.url || item?.imageUrl || "");
+          if (!urlItem || urlsExistentes.has(urlItem)) continue;
+          urlsExistentes.add(urlItem);
+          results.push(item);
+          if (results.length >= num) break;
+        }
       }
     }
 

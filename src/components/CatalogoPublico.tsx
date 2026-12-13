@@ -3193,6 +3193,8 @@ Fico no aguardo da confirmação! ✨`;
   );
 
   const voltarInicioCatalogo = () => {
+    setProdutoDetalhesModal(null);
+    setCorInicialDetalhesModal(null);
     setCategoriaSelecionada('todas');
     setBusca('');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -3334,6 +3336,8 @@ Fico no aguardo da confirmação! ✨`;
     loja.lp_galeria_urls.some((u) => typeof u === 'string' && u.trim().length > 0);
 
   const voltarParaApresentacaoInicial = () => {
+    setProdutoDetalhesModal(null);
+    setCorInicialDetalhesModal(null);
     setCategoriaSelecionada('todas');
     setBusca('');
     setForcarVitrineCompleta(false);
@@ -3378,6 +3382,8 @@ Fico no aguardo da confirmação! ✨`;
           estaNaVitrine={false}
           onNavegarSecao={navegarSecaoApresentacao}
           onAbrirVitrineCompleta={() => {
+            setProdutoDetalhesModal(null);
+            setCorInicialDetalhesModal(null);
             setForcarVitrineCompleta(true);
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}
@@ -3565,7 +3571,12 @@ Fico no aguardo da confirmação! ✨`;
         {/* VERSÃO DESKTOP: CABEÇALHO ORIGINAL PRESERVADO INTEGRALMENTE */}
         <div className="hidden md:flex w-full items-center justify-between gap-4">
           {/* Identidade da Loja e Mensagem Institucional (Esquerda) */}
-          <div className="flex items-center gap-3 min-w-0 max-w-[50%] lg:max-w-[45%]">
+          <button
+            type="button"
+            onClick={voltarInicioCatalogo}
+            className="flex items-center gap-3 min-w-0 max-w-[50%] lg:max-w-[45%] text-left cursor-pointer bg-transparent border-0 p-0"
+            title={loja?.nome_fantasia ? `Voltar para a vitrine de ${loja.nome_fantasia}` : 'Voltar para a vitrine'}
+          >
             {loja?.url_logo ? (
               <img src={loja.url_logo} alt={loja.nome_fantasia} className="h-10 w-auto max-w-[180px] object-contain shrink-0 bg-transparent border-0 p-0" />
             ) : (
@@ -3591,7 +3602,7 @@ Fico no aguardo da confirmação! ✨`;
                 Bem-vindo ao catálogo da <strong className="font-bold text-slate-950 dark:text-white">{loja?.nome_fantasia || 'Hotamazon'}</strong>. Faça seus pedidos online aqui.
               </p>
             </div>
-          </div>
+          </button>
 
           {/* Cluster de Ações da Área do Cliente (Canto Superior Direito) */}
           <div className="flex items-center gap-2 shrink-0">
@@ -3818,6 +3829,8 @@ Fico no aguardo da confirmação! ✨`;
           profissionais={profissionaisEquipe}
           isDark={isDark}
           onAbrirVitrineCompleta={() => {
+            setProdutoDetalhesModal(null);
+            setCorInicialDetalhesModal(null);
             setForcarVitrineCompleta(true);
             window.scrollTo({ top: 0, behavior: 'smooth' });
           }}

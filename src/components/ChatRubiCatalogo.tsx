@@ -131,6 +131,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   const [inputTexto, setInputTexto] = useState<string>('');
   const [pensando, setPensando] = useState<boolean>(false);
   const [ultimoProdutoSugerido, setUltimoProdutoSugerido] = useState<Produto | null>(null);
+  const [produtoEmFoco, setProdutoEmFoco] = useState<Produto | null>(null);
   const [produtoModalDetalhe, setProdutoModalDetalhe] = useState<Produto | null>(null);
 
   // Nome do cliente e identificação
@@ -629,6 +630,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   const handleCloseModal = () => {
     pararEscutaEAudio();
     setAberto(false);
+    setProdutoEmFoco(null);
     if (onFecharExterno) onFecharExterno();
   };
 
@@ -672,8 +674,11 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     textoCapturadoRef.current = '';
 
     if (produtoAlvo) {
+      setProdutoEmFoco(produtoAlvo);
       setUltimoProdutoSugerido(produtoAlvo);
     }
+
+    const produtoAtivo = produtoAlvo !== undefined ? produtoAlvo : produtoEmFoco;
 
     const msgUsuario: MensagemChat = {
       id: Date.now().toString(),
@@ -691,8 +696,8 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
       const contextoAtualizado: ContextoLojaCatalogo = {
         ...contexto,
         nomeClienteAtual: nomeCliente,
-        ultimoProdutoSugerido: produtoAlvo || ultimoProdutoSugerido,
-        produtoConsultado: produtoAlvo || undefined,
+        ultimoProdutoSugerido: produtoAtivo || ultimoProdutoSugerido,
+        produtoConsultado: produtoAtivo || undefined,
         historicoMensagens: mensagens.slice(-6).map(m => ({
           autor: m.remetente === 'user' ? 'cliente' : 'rubi',
           texto: m.texto
@@ -767,9 +772,12 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
       ultimaMsgExternaProcessadaRef.current = mensagemExterna.id;
       setAberto(true);
       if (mensagemExterna.produto) {
+        setProdutoEmFoco(mensagemExterna.produto);
         setUltimoProdutoSugerido(mensagemExterna.produto);
+      } else {
+        setProdutoEmFoco(null);
       }
-      enviarMensagem(mensagemExterna.texto, mensagemExterna.produto);
+      enviarMensagem(mensagemExterna.texto, mensagemExterna.produto ?? null);
     }
   }, [mensagemExterna]);
 
@@ -788,26 +796,40 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   };
 
   // Perguntas Rápidas (Organizadas em 2 Linhas Fixas, sem scroll horizontal)
-  const duvidasRapidas = trabalhaComServicos
-    ? [
-        'Quais serviços vocês oferecem?',
-        'Como agendar um horário?',
-        'Quais profissionais atendem?',
-        'Quais as formas de pagamento?'
-      ]
-    : segmento === 'sexshop'
+  const duvidasRapidas = produtoEmFoco
+    ? produtoEmFoco.tipo_item === 'servico'
       ? [
-          'A embalagem é discreta?',
-          'Quais os produtos mais vendidos?',
-          'Como funciona a entrega?',
+          'Como funciona esse serviço?',
+          'Qual a duração e valor?',
+          'Como agendar um horário?',
           'Quais as formas de pagamento?'
         ]
       : [
-          'Como funciona o atacado?',
+          'Quais as especificações técnicas?',
+          'Tem disponibilidade e entrega?',
           'Quais as formas de pagamento?',
-          'Como funciona a entrega?',
-          'Como usar cupom de desconto?'
-        ];
+          'Como adicionar e comprar?'
+        ]
+    : trabalhaComServicos
+      ? [
+          'Quais serviços vocês oferecem?',
+          'Como agendar um horário?',
+          'Quais profissionais atendem?',
+          'Quais as formas de pagamento?'
+        ]
+      : segmento === 'sexshop'
+        ? [
+            'A embalagem é discreta?',
+            'Quais os produtos mais vendidos?',
+            'Como funciona a entrega?',
+            'Quais as formas de pagamento?'
+          ]
+        : [
+            'Como funciona o atacado?',
+            'Quais as formas de pagamento?',
+            'Como funciona a entrega?',
+            'Como usar cupom de desconto?'
+          ];
 
   return (
     <>
@@ -1087,7 +1109,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                 <button
                   key={idx}
                   type="button"
-                  onClick={() => enviarMensagem(duvida)}
+                  onClick={() => enviarMensagem(duvida, produtoEmFoco)}
                   disabled={pensando}
                   className={`px-2.5 py-1.5 rounded-xl text-[11px] font-semibold border transition text-center truncate cursor-pointer disabled:opacity-50 ${
                     isDark
@@ -1241,7 +1263,8 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                 onClick={() => {
                   const prod = produtoModalDetalhe;
                   setProdutoModalDetalhe(null);
-                  enviarMensagem(`Rubi, me explica melhor sobre o produto ${prod.nome}?`);
+                  setProdutoEmFoco(prod);
+                  enviarMensagem(`Rubi, me explica melhor sobre o produto ${prod.nome}?`, prod);
                 }}
                 className="w-full py-2.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-emerald-400 font-bold text-xs flex items-center justify-center gap-2 border border-emerald-500/30 transition cursor-pointer"
               >

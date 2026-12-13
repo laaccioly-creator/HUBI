@@ -43,6 +43,7 @@ import {
   type PayloadBase64IA
 } from '../utils/imageCompressor';
 import { obterTermoEspecificoTaxonomia } from '../utils/categoriasHierarquia';
+import { obterTokenSessaoCacheado } from './typesafeService';
 import { formatarDataLocal } from '../utils/dateTime';
 import { validarGtinGs1 } from '../utils/gdmMercadoLivreMapper';
 import {
@@ -868,22 +869,7 @@ async function invocarGeminiProxyDireto<T = any>(
   body: Record<string, unknown>,
   timeoutMs = 14000
 ): Promise<T> {
-  let token = supabaseAnonKey;
-  try {
-    const sessaoRes = await Promise.race([
-      supabase.auth.getSession(),
-      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 500))
-    ]);
-    const accessToken =
-      sessaoRes && typeof sessaoRes === 'object' && 'data' in sessaoRes
-        ? sessaoRes.data?.session?.access_token
-        : null;
-    if (accessToken && accessToken.trim()) {
-      token = accessToken.trim();
-    }
-  } catch {
-    // Segue imediatamente com supabaseAnonKey quando não há sessão auth.users
-  }
+  const token = await obterTokenSessaoCacheado(500);
 
   const controller = new AbortController();
   const timeoutId = window.setTimeout(() => controller.abort(), timeoutMs);
@@ -949,7 +935,7 @@ export const executarRequisicaoGemini = async (
     safetySettings: restRequestBody.safetySettings || SAFETY_SETTINGS_VAREJO
   };
 
-  const modeloDesejado = modelInBody || 'gemini-3.8-flash';
+  const modeloDesejado = modelInBody || 'gemini-2.5-flash';
 
   // 1. Resolver chave local/loja para chamada direta de baixa latência (1 salto direto à Google API)
   let chaveParaContingencia = (apiKey || '').trim() || getGeminiApiKey();
@@ -981,7 +967,7 @@ export const executarRequisicaoGemini = async (
   }
 
   if (modelos.length === 0) {
-    modelos = ['gemini-3.8-flash'];
+    modelos = ['gemini-2.5-flash'];
   }
 
   let primeiroErro: string | null = null;
@@ -1347,7 +1333,7 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido (sem tags markdown de código e se
   "categoria_sugerida": "Nome da categoria mais adequada",
   "preco_venda_estimado": 0.00,
   "preco_custo_estimado": 0.00,
-  "descricao": "Descrição comercial persuasiva e detalhada destacando benefícios, modo de uso e diferenciais para catálogo e WhatsApp",
+  "descricao": "Descrição comercial completa, persuasiva e estruturada em texto puro (sem markdown/HTML, 600 a 1200 caracteres) destacando benefícios, especificações técnicas principais, uso e diferenciais",
   "tipo_unidade": "UN",
   "codigo_barras": "",
   "peso_kg": 0.35,
@@ -1362,11 +1348,11 @@ Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 
 `;
 
   const requestBody = {
-    model: 'gemini-3.8-flash',
+    model: 'gemini-2.5-flash',
     contents: [{ parts: [{ text: promptInstrucao }] }],
     generationConfig: {
       temperature: 0.2,
-      maxOutputTokens: 4096,
+      maxOutputTokens: 1400,
       thinkingConfig: { thinkingBudget: 0 },
       responseMimeType: 'application/json'
     }
@@ -1392,7 +1378,7 @@ Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 
 
     const nomeIdentificado = parsed.nome || valor;
     let descricaoIdentificada = sanitizarDescricaoPlainText(parsed.descricao || '');
-    if (nomeIdentificado && descricaoEhGenericaOuCurta(descricaoIdentificada)) {
+    if (nomeIdentificado && (!descricaoIdentificada || descricaoIdentificada.trim().length < 180)) {
       try {
         const descProf = await gerarDescricaoComercialProfissional({
           nome: nomeIdentificado,
@@ -1960,50 +1946,6 @@ export const pesquisarFotosProdutoNaInternet = async (
           item.altura
         );
       }
-
-      // Complemento suave apenas quando a busca ancorada trouxe poucas fotos válidas (> 0 e < 6),
-      // mantendo exatamente o mesmo termo principal e hierarquia sem aspas.
-      if (fotos.length > 0 && fotos.length < 6 && termoBaseBusca) {
-        const resultadosComplementares = await buscarFotosGoogleImagesSerpApi(
-          termoBaseBusca,
-          serpApiKey,
-          {
-            lojaId: loja?.id,
-            numResultados: 20,
-            ramoAtividade: ramoEfetivo,
-            tipoItem,
-            especialidadeLoja: especialidadeEfetiva,
-            grupoNome: opcoesExtras?.grupoNome,
-            subcategoriaNome: opcoesExtras?.subcategoriaNome,
-            categoriaNome: opcoesExtras?.categoriaNome,
-            contextoCategoria: contextoCatLimpo || undefined,
-            ignorarCache: opcoesExtras?.ignorarCache,
-            desativarAspas: true
-          }
-        ).catch(() => []);
-        if (resultadosComplementares.length > 0) {
-          const filtradosComp = await catalogJevService
-            .filtrarFotosCompativeisComJev(
-              termoBaseBusca,
-              ramoEfetivo,
-              resultadosComplementares,
-              tipoItem
-            )
-            .catch(() => resultadosComplementares);
-          for (const item of filtradosComp) {
-            if (fotos.length >= 20) break;
-            registrarFoto(
-              item.urlOriginal,
-              item.titulo,
-              item.fonte || 'Google Imagens',
-              item.urlThumbnail,
-              item.urlOriginal,
-              item.largura,
-              item.altura
-            );
-          }
-        }
-      }
     } catch (err) {
       if (err instanceof SerpApiQuotaError || err instanceof SerpApiAuthError) {
         throw err;
@@ -2128,7 +2070,7 @@ async function invocarGeminiPreencherViaEdgeProxy(
   lojaId?: string
 ): Promise<GeminiProxyResponse> {
   return await invocarGeminiProxyDireto<GeminiProxyResponse>({
-    model: 'gemini-3.8-flash',
+    model: 'gemini-2.5-flash',
     action: 'generateContent',
     requestBody,
     loja_id: lojaId,
@@ -2458,6 +2400,7 @@ export const atualizarProdutoExistenteComIA = async (dados: {
   especialidadeLoja?: string;
   loja?: (Partial<Loja> & { id?: string; segmento?: string }) | null;
   onEstagio1Pronto?: (dadosParciais: ProdutoSugeridoIA) => void;
+  onEanDescoberto?: (ean: string) => void;
 }): Promise<ProdutoSugeridoIA> => {
   const tInicioPerf = performance.now();
   const tipoEfetivo: 'produto' | 'servico' =
@@ -2603,6 +2546,12 @@ export const atualizarProdutoExistenteComIA = async (dados: {
             categoriaNome: trilhaCompleta || categoriaLimpa || undefined,
             loja: dados.loja ?? undefined,
           })
+          .then((resEan) => {
+            if (resEan?.ean && validarGtinGs1(resEan.ean) && dados.onEanDescoberto) {
+              dados.onEanDescoberto(resEan.ean);
+            }
+            return resEan;
+          })
           .catch(() => null);
 
   const descricaoProfissionalPromise = precisaGerarDescricaoProfissional
@@ -2627,9 +2576,10 @@ export const atualizarProdutoExistenteComIA = async (dados: {
 
   const geminiPromise = (async (): Promise<RespostaGeminiPreencherIA | null> => {
     if (termoReferencia.length < 2) return null;
+    const modoPromptCompacto = precisaGerarDescricaoProfissional;
     const chaveCacheGemini = criarChaveCacheEscopada(
-      'hubi_gemini_texto_v26',
-      `${tipoEfetivo}::${termoReferencia}${sufixoVolumetriaCache}::${ramoEfetivo}::${trilhaCompleta}`,
+      'hubi_gemini_texto_v27',
+      `${tipoEfetivo}::${modoPromptCompacto ? 'min' : 'full'}::${termoReferencia}${sufixoVolumetriaCache}::${ramoEfetivo}::${trilhaCompleta}`,
       dados.loja?.id
     );
     const geminiEmCache = lerCacheHibridoSessao(cacheGeminiTextoPreencherMemoria, chaveCacheGemini);
@@ -2644,6 +2594,12 @@ export const atualizarProdutoExistenteComIA = async (dados: {
 
     const tGemini = performance.now();
     const termoLimpoContexto = limparTermoParaBuscaGoogle(termoReferencia) || termoReferencia;
+    const instrucaoDescricaoCurta = modoPromptCompacto
+      ? ''
+      : ehServico
+        ? `\n- "descricao_curta": texto acolhedor e consultivo focado em atendimento e experiência do cliente dentro do segmento da loja${ramoEfetivo ? ` ("${ramoEfetivo}")` : ''} e da subcategoria/grupo informado, em 3 a 4 bullet points curtos (máximo de 400 caracteres). PROIBIDO usar termos de produto físico como "embalagem", "envio", "frete", "nota fiscal", "marca", "modelo" ou "garantia de fábrica".`
+        : `\n- "descricao_curta": texto comercial objetivo e assertivo estritamente dentro do segmento da loja${ramoEfetivo ? ` ("${ramoEfetivo}")` : ''}, em 3 a 4 bullet points curtos destacando características reais e benefícios (máximo absoluto de 400 caracteres).`;
+
     const promptTexto = ehServico
       ? `Retorne EXCLUSIVAMENTE um JSON válido em pt-BR (com ortografia impecável, sem neologismos ou erros de digitação) para o SERVIÇO abaixo${ramoEfetivo ? ` (ramo de atividade da loja: "${ramoEfetivo}")` : ''}:
 SERVIÇO: "${termoReferencia}"
@@ -2657,8 +2613,7 @@ ${dados.duracaoMinutos && dados.duracaoMinutos > 0 ? `DURAÇÃO ESTIMADA: ${dado
 ${dados.localPrestacao ? `MODALIDADE: ${MAPA_LOCAL_ATENDIMENTO_IA[dados.localPrestacao]}` : ''}
 
 Campos obrigatórios do JSON:
-- "nome_padronizado": string limpa e profissional do serviço "${termoReferencia}".
-- "descricao_curta": texto acolhedor e consultivo focado em atendimento e experiência do cliente dentro do segmento da loja${ramoEfetivo ? ` ("${ramoEfetivo}")` : ''} e da subcategoria/grupo informado, em 3 a 4 bullet points curtos (máximo de 400 caracteres). PROIBIDO usar termos de produto físico como "embalagem", "envio", "frete", "nota fiscal", "marca", "modelo" ou "garantia de fábrica".
+- "nome_padronizado": string limpa e profissional do serviço "${termoReferencia}".${instrucaoDescricaoCurta}
 - "categoria_sugerida": categoria de serviço em pt-BR compatível com o ramo da loja.
 - "tipo_unidade": "un".
 - "peso_kg", "altura_cm", "largura_cm", "comprimento_cm": 0.`
@@ -2675,37 +2630,37 @@ ${trilhaCompleta && trilhaCompleta !== categoriaLimpa ? `HIERARQUIA COMPLETA: "$
 ${dados.codigoBarras ? `EAN: "${dados.codigoBarras}"` : ''}
 
 Campos obrigatórios do JSON:
-- "nome_padronizado": string limpa e comercial do modelo exato "${termoReferencia}" (sem inventar versões como Plus/Pro/Combo).
-- "descricao_curta": texto comercial objetivo e assertivo estritamente dentro do segmento da loja${ramoEfetivo ? ` ("${ramoEfetivo}")` : ''}, em 3 a 4 bullet points curtos destacando características reais e benefícios (máximo absoluto de 400 caracteres).
+- "nome_padronizado": string limpa e comercial do modelo exato "${termoReferencia}" (sem inventar versões como Plus/Pro/Combo).${instrucaoDescricaoCurta}
 - "categoria_sugerida": categoria comercial em pt-BR compatível com o ramo da loja.
 - "tipo_unidade": apenas a sigla curta de até 4 caracteres ("UN" | "KG" | "G" | "L" | "ML" | "M" | "CM" | "CX" | "PCT" | "KIT" | "PAR"), NUNCA descrição de embalagem ou volumetria (proibido "Frasco 250ml" ou "Unidade (250ml)").
 - "peso_kg", "altura_cm", "largura_cm", "comprimento_cm": números reais estimados da embalagem.`;
 
     try {
+      const schemaPropriedades: Record<string, { type: string }> = {
+        nome_padronizado: { type: 'STRING' },
+        ...(modoPromptCompacto ? {} : { descricao_curta: { type: 'STRING' } }),
+        categoria_sugerida: { type: 'STRING' },
+        tipo_unidade: { type: 'STRING' },
+        peso_kg: { type: 'NUMBER' },
+        altura_cm: { type: 'NUMBER' },
+        largura_cm: { type: 'NUMBER' },
+        comprimento_cm: { type: 'NUMBER' }
+      };
       const requestBody: Record<string, unknown> = {
         ...(contextoSistema ? { systemInstruction: { parts: [{ text: contextoSistema }] } } : {}),
         contents: [{ parts: [{ text: promptTexto }] }],
         safetySettings: SAFETY_SETTINGS_VAREJO,
         generationConfig: {
           temperature: 0.3,
-          maxOutputTokens: 450,
+          maxOutputTokens: modoPromptCompacto ? 220 : 450,
           thinkingConfig: {
             thinkingBudget: 0
           },
           responseMimeType: 'application/json',
           responseSchema: {
             type: 'OBJECT',
-            properties: {
-              nome_padronizado: { type: 'STRING' },
-              descricao_curta: { type: 'STRING' },
-              categoria_sugerida: { type: 'STRING' },
-              tipo_unidade: { type: 'STRING' },
-              peso_kg: { type: 'NUMBER' },
-              altura_cm: { type: 'NUMBER' },
-              largura_cm: { type: 'NUMBER' },
-              comprimento_cm: { type: 'NUMBER' }
-            },
-            required: ['nome_padronizado', 'descricao_curta']
+            properties: schemaPropriedades,
+            required: modoPromptCompacto ? ['nome_padronizado'] : ['nome_padronizado', 'descricao_curta']
           }
         }
       };
@@ -2713,7 +2668,7 @@ Campos obrigatórios do JSON:
       const resData = await invocarGeminiPreencherViaEdgeProxy(requestBody, dados.loja?.id);
       const rawText = resData?.candidates?.[0]?.content?.parts?.[0]?.text;
       console.log(
-        `%c[HUBI PERF ⏱️]%c [PREENCHER_IA] Gemini Proxy concluído em ${Math.round(performance.now() - tGemini)}ms (imagens desacopladas: ${jaPossuiImagens})`,
+        `%c[HUBI PERF ⏱️]%c [PREENCHER_IA] Gemini Proxy concluído em ${Math.round(performance.now() - tGemini)}ms (modelo: ${resData?.modeloUsado || 'padrao'} | tentativa: ${resData?.tentativaNumero ?? 1} | imagens desacopladas: ${jaPossuiImagens})`,
         'color: #0ea5e9; font-weight: bold;',
         'color: #38bdf8;'
       );
@@ -2755,11 +2710,15 @@ Campos obrigatórios do JSON:
     }
   );
 
+  const eanBloqueantePromise = dados.onEanDescoberto
+    ? Promise.resolve(null)
+    : eanSerperJevPromise;
+
   const [[contextoJev, unidadeJev], parsedIA, resultadoEanSerperJev, descricaoProfissionalGerada] =
     await Promise.all([
       estagio1Promise,
       geminiPromise,
-      eanSerperJevPromise,
+      eanBloqueantePromise,
       descricaoProfissionalPromise
     ]);
 
@@ -2776,7 +2735,7 @@ Campos obrigatórios do JSON:
   const dimsFallback = ehServico
     ? { peso_kg: 0, altura_cm: 0, largura_cm: 0, comprimento_cm: 0 }
     : !parsedIA?.peso_kg || !parsedIA?.altura_cm
-      ? await catalogJevService.estimarDimensoesComJev(termoReferencia, dados.categoriaNome, dados.descricao).catch(() => extrairDimensoesEPesoTexto(`${termoReferencia} ${dados.descricao || ''}`))
+      ? extrairDimensoesEPesoTexto(`${termoReferencia} ${dados.descricao || ''}`)
       : { peso_kg: 0.35, altura_cm: 10, largura_cm: 15, comprimento_cm: 20 };
 
   // Fonte única de precificação: Mediana do Radar de Preços (nunca chute separado do LLM)
@@ -3057,7 +3016,7 @@ Responda EXCLUSIVAMENTE em JSON válido no formato:
 {"ofertas":[{"loja":"Nome da Loja","titulo":"Título exato do anúncio","preco":149.90,"url":"https://..."}]}`;
 
   const requestBody: any = {
-    model: 'gemini-3.5-flash-lite',
+    model: 'gemini-2.5-flash-lite',
     tools: [{ google_search: {} }],
     contents: [{ parts: [{ text: prompt }] }],
     generationConfig: {
@@ -3071,7 +3030,7 @@ Responda EXCLUSIVAMENTE em JSON válido no formato:
       ? await invocarGeminiProxyDireto<any>(
           {
             loja_id: loja.id,
-            model: 'gemini-3.5-flash-lite',
+            model: 'gemini-2.5-flash-lite',
             tools: requestBody.tools,
             contents: requestBody.contents,
             generationConfig: requestBody.generationConfig,
@@ -3573,12 +3532,13 @@ ${blocoSnippets}`;
   const resData = await invocarGeminiProxyDireto<any>(
     {
       loja_id: lojaId,
-      model: 'gemini-3.5-flash-lite',
+      model: 'gemini-2.5-flash-lite',
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
         temperature: 0.1,
         maxOutputTokens: 1024,
-        responseMimeType: 'application/json'
+        responseMimeType: 'application/json',
+        thinkingConfig: { thinkingBudget: 0 }
       },
       safetySettings: SAFETY_SETTINGS_VAREJO
     },
@@ -3778,7 +3738,7 @@ Responda EXCLUSIVAMENTE em JSON válido no formato:
   const data = await invocarGeminiProxyDireto<any>(
     {
       loja_id: params.lojaId,
-      model: 'gemini-3.8-flash',
+      model: 'gemini-2.5-flash',
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
         temperature: 0.55,

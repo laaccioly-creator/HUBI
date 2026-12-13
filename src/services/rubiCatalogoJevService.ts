@@ -206,6 +206,16 @@ export const rubiCatalogoJevService = {
       return { intencao: 'rastreio_pedido', confianca: 0.98 };
     }
 
+    // 5.1. DÚVIDA TÉCNICA OU INFORMATIVA SOBRE PRODUTO EM CONSULTA
+    if (
+      contexto.produtoConsultado &&
+      /\b(mais\s+informa|especificac|detalhe|caracteristica|ficha\s+tecnica|como\s+funciona|para\s+que\s+serve|compatib|duvida\s+sobre\s+o\s+produto)\b/i.test(
+        tLower
+      )
+    ) {
+      return { intencao: 'duvida_produto', confianca: 0.96 };
+    }
+
     // 6. CONSULTA AO JEV PARA CASOS SUTIS COM ORÇAMENTO DE 800MS
     try {
       const criteria: Record<string, string> = {

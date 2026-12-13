@@ -62,7 +62,7 @@ async function invocarEdgeEspelharImagem(
     loja_id: string;
     produto_id?: string;
   },
-  timeoutMs = 16000
+  timeoutMs = 6000
 ): Promise<{ ok: boolean; status: number; data: any }> {
   const token = await obterTokenSessaoValido();
   const headers: Record<string, string> = {
@@ -101,7 +101,7 @@ async function baixarThumbnailEFazerUploadDireto(
   if (!urlThumb || !lojaId || !/^https?:\/\//i.test(urlThumb)) return null;
 
   const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), 10000);
+  const timer = window.setTimeout(() => ctrl.abort(), 4500);
   try {
     const resp = await fetch(urlThumb, { mode: 'cors', signal: ctrl.signal });
     if (!resp.ok) return null;

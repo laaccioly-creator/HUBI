@@ -3152,32 +3152,35 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
 
   // =========================================================================
   const aplicarSugestaoMobile = async (sugestao: ProdutoSugeridoIA, fotoUrl?: string) => {
-    // Localizar ou classificar categoria compatível da loja com Jev (System One)
+    // Localizar ou classificar categoria compatível da loja (match direto primeiro, Jev apenas como fallback)
     let categoriaMatchId = formData.categoriaId;
-    if (categorias.length > 0) {
-      const tEtapa3 = performance.now();
-      try {
-        const catClassificada = await catalogJevService.classificarCategoriaLoja(
-          { nome: sugestao.nome, descricao: sugestao.descricao },
-          categorias
-        );
-        if (catClassificada) {
-          categoriaMatchId = catClassificada.id;
-        } else if (sugestao.categoria_sugerida) {
-          const achouCat = categorias.find(c =>
-            c.nome.toLowerCase().includes(sugestao.categoria_sugerida!.toLowerCase())
+    if (categorias.length > 0 && !categoriaMatchId) {
+      const catSugeridaLower = (sugestao.categoria_sugerida || '').trim().toLowerCase();
+      const achouDireto = catSugeridaLower
+        ? categorias.find(
+            c =>
+              c.nome.toLowerCase() === catSugeridaLower ||
+              c.nome.toLowerCase().includes(catSugeridaLower) ||
+              catSugeridaLower.includes(c.nome.toLowerCase())
+          )
+        : undefined;
+      if (achouDireto) {
+        categoriaMatchId = achouDireto.id;
+      } else {
+        const tEtapa3 = performance.now();
+        try {
+          const catClassificada = await catalogJevService.classificarCategoriaLoja(
+            { nome: sugestao.nome, descricao: sugestao.descricao },
+            categorias
           );
-          if (achouCat) categoriaMatchId = achouCat.id;
+          if (catClassificada) {
+            categoriaMatchId = catClassificada.id;
+          }
+        } catch {
+          // Mantém categoria atual se Jev falhar
         }
-      } catch {
-        if (sugestao.categoria_sugerida) {
-          const achouCat = categorias.find(c =>
-            c.nome.toLowerCase().includes(sugestao.categoria_sugerida!.toLowerCase())
-          );
-          if (achouCat) categoriaMatchId = achouCat.id;
-        }
+        console.log(`[IA-Produto] Etapa 3: Jev TypeSafe em ${Math.round(performance.now() - tEtapa3)}ms`);
       }
-      console.log(`[IA-Produto] Etapa 3: Jev TypeSafe em ${Math.round(performance.now() - tEtapa3)}ms`);
     }
 
     let dadosRadarSugestao: DadosMercadoIA | null = null;

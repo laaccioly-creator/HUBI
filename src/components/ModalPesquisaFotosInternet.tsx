@@ -442,39 +442,37 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
         void identificarEBuscarPorFoto();
       }
     } else if (termoInicial) {
-      // Caso o nome já esteja preenchido, busca imediatamente em paralelo com eventual leitura da foto
-      const buscaInicialPromise = realizarBusca(termoInicial);
-
-      if (fotoReferencia && (payloadPronto || !fotoReferencia.startsWith('blob:'))) {
-        const identParalelaPromise = identificarTermoBuscaPorFotoIA(
-          fotoReferencia,
-          segmentoEfetivo,
-          loja,
-          termoInicial,
-          payloadPronto
-        ).catch(() => null);
-
-        void Promise.all([buscaInicialPromise, identParalelaPromise]).then(
-          async ([qtdInicial, ident]) => {
-            if (
-              !modalAbertoRef.current ||
-              analiseIniciadaRef.current !== chaveAnalise ||
-              usuarioEditouBuscaRef.current
-            ) {
-              return;
-            }
-            if (
-              qtdInicial === 0 &&
-              ident?.termoCompleto &&
-              ident.termoCompleto.toLowerCase() !== termoInicial.toLowerCase()
-            ) {
-              setTermoBusca(ident.termoCompleto);
-              termoSimplificadoIARef.current = ident.termoSimplificado || '';
-              await realizarBusca(ident.termoCompleto, ident.termoSimplificado);
-            }
+      // Caso o nome já esteja preenchido, busca imediatamente; só recorre ao Gemini Vision se não encontrar nenhuma foto
+      void realizarBusca(termoInicial).then(async (qtdInicial) => {
+        if (
+          qtdInicial === 0 &&
+          fotoReferencia &&
+          (payloadPronto || !fotoReferencia.startsWith('blob:')) &&
+          modalAbertoRef.current &&
+          analiseIniciadaRef.current === chaveAnalise &&
+          !usuarioEditouBuscaRef.current
+        ) {
+          const ident = await identificarTermoBuscaPorFotoIA(
+            fotoReferencia,
+            segmentoEfetivo,
+            loja,
+            termoInicial,
+            payloadPronto
+          ).catch(() => null);
+          if (
+            !modalAbertoRef.current ||
+            analiseIniciadaRef.current !== chaveAnalise ||
+            usuarioEditouBuscaRef.current
+          ) {
+            return;
           }
-        );
-      }
+          if (ident?.termoCompleto && ident.termoCompleto.toLowerCase() !== termoInicial.toLowerCase()) {
+            setTermoBusca(ident.termoCompleto);
+            termoSimplificadoIARef.current = ident.termoSimplificado || '';
+            await realizarBusca(ident.termoCompleto, ident.termoSimplificado);
+          }
+        }
+      });
     } else {
       setFotosEncontradas([]);
     }

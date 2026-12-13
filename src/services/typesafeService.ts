@@ -1,5 +1,48 @@
 import { supabase, supabaseFunctionsBaseUrl, supabaseAnonKey } from '../lib/supabase';
 
+const TTL_CACHE_TOKEN_SESSAO_MS = 10_000;
+let cacheTokenSessao: { token: string; expiraEm: number } | null = null;
+let promessaSessaoEmAndamento: Promise<string> | null = null;
+
+/**
+ * Obtém o Bearer token da sessão atual com cache de 10s e deduplicação in-flight,
+ * evitando chamadas repetidas e simultâneas a `supabase.auth.getSession()`.
+ */
+export async function obterTokenSessaoCacheado(timeoutMs = 500): Promise<string> {
+  if (cacheTokenSessao && cacheTokenSessao.expiraEm > Date.now()) {
+    return cacheTokenSessao.token;
+  }
+  if (promessaSessaoEmAndamento) {
+    return promessaSessaoEmAndamento;
+  }
+  promessaSessaoEmAndamento = (async () => {
+    let token = supabaseAnonKey;
+    try {
+      const sessaoRes = await Promise.race([
+        supabase.auth.getSession(),
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), timeoutMs))
+      ]);
+      const accessToken =
+        sessaoRes && typeof sessaoRes === 'object' && 'data' in sessaoRes
+          ? sessaoRes.data?.session?.access_token
+          : null;
+      if (accessToken && accessToken.trim()) {
+        token = accessToken.trim();
+      }
+    } catch {
+      // Operador sem sessão auth.users segue imediatamente com supabaseAnonKey
+    }
+    cacheTokenSessao = {
+      token,
+      expiraEm: Date.now() + TTL_CACHE_TOKEN_SESSAO_MS
+    };
+    return token;
+  })().finally(() => {
+    promessaSessaoEmAndamento = null;
+  });
+  return promessaSessaoEmAndamento;
+}
+
 export type TipoPerguntaTypeSafe = 'choice' | 'score' | 'noul';
 
 export interface PerguntaTypeSafe {
@@ -54,23 +97,7 @@ export const typesafeService = {
     timeoutMs: number = 5000
   ): Promise<ResultadoTypeSafe<T>> {
     const efetivoTimeoutMs = Math.min(Math.max(timeoutMs || 5000, 500), 5000);
-    let token = supabaseAnonKey;
-
-    try {
-      const sessaoRes = await Promise.race([
-        supabase.auth.getSession(),
-        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 300))
-      ]);
-      const accessToken =
-        sessaoRes && typeof sessaoRes === 'object' && 'data' in sessaoRes
-          ? sessaoRes.data?.session?.access_token
-          : null;
-      if (accessToken && accessToken.trim()) {
-        token = accessToken.trim();
-      }
-    } catch {
-      // Operador sem sessão auth.users segue imediatamente com supabaseAnonKey
-    }
+    const token = await obterTokenSessaoCacheado(300);
 
     const controller = new AbortController();
     const timeoutId = window.setTimeout(() => controller.abort(), efetivoTimeoutMs);

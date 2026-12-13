@@ -114,11 +114,22 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
   const ehModoEquipe = Boolean(produto.eh_combo || produto.modo_atendimento === 'equipe');
   const permiteEscalonamentoGerencia = produto.eh_combo ? true : produto.permite_escalonamento_gerencia !== false;
   const localConfigurado = produto.local_prestacao_servico || 'loja';
-  const ehLocalFixo = localConfigurado === 'loja' || localConfigurado === 'externo';
+  const permiteLoja = localConfigurado === 'loja' || localConfigurado === 'ambos';
+  const permiteDomicilio = localConfigurado === 'externo' || localConfigurado === 'ambos';
+  const podeEscolherLocal = permiteLoja && permiteDomicilio;
 
   const [modalidadeLocal, setModalidadeLocal] = useState<ModalidadeLocalPrestacao>(
-    localConfigurado === 'externo' ? 'externo' : 'loja'
+    !permiteLoja && permiteDomicilio ? 'externo' : 'loja'
   );
+
+  useEffect(() => {
+    if (!isOpen) return;
+    setModalidadeLocal(!permiteLoja && permiteDomicilio ? 'externo' : 'loja');
+  }, [isOpen, produto?.id, permiteLoja, permiteDomicilio]);
+
+  const passoProfissional = podeEscolherLocal ? 2 : 1;
+  const passoData = (podeEscolherLocal ? 1 : 0) + (ehModoEquipe ? 0 : 1) + 1;
+  const passoHorario = passoData + 1;
 
   // 2. Profissionais habilitados (apenas modo individual)
   const [profissionais, setProfissionais] = useState<UsuarioLoja[]>([]);
@@ -793,30 +804,12 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
         <div className="flex-1 overflow-y-auto overscroll-contain p-4 sm:p-5 space-y-5">
           
           {/* PASSO 1: LOCAL DE PRESTAÇÃO */}
-          <div>
-            <label className="text-sm sm:text-base font-bold uppercase text-slate-950 dark:text-white tracking-wide block mb-2">
-              1. Onde você deseja o atendimento?
-            </label>
+          {podeEscolherLocal ? (
+            <div>
+              <label className="text-sm sm:text-base font-bold uppercase text-slate-950 dark:text-white tracking-wide block mb-2">
+                1. Onde você deseja o atendimento?
+              </label>
 
-            {ehLocalFixo ? (
-              <div className={`p-3.5 rounded-2xl border flex items-center gap-3 ${
-                isDark ? 'bg-slate-900/50 border-slate-800' : 'bg-slate-50 border-slate-200'
-              }`}>
-                <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
-                  {modalidadeLocal === 'loja' ? <Building2 className="w-5 h-5" /> : <Home className="w-5 h-5" />}
-                </div>
-                <div>
-                  <span className="text-base font-bold text-slate-950 dark:text-white block">
-                    {modalidadeLocal === 'loja' ? 'Atendimento Presencial na Loja' : 'Atendimento a Domicílio (Externo)'}
-                  </span>
-                  <span className="text-sm text-slate-800 dark:text-slate-200 block">
-                    {modalidadeLocal === 'loja'
-                      ? 'O serviço será realizado no endereço físico da nossa loja.'
-                      : 'O profissional comparecerá no endereço que você cadastrar no pedido.'}
-                  </span>
-                </div>
-              </div>
-            ) : (
               <div className="grid grid-cols-2 gap-2.5">
                 <button
                   type="button"
@@ -833,7 +826,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                     <Building2 className="w-5 h-5" />
                     {modalidadeLocal === 'loja' && <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />}
                   </div>
-                  <span className="text-base font-bold block">Na Loja</span>
+                  <span className="text-base font-bold block">Atendimento Presencial na Loja</span>
                   <span className="text-xs sm:text-sm text-slate-800 dark:text-slate-200">Atendimento no estabelecimento</span>
                 </button>
 
@@ -852,12 +845,32 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
                     <Home className="w-5 h-5" />
                     {modalidadeLocal === 'externo' && <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />}
                   </div>
-                  <span className="text-base font-bold block">A Domicílio</span>
+                  <span className="text-base font-bold block">Atendimento em Domicílio</span>
                   <span className="text-xs sm:text-sm text-slate-800 dark:text-slate-200">No endereço de sua escolha</span>
                 </button>
               </div>
-            )}
-          </div>
+            </div>
+          ) : (
+            <div className={`p-3.5 rounded-2xl border flex items-center gap-3 ${
+              isDark ? 'bg-slate-900/50 border-slate-800' : 'bg-slate-50 border-slate-200'
+            }`}>
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
+                {permiteLoja && !permiteDomicilio ? <Building2 className="w-5 h-5" /> : <Home className="w-5 h-5" />}
+              </div>
+              <div>
+                <span className="text-base font-bold text-slate-950 dark:text-white block">
+                  {permiteLoja && !permiteDomicilio
+                    ? 'Atendimento exclusivamente presencial na loja'
+                    : 'Atendimento exclusivamente em domicílio'}
+                </span>
+                <span className="text-sm text-slate-800 dark:text-slate-200 block">
+                  {permiteLoja && !permiteDomicilio
+                    ? 'Este serviço é realizado apenas em nosso endereço físico.'
+                    : 'Este serviço é realizado no endereço informado por você.'}
+                </span>
+              </div>
+            </div>
+          )}
 
           {/* PASSO 2: SELEÇÃO DE PROFISSIONAL (OU INFORMATIVO DE EQUIPE AUTOMÁTICA) */}
           {ehModoEquipe ? (
@@ -895,7 +908,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
           ) : (
             <div>
               <label className="text-sm sm:text-base font-bold uppercase text-slate-950 dark:text-white tracking-wide block mb-2">
-                2. Com qual profissional?
+                {passoProfissional}. Com qual profissional?
               </label>
 
             {carregandoProfissionais ? (
@@ -1002,7 +1015,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <label className="text-sm sm:text-base font-bold uppercase tracking-wide text-slate-950 dark:text-white flex items-center gap-1.5">
                   <Sparkles className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span>{ehModoEquipe ? '2A. Data do Evento (Obrigatória)' : '3A. Data do Evento (Obrigatória)'}</span>
+                  <span>{`${passoData}A. Data do Evento (Obrigatória)`}</span>
                 </label>
                 {dataEvento && (
                   <span className={`text-sm font-extrabold ${isDark ? 'text-white' : 'text-slate-950'}`}>
@@ -1072,12 +1085,8 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
             <div className="flex items-center justify-between gap-2 mb-2 flex-wrap">
               <label className="text-sm sm:text-base font-bold uppercase tracking-wide text-slate-950 dark:text-white">
                 {exigeDataEvento
-                  ? ehModoEquipe
-                    ? '2B. Escolha livre da Data de Início'
-                    : '3B. Escolha livre da Data de Início'
-                  : ehModoEquipe
-                    ? '2. Escolha o dia'
-                    : '3. Escolha o dia'}
+                  ? `${passoData}B. Escolha livre da Data de Início`
+                  : `${passoData}. Escolha o dia`}
               </label>
               <span className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
                 {formatarDataPtBr(dataSelecionada)}
@@ -1151,7 +1160,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
             <div className="flex items-center justify-between mb-2 gap-2 flex-wrap">
               <label className="text-sm sm:text-base font-bold uppercase text-slate-950 dark:text-white tracking-wide flex items-center gap-1.5">
                 <Clock className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                <span>{ehModoEquipe ? '3. Horário de Início' : '4. Horário Disponível'}</span>
+                <span>{ehModoEquipe ? `${passoHorario}. Horário de Início` : `${passoHorario}. Horário Disponível`}</span>
               </label>
               <span className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 text-right">
                 {ehModoEquipe && resumoMultiDias.ehMultiDias ? (

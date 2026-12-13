@@ -186,7 +186,7 @@ export const montarContextoHierarquicoBusca = (
 
     let adicionadosNesteCampo = 0;
     const maxCampo = opcoes?.maxTokensCampo ?? Infinity;
-    const maxTotal = opcoes?.maxTotalComplemento ?? 8;
+    const maxTotal = opcoes?.maxTotalComplemento ?? 4;
 
     for (const tok of tokens) {
       if (destinoTokens.length >= maxTotal || adicionadosNesteCampo >= maxCampo) break;
@@ -204,15 +204,15 @@ export const montarContextoHierarquicoBusca = (
   const tokensComplementares: string[] = [];
 
   // 2º: Grupo (sub_subcategoria)
-  adicionarCandidato(contexto.grupoNome, tokensComplementares, { maxTotalComplemento: 8 });
+  adicionarCandidato(contexto.grupoNome, tokensComplementares, { maxTotalComplemento: 4 });
 
   // 3º: Subcategoria
-  adicionarCandidato(contexto.subcategoriaNome, tokensComplementares, { maxTotalComplemento: 8 });
+  adicionarCandidato(contexto.subcategoriaNome, tokensComplementares, { maxTotalComplemento: 4 });
 
   // 4º: Categoria (ignorando rótulos estruturais genéricos)
   adicionarCandidato(contexto.categoriaNome, tokensComplementares, {
     ignorarGenericas: true,
-    maxTotalComplemento: 8
+    maxTotalComplemento: 4
   });
 
   // Fallback legado quando não há campos individuais mas veio trilha/contextoCategoria
@@ -224,7 +224,7 @@ export const montarContextoHierarquicoBusca = (
   ) {
     adicionarCandidato(contexto.contextoCategoria, tokensComplementares, {
       ignorarGenericas: true,
-      maxTotalComplemento: 8
+      maxTotalComplemento: 4
     });
   }
 
@@ -232,12 +232,12 @@ export const montarContextoHierarquicoBusca = (
   const segmentoCurto = extrairRamoCurtoLoja(contexto.segmentoLoja);
   adicionarCandidato(segmentoCurto, tokensComplementares, {
     ignorarGenericas: true,
-    maxTotalComplemento: 8
+    maxTotalComplemento: 4
   });
   adicionarCandidato(contexto.especialidadeLoja, tokensComplementares, {
     ignorarGenericas: true,
     maxTokensCampo: 3,
-    maxTotalComplemento: 8
+    maxTotalComplemento: 4
   });
 
   return tokensComplementares.join(' ').trim();
@@ -1038,9 +1038,7 @@ export const buscarFotosGoogleImagesSerpApi = async (
   } else if (ramoCurto) {
     params.set('ramo_atividade', ramoCurto);
   }
-  if (safeOff) {
-    params.set('safe', 'off');
-  }
+  params.set('safe', safeOff ? 'off' : 'active');
 
   // =========================================================================
   // MÉTODO 1: Proxy local de desenvolvimento (/api/buscar-fotos-serpapi)
@@ -1125,7 +1123,7 @@ export const buscarFotosGoogleImagesSerpApi = async (
           ancorar_aspas: !opcoes?.desativarAspas,
           tipo_item: tipoItem,
           ramo_atividade: ramoCurto || ramoAtividade || undefined,
-          safe: safeOff ? 'off' : undefined,
+          safe: safeOff ? 'off' : 'active',
           serpApiKey: chaveLimpa,
           api_key: chaveLimpa,
           loja_id: lojaId || undefined,
@@ -1184,26 +1182,12 @@ export const buscarFotosGoogleImagesSerpApi = async (
       return fotos;
     }
 
-    // Fallback Automático #1: Se a busca com "${termoPrincipal}" entre aspas retornou 0 fotos,
-    // dispara segunda consulta mantendo a mesma ordem hierárquica sem aspas.
-    if (!opcoes?.desativarAspas && querySemAspas && querySemAspas.toLowerCase() !== queryFinal.toLowerCase()) {
-      logSerpAviso(`[FALLBACK SEM ASPAS] "${queryFinal}" retornou 0 fotos. Tentando sem aspas: "${querySemAspas}"...`);
-      const fotosSemAspas = await buscarFotosGoogleImagesSerpApi(termo, chaveLimpa, {
-        ...opcoes,
-        desativarAspas: true
-      });
-      if (fotosSemAspas && fotosSemAspas.length > 0) {
-        salvarCacheSerp(chaveCache, fotosSemAspas);
-        return fotosSemAspas;
-      }
-    }
-
-    // Fallback Automático #2: Apenas se já tentou sem aspas e o termo era extenso (> 4 palavras), tenta termo enxuto
+    // Fallback Automático Enxuto: quando mesmo o servidor (com + sem aspas) não trouxe resultados e o termo era extenso (> 4 palavras)
     const termoBaseLimpo = limparTermoParaBuscaGoogle(termoLimpoParaEdge || termo);
     const palavrasTermoBase = termoBaseLimpo.split(/\s+/).filter(Boolean);
     const termoEnxuto = extrairTermoEnxutoBusca(termoBaseLimpo, 4);
     if (
-      opcoes?.desativarAspas &&
+      !opcoes?.desativarAspas &&
       palavrasTermoBase.length > 4 &&
       termoEnxuto &&
       termoEnxuto.toLowerCase() !== termoBaseLimpo.toLowerCase()
