@@ -1022,7 +1022,7 @@ export const ProdutosEstoque: React.FC = () => {
   };
 
   return (
-    <div className={`h-full w-full overflow-hidden select-none ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'}`}>
+    <div className={`h-full md:h-auto md:min-h-full w-full overflow-hidden md:overflow-visible select-none ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'}`}>
       {/* 1. VISUALIZAÇÃO MOBILE EXCLUSIVA (TELAS 001 A 020) */}
       <div className="block md:hidden h-full overflow-hidden">
         <ProdutosMobile
@@ -1044,7 +1044,7 @@ export const ProdutosEstoque: React.FC = () => {
       </div>
 
       {/* 2. VISUALIZAÇÃO DESKTOP (UNIFICADA COM DESIGN SYSTEM) */}
-      <div className={`hidden md:flex flex-col h-full overflow-hidden font-sans ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'}`}>
+      <div className={`hidden md:flex flex-col min-h-full w-full font-sans ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'}`}>
         {/* Header Superior */}
         <div className={`p-4 md:p-6 border-b space-y-4 backdrop-blur ${isDark ? 'border-slate-800 bg-[#08131A]' : 'border-slate-300 bg-slate-100'}`}>
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
@@ -1388,8 +1388,8 @@ export const ProdutosEstoque: React.FC = () => {
         </div>
       </div>
 
-      {/* Grid / Tabela de Produtos com cabeçalho fixo no scroll */}
-      <div className="flex-1 min-h-0 overflow-hidden p-4 md:p-6 flex flex-col">
+      {/* Grid / Tabela de Produtos no fluxo principal da página */}
+      <div className="flex-1 p-4 md:p-6 flex flex-col">
         {carregando ? (
           <div className={`text-center py-16 text-sm leading-relaxed ${isDark ? 'text-slate-300' : 'text-black'}`}>Carregando estoque...</div>
         ) : produtosFiltrados.length === 0 ? (
@@ -1405,18 +1405,18 @@ export const ProdutosEstoque: React.FC = () => {
             </Link>
           </div>
         ) : (
-          <div className={`flex-1 min-h-0 rounded-2xl shadow-sm overflow-y-auto overflow-x-auto ${isDark ? 'bg-[#08131A] border-2 border-slate-400' : 'bg-slate-100 border-2 border-slate-300'}`}>
-            <table className={`w-full text-left text-xs border-collapse ${isDark ? 'text-white' : 'text-black'}`}>
+          <div className={`rounded-2xl shadow-sm overflow-x-auto lg:overflow-clip ${isDark ? 'bg-[#08131A] border-2 border-slate-400' : 'bg-slate-100 border-2 border-slate-300'}`}>
+            <table className={`w-full table-fixed text-left text-xs border-collapse ${isDark ? 'text-white' : 'text-black'}`}>
               <thead className={`sticky top-0 z-20 shadow-xs border-b uppercase text-[10px] tracking-wider font-extrabold ${isDark ? 'bg-[#000000] text-white border-slate-700' : 'bg-white text-black border-slate-300'}`}>
                 <tr>
-                  <th className="p-3.5">Produto</th>
-                  <th className="p-3.5">Categoria</th>
-                  <th className="p-3.5">Varejo</th>
-                  {atacadoLojaAtivo && <th className="p-3.5">Atacado</th>}
-                  <th className="p-3.5">Estoque Atual</th>
-                  <th className="p-3.5 text-center">Ativo</th>
-                  <th className="p-3.5 text-center">Catálogo</th>
-                  <th className="p-3.5 text-right">Ações</th>
+                  <th className="pl-4 pr-2.5 py-3">Produto</th>
+                  <th className="px-2.5 py-3 w-[136px] xl:w-[160px]">Categoria</th>
+                  <th className="px-2.5 py-3 w-[92px] xl:w-[104px] whitespace-nowrap">Varejo</th>
+                  {atacadoLojaAtivo && <th className="px-2.5 py-3 w-[112px] xl:w-[128px] whitespace-nowrap">Atacado</th>}
+                  <th className="px-2.5 py-3 w-[192px] xl:w-[214px]">Estoque Atual</th>
+                  <th className="px-2 py-3 w-[68px] xl:w-[76px] text-center">Ativo</th>
+                  <th className="px-2 py-3 w-[78px] xl:w-[86px] text-center whitespace-nowrap">Catálogo</th>
+                  <th className={`pl-2.5 pr-4 py-3 text-right whitespace-nowrap ${mlConectado || shopeeConectada ? 'w-[180px] xl:w-[198px]' : 'w-[144px] xl:w-[160px]'}`}>Ações</th>
                 </tr>
               </thead>
               <tbody className={`divide-y ${isDark ? 'divide-slate-800 bg-[#000000]' : 'divide-slate-200 bg-white'}`}>
@@ -1467,7 +1467,7 @@ export const ProdutosEstoque: React.FC = () => {
 
                     return (
                       <tr key={produto.id} className={`transition group ${isDark ? 'hover:bg-slate-900/60' : 'hover:bg-slate-50'}`}>
-                        <td className="p-3.5">
+                        <td className="pl-4 pr-2.5 py-3 align-middle">
                           <div
                             onClick={() => setProdutoDetalhes(produto)}
                             className="flex items-center gap-3 cursor-pointer group/prod select-none"
@@ -1491,9 +1491,9 @@ export const ProdutosEstoque: React.FC = () => {
                                 <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
                               </div>
                             )}
-                            <div className="min-w-0">
+                            <div className="min-w-0 flex-1">
                               <div className="flex items-center gap-1.5 flex-wrap">
-                                <span className={`font-semibold text-base leading-snug group-hover/prod:underline transition truncate ${isDark ? 'text-white group-hover/prod:text-emerald-400' : 'text-black group-hover/prod:text-emerald-700'}`}>
+                                <span className={`font-semibold text-sm leading-snug line-clamp-2 break-words group-hover/prod:underline transition ${isDark ? 'text-white group-hover/prod:text-emerald-400' : 'text-black group-hover/prod:text-emerald-700'}`}>
                                   {produto.nome}
                                 </span>
                                 {produto.exclusivo_combo && (
@@ -1612,25 +1612,29 @@ export const ProdutosEstoque: React.FC = () => {
                         </td>
 
                         <td
-                          className={`p-3.5 font-bold ${isDark ? 'text-slate-200' : 'text-black'}`}
+                          className={`px-2.5 py-3 font-bold align-middle ${isDark ? 'text-slate-200' : 'text-black'}`}
                           title={categoriaCaminhoCompleto}
                         >
-                          {categoriaUltimoNivel}
+                          <span className="line-clamp-2 break-words text-xs leading-snug">{categoriaUltimoNivel}</span>
                         </td>
 
-                        <td className={`p-3.5 font-extrabold font-mono ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                        <td className={`px-2.5 py-3 font-extrabold font-mono whitespace-nowrap align-middle ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
                           {formatarMoeda(produto.preco_venda_varejo)}
                         </td>
 
                         {atacadoLojaAtivo && (
-                          <td className={`p-3.5 font-bold font-mono ${isDark ? 'text-white' : 'text-black'}`}>
+                          <td className={`px-2.5 py-3 font-bold font-mono align-middle ${isDark ? 'text-white' : 'text-black'}`}>
                             {produto.tipo_item === 'servico' ? (
                               <span className={isDark ? 'text-slate-500' : 'text-slate-400'}>-</span>
                             ) : produto.preco_venda_atacado ? (
-                              <span className="font-bold font-mono">
-                                {formatarMoeda(produto.preco_venda_atacado)}{' '}
-                                <span className={`text-sm font-sans ${isDark ? 'text-slate-300' : 'text-black'}`}>({produto.qtd_minima_atacado}+ un)</span>
-                              </span>
+                              <div className="leading-tight">
+                                <span className="font-bold font-mono whitespace-nowrap">
+                                  {formatarMoeda(produto.preco_venda_atacado)}
+                                </span>
+                                <span className={`block text-[11px] font-sans font-medium leading-tight ${isDark ? 'text-slate-300' : 'text-slate-600'}`}>
+                                  ({produto.qtd_minima_atacado}+ un)
+                                </span>
+                              </div>
                             ) : (
                               <span className={isDark ? 'text-slate-500' : 'text-slate-400'}>-</span>
                             )}
@@ -1638,11 +1642,11 @@ export const ProdutosEstoque: React.FC = () => {
                         )}
 
                         {/* Estoque Atual e Botões de Ação Padronizados */}
-                        <td className="p-3.5">
+                        <td className="px-2.5 py-3 align-middle">
                           {produto.tipo_item === 'servico' ? (
-                            <div className="flex items-center gap-1.5 whitespace-nowrap">
+                            <div className="flex flex-wrap items-center gap-1">
                               <span
-                                className={`px-2.5 py-1 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 shrink-0 ${
+                                className={`px-2 py-0.5 rounded-xl text-[11px] font-bold inline-flex items-center gap-1 shrink-0 ${
                                   isDark
                                     ? 'bg-slate-800/60 text-slate-400 border border-slate-700/80'
                                     : 'bg-slate-100 text-slate-500 border border-slate-200'
@@ -1652,9 +1656,9 @@ export const ProdutosEstoque: React.FC = () => {
                               </span>
                             </div>
                           ) : (
-                            <div className="flex items-center gap-1.5 whitespace-nowrap">
+                            <div className="flex flex-wrap items-center gap-1">
                               <span
-                                className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 ${
+                                className={`px-2 py-0.5 rounded-xl text-[11px] font-extrabold inline-flex items-center gap-1 shrink-0 ${
                                   estoqueQtd <= 0
                                     ? isDark ? 'bg-rose-500/20 text-rose-400 border border-rose-500/40' : 'bg-rose-50 text-rose-700 border-2 border-rose-300'
                                     : estoqueBaixo
@@ -1673,7 +1677,7 @@ export const ProdutosEstoque: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => setProdutoEstoqueAlvo(produto)}
-                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold transition flex items-center gap-1 cursor-pointer shadow-xs shrink-0 ${
+                                  className={`px-1.5 py-1 rounded-lg text-[10px] font-bold transition flex items-center gap-1 cursor-pointer shadow-xs shrink-0 ${
                                     isDark
                                       ? 'bg-[#000000] hover:bg-slate-900 border border-emerald-500/50 text-emerald-400'
                                       : 'bg-white hover:bg-slate-50 border-2 border-emerald-300 text-emerald-800'
@@ -1690,7 +1694,7 @@ export const ProdutosEstoque: React.FC = () => {
                                 <button
                                   type="button"
                                   onClick={() => setProdutoGradeModal(produto)}
-                                  className={`px-2 py-1 rounded-lg text-[10px] font-bold transition flex items-center gap-1 cursor-pointer shadow-xs shrink-0 ${
+                                  className={`px-1.5 py-1 rounded-lg text-[10px] font-bold transition flex items-center gap-1 cursor-pointer shadow-xs shrink-0 ${
                                     isDark
                                       ? 'bg-[#000000] hover:bg-slate-900 border border-indigo-500/50 text-indigo-300'
                                       : 'bg-white hover:bg-slate-50 border-2 border-indigo-300 text-indigo-900'
@@ -1706,7 +1710,7 @@ export const ProdutosEstoque: React.FC = () => {
                         </td>
 
                         {/* Status Ativo: Sim / Não */}
-                        <td className="p-3.5 text-center">
+                        <td className="px-2 py-3 text-center align-middle">
                           {permissions.podeCadastrarAlterarProdutos ? (
                             <button
                               type="button"
@@ -1757,7 +1761,7 @@ export const ProdutosEstoque: React.FC = () => {
                           )}
                         </td>
 
-                        <td className="p-3.5 text-center">
+                        <td className="px-2 py-3 text-center align-middle">
                           <button
                             type="button"
                             onClick={() => setProdutoDetalhes(produto)}
@@ -1772,8 +1776,8 @@ export const ProdutosEstoque: React.FC = () => {
                           </button>
                         </td>
 
-                        <td className="p-3.5 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
+                        <td className="pl-2.5 pr-4 py-3 text-right align-middle">
+                          <div className="flex items-center justify-end gap-0.5 flex-nowrap">
                             {/* Botão Detalhar / Ver Ficha Técnica Completa */}
                             <button
                               type="button"
