@@ -1947,7 +1947,11 @@ async function sintetizarAudioGeminiTts(
   textoLimpo: string,
   onErro?: TtsErroCallback
 ): Promise<{ bytes: Uint8Array; mimeType: string; filename: string } | null> {
-  const modelosTts = ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"];
+  const modelosTts = [
+    "gemini-2.5-flash-preview-tts",
+    "gemini-3.8-flash-tts",
+    "gemini-2.5-pro-preview-tts"
+  ];
   const textoFalado = (textoLimpo || "").trim();
   if (!textoFalado) return null;
 
@@ -1956,7 +1960,7 @@ async function sintetizarAudioGeminiTts(
   for (const modelo of modelosTts) {
     for (let tentativa = 1; tentativa <= 2; tentativa++) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 20000);
+      const timer = setTimeout(() => controller.abort(), 12000);
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(apiKey)}`;
         const resp = await fetch(url, {
@@ -1984,7 +1988,7 @@ async function sintetizarAudioGeminiTts(
           errosTentativas.push(msgErro);
           console.error("[RUBI TTS ERROR]", msgErro);
           if ([429, 500, 502, 503, 504].includes(resp.status) && tentativa < 2) {
-            await new Promise((r) => setTimeout(r, 600));
+            await new Promise((r) => setTimeout(r, 400));
             continue;
           }
           break;
@@ -2121,7 +2125,7 @@ async function sintetizarAudioGeminiTts(
         errosTentativas.push(msgErro);
         console.error("[RUBI TTS ERROR]", msgErro);
         if (tentativa < 2) {
-          await new Promise((r) => setTimeout(r, 600));
+          await new Promise((r) => setTimeout(r, 400));
           continue;
         }
       } finally {

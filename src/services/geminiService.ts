@@ -513,7 +513,26 @@ export const comprimirImagemParaIA = async (base64OrUrl: string): Promise<{ base
           });
           return;
         } catch {
-          // Prossegue para o fallback abaixo caso o blob não seja decodificado diretamente
+          // Fallback direto via FileReader caso o Canvas falhe na decodificação do blob
+          try {
+            const dataUrlBlob = await new Promise<string>((resReader, rejReader) => {
+              const reader = new FileReader();
+              reader.onload = () => resReader(String(reader.result || ''));
+              reader.onerror = () => rejReader(new Error('Falha ao ler os bytes da foto.'));
+              reader.readAsDataURL(blobObtido as Blob);
+            });
+            if (dataUrlBlob.startsWith('data:image')) {
+              const mimeMatch = dataUrlBlob.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,/);
+              const mimeType = mimeMatch ? mimeMatch[1] : blobObtido.type || 'image/jpeg';
+              const clean = dataUrlBlob.replace(/^data:image\/[a-zA-Z0-9+.-]+;base64,/, '');
+              if (clean) {
+                resolve({ base64: clean, mimeType });
+                return;
+              }
+            }
+          } catch {
+            // Prossegue para o fallback abaixo
+          }
         } finally {
           if (previewTempUrl && previewTempUrl.startsWith('blob:')) {
             try {
@@ -523,6 +542,9 @@ export const comprimirImagemParaIA = async (base64OrUrl: string): Promise<{ base
             }
           }
         }
+      } else if (target.startsWith('blob:')) {
+        reject(new Error('A foto capturada expirou ou não pôde ser lida. Capture ou selecione a foto novamente.'));
+        return;
       }
     }
 
@@ -1103,16 +1125,16 @@ export const identificarProdutoPorFoto = async (
   payloadPronto?: PayloadBase64IA | null
 ): Promise<ProdutoSugeridoIA> => {
   try {
+    const lojaIdObrigatorio = String(loja?.id || '').trim();
+    if (!lojaIdObrigatorio) {
+      throw new Error('Loja não identificada para consultar a IA (loja_id ausente). Recarregue a página e tente novamente.');
+    }
+
     const tEtapa1 = performance.now();
     let cleanBase64 = payloadPronto?.base64Limpo || '';
     let detectedMime = payloadPronto?.mimeType || 'image/jpeg';
 
     if (!cleanBase64) {
-      if (imageBase64OrUrl.startsWith('blob:')) {
-        throw new Error(
-          'A foto temporária expirou. Por favor, capture ou selecione a foto novamente.'
-        );
-      }
       const comprimida = await comprimirImagemParaIA(imageBase64OrUrl);
       cleanBase64 = comprimida.base64;
       detectedMime = comprimida.mimeType || 'image/jpeg';
@@ -1147,7 +1169,7 @@ export const identificarProdutoPorFoto = async (
     };
 
     const tEtapa2 = performance.now();
-    const resData = await invocarGeminiPreencherViaEdgeProxy(requestBody, loja?.id);
+    const resData = await invocarGeminiPreencherViaEdgeProxy(requestBody, lojaIdObrigatorio);
     console.log(
       `[IA-Produto] Etapa 2: ${resData?.modeloUsado || 'Gemini'} (tentativa ${resData?.tentativaNumero ?? '?'}) em ${Math.round(performance.now() - tEtapa2)}ms`
     );
@@ -1657,16 +1679,16 @@ export const identificarTermoBuscaPorFotoIA = async (
   payloadPronto?: PayloadBase64IA | null
 ): Promise<ResultadoIdentificacaoVisualBusca | null> => {
   try {
+    const lojaIdObrigatorio = String(loja?.id || '').trim();
+    if (!lojaIdObrigatorio) {
+      throw new Error('Loja não identificada para consultar a IA (loja_id ausente). Recarregue a página e tente novamente.');
+    }
+
     const tEtapa1 = performance.now();
     let cleanBase64 = payloadPronto?.base64Limpo || '';
     let detectedMime = payloadPronto?.mimeType || 'image/jpeg';
 
     if (!cleanBase64) {
-      if (fotoUrlOuBase64.startsWith('blob:')) {
-        throw new Error(
-          'Não foi possível ler a foto temporária; digite o nome do produto acima para buscar.'
-        );
-      }
       const comprimida = await comprimirImagemParaIA(fotoUrlOuBase64);
       cleanBase64 = comprimida.base64;
       detectedMime = comprimida.mimeType || 'image/jpeg';
@@ -1703,7 +1725,7 @@ export const identificarTermoBuscaPorFotoIA = async (
     };
 
     const tEtapa2 = performance.now();
-    const resData = await invocarGeminiPreencherViaEdgeProxy(requestBody, loja?.id);
+    const resData = await invocarGeminiPreencherViaEdgeProxy(requestBody, lojaIdObrigatorio);
     console.log(
       `[IA-Produto] Etapa 2: ${resData?.modeloUsado || 'Gemini'} (tentativa ${resData?.tentativaNumero ?? '?'}) em ${Math.round(performance.now() - tEtapa2)}ms`
     );
@@ -1737,22 +1759,10 @@ export const identificarTermoBuscaPorFotoIA = async (
     };
   } catch (err) {
     console.warn('Aviso ao identificar termo de busca visual pela foto:', err);
-    if (err instanceof Error) {
-      const msgLower = err.message.toLowerCase();
-      if (
-        msgLower.includes('chave') ||
-        msgLower.includes('cota') ||
-        msgLower.includes('permiss') ||
-        msgLower.includes('configurada') ||
-        msgLower.includes('inválida') ||
-        msgLower.includes('recusou') ||
-        msgLower.includes('demorou') ||
-        msgLower.includes('temporária')
-      ) {
-        throw err;
-      }
+    if (err instanceof Error && err.message.trim()) {
+      throw err;
     }
-    return null;
+    throw new Error('Não foi possível identificar o produto a partir da foto. Tente novamente.');
   }
 };
 
@@ -1898,6 +1908,7 @@ export const pesquisarFotosProdutoNaInternet = async (
     }
   );
 
+  let erroBuscaSerper: Error | null = null;
   if (serpApiKey && termoBaseBusca) {
     try {
       const resultadosSerpApi = await buscarFotosGoogleImagesSerpApi(
@@ -1950,6 +1961,7 @@ export const pesquisarFotosProdutoNaInternet = async (
       if (err instanceof SerpApiQuotaError || err instanceof SerpApiAuthError) {
         throw err;
       }
+      erroBuscaSerper = err instanceof Error ? err : new Error(String(err || 'Erro ao buscar fotos na internet.'));
       console.warn('[HUBI IMAGENS] Aviso: Erro na busca via SerpApi:', err);
     }
   } else {
@@ -1958,7 +1970,11 @@ export const pesquisarFotosProdutoNaInternet = async (
 
   // Se a SerpApi já retornou fotos, retorna IMEDIATAMENTE sem esperar por fontes secundárias lentas
   if (fotos.length > 0) {
-    return fotos.slice(0, 20);
+    if (fotos.length === 0 && erroBuscaSerper) {
+    throw erroBuscaSerper;
+  }
+
+  return fotos.slice(0, 20);
   }
 
   // PASSO 2 (B): Busca Web via Proxy Local (apenas em ambiente de desenvolvimento Vite)
@@ -2026,6 +2042,10 @@ export const pesquisarFotosProdutoNaInternet = async (
     } catch (err) {
       console.warn('Aviso: Erro ao consultar Open Facts:', err);
     }
+  }
+
+  if (fotos.length === 0 && erroBuscaSerper) {
+    throw erroBuscaSerper;
   }
 
   return fotos.slice(0, 20);

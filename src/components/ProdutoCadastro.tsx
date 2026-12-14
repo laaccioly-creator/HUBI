@@ -149,6 +149,7 @@ import {
   extrairJsonDoTexto,
   identificarProdutoPorFoto,
   identificarProdutoPorTextoOuEan,
+  identificarTermoBuscaPorFotoIA,
   comprimirImagemParaIA,
   executarRequisicaoGemini,
   gerarDescricaoExclusivaIA
@@ -849,7 +850,19 @@ export const ProdutoCadastro: React.FC = () => {
     nomeOverride?: string;
     pularVolumetria?: boolean;
   }) => {
-    if (verificarVolumetriaAntesDeAcaoIA({ acao: 'fotos' }, opcoes)) {
+    const nomeEfetivo = (opcoes?.nomeOverride ?? nome).trim();
+    const eanEfetivo = tipoItem === 'produto' ? codigoBarras.trim() : '';
+    const fotoExistente = fotoPrincipal || fotosUrls[0];
+
+    if (!nomeEfetivo && !eanEfetivo && !fotoExistente) {
+      mostrarAviso(
+        'Informe o nome do produto ou adicione uma foto antes de pesquisar fotos na internet.',
+        'Fotos na Internet'
+      );
+      return;
+    }
+
+    if (nomeEfetivo && verificarVolumetriaAntesDeAcaoIA({ acao: 'fotos' }, opcoes)) {
       return;
     }
 
@@ -867,13 +880,61 @@ export const ProdutoCadastro: React.FC = () => {
         'Chave Serper.dev Necessária'
       );
       setModalOnboardingSerpApiAberto(true);
-    } else {
-      setNomeBuscaFotosOverride(opcoes?.nomeOverride || null);
-      setModalFotosInternetAberto(true);
+      return;
     }
+
+    let nomeIdentificado = '';
+    if (!nomeEfetivo && !eanEfetivo && fotoExistente) {
+      setAnalisandoIA(true);
+      try {
+        let payloadEfetivo = obterPayloadVisaoIAParaUrl(fotoExistente);
+        if (!payloadEfetivo) {
+          const conv = await comprimirImagemParaIA(fotoExistente);
+          payloadEfetivo = { base64Limpo: conv.base64, mimeType: conv.mimeType };
+        }
+        const ident = await identificarTermoBuscaPorFotoIA(
+          fotoExistente,
+          segmentoLoja,
+          loja,
+          undefined,
+          payloadEfetivo
+        );
+        if (ident?.termoCompleto) {
+          nomeIdentificado = ident.termoCompleto.trim();
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Não foi possível identificar a foto.';
+        mostrarAviso(
+          `Não foi possível identificar o nome pela foto (${msg}). Digite o termo de busca no campo abaixo.`,
+          'Fotos na Internet'
+        );
+      } finally {
+        setAnalisandoIA(false);
+      }
+    }
+
+    setNomeBuscaFotosOverride(nomeIdentificado || opcoes?.nomeOverride || null);
+    setModalFotosInternetAberto(true);
   };
 
   const handleAbrirPesquisaFotos = async () => {
+    const nomeAtual = nome.trim();
+    const eanAtual = tipoItem === 'produto' ? codigoBarras.trim() : '';
+    const fotoAtual = fotoPrincipal || fotosUrls[0];
+
+    if (!nomeAtual && !eanAtual && !fotoAtual) {
+      mostrarAviso(
+        'Informe o nome do produto ou adicione uma foto antes de pesquisar fotos na internet.',
+        'Fotos na Internet'
+      );
+      return;
+    }
+
+    if (!nomeAtual && !eanAtual && fotoAtual) {
+      await executarAbrirPesquisaFotos();
+      return;
+    }
+
     if (!tipoItemDefinidoPeloUsuario) {
       setAcaoPendenteConfirmacaoTipo('fotos');
       return;
@@ -3034,15 +3095,25 @@ export const ProdutoCadastro: React.FC = () => {
     fotoAlvoParaAnalise: string,
     payloadPronto?: PayloadBase64IA | null
   ) => {
+    setAnalisandoIA(true);
+    setRedigindoDescricaoIA(false);
+    descricaoEditadaManualRef.current = false;
+    setSucessoIAMsg(null);
     try {
-      setAnalisandoIA(true);
-      setRedigindoDescricaoIA(false);
-      descricaoEditadaManualRef.current = false;
-      setSucessoIAMsg(null);
+      if (!loja?.id) {
+        throw new Error('Loja não identificada para consultar a IA (loja_id ausente). Recarregue a página e tente novamente.');
+      }
 
       const fotoParaIA = fotoBase64Cache.get(fotoAlvoParaAnalise) || fotoAlvoParaAnalise;
-      const payloadIA = payloadPronto || obterPayloadVisaoIAParaUrl(fotoAlvoParaAnalise);
+      let payloadIA = payloadPronto || obterPayloadVisaoIAParaUrl(fotoAlvoParaAnalise);
+      if (!payloadIA) {
+        const conv = await comprimirImagemParaIA(fotoParaIA);
+        payloadIA = { base64Limpo: conv.base64, mimeType: conv.mimeType };
+      }
       const dadosSugeridos = await identificarProdutoPorFoto(fotoParaIA, segmentoLoja, loja, payloadIA);
+      if (!dadosSugeridos) {
+        throw new Error('A IA não conseguiu identificar o produto nesta foto. Tente outra imagem ou informe o nome.');
+      }
 
       if (dadosSugeridos) {
         if (dadosSugeridos.duvida && dadosSugeridos.opcoes_sugeridas && dadosSugeridos.opcoes_sugeridas.length > 1) {
@@ -3069,9 +3140,9 @@ export const ProdutoCadastro: React.FC = () => {
         }
       }
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Tente novamente';
+      const msg = (err instanceof Error ? err.message : String(err || '')).trim() || 'Tente novamente';
       console.error('Erro na rotina de IA por foto:', err);
-      mostrarErro(`Não foi possível processar a foto com a IA: ${msg}`);
+      mostrarErro(`Não foi possível processar a foto com a IA: ${msg}`, 'Preenchimento com IA');
     } finally {
       setAnalisandoIA(false);
       setRedigindoDescricaoIA(false);
@@ -3084,13 +3155,19 @@ export const ProdutoCadastro: React.FC = () => {
     tipoItemOverride?: 'produto' | 'servico',
     opcoesVolumetria?: { nomeOverride?: string; volumetriaOverride?: string; pularVolumetria?: boolean } // 🔴 [ALTERAÇÃO]
   ) => {
+    const nomeInformado = (opcoesVolumetria?.nomeOverride ?? nome).trim();
+    const fotoAlvo = fotoPrincipal || fotosUrls[0];
+
+    if (modoAcao === 'preencher' && !nomeInformado && fotoAlvo) {
+      setAnalisandoIA(true);
+      await analisarFotoParaPreenchimentoIA(fotoAlvo);
+      return;
+    }
+
     if (modoAcao === 'preencher' && !tipoItemDefinidoPeloUsuario && !tipoItemOverride) {
       setAcaoPendenteConfirmacaoTipo('ia');
       return;
     }
-
-    const nomeInformado = (opcoesVolumetria?.nomeOverride ?? nome).trim();
-    const fotoAlvo = fotoPrincipal || fotosUrls[0];
 
     // 1. Validação / Captura sob demanda:
     if (!nomeInformado && !fotoAlvo) {
@@ -6970,6 +7047,7 @@ export const ProdutoCadastro: React.FC = () => {
         segmentoLoja={segmentoLoja}
         especialidadeLoja={especialidadeLoja}
         loja={loja}
+        lojaId={loja?.id}
         tipoItem={tipoItem}
         categoriaId={categoriaId}
         categoriasDisponiveis={categoriasPrincipais}

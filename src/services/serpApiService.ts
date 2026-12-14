@@ -1132,18 +1132,28 @@ export const buscarFotosGoogleImagesSerpApi = async (
       });
 
       if (edgeError) {
-        let errorMsg = 'Chave do Serper.dev inválida ou expirada.';
+        let errorMsg = (edgeError as any)?.message ? String((edgeError as any).message).trim() : '';
         let isAuth = false;
         let isQuota = false;
         try {
           if ((edgeError as any)?.context?.json) {
             const bodyJson = await (edgeError as any).context.json();
-            if (bodyJson?.error) errorMsg = bodyJson.error;
+            if (bodyJson?.error) errorMsg = String(bodyJson.error);
+            else if (bodyJson?.message) errorMsg = String(bodyJson.message);
             if (bodyJson?.error_type === 'auth') isAuth = true;
             if (bodyJson?.error_type === 'quota') isQuota = true;
+          } else if ((edgeError as any)?.context?.text) {
+            const txtErr = await (edgeError as any).context.text();
+            if (txtErr && !txtErr.trim().startsWith('<')) {
+              errorMsg = txtErr.trim().slice(0, 220);
+            }
           }
         } catch {
           // contexto já consumido
+        }
+
+        if (!errorMsg) {
+          errorMsg = 'Não foi possível consultar o serviço de busca de fotos. Tente novamente.';
         }
 
         const status = (edgeError as any)?.context?.status;
@@ -1153,6 +1163,7 @@ export const buscarFotosGoogleImagesSerpApi = async (
         if (status === 429 || isQuota || errorMsg.toLowerCase().includes('cota') || errorMsg.toLowerCase().includes('quota')) {
           throw new SerpApiQuotaError(errorMsg);
         }
+        throw new Error(errorMsg);
       }
 
       if (edgeData) {
@@ -1161,6 +1172,9 @@ export const buscarFotosGoogleImagesSerpApi = async (
         }
         if (edgeData.error_type === 'auth' || edgeData.status === 401 || edgeData.status === 403) {
           throw new SerpApiAuthError(edgeData.error || 'Chave do Serper.dev inválida ou expirada.');
+        }
+        if (edgeData.error) {
+          throw new Error(typeof edgeData.error === 'string' ? edgeData.error : 'Erro ao consultar o serviço de busca de fotos.');
         }
         const listaResultados = edgeData.results || edgeData.images || [];
         if (Array.isArray(listaResultados) && listaResultados.length > 0) {
@@ -1210,7 +1224,8 @@ export const buscarFotosGoogleImagesSerpApi = async (
       logSerpErro('Timeout de 30s atingido na busca Serper.dev:', err.message);
       throw err;
     }
-    logSerpAviso('Busca Serper.dev finalizada sem resultados:', err.message);
+    logSerpAviso('Erro ao consultar busca de fotos Serper.dev:', err?.message || err);
+    throw err instanceof Error ? err : new Error(String(err || 'Erro ao buscar fotos na internet.'));
   }
 
   logSerpErro('Nenhum método conseguiu localizar fotos para o termo.');

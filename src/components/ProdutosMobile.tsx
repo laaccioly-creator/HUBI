@@ -127,6 +127,8 @@ import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import {
   identificarProdutoPorFoto,
   identificarProdutoPorTextoOuEan,
+  identificarTermoBuscaPorFotoIA,
+  comprimirImagemParaIA,
   gerarDescricaoExclusivaIA,
   atualizarProdutoExistenteComIA,
   estimarDimensoesEPesoProduto,
@@ -444,7 +446,19 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     nomeOverride?: string;
     pularVolumetria?: boolean;
   }) => {
-    if (verificarVolumetriaAntesDeAcaoIA({ acao: 'fotos' }, opcoes)) {
+    const nomeEfetivo = (opcoes?.nomeOverride ?? formData.nome).trim();
+    const eanEfetivo = formData.tipoItem === 'produto' ? formData.codigoBarras.trim() : '';
+    const fotoExistente = formData.fotos[0];
+
+    if (!nomeEfetivo && !eanEfetivo && !fotoExistente) {
+      mostrarAviso(
+        'Informe o nome do produto ou adicione uma foto antes de pesquisar fotos na internet.',
+        'Fotos na Internet'
+      );
+      return;
+    }
+
+    if (nomeEfetivo && verificarVolumetriaAntesDeAcaoIA({ acao: 'fotos' }, opcoes)) {
       return;
     }
 
@@ -462,13 +476,63 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         'Chave Serper.dev Necessária'
       );
       setModalOnboardingSerpApiAberto(true);
-    } else {
-      setNomeBuscaFotosOverride(opcoes?.nomeOverride || null);
-      setModalFotosInternetAberto(true);
+      return;
     }
+
+    let nomeIdentificado = '';
+    if (!nomeEfetivo && !eanEfetivo && fotoExistente) {
+      setProcessandoIA(true);
+      setMensagemStatusIA('Identificando produto pela foto para buscar imagens...');
+      try {
+        let payloadEfetivo = obterPayloadVisaoIAParaUrl(fotoExistente);
+        if (!payloadEfetivo) {
+          const conv = await comprimirImagemParaIA(fotoExistente);
+          payloadEfetivo = { base64Limpo: conv.base64, mimeType: conv.mimeType };
+        }
+        const ident = await identificarTermoBuscaPorFotoIA(
+          fotoExistente,
+          segmentoLoja,
+          loja,
+          undefined,
+          payloadEfetivo
+        );
+        if (ident?.termoCompleto) {
+          nomeIdentificado = ident.termoCompleto.trim();
+        }
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : 'Não foi possível identificar a foto.';
+        setMensagemFeedback({
+          texto: `Não foi possível identificar o nome pela foto (${msg}). Digite o termo de busca manualmente.`,
+          tipo: 'erro'
+        });
+      } finally {
+        setProcessandoIA(false);
+        setMensagemStatusIA('');
+      }
+    }
+
+    setNomeBuscaFotosOverride(nomeIdentificado || opcoes?.nomeOverride || null);
+    setModalFotosInternetAberto(true);
   };
 
   const handleAbrirPesquisaFotos = async () => {
+    const nomeAtual = formData.nome.trim();
+    const eanAtual = formData.tipoItem === 'produto' ? formData.codigoBarras.trim() : '';
+    const fotoAtual = formData.fotos[0];
+
+    if (!nomeAtual && !eanAtual && !fotoAtual) {
+      mostrarAviso(
+        'Informe o nome do produto ou adicione uma foto antes de pesquisar fotos na internet.',
+        'Fotos na Internet'
+      );
+      return;
+    }
+
+    if (!nomeAtual && !eanAtual && fotoAtual) {
+      await executarAbrirPesquisaFotos();
+      return;
+    }
+
     if (!tipoItemDefinidoPeloUsuario) {
       setAcaoPendenteConfirmacaoTipo('fotos');
       return;
@@ -954,7 +1018,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     };
   }, [telaAtiva, loja?.id, produtoEditando?.id]);
 
-  const { confirmar, mostrarAviso } = useFeedbackModal();
+  const { confirmar, mostrarAviso, mostrarErro } = useFeedbackModal();
   const [snapshotInicialForm, setSnapshotInicialForm] = useState<string>('');
 
   const snapshotAtualForm = useMemo(() => {
@@ -2016,7 +2080,11 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       }
     } catch (err: any) {
       console.error('Erro na atualização do produto com IA:', err);
-      setMensagemFeedback({ texto: `Erro ao atualizar com IA: ${err.message || 'Tente novamente'}`, tipo: 'erro' });
+      const msgErro =
+        (err instanceof Error ? err.message : String(err?.message || '')).trim() ||
+        'Erro ao atualizar com IA. Tente novamente.';
+      setMensagemFeedback({ texto: `Erro ao atualizar com IA: ${msgErro}`, tipo: 'erro' });
+      mostrarErro(`Erro ao atualizar com IA: ${msgErro}`, 'Atualização com IA');
     } finally {
       setProcessandoIA(false);
       setMensagemStatusIA('');
@@ -3286,16 +3354,31 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     payloadBase64IA?: PayloadBase64IA | null,
     opcoesContexto?: { volumetria?: string; tipoItem?: 'produto' | 'servico' }
   ) => {
+    setProcessandoIA(true);
+    setMensagemStatusIA(
+      tipo === 'foto'
+        ? 'Analisando foto do produto com Inteligência Artificial...'
+        : 'Processando informações com Inteligência Artificial...'
+    );
     try {
-      setProcessandoIA(true);
       let sugestao: any = null;
 
       if (tipo === 'foto' && valor) {
-        const payloadPronto =
+        if (!loja?.id) {
+          throw new Error('Loja não identificada para consultar a IA (loja_id ausente). Recarregue a página e tente novamente.');
+        }
+        let payloadEfetivo =
           payloadBase64IA ||
           obterPayloadVisaoIAParaUrl(valor) ||
           obterPayloadVisaoIAParaUrl(fotoGaleriaUrl);
-        sugestao = await identificarProdutoPorFoto(valor, segmentoLoja, loja, payloadPronto);
+        if (!payloadEfetivo) {
+          const conv = await comprimirImagemParaIA(valor);
+          payloadEfetivo = { base64Limpo: conv.base64, mimeType: conv.mimeType };
+        }
+        sugestao = await identificarProdutoPorFoto(valor, segmentoLoja, loja, payloadEfetivo);
+        if (!sugestao) {
+          throw new Error('A IA não conseguiu identificar o produto nesta foto. Tente outra imagem ou informe o nome.');
+        }
       } else if (tipo === 'texto') {
         const textoAlvo = (valor || promptTextoIA).trim();
         if (textoAlvo) {
@@ -3338,9 +3421,14 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       }
     } catch (err: any) {
       console.warn('Erro ao processar IA:', err);
-      setMensagemFeedback({ texto: err?.message || 'Não foi possível identificar todos os dados. Preencha manualmente.', tipo: 'erro' });
+      const msgErro =
+        (err instanceof Error ? err.message : String(err?.message || '')).trim() ||
+        'Não foi possível identificar o produto com a IA. Tente novamente.';
+      setMensagemFeedback({ texto: msgErro, tipo: 'erro' });
+      mostrarErro(msgErro, 'Preenchimento com IA');
     } finally {
       setProcessandoIA(false);
+      setMensagemStatusIA('');
     }
   };
 
@@ -3391,6 +3479,12 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
   };
 
   const handleBotaoPreencherComIA = async () => {
+    if (formData.fotos[0]) {
+      setProcessandoIA(true);
+      setMensagemStatusIA('Analisando foto do produto com Inteligência Artificial...');
+      await executarBotaoPreencherComIA(formData.tipoItem, { pularVolumetria: !formData.nome.trim() });
+      return;
+    }
     if (!tipoItemDefinidoPeloUsuario) {
       setAcaoPendenteConfirmacaoTipo('ia');
       return;
@@ -5610,7 +5704,11 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                     title="Preencher com nossa Inteligência Artificial"
                   >
                     <div className="flex items-center gap-2 truncate">
-                      <Sparkles className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 shrink-0" />
+                      {processandoIA ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500 shrink-0" />
+                      ) : (
+                        <Sparkles className="w-3.5 h-3.5 text-emerald-500 dark:text-emerald-400 shrink-0" />
+                      )}
                       <span className="font-semibold truncate text-emerald-600 dark:text-emerald-400">Preencher com nossa IA</span>
                     </div>
                   </button>
@@ -8506,6 +8604,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           segmentoLoja={segmentoLoja}
           especialidadeLoja={especialidadeLoja}
           loja={loja}
+          lojaId={loja?.id}
           tipoItem={formData.tipoItem}
           categoriaId={formData.categoriaId}
           categoriasDisponiveis={categoriasPrincipaisParaFotos}
@@ -8759,6 +8858,83 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           precoCalculado={totaisReferenciaCombo.precoAvulsoTotal}
           custoReferencia={totaisReferenciaCombo.custoTotal}
           salvando={salvandoProduto}
+        />
+
+        {/* MODAL CONFIRMAÇÃO ÚNICA DO TIPO DO ITEM (PRODUTO VS SERVIÇO) */}
+        <ModalConfirmarTipoItemIA
+          isOpen={acaoPendenteConfirmacaoTipo !== null}
+          nomeItem={formData.nome}
+          onClose={() => setAcaoPendenteConfirmacaoTipo(null)}
+          overlayId="modal-confirmar-tipo-item-ia-mobile"
+          onSelecionarTipo={(tipoEscolhido) => {
+            const acao = acaoPendenteConfirmacaoTipo;
+            aplicarTipoItemMobile(tipoEscolhido);
+            setAcaoPendenteConfirmacaoTipo(null);
+            if (acao === 'ia') {
+              void executarBotaoPreencherComIA(tipoEscolhido);
+            } else if (acao === 'fotos') {
+              void executarAbrirPesquisaFotos({ tipoItemOverride: tipoEscolhido });
+            }
+          }}
+        />
+
+        {/* MODAL VOLUMETRIA / TAMANHO ANTES DO RADAR DE PREÇOS, FOTOS OU SUGESTÃO IA */}
+        <ModalVolumetriaProduto
+          isOpen={acaoPendenteVolumetria !== null}
+          nomeProduto={formData.nome}
+          categoriaNome={contextoTaxonomia.categoriaNome}
+          acaoDestino={acaoPendenteVolumetria?.acao || 'preencher_ia'}
+          overlayId="modal-volumetria-produto-mobile"
+          onClose={() => {
+            medidaJaPerguntadaRef.current = true;
+            setAcaoPendenteVolumetria(null);
+          }}
+          onConfirmar={({ medida, ehUnidadePadrao, adicionarAoNome }) => {
+            const pendente = acaoPendenteVolumetria;
+            medidaJaPerguntadaRef.current = true;
+            setAcaoPendenteVolumetria(null);
+            if (!pendente) return;
+
+            const ehUnidadeUnitaria = ehUnidadePadrao || ehValorUnidadePadrao(medida);
+            const volumetriaLimpa = ehUnidadeUnitaria ? undefined : medida;
+            const nomeBaseLimpo = removerSufixoUnidadePadrao(formData.nome);
+            const nomeAtualizado =
+              adicionarAoNome && !ehUnidadeUnitaria
+                ? aplicarVolumetriaNoNome(nomeBaseLimpo, medida)
+                : nomeBaseLimpo;
+
+            if (nomeAtualizado !== formData.nome) {
+              setFormData(prev => ({ ...prev, nome: nomeAtualizado }));
+            }
+
+            if (pendente.acao === 'radar') {
+              void handleAbrirRadarPrecos({
+                nomeOverride: nomeAtualizado,
+                volumetriaOverride: volumetriaLimpa,
+                pularVolumetria: true
+              });
+            } else if (pendente.acao === 'fotos') {
+              const nomeParaFotos = !ehUnidadeUnitaria
+                ? aplicarVolumetriaNoNome(nomeBaseLimpo, medida)
+                : nomeBaseLimpo;
+              void executarAbrirPesquisaFotos({
+                nomeOverride: nomeParaFotos,
+                pularVolumetria: true
+              });
+            } else if (pendente.modoAcao === 'atualizar') {
+              void handleAtualizarProdutoExistenteIA({
+                nomeOverride: nomeAtualizado,
+                volumetriaOverride: volumetriaLimpa,
+                pularVolumetria: true
+              });
+            } else {
+              void executarBotaoPreencherComIA(pendente.tipoItemEfetivo, {
+                nomeOverride: nomeAtualizado,
+                volumetriaOverride: volumetriaLimpa,
+                pularVolumetria: true
+              });
+            }
+          }}
         />
       </div>
     );
@@ -9685,83 +9861,6 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           </div>
         </div>
       )}
-
-      {/* MODAL CONFIRMAÇÃO ÚNICA DO TIPO DO ITEM (PRODUTO VS SERVIÇO) */}
-      <ModalConfirmarTipoItemIA
-        isOpen={acaoPendenteConfirmacaoTipo !== null}
-        nomeItem={formData.nome}
-        onClose={() => setAcaoPendenteConfirmacaoTipo(null)}
-        overlayId="modal-confirmar-tipo-item-ia-mobile"
-        onSelecionarTipo={(tipoEscolhido) => {
-          const acao = acaoPendenteConfirmacaoTipo;
-          aplicarTipoItemMobile(tipoEscolhido);
-          setAcaoPendenteConfirmacaoTipo(null);
-          if (acao === 'ia') {
-            void executarBotaoPreencherComIA(tipoEscolhido);
-          } else if (acao === 'fotos') {
-            void executarAbrirPesquisaFotos({ tipoItemOverride: tipoEscolhido });
-          }
-        }}
-      />
-
-      {/* MODAL VOLUMETRIA / TAMANHO ANTES DO RADAR DE PREÇOS, FOTOS OU SUGESTÃO IA */}
-      <ModalVolumetriaProduto
-        isOpen={acaoPendenteVolumetria !== null}
-        nomeProduto={formData.nome}
-        categoriaNome={contextoTaxonomia.categoriaNome}
-        acaoDestino={acaoPendenteVolumetria?.acao || 'preencher_ia'}
-        overlayId="modal-volumetria-produto-mobile"
-        onClose={() => {
-          medidaJaPerguntadaRef.current = true; // 🔴 [INCLUSÃO] Pular uma vez evita reabertura no mesmo cadastro
-          setAcaoPendenteVolumetria(null);
-        }}
-        onConfirmar={({ medida, ehUnidadePadrao, adicionarAoNome }) => {
-          const pendente = acaoPendenteVolumetria;
-          medidaJaPerguntadaRef.current = true; // 🔴 [INCLUSÃO] Nunca reabre nos próximos botões deste cadastro
-          setAcaoPendenteVolumetria(null);
-          if (!pendente) return;
-
-          const ehUnidadeUnitaria = ehUnidadePadrao || ehValorUnidadePadrao(medida); // 🔴 [INCLUSÃO]
-          const volumetriaLimpa = ehUnidadeUnitaria ? undefined : medida; // 🔴 [INCLUSÃO]
-          const nomeBaseLimpo = removerSufixoUnidadePadrao(formData.nome); // 🔴 [INCLUSÃO]
-          const nomeAtualizado =
-            adicionarAoNome && !ehUnidadeUnitaria
-              ? aplicarVolumetriaNoNome(nomeBaseLimpo, medida)
-              : nomeBaseLimpo; // 🔴 [ALTERAÇÃO]
-
-          if (nomeAtualizado !== formData.nome) { // 🔴 [ALTERAÇÃO]
-            setFormData(prev => ({ ...prev, nome: nomeAtualizado }));
-          }
-
-          if (pendente.acao === 'radar') {
-            void handleAbrirRadarPrecos({
-              nomeOverride: nomeAtualizado,
-              volumetriaOverride: volumetriaLimpa, // 🔴 [ALTERAÇÃO]
-              pularVolumetria: true // 🔴 [INCLUSÃO]
-            });
-          } else if (pendente.acao === 'fotos') {
-            const nomeParaFotos = !ehUnidadeUnitaria
-              ? aplicarVolumetriaNoNome(nomeBaseLimpo, medida)
-              : nomeBaseLimpo; // 🔴 [ALTERAÇÃO]
-            void executarAbrirPesquisaFotos({
-              nomeOverride: nomeParaFotos,
-              pularVolumetria: true
-            });
-          } else if (pendente.modoAcao === 'atualizar') {
-            void handleAtualizarProdutoExistenteIA({
-              nomeOverride: nomeAtualizado,
-              volumetriaOverride: volumetriaLimpa, // 🔴 [ALTERAÇÃO]
-              pularVolumetria: true // 🔴 [INCLUSÃO]
-            });
-          } else {
-            void executarBotaoPreencherComIA(pendente.tipoItemEfetivo, {
-              nomeOverride: nomeAtualizado,
-              volumetriaOverride: volumetriaLimpa, // 🔴 [ALTERAÇÃO]
-              pularVolumetria: true // 🔴 [INCLUSÃO]
-            });
-          }
-        }}
-      />
 
       {/* MODAL DETALHES DO PRODUTO (CONSULTA INTERNA) */}
       <ModalDetalhesProduto

@@ -61,6 +61,7 @@ interface ModalPesquisaFotosInternetProps {
   segmentoLoja?: string;
   especialidadeLoja?: string;
   loja?: any;
+  lojaId?: string;
   tipoItem?: 'produto' | 'servico';
   categoriaId?: string;
   categoriaNome?: string;
@@ -86,6 +87,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   segmentoLoja,
   especialidadeLoja,
   loja,
+  lojaId,
   tipoItem = 'produto',
   categoriaId = '',
   categoriaNome,
@@ -131,15 +133,21 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
     setCategoriaIdLocal(categoriaId || '');
   }, [categoriaId]);
 
+  const lojaIdEfetivo = String(lojaId || loja?.id || '').trim();
+  const lojaEfetiva = loja
+    ? { ...loja, id: lojaIdEfetivo || loja.id }
+    : lojaIdEfetivo
+      ? { id: lojaIdEfetivo }
+      : undefined;
   const vagasDisponiveis = Math.max(0, maxFotos - fotosAtuaisCount);
-  const segmentoEfetivo = segmentoLoja || obterNomeSegmentoLoja(loja);
+  const segmentoEfetivo = segmentoLoja || obterNomeSegmentoLoja(lojaEfetiva);
   const ramoCurtoLoja = extrairRamoCurtoLoja(segmentoEfetivo);
   const ehServico = tipoItemLocal === 'servico';
   const codigoBarrasValido =
     !ehServico && /^\d{8,14}$/.test(codigoBarrasInicial.trim())
       ? codigoBarrasInicial.trim()
       : '';
-  const especialidadeEfetiva = especialidadeLoja || obterEspecialidadeLoja(loja);
+  const especialidadeEfetiva = especialidadeLoja || obterEspecialidadeLoja(lojaEfetiva);
   const categoriaNomeLocal = categoriaIdLocal
     ? categoriasDisponiveis.find((c) => c.id === categoriaIdLocal)?.nome || categoriaNome
     : onAlterarCategoria
@@ -270,7 +278,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
             codigoBarrasBusca,
             fotoReferencia,
             segmentoEfetivo,
-            loja,
+            lojaEfetiva,
             tipoBusca,
             contextoCatBusca || undefined,
             {
@@ -327,7 +335,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
       especialidadeEfetiva,
       fotoReferencia,
       grupoNome,
-      loja,
+      lojaEfetiva,
       segmentoEfetivo,
       subcategoriaNome,
       tipoItemLocal,
@@ -375,79 +383,69 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
     const payloadPronto = fotoReferenciaBase64Ref.current;
 
     if (fotoReferencia && ehTermoBuscaGenerico(termoInicial)) {
-      if (!payloadPronto && fotoReferencia.startsWith('blob:')) {
-        setIdentificandoFotoIA(false);
-        setCarregando(false);
-        setFotosEncontradas([]);
-        setErro(
-          'Não foi possível ler a imagem temporária; digite o nome do produto acima para buscar.'
-        );
-      } else {
-        const identificarEBuscarPorFoto = async () => {
-          setCarregando(true);
-          setIdentificandoFotoIA(true);
-          let timerTimeoutId: number | undefined;
-          try {
-            const ident = await Promise.race([
-              identificarTermoBuscaPorFotoIA(
-                fotoReferencia,
-                segmentoEfetivo,
-                loja,
-                undefined,
-                payloadPronto
-              ),
-              new Promise<never>((_, reject) => {
-                timerTimeoutId = window.setTimeout(() => {
-                  reject(new Error('TIMEOUT_VISAO_IA'));
-                }, TIMEOUT_IDENTIFICACAO_FOTO_IA_MS);
-              })
-            ]);
-            if (!modalAbertoRef.current || analiseIniciadaRef.current !== chaveAnalise) return;
-            setIdentificandoFotoIA(false);
+      const identificarEBuscarPorFoto = async () => {
+        setCarregando(true);
+        setIdentificandoFotoIA(true);
+        let timerTimeoutId: number | undefined;
+        try {
+          const ident = await Promise.race([
+            identificarTermoBuscaPorFotoIA(
+              fotoReferencia,
+              segmentoEfetivo,
+              lojaEfetiva,
+              undefined,
+              payloadPronto
+            ),
+            new Promise<never>((_, reject) => {
+              timerTimeoutId = window.setTimeout(() => {
+                reject(new Error('TIMEOUT_VISAO_IA'));
+              }, TIMEOUT_IDENTIFICACAO_FOTO_IA_MS);
+            })
+          ]);
+          if (!modalAbertoRef.current || analiseIniciadaRef.current !== chaveAnalise) return;
+          setIdentificandoFotoIA(false);
 
-            if (ident?.termoCompleto) {
-              setTermoBusca(ident.termoCompleto);
-              termoSimplificadoIARef.current = ident.termoSimplificado || '';
-              await realizarBusca(ident.termoCompleto, ident.termoSimplificado);
-            } else {
-              setCarregando(false);
-              setFotosEncontradas([]);
-              setErro(
-                'Não foi possível ler o rótulo pela IA; digite o nome do produto acima para buscar.'
-              );
-            }
-          } catch (err: unknown) {
-            if (!modalAbertoRef.current || analiseIniciadaRef.current !== chaveAnalise) return;
-            setIdentificandoFotoIA(false);
+          if (ident?.termoCompleto) {
+            setTermoBusca(ident.termoCompleto);
+            termoSimplificadoIARef.current = ident.termoSimplificado || '';
+            await realizarBusca(ident.termoCompleto, ident.termoSimplificado);
+          } else {
             setCarregando(false);
             setFotosEncontradas([]);
-            if (err instanceof Error && err.message === 'TIMEOUT_VISAO_IA') {
-              setErro(
-                'A leitura da foto pela IA demorou mais que o esperado. Digite o nome do produto acima para buscar.'
-              );
-            } else if (err instanceof Error && err.message.trim()) {
-              setErro(err.message.trim());
-            } else {
-              setErro(
-                'Não foi possível ler o rótulo pela IA; digite o nome do produto acima para buscar.'
-              );
-            }
-          } finally {
-            if (timerTimeoutId !== undefined) {
-              window.clearTimeout(timerTimeoutId);
-            }
+            setErro(
+              'Não foi possível ler o rótulo pela IA; digite o nome do produto acima para buscar.'
+            );
           }
-        };
+        } catch (err: unknown) {
+          if (!modalAbertoRef.current || analiseIniciadaRef.current !== chaveAnalise) return;
+          setIdentificandoFotoIA(false);
+          setCarregando(false);
+          setFotosEncontradas([]);
+          if (err instanceof Error && err.message === 'TIMEOUT_VISAO_IA') {
+            setErro(
+              'A leitura da foto pela IA demorou mais que o esperado. Digite o nome do produto acima para buscar.'
+            );
+          } else if (err instanceof Error && err.message.trim()) {
+            setErro(err.message.trim());
+          } else {
+            setErro(
+              'Não foi possível ler o rótulo pela IA; digite o nome do produto acima para buscar.'
+            );
+          }
+        } finally {
+          if (timerTimeoutId !== undefined) {
+            window.clearTimeout(timerTimeoutId);
+          }
+        }
+      };
 
-        void identificarEBuscarPorFoto();
-      }
+      void identificarEBuscarPorFoto();
     } else if (termoInicial) {
       // Caso o nome já esteja preenchido, busca imediatamente; só recorre ao Gemini Vision se não encontrar nenhuma foto
       void realizarBusca(termoInicial).then(async (qtdInicial) => {
         if (
           qtdInicial === 0 &&
           fotoReferencia &&
-          (payloadPronto || !fotoReferencia.startsWith('blob:')) &&
           modalAbertoRef.current &&
           analiseIniciadaRef.current === chaveAnalise &&
           !usuarioEditouBuscaRef.current
@@ -455,7 +453,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
           const ident = await identificarTermoBuscaPorFotoIA(
             fotoReferencia,
             segmentoEfetivo,
-            loja,
+            lojaEfetiva,
             termoInicial,
             payloadPronto
           ).catch(() => null);
@@ -487,7 +485,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
     contextoCategoriaBusca,
     fotoReferencia,
     segmentoEfetivo,
-    loja,
+    lojaEfetiva,
     tipoItem,
     realizarBusca
   ]);
@@ -543,7 +541,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   const espelharEConfirmarItens = async (itens: OrigemImagemParaEspelhar[]): Promise<boolean> => {
     if (itens.length === 0 || salvandoGaleria) return false;
 
-    if (!loja?.id) {
+    if (!lojaIdEfetivo) {
       onAdicionarFotos(itens.map((i) => i.imageUrl).filter(Boolean));
       onClose();
       return true;
@@ -553,7 +551,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
       setSalvandoGaleria(true);
       setErroSalvamentoGaleria(null);
 
-      const { urlsSalvas } = await espelharLoteObrigatorioNoStorage(itens, loja.id);
+      const { urlsSalvas } = await espelharLoteObrigatorioNoStorage(itens, lojaIdEfetivo);
 
       if (urlsSalvas.length === 0) {
         setErroSalvamentoGaleria(
@@ -831,7 +829,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
           ) : erro ? (
             <div className="py-12 flex flex-col items-center justify-center text-center space-y-3 max-w-md mx-auto">
               <AlertCircle className="w-10 h-10 text-amber-400" />
-              <p className="text-xs sm:text-sm text-slate-300 leading-relaxed">{erro}</p>
+              <p className="text-xs sm:text-sm text-slate-700 dark:text-slate-200 font-medium leading-relaxed">{erro}</p>
               {erroAutenticacao && onAbrirConfiguracaoChave && (
                 <button
                   type="button"
