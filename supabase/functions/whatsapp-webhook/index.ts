@@ -1066,12 +1066,39 @@ async function processarEventoWhatsApp(payload: any) {
     /\b(manda audio|mande audio|responde em audio|responda em audio|em audio|por audio|por voz|quero ouvir)\b/i.test(textoNormVoz);
 
   if (querAtivarVoz && !querDesativarVoz) {
+    respostaVozAtiva = true;
     if (sessaoId) {
       await supabaseAdmin
         .from("whatsapp_sessoes")
         .update({ resposta_voz_ativa: true, atualizado_em: dataAtualIso })
         .eq("id", sessaoId)
         .eq("loja_id", loja.id);
+    } else {
+      const { data: sessoesAtualizadas } = await supabaseAdmin
+        .from("whatsapp_sessoes")
+        .update({ resposta_voz_ativa: true, atualizado_em: dataAtualIso })
+        .eq("loja_id", loja.id)
+        .eq("numero_cliente", fromCliente)
+        .eq("status", "ativo")
+        .select("id");
+
+      if (sessoesAtualizadas && sessoesAtualizadas.length > 0) {
+        sessaoId = sessoesAtualizadas[0].id;
+      } else {
+        const { data: novaSessaoVoz } = await supabaseAdmin
+          .from("whatsapp_sessoes")
+          .insert({
+            loja_id: loja.id,
+            numero_cliente: fromCliente,
+            status: "ativo",
+            resposta_voz_ativa: true,
+            criado_em: dataAtualIso,
+            atualizado_em: dataAtualIso
+          })
+          .select("id")
+          .single();
+        sessaoId = novaSessaoVoz?.id || null;
+      }
     }
 
     const msgVozAtivada =
@@ -1130,12 +1157,20 @@ async function processarEventoWhatsApp(payload: any) {
   }
 
   if (querDesativarVoz) {
+    respostaVozAtiva = false;
     if (sessaoId) {
       await supabaseAdmin
         .from("whatsapp_sessoes")
         .update({ resposta_voz_ativa: false, atualizado_em: dataAtualIso })
         .eq("id", sessaoId)
         .eq("loja_id", loja.id);
+    } else {
+      await supabaseAdmin
+        .from("whatsapp_sessoes")
+        .update({ resposta_voz_ativa: false, atualizado_em: dataAtualIso })
+        .eq("loja_id", loja.id)
+        .eq("numero_cliente", fromCliente)
+        .eq("status", "ativo");
     }
 
     const msgVozDesativada =
@@ -1350,7 +1385,31 @@ async function processarEventoWhatsApp(payload: any) {
     return;
   }
 
-  // 14. Enviar Resposta via Meta Cloud API (TTS puro opt-in, botão interativo na saudação inicial ou texto padrão)
+  // 14. Sincronizar estado de modo_voz diretamente do banco e enviar resposta via Meta Cloud API
+  try {
+    const queryVoz = sessaoId
+      ? supabaseAdmin
+          .from("whatsapp_sessoes")
+          .select("resposta_voz_ativa")
+          .eq("id", sessaoId)
+          .eq("loja_id", loja.id)
+          .maybeSingle()
+      : supabaseAdmin
+          .from("whatsapp_sessoes")
+          .select("resposta_voz_ativa")
+          .eq("loja_id", loja.id)
+          .eq("numero_cliente", fromCliente)
+          .eq("status", "ativo")
+          .order("atualizado_em", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+    const { data: sessaoVozAtual } = await queryVoz;
+    if (sessaoVozAtual && typeof sessaoVozAtual.resposta_voz_ativa === "boolean") {
+      respostaVozAtiva = sessaoVozAtual.resposta_voz_ativa;
+    }
+  } catch (_) {}
+
   const usarVoz = respostaVozAtiva || pediuAudioNaMensagem;
   let envioSucesso = false;
 
@@ -1670,7 +1729,7 @@ function rotuloProfissionalComEspecialidade(prof: {
  * Função pura (zero tokens de LLM) que higieniza o texto para leitura curta em TTS (máx. 280 chars),
  * convertendo datas, horários e valores monetários para o padrão brasileiro natural falado.
  */
-function prepararTextoLeituraCurta(texto: string, maxChars = 480): string {
+function prepararTextoLeituraCurta(texto: string, maxChars = 420): string {
   if (!texto) return "";
 
   let limpo = texto
@@ -1725,7 +1784,7 @@ function prepararTextoLeituraCurta(texto: string, maxChars = 480): string {
     baseResumida = corte > 0 ? `${trecho.slice(0, corte).trim()}.` : `${trecho.trim()}.`;
   }
 
-  return `${baseResumida} Enviei todos os detalhes na mensagem escrita acima.`;
+  return baseResumida;
 }
 
 function respostaPrecisaComplementoTexto(textoOriginal: string, textoCurto: string): boolean {
@@ -1888,168 +1947,191 @@ async function sintetizarAudioGeminiTts(
   textoLimpo: string,
   onErro?: TtsErroCallback
 ): Promise<{ bytes: Uint8Array; mimeType: string; filename: string } | null> {
-  const modelosTts = ["gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts"];
+  const modelosTts = ["gemini-3.8-flash-lite-tts", "gemini-3.8-flash-tts"];
   const textoFalado = (textoLimpo || "").trim();
   if (!textoFalado) return null;
 
-  let ultimoMotivoErro = "";
+  const errosTentativas: string[] = [];
 
   for (const modelo of modelosTts) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 25000);
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const resp = await fetch(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        signal: controller.signal,
-        body: JSON.stringify({
-          contents: [{ role: "user", parts: [{ text: textoFalado }] }],
-          generationConfig: {
-            responseModalities: ["AUDIO"],
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: {
-                  voiceName: "Aoede"
+    for (let tentativa = 1; tentativa <= 2; tentativa++) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 20000);
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        const resp = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          signal: controller.signal,
+          body: JSON.stringify({
+            contents: [{ role: "user", parts: [{ text: textoFalado }] }],
+            generationConfig: {
+              responseModalities: ["AUDIO"],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName: "Aoede"
+                  }
                 }
               }
             }
-          }
-        })
-      });
+          })
+        });
 
-      if (!resp.ok) {
-        const errBody = await resp.text().catch(() => "");
-        ultimoMotivoErro = `HTTP ${resp.status} (${modelo}): ${errBody.slice(0, 220)}`;
-        console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
-        continue;
-      }
-
-      const data = await resp.json();
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const audioPart = parts.find((p: any) => p?.inlineData?.data);
-      const inlineData = audioPart?.inlineData;
-      if (!inlineData?.data) {
-        ultimoMotivoErro = `Resposta Gemini TTS (${modelo}) sem inlineData.data.`;
-        console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
-        continue;
-      }
-
-      const binary = atob(String(inlineData.data).replace(/\s+/g, ""));
-      const rawBytes = new Uint8Array(binary.length);
-      for (let i = 0; i < binary.length; i++) {
-        rawBytes[i] = binary.charCodeAt(i);
-      }
-
-      const mimeRaw = String(inlineData.mimeType || "audio/L16;rate=24000");
-      const mimeLower = mimeRaw.toLowerCase();
-      const mimeLimpo = mimeRaw.split(";")[0].trim().toLowerCase() || "audio/mpeg";
-
-      if (mimeLimpo === "audio/mp3" || mimeLimpo === "audio/mpeg") {
-        if (!validarAssinaturaMp3(rawBytes)) {
-          const headerHex = Array.from(rawBytes.slice(0, 4)).map((b) => b.toString(16).padStart(2, "0")).join(" ");
-          ultimoMotivoErro = `MP3 direto falhou na validação (${rawBytes.length} bytes, header=${headerHex}).`;
-          console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
-          continue;
-        }
-        return { bytes: rawBytes, mimeType: "audio/mpeg", filename: "resposta_rubi.mp3" };
-      }
-
-      if (mimeLower.includes("pcm") || mimeLower.includes("l16") || (mimeLower.includes("wav") && rawBytes.length > 44)) {
-        const ehWav = mimeLower.includes("wav") && rawBytes.length > 44;
-        const { pcmBytes, sampleRateWav } = extrairPcmDeWavOuBruto(rawBytes, ehWav);
-        const rateMatch = mimeRaw.match(/rate=(\d+)/i);
-        const sampleRateEntrada =
-          sampleRateWav || (!ehWav && rateMatch?.[1] ? parseInt(rateMatch[1], 10) : 24000);
-
-        let mp3Bytes: Uint8Array;
-        try {
-          const Mp3Encoder = (lamejs as any)?.Mp3Encoder || (lamejs as any)?.default?.Mp3Encoder;
-          if (!Mp3Encoder) {
-            ultimoMotivoErro = "Mp3Encoder indisponível em @breezystack/lamejs.";
-            console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
+        if (!resp.ok) {
+          const errBody = await resp.text().catch(() => "");
+          const msgErro = `HTTP ${resp.status} (${modelo}#${tentativa}): ${errBody.slice(0, 180)}`;
+          errosTentativas.push(msgErro);
+          console.error("[RUBI TTS ERROR]", msgErro);
+          if ([429, 500, 502, 503, 504].includes(resp.status) && tentativa < 2) {
+            await new Promise((r) => setTimeout(r, 600));
             continue;
           }
+          break;
+        }
 
-          const samplesPreparados = prepararPcm16ComFadeESilencio(pcmBytes, sampleRateEntrada);
-          if (!samplesPreparados) {
-            ultimoMotivoErro = `PCM vazio ou inválido (${pcmBytes.byteLength} bytes).`;
-            console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
+        const data = await resp.json();
+        const parts = data?.candidates?.[0]?.content?.parts || [];
+        const audioPart = parts.find((p: any) => p?.inlineData?.data);
+        const inlineData = audioPart?.inlineData;
+        if (!inlineData?.data) {
+          const msgErro = `Resposta Gemini TTS (${modelo}#${tentativa}) sem inlineData.data.`;
+          errosTentativas.push(msgErro);
+          console.error("[RUBI TTS ERROR]", msgErro);
+          if (tentativa < 2) {
+            await new Promise((r) => setTimeout(r, 600));
             continue;
           }
-
-          const { samples, sampleRate } = upsamplePcm16Para48kHz(samplesPreparados, sampleRateEntrada);
-          const mp3enc = new Mp3Encoder(1, sampleRate, 128);
-          const blockSize = 1152;
-          const mp3Chunks: Uint8Array[] = [];
-          const paddedBlock = new Int16Array(blockSize);
-
-          for (let i = 0; i < samples.length; i += blockSize) {
-            const slice = samples.subarray(i, i + blockSize);
-            let frameInput: Int16Array = slice;
-            if (slice.length < blockSize) {
-              paddedBlock.fill(0);
-              paddedBlock.set(slice, 0);
-              frameInput = paddedBlock;
-            }
-            const buf = mp3enc.encodeBuffer(frameInput);
-            if (buf && buf.length > 0) {
-              const chunk = ArrayBuffer.isView(buf)
-                ? new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
-                : new Uint8Array(buf);
-              mp3Chunks.push(chunk);
-            }
-          }
-
-          const endBuf = mp3enc.flush();
-          if (endBuf && endBuf.length > 0) {
-            const endChunk = ArrayBuffer.isView(endBuf)
-              ? new Uint8Array(endBuf.buffer.slice(endBuf.byteOffset, endBuf.byteOffset + endBuf.byteLength))
-              : new Uint8Array(endBuf);
-            mp3Chunks.push(endChunk);
-          }
-
-          const totalLen = mp3Chunks.reduce((acc, c) => acc + c.length, 0);
-          mp3Bytes = new Uint8Array(totalLen);
-          let offset = 0;
-          for (const chunk of mp3Chunks) {
-            mp3Bytes.set(chunk, offset);
-            offset += chunk.length;
-          }
-        } catch (encodeErr: any) {
-          ultimoMotivoErro = `Falha no encode MP3: ${encodeErr?.message || encodeErr}`;
-          console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
-          continue;
+          break;
         }
 
-        if (!validarAssinaturaMp3(mp3Bytes)) {
-          const headerHex = Array.from(mp3Bytes.slice(0, 4)).map((b) => b.toString(16).padStart(2, "0")).join(" ");
-          ultimoMotivoErro = `Validação MP3 falhou (${mp3Bytes.length} bytes, header=${headerHex}).`;
-          console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
-          continue;
+        const binary = atob(String(inlineData.data).replace(/\s+/g, ""));
+        const rawBytes = new Uint8Array(binary.length);
+        for (let i = 0; i < binary.length; i++) {
+          rawBytes[i] = binary.charCodeAt(i);
         }
 
-        return { bytes: mp3Bytes, mimeType: "audio/mpeg", filename: "resposta_rubi.mp3" };
-      }
+        const mimeRaw = String(inlineData.mimeType || "audio/L16;rate=24000");
+        const mimeLower = mimeRaw.toLowerCase();
+        const mimeLimpo = mimeRaw.split(";")[0].trim().toLowerCase() || "audio/mpeg";
 
-      if (rawBytes.length <= 1000) {
-        ultimoMotivoErro = `Áudio gerado curto demais (${rawBytes.length} bytes, mime=${mimeLimpo}).`;
-        console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
-        continue;
-      }
+        if (mimeLimpo === "audio/mp3" || mimeLimpo === "audio/mpeg") {
+          if (!validarAssinaturaMp3(rawBytes)) {
+            const headerHex = Array.from(rawBytes.slice(0, 4)).map((b) => b.toString(16).padStart(2, "0")).join(" ");
+            const msgErro = `MP3 direto falhou na validação (${rawBytes.length} bytes, header=${headerHex}).`;
+            errosTentativas.push(msgErro);
+            console.error("[RUBI TTS ERROR]", msgErro);
+            break;
+          }
+          return { bytes: rawBytes, mimeType: "audio/mpeg", filename: "resposta_rubi.mp3" };
+        }
 
-      const ext = mimeLimpo.includes("ogg") ? "ogg" : mimeLimpo.includes("aac") ? "aac" : mimeLimpo.includes("mp4") ? "m4a" : "mp3";
-      return { bytes: rawBytes, mimeType: mimeLimpo, filename: `rubi-resposta.${ext}` };
-    } catch (err: any) {
-      ultimoMotivoErro = `Exceção Gemini TTS (${modelo}): ${err?.message || err}`;
-      console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
-    } finally {
-      clearTimeout(timer);
+        if (mimeLower.includes("pcm") || mimeLower.includes("l16") || (mimeLower.includes("wav") && rawBytes.length > 44)) {
+          const ehWav = mimeLower.includes("wav") && rawBytes.length > 44;
+          const { pcmBytes, sampleRateWav } = extrairPcmDeWavOuBruto(rawBytes, ehWav);
+          const rateMatch = mimeRaw.match(/rate=(\d+)/i);
+          const sampleRateEntrada =
+            sampleRateWav || (!ehWav && rateMatch?.[1] ? parseInt(rateMatch[1], 10) : 24000);
+
+          let mp3Bytes: Uint8Array;
+          try {
+            const Mp3Encoder = (lamejs as any)?.Mp3Encoder || (lamejs as any)?.default?.Mp3Encoder;
+            if (!Mp3Encoder) {
+              const msgErro = "Mp3Encoder indisponível em @breezystack/lamejs.";
+              errosTentativas.push(msgErro);
+              console.error("[RUBI TTS ERROR]", msgErro);
+              break;
+            }
+
+            const samplesPreparados = prepararPcm16ComFadeESilencio(pcmBytes, sampleRateEntrada);
+            if (!samplesPreparados) {
+              const msgErro = `PCM vazio ou inválido (${pcmBytes.byteLength} bytes).`;
+              errosTentativas.push(msgErro);
+              console.error("[RUBI TTS ERROR]", msgErro);
+              break;
+            }
+
+            const { samples, sampleRate } = upsamplePcm16Para48kHz(samplesPreparados, sampleRateEntrada);
+            const mp3enc = new Mp3Encoder(1, sampleRate, 128);
+            const blockSize = 1152;
+            const mp3Chunks: Uint8Array[] = [];
+            const paddedBlock = new Int16Array(blockSize);
+
+            for (let i = 0; i < samples.length; i += blockSize) {
+              const slice = samples.subarray(i, i + blockSize);
+              let frameInput: Int16Array = slice;
+              if (slice.length < blockSize) {
+                paddedBlock.fill(0);
+                paddedBlock.set(slice, 0);
+                frameInput = paddedBlock;
+              }
+              const buf = mp3enc.encodeBuffer(frameInput);
+              if (buf && buf.length > 0) {
+                const chunk = ArrayBuffer.isView(buf)
+                  ? new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
+                  : new Uint8Array(buf);
+                mp3Chunks.push(chunk);
+              }
+            }
+
+            const endBuf = mp3enc.flush();
+            if (endBuf && endBuf.length > 0) {
+              const endChunk = ArrayBuffer.isView(endBuf)
+                ? new Uint8Array(endBuf.buffer.slice(endBuf.byteOffset, endBuf.byteOffset + endBuf.byteLength))
+                : new Uint8Array(endBuf);
+              mp3Chunks.push(endChunk);
+            }
+
+            const totalLen = mp3Chunks.reduce((acc, c) => acc + c.length, 0);
+            mp3Bytes = new Uint8Array(totalLen);
+            let offset = 0;
+            for (const chunk of mp3Chunks) {
+              mp3Bytes.set(chunk, offset);
+              offset += chunk.length;
+            }
+          } catch (encodeErr: any) {
+            const msgErro = `Falha no encode MP3: ${encodeErr?.message || encodeErr}`;
+            errosTentativas.push(msgErro);
+            console.error("[RUBI TTS ERROR]", msgErro);
+            break;
+          }
+
+          if (!validarAssinaturaMp3(mp3Bytes)) {
+            const headerHex = Array.from(mp3Bytes.slice(0, 4)).map((b) => b.toString(16).padStart(2, "0")).join(" ");
+            const msgErro = `Validação MP3 falhou (${mp3Bytes.length} bytes, header=${headerHex}).`;
+            errosTentativas.push(msgErro);
+            console.error("[RUBI TTS ERROR]", msgErro);
+            break;
+          }
+
+          return { bytes: mp3Bytes, mimeType: "audio/mpeg", filename: "resposta_rubi.mp3" };
+        }
+
+        if (rawBytes.length <= 1000) {
+          const msgErro = `Áudio gerado curto demais (${rawBytes.length} bytes, mime=${mimeLimpo}).`;
+          errosTentativas.push(msgErro);
+          console.error("[RUBI TTS ERROR]", msgErro);
+          break;
+        }
+
+        const ext = mimeLimpo.includes("ogg") ? "ogg" : mimeLimpo.includes("aac") ? "aac" : mimeLimpo.includes("mp4") ? "m4a" : "mp3";
+        return { bytes: rawBytes, mimeType: mimeLimpo, filename: `rubi-resposta.${ext}` };
+      } catch (err: any) {
+        const msgErro = `Exceção Gemini TTS (${modelo}#${tentativa}): ${err?.message || err}`;
+        errosTentativas.push(msgErro);
+        console.error("[RUBI TTS ERROR]", msgErro);
+        if (tentativa < 2) {
+          await new Promise((r) => setTimeout(r, 600));
+          continue;
+        }
+      } finally {
+        clearTimeout(timer);
+      }
     }
   }
 
-  if (onErro && ultimoMotivoErro) {
-    await onErro("gemini_tts", ultimoMotivoErro);
+  if (onErro && errosTentativas.length > 0) {
+    await onErro("gemini_tts", errosTentativas.join(" | "));
   }
   return null;
 }
@@ -2150,7 +2232,7 @@ async function enviarApenasAudioTtsMeta(
   try {
     const textoCurto = opcoes?.textoJaPreparado
       ? (textoParaLer || "").trim()
-      : prepararTextoLeituraCurta(textoParaLer, 480);
+      : prepararTextoLeituraCurta(textoParaLer, 420);
     if (!textoCurto || !geminiApiKey) return false;
 
     const audioGerado = await sintetizarAudioGeminiTts(geminiApiKey, textoCurto, onErro);
@@ -2195,15 +2277,6 @@ async function enviarRespostaComTtsMeta(
   incluirBotaoDesativarVoz = false,
   opcoes?: { supabaseAdmin?: any; lojaId?: string }
 ): Promise<boolean> {
-  const onErro: TtsErroCallback = (etapa, detalhe) =>
-    registrarErroTtsLog(opcoes?.supabaseAdmin, opcoes?.lojaId, etapa, detalhe);
-
-  const textoFalado = prepararTextoLeituraCurta(textoOriginal, 480);
-  const sintesePromise =
-    textoFalado && geminiApiKey
-      ? sintetizarAudioGeminiTts(geminiApiKey, textoFalado, onErro)
-      : Promise.resolve(null);
-
   let textoEnviado = false;
   try {
     textoEnviado = incluirBotaoDesativarVoz
@@ -2227,31 +2300,20 @@ async function enviarRespostaComTtsMeta(
 
   let audioEnviado = false;
   try {
-    const audioGerado = await sintesePromise;
-    if (audioGerado) {
-      const mediaId = await uploadAudioMeta(
+    if (geminiApiKey) {
+      audioEnviado = await enviarApenasAudioTtsMeta(
         metaPhoneNumberId,
         metaAccessToken,
-        audioGerado.bytes,
-        audioGerado.mimeType,
-        audioGerado.filename,
-        onErro
+        destinatario,
+        textoOriginal,
+        geminiApiKey,
+        opcoes
       );
-      if (mediaId) {
-        audioEnviado = await enviarAudioMeta(
-          metaPhoneNumberId,
-          metaAccessToken,
-          destinatario,
-          mediaId,
-          audioGerado.mimeType,
-          onErro
-        );
-      }
     }
   } catch (errTts: any) {
     const detalhe = errTts?.message || String(errTts);
     console.warn("[WhatsAppWebhook] Falha ao gerar/enviar áudio TTS (texto já entregue):", detalhe);
-    await onErro("tts_pipeline", detalhe);
+    await registrarErroTtsLog(opcoes?.supabaseAdmin, opcoes?.lojaId, "tts_pipeline", detalhe);
   }
 
   return textoEnviado || audioEnviado;
@@ -3218,7 +3280,6 @@ async function buscarServicosCorrespondentesNoBanco(
     .eq("loja_id", lojaId)
     .eq("ativo", true)
     .or("tipo_item.eq.servico,requer_agendamento.eq.true")
-    .or("exclusivo_combo.is.null,exclusivo_combo.eq.false")
     .order("nome", { ascending: true })
     .limit(200);
 
@@ -3736,25 +3797,68 @@ async function consultarHorariosServicoNoBanco(
       };
     }
 
+    const contextoNorm = normalizarTextoSimples(String(textoContextoRecente || ""));
+    const pediuCorteGenerico =
+      /\bcortes?\b/.test(contextoNorm) &&
+      !/\b(masculin[oa]|feminin[oa]|infantil|crianca|bebe|kids?)\b/.test(contextoNorm);
+    const temAlgumCorte = servicosEncontrados.some(({ servico }) =>
+      normalizarTextoSimples(String(servico?.nome || "")).includes("corte")
+    );
+
+    if (pediuCorteGenerico && temAlgumCorte) {
+      const todosCortes = await buscarServicosCorrespondentesNoBanco(
+        supabaseAdmin,
+        loja.id,
+        null,
+        "corte"
+      );
+      for (const corteServ of todosCortes) {
+        if (corteServ?.id && !idsServicosAdicionados.has(corteServ.id)) {
+          idsServicosAdicionados.add(corteServ.id);
+          servicosEncontrados.push({
+            servico: corteServ,
+            profissional_nome: null
+          });
+        }
+      }
+    }
+
     const linkCatalogo = obterLinkCatalogoLoja(loja, urlPublicaSistema);
     const dataInformadaRaw = String(args?.data_agendamento || "").trim();
     const temDataValida = /^\d{4}-\d{2}-\d{2}$/.test(dataInformadaRaw);
 
     // Nunca assumir "hoje" quando o cliente ainda não informou a data/dia da semana
     if (!temDataValida) {
+      const servicosComProfs = await Promise.all(
+        servicosEncontrados.map(async ({ servico, profissional_nome }) => {
+          const duracaoPadrao = Number(servico.duracao_estimada_minutos || 30);
+          const { profsRaw } = await listarProfissionaisHabilitadosServico(
+            supabaseAdmin,
+            loja.id,
+            servico.id,
+            duracaoPadrao,
+            profissional_nome
+          );
+          return {
+            servico_id: servico.id,
+            servico_nome: servico.nome,
+            valor: calcularPrecoVigenteServico(servico),
+            duracao_minutos: duracaoPadrao,
+            profissionais: profsRaw
+              .map((p: any) => String(p.nome_completo || p.nome || "").trim())
+              .filter(Boolean)
+          };
+        })
+      );
+
       return {
         success: true,
         data_nao_informada: true,
-        servicos_encontrados: servicosEncontrados.map(({ servico }) => ({
-          servico_id: servico.id,
-          servico_nome: servico.nome,
-          valor: calcularPrecoVigenteServico(servico),
-          duracao_minutos: Number(servico.duracao_estimada_minutos || 30)
-        })),
+        servicos_encontrados: servicosComProfs,
         servicos_nao_encontrados: servicosNaoEncontrados,
         link_agendamento_online: linkCatalogo,
         instrucao:
-          "O cliente ainda não informou data ou dia da semana. Confirme que encontrou todos os serviços citados e pergunte de forma acolhedora para qual dia (e turno, se preferir) ele gostaria de agendar. Não assuma a data de hoje."
+          "O cliente ainda não informou data ou dia da semana. Liste TODAS as opções encontradas em servicos_encontrados com seus respectivos preços, durações e profissionais disponíveis para ele escolher (nunca omita opções quando houver múltiplas alternativas, como Corte Masculino, Corte Feminino e Corte Infantil) e pergunte de forma acolhedora qual opção prefere e para qual dia gostaria de agendar."
       };
     }
 
@@ -6274,7 +6378,7 @@ ${catalogoFormatado}
    - Você SÓ PODE oferecer, detalhar ou confirmar produtos, serviços, opções, profissionais e preços que constam LITERALMENTE no "CATÁLOGO DINÂMICO DA LOJA" acima!
    - NUNCA invente itens inexistentes, horários fictícios ou valores ausentes.
    - Use rigorosamente os valores numéricos informados (se custa 16.00, informe exatamente R$ 16,00).
-   - **LISTAGEM COMPLETA SEM OMISSÕES:** Sempre que o cliente perguntar quais serviços ou opções existem em uma categoria ou buscar por um termo (ex.: *"quais cortes vocês têm?"*, *"quais serviços vocês oferecem?"*), liste **TODOS** os serviços ativos compatíveis presentes no catálogo (ex.: Corte Feminino, Corte Infantil, Corte Masculino), com seus respectivos preços e durações — NUNCA resuma para apenas 2 itens nem omita opções cadastradas!
+   - **LISTAGEM COMPLETA SEM OMISSÕES:** Sempre que o cliente perguntar quais serviços ou opções existem em uma categoria, buscar por um termo ou pedir um serviço genérico sem especificar variante (ex.: *"quais cortes vocês têm?"*, *"quero marcar um corte"*, *"quais serviços vocês oferecem?"*), **NUNCA** presuma apenas 1 item (ex.: não assuma só Corte Masculino)! Liste **TODOS** os serviços ativos compatíveis presentes no catálogo (ex.: Corte Feminino, Corte Infantil e Corte Masculino), com seus respectivos preços, durações e profissionais disponíveis para o cliente escolher.
 
 3. DIFERENCIAÇÃO ESTRITA ENTRE SERVIÇOS E PRODUTOS:
    - **SERVIÇOS ([SERVIÇO | Agendável]):** Serviços NÃO têm controle de estoque. NUNCA diga que um serviço está "esgotado" ou "sem estoque"!
