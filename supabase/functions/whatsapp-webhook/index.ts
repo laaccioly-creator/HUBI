@@ -466,6 +466,8 @@ serve(async (req: Request) => {
 
     if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) {
       EdgeRuntime.waitUntil(processamentoPromise);
+    } else {
+      await processamentoPromise;
     }
 
     // Retorna imediatamente HTTP 200 OK para satisfazer a Meta Cloud API
@@ -1094,7 +1096,8 @@ async function processarEventoWhatsApp(payload: any) {
             tokenMetaEfetivo,
             fromCliente,
             msgVozAtivada,
-            loja.gemini_api_key
+            loja.gemini_api_key,
+            { supabaseAdmin, lojaId: loja.id }
           );
         } catch (errTtsAtivar: any) {
           console.warn("[WhatsAppWebhook] Falha no áudio ao ativar voz (texto já entregue):", errTtsAtivar?.message);
@@ -1358,7 +1361,8 @@ async function processarEventoWhatsApp(payload: any) {
       fromCliente,
       respostaGemini,
       loja.gemini_api_key,
-      respostaVozAtiva
+      respostaVozAtiva,
+      { supabaseAdmin, lojaId: loja.id }
     );
   } else if (isNovaSessao) {
     envioSucesso = await enviarMensagemInterativaBotaoMeta(
@@ -1666,7 +1670,7 @@ function rotuloProfissionalComEspecialidade(prof: {
  * Função pura (zero tokens de LLM) que higieniza o texto para leitura curta em TTS (máx. 280 chars),
  * convertendo datas, horários e valores monetários para o padrão brasileiro natural falado.
  */
-function prepararTextoLeituraCurta(texto: string, maxChars = 420): string {
+function prepararTextoLeituraCurta(texto: string, maxChars = 480): string {
   if (!texto) return "";
 
   let limpo = texto
@@ -1686,6 +1690,7 @@ function prepararTextoLeituraCurta(texto: string, maxChars = 420): string {
       return `${reaisLimpo} reais e ${cent} centavos`;
     })
     .replace(/R\$\s*(\d+)/g, "$1 reais")
+    .replace(/\s*\|\s*/g, ", ")
     .replace(/[*_~`#>]/g, "")
     .replace(/(?:^|\r?\n)\s*[-–—]\s+/g, ", ")
     .replace(/\s+[-–—]\s+/g, ", ")
@@ -1710,16 +1715,17 @@ function prepararTextoLeituraCurta(texto: string, maxChars = 420): string {
     trecho.lastIndexOf("?")
   );
 
+  let baseResumida = "";
   if (ultimoPonto >= 20) {
-    return trecho.slice(0, ultimoPonto + 1).trim();
+    baseResumida = trecho.slice(0, ultimoPonto + 1).trim();
+  } else {
+    const ultimaVirgula = trecho.lastIndexOf(",");
+    const ultimoEspaco = trecho.lastIndexOf(" ");
+    const corte = ultimaVirgula >= 20 ? ultimaVirgula : ultimoEspaco;
+    baseResumida = corte > 0 ? `${trecho.slice(0, corte).trim()}.` : `${trecho.trim()}.`;
   }
 
-  const ultimoEspaco = trecho.lastIndexOf(" ");
-  if (ultimoEspaco > 0) {
-    return `${trecho.slice(0, ultimoEspaco).trim()}.`;
-  }
-
-  return trecho.trim();
+  return `${baseResumida} Enviei todos os detalhes na mensagem escrita acima.`;
 }
 
 function respostaPrecisaComplementoTexto(textoOriginal: string, textoCurto: string): boolean {
@@ -1857,59 +1863,65 @@ function upsamplePcm16Para48kHz(
   return { samples: out, sampleRate: 48000 };
 }
 
+async function registrarErroTtsLog(
+  supabaseAdmin: any | undefined,
+  lojaId: string | undefined,
+  etapa: string,
+  detalhe: string
+): Promise<void> {
+  if (!supabaseAdmin || !lojaId) return;
+  try {
+    await supabaseAdmin.from("sistema_logs").insert({
+      loja_id: lojaId,
+      nivel: "ERROR",
+      origem: "whatsapp-webhook",
+      contexto: "tts_audio",
+      mensagem: `[${etapa}] ${String(detalhe || "Erro desconhecido")}`.slice(0, 500)
+    });
+  } catch (_) {}
+}
+
+type TtsErroCallback = (etapa: string, detalhe: string) => Promise<void> | void;
+
 async function sintetizarAudioGeminiTts(
   apiKey: string,
-  textoLimpo: string
+  textoLimpo: string,
+  onErro?: TtsErroCallback
 ): Promise<{ bytes: Uint8Array; mimeType: string; filename: string } | null> {
-  const modelosTts = ["gemini-2.5-flash-preview-tts", "gemini-3.8-flash-tts"];
+  const modelosTts = ["gemini-2.5-flash-preview-tts", "gemini-2.5-pro-preview-tts"];
   const textoFalado = (textoLimpo || "").trim();
   if (!textoFalado) return null;
 
-  const instrucaoSistemaTts =
-    "Vocalize em português do Brasil com tom natural, dicção clara e pausas suaves exclusivamente o texto enviado pelo usuário, sem adicionar palavras.";
+  let ultimoMotivoErro = "";
 
   for (const modelo of modelosTts) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 15000);
+    const timer = setTimeout(() => controller.abort(), 25000);
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(apiKey)}`;
-      const chamarGeminiTts = (incluirSystemInstruction: boolean) =>
-        fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            ...(incluirSystemInstruction
-              ? { systemInstruction: { parts: [{ text: instrucaoSistemaTts }] } }
-              : {}),
-            contents: [{ role: "user", parts: [{ text: textoFalado }] }],
-            generationConfig: {
-              responseModalities: ["AUDIO"],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: {
-                    voiceName: "Aoede"
-                  }
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ text: textoFalado }] }],
+          generationConfig: {
+            responseModalities: ["AUDIO"],
+            speechConfig: {
+              voiceConfig: {
+                prebuiltVoiceConfig: {
+                  voiceName: "Aoede"
                 }
               }
             }
-          })
-        });
-
-      let resp = await chamarGeminiTts(true);
-      if (resp.status === 400) {
-        const errBody400 = await resp.text().catch(() => "");
-        if (/systemInstruction|system_instruction|unsupported|invalid/i.test(errBody400)) {
-          resp = await chamarGeminiTts(false);
-        } else {
-          console.error("[RUBI TTS ERROR]", `Erro HTTP Gemini TTS (${modelo}) status=400:`, errBody400.slice(0, 220));
-          continue;
-        }
-      }
+          }
+        })
+      });
 
       if (!resp.ok) {
         const errBody = await resp.text().catch(() => "");
-        console.error("[RUBI TTS ERROR]", `Erro HTTP Gemini TTS (${modelo}) status=${resp.status}:`, errBody.slice(0, 220));
+        ultimoMotivoErro = `HTTP ${resp.status} (${modelo}): ${errBody.slice(0, 220)}`;
+        console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
         continue;
       }
 
@@ -1918,7 +1930,8 @@ async function sintetizarAudioGeminiTts(
       const audioPart = parts.find((p: any) => p?.inlineData?.data);
       const inlineData = audioPart?.inlineData;
       if (!inlineData?.data) {
-        console.error("[RUBI TTS ERROR]", `Resposta Gemini TTS (${modelo}) sem inlineData.data.`);
+        ultimoMotivoErro = `Resposta Gemini TTS (${modelo}) sem inlineData.data.`;
+        console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
         continue;
       }
 
@@ -1935,7 +1948,8 @@ async function sintetizarAudioGeminiTts(
       if (mimeLimpo === "audio/mp3" || mimeLimpo === "audio/mpeg") {
         if (!validarAssinaturaMp3(rawBytes)) {
           const headerHex = Array.from(rawBytes.slice(0, 4)).map((b) => b.toString(16).padStart(2, "0")).join(" ");
-          console.error("[RUBI TTS ERROR]", `MP3 direto falhou na validação de cabeçalho/tamanho (${rawBytes.length} bytes, header=${headerHex}).`);
+          ultimoMotivoErro = `MP3 direto falhou na validação (${rawBytes.length} bytes, header=${headerHex}).`;
+          console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
           continue;
         }
         return { bytes: rawBytes, mimeType: "audio/mpeg", filename: "resposta_rubi.mp3" };
@@ -1952,13 +1966,15 @@ async function sintetizarAudioGeminiTts(
         try {
           const Mp3Encoder = (lamejs as any)?.Mp3Encoder || (lamejs as any)?.default?.Mp3Encoder;
           if (!Mp3Encoder) {
-            console.error("[RUBI TTS ERROR]", "Mp3Encoder indisponível em @breezystack/lamejs.");
+            ultimoMotivoErro = "Mp3Encoder indisponível em @breezystack/lamejs.";
+            console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
             continue;
           }
 
           const samplesPreparados = prepararPcm16ComFadeESilencio(pcmBytes, sampleRateEntrada);
           if (!samplesPreparados) {
-            console.error("[RUBI TTS ERROR]", `PCM vazio ou inválido (${pcmBytes.byteLength} bytes).`);
+            ultimoMotivoErro = `PCM vazio ou inválido (${pcmBytes.byteLength} bytes).`;
+            console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
             continue;
           }
 
@@ -2001,13 +2017,15 @@ async function sintetizarAudioGeminiTts(
             offset += chunk.length;
           }
         } catch (encodeErr: any) {
-          console.error("[RUBI TTS ERROR]", "Falha no encode MP3 (@breezystack/lamejs):", encodeErr?.message || encodeErr);
+          ultimoMotivoErro = `Falha no encode MP3: ${encodeErr?.message || encodeErr}`;
+          console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
           continue;
         }
 
         if (!validarAssinaturaMp3(mp3Bytes)) {
           const headerHex = Array.from(mp3Bytes.slice(0, 4)).map((b) => b.toString(16).padStart(2, "0")).join(" ");
-          console.error("[RUBI TTS ERROR]", `Validação de cabeçalho MP3 falhou (${mp3Bytes.length} bytes, header=${headerHex}).`);
+          ultimoMotivoErro = `Validação MP3 falhou (${mp3Bytes.length} bytes, header=${headerHex}).`;
+          console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
           continue;
         }
 
@@ -2015,19 +2033,24 @@ async function sintetizarAudioGeminiTts(
       }
 
       if (rawBytes.length <= 1000) {
-        console.error("[RUBI TTS ERROR]", `Áudio gerado curto demais (${rawBytes.length} bytes, mime=${mimeLimpo}).`);
+        ultimoMotivoErro = `Áudio gerado curto demais (${rawBytes.length} bytes, mime=${mimeLimpo}).`;
+        console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
         continue;
       }
 
       const ext = mimeLimpo.includes("ogg") ? "ogg" : mimeLimpo.includes("aac") ? "aac" : mimeLimpo.includes("mp4") ? "m4a" : "mp3";
       return { bytes: rawBytes, mimeType: mimeLimpo, filename: `rubi-resposta.${ext}` };
     } catch (err: any) {
-      console.error("[RUBI TTS ERROR]", `Exceção ao chamar Gemini TTS (${modelo}):`, err?.message || err);
+      ultimoMotivoErro = `Exceção Gemini TTS (${modelo}): ${err?.message || err}`;
+      console.error("[RUBI TTS ERROR]", ultimoMotivoErro);
     } finally {
       clearTimeout(timer);
     }
   }
 
+  if (onErro && ultimoMotivoErro) {
+    await onErro("gemini_tts", ultimoMotivoErro);
+  }
   return null;
 }
 
@@ -2036,7 +2059,8 @@ async function uploadAudioMeta(
   metaAccessToken: string,
   bytes: Uint8Array,
   mimeType: string,
-  filename: string
+  filename: string,
+  onErro?: TtsErroCallback
 ): Promise<string | null> {
   try {
     const formData = new FormData();
@@ -2052,14 +2076,22 @@ async function uploadAudioMeta(
 
     if (!resp.ok) {
       const errTxt = await resp.text().catch(() => "");
-      console.error("[RUBI TTS ERROR]", "Falha no upload de mídia Meta:", errTxt.slice(0, 200));
+      const detalhe = `HTTP ${resp.status}: ${errTxt.slice(0, 220)}`;
+      console.error("[RUBI TTS ERROR]", "Falha no upload de mídia Meta:", detalhe);
+      if (onErro) await onErro("meta_media_upload", detalhe);
       return null;
     }
 
     const data = await resp.json();
-    return data?.id || null;
+    if (!data?.id) {
+      if (onErro) await onErro("meta_media_upload", "Meta retornou sucesso sem media id.");
+      return null;
+    }
+    return data.id;
   } catch (err: any) {
-    console.error("[RUBI TTS ERROR]", "Exceção no upload de mídia Meta:", err?.message || err);
+    const detalhe = err?.message || String(err);
+    console.error("[RUBI TTS ERROR]", "Exceção no upload de mídia Meta:", detalhe);
+    if (onErro) await onErro("meta_media_upload", detalhe);
     return null;
   }
 }
@@ -2069,7 +2101,8 @@ async function enviarAudioMeta(
   metaAccessToken: string,
   destinatario: string,
   mediaId: string,
-  mimeType: string
+  mimeType: string,
+  onErro?: TtsErroCallback
 ): Promise<boolean> {
   try {
     const url = `https://graph.facebook.com/v21.0/${metaPhoneNumberId}/messages`;
@@ -2091,10 +2124,14 @@ async function enviarAudioMeta(
 
     if (resp.ok) return true;
     const errTxt = await resp.text().catch(() => "");
-    console.error("[RUBI TTS ERROR]", `Erro ao enviar áudio Meta (${mimeType}):`, errTxt.slice(0, 200));
+    const detalhe = `HTTP ${resp.status} (${mimeType}): ${errTxt.slice(0, 220)}`;
+    console.error("[RUBI TTS ERROR]", "Erro ao enviar áudio Meta:", detalhe);
+    if (onErro) await onErro("meta_audio_send", detalhe);
     return false;
   } catch (err: any) {
-    console.error("[RUBI TTS ERROR]", "Falha de rede ao enviar áudio Meta:", err?.message || err);
+    const detalhe = err?.message || String(err);
+    console.error("[RUBI TTS ERROR]", "Falha de rede ao enviar áudio Meta:", detalhe);
+    if (onErro) await onErro("meta_audio_send", detalhe);
     return false;
   }
 }
@@ -2104,13 +2141,19 @@ async function enviarApenasAudioTtsMeta(
   metaAccessToken: string,
   destinatario: string,
   textoParaLer: string,
-  geminiApiKey: string
+  geminiApiKey: string,
+  opcoes?: { supabaseAdmin?: any; lojaId?: string; textoJaPreparado?: boolean }
 ): Promise<boolean> {
+  const onErro: TtsErroCallback = (etapa, detalhe) =>
+    registrarErroTtsLog(opcoes?.supabaseAdmin, opcoes?.lojaId, etapa, detalhe);
+
   try {
-    const textoCurto = prepararTextoLeituraCurta(textoParaLer, 420);
+    const textoCurto = opcoes?.textoJaPreparado
+      ? (textoParaLer || "").trim()
+      : prepararTextoLeituraCurta(textoParaLer, 480);
     if (!textoCurto || !geminiApiKey) return false;
 
-    const audioGerado = await sintetizarAudioGeminiTts(geminiApiKey, textoCurto);
+    const audioGerado = await sintetizarAudioGeminiTts(geminiApiKey, textoCurto, onErro);
     if (!audioGerado) return false;
 
     const mediaId = await uploadAudioMeta(
@@ -2118,7 +2161,8 @@ async function enviarApenasAudioTtsMeta(
       metaAccessToken,
       audioGerado.bytes,
       audioGerado.mimeType,
-      audioGerado.filename
+      audioGerado.filename,
+      onErro
     );
     if (!mediaId) return false;
 
@@ -2127,10 +2171,13 @@ async function enviarApenasAudioTtsMeta(
       metaAccessToken,
       destinatario,
       mediaId,
-      audioGerado.mimeType
+      audioGerado.mimeType,
+      onErro
     );
   } catch (err: any) {
-    console.warn("[WhatsAppWebhook] Erro em enviarApenasAudioTtsMeta:", err?.message);
+    const detalhe = err?.message || String(err);
+    console.warn("[WhatsAppWebhook] Erro em enviarApenasAudioTtsMeta:", detalhe);
+    await onErro("tts_pipeline", detalhe);
     return false;
   }
 }
@@ -2145,8 +2192,18 @@ async function enviarRespostaComTtsMeta(
   destinatario: string,
   textoOriginal: string,
   geminiApiKey: string,
-  incluirBotaoDesativarVoz = false
+  incluirBotaoDesativarVoz = false,
+  opcoes?: { supabaseAdmin?: any; lojaId?: string }
 ): Promise<boolean> {
+  const onErro: TtsErroCallback = (etapa, detalhe) =>
+    registrarErroTtsLog(opcoes?.supabaseAdmin, opcoes?.lojaId, etapa, detalhe);
+
+  const textoFalado = prepararTextoLeituraCurta(textoOriginal, 480);
+  const sintesePromise =
+    textoFalado && geminiApiKey
+      ? sintetizarAudioGeminiTts(geminiApiKey, textoFalado, onErro)
+      : Promise.resolve(null);
+
   let textoEnviado = false;
   try {
     textoEnviado = incluirBotaoDesativarVoz
@@ -2170,18 +2227,31 @@ async function enviarRespostaComTtsMeta(
 
   let audioEnviado = false;
   try {
-    const textoCurto = prepararTextoLeituraCurta(textoOriginal, 420);
-    if (textoCurto && geminiApiKey) {
-      audioEnviado = await enviarApenasAudioTtsMeta(
+    const audioGerado = await sintesePromise;
+    if (audioGerado) {
+      const mediaId = await uploadAudioMeta(
         metaPhoneNumberId,
         metaAccessToken,
-        destinatario,
-        textoCurto,
-        geminiApiKey
+        audioGerado.bytes,
+        audioGerado.mimeType,
+        audioGerado.filename,
+        onErro
       );
+      if (mediaId) {
+        audioEnviado = await enviarAudioMeta(
+          metaPhoneNumberId,
+          metaAccessToken,
+          destinatario,
+          mediaId,
+          audioGerado.mimeType,
+          onErro
+        );
+      }
     }
   } catch (errTts: any) {
-    console.warn("[WhatsAppWebhook] Falha ao gerar/enviar áudio TTS (texto já entregue):", errTts?.message);
+    const detalhe = errTts?.message || String(errTts);
+    console.warn("[WhatsAppWebhook] Falha ao gerar/enviar áudio TTS (texto já entregue):", detalhe);
+    await onErro("tts_pipeline", detalhe);
   }
 
   return textoEnviado || audioEnviado;
