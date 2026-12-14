@@ -122,12 +122,42 @@ const STOPWORDS_CONTEXTO_BUSCA = new Set([
   'no', 'na', 'nos', 'nas', 'a', 'o', 'os', 'as', 'por', 'um', 'uma'
 ]);
 
-const limparTermoPrincipalSemAspas = (termo: string): string =>
-  String(termo || '')
-    .replace(/^"+|"+$/g, '')
-    .replace(/["“”]/g, ' ')
+export const sanitizarQuerySerperFree = (query: string, maxChars = 90): string => {
+  let limpa = String(query || '')
+    .replace(/\b(?:site|inurl|allinurl|intitle|allintitle|filetype|ext|related|cache|define|intext|allintext)\s*:\s*\S+/gi, ' ')
+    .replace(/(?:^|\s)-\S+/g, ' ')
+    .replace(/["'“”‘’()[\]{}|:*~^?!/\\<>+,;]+/g, ' ')
+    .replace(/(\d)\.(\d)/g, '$1__DEC__$2')
+    .replace(/\./g, ' ')
+    .replace(/__DEC__/g, '.')
+    .replace(/\b(?:AND|OR|NOT)\b/gi, ' ')
+    .replace(/(?:^|\s)[-–—]+(?:\s|$)/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+  if (limpa.length > maxChars) {
+    const cortada = limpa.slice(0, maxChars);
+    const ultimoEspaco = cortada.lastIndexOf(' ');
+    limpa = (ultimoEspaco > 20 ? cortada.slice(0, ultimoEspaco) : cortada).trim();
+  }
+
+  return limpa;
+};
+
+const traduzirErroSerperPtBr = (msg: string): string => {
+  const texto = String(msg || '').trim();
+  const lower = texto.toLowerCase();
+  if (lower.includes('not allowed for free accounts') || lower.includes('query pattern')) {
+    return 'O formato da consulta não é aceito no plano gratuito da busca de fotos. Simplifique o termo para marca e nome do produto e tente novamente.';
+  }
+  if (lower.includes('non-2xx') || lower.includes('bad request') || lower.includes('failed to send a request')) {
+    return 'Não foi possível consultar a busca de fotos no momento. Simplifique o termo pesquisado e tente novamente.';
+  }
+  return texto;
+};
+
+const limparTermoPrincipalSemAspas = (termo: string): string =>
+  sanitizarQuerySerperFree(termo, 80);
 
 const registrarTokenComSingular = (set: Set<string>, tokenNorm: string) => {
   if (!tokenNorm) return;
@@ -250,16 +280,14 @@ export const montarContextoHierarquicoBusca = (
 export const montarQueryHierarquicaFotos = (
   termoPrincipal: string,
   contexto?: ContextoHierarquicoBuscaFotos,
-  opcoes?: { ancorarEntreAspas?: boolean }
+  _opcoes?: { ancorarEntreAspas?: boolean }
 ): string => {
   const termoLimpo = limparTermoPrincipalSemAspas(termoPrincipal);
   if (!termoLimpo) return '';
 
-  const usarAspas = opcoes?.ancorarEntreAspas !== false;
-  const termoAncorado = usarAspas ? `"${termoLimpo}"` : termoLimpo;
   const complemento = montarContextoHierarquicoBusca(termoLimpo, contexto);
-
-  return complemento ? `${termoAncorado} ${complemento}`.trim() : termoAncorado;
+  const combinada = complemento ? `${termoLimpo} ${complemento}`.trim() : termoLimpo;
+  return sanitizarQuerySerperFree(combinada, 90);
 };
 
 /**
@@ -293,7 +321,7 @@ export const montarQueryEnriquecidaComRamo = (
           segmentoLoja: contextoOuCategoria.segmentoLoja ?? ramoAtividade
         };
 
-  return montarQueryHierarquicaFotos(termo, contexto, { ancorarEntreAspas: true });
+  return montarQueryHierarquicaFotos(termo, contexto, { ancorarEntreAspas: false });
 };
 
 const REGEX_UTENSILIO_OU_ECOMMERCE_SERVICO =
@@ -362,7 +390,7 @@ export const montarQueryFotoServico = (
           especialidadeLoja: contextoOuCategoria.especialidadeLoja ?? especialidadeLoja
         };
 
-  return montarQueryHierarquicaFotos(termo, contexto, { ancorarEntreAspas: true });
+  return montarQueryHierarquicaFotos(termo, contexto, { ancorarEntreAspas: false });
 };
 
 /**
@@ -973,13 +1001,13 @@ export const buscarFotosGoogleImagesSerpApi = async (
     contextoCategoria: opcoes?.contextoCategoria
   };
 
-  const queryAncorada = montarQueryHierarquicaFotos(termo, contextoHierarquico, {
-    ancorarEntreAspas: true
-  });
-  const querySemAspas = montarQueryHierarquicaFotos(termo, contextoHierarquico, {
-    ancorarEntreAspas: false
-  });
-  const queryFinal = opcoes?.desativarAspas ? querySemAspas : queryAncorada;
+  const querySemAspas = sanitizarQuerySerperFree(
+    montarQueryHierarquicaFotos(termo, contextoHierarquico, {
+      ancorarEntreAspas: false
+    }),
+    90
+  );
+  const queryFinal = querySemAspas;
 
   const ramoCurto = extrairRamoCurtoLoja(ramoAtividade);
   const safeOff = ehRamoAtividadeAdulto(ramoAtividade, queryFinal);
@@ -1018,7 +1046,7 @@ export const buscarFotosGoogleImagesSerpApi = async (
     return [];
   }
 
-  const termoLimpoParaEdge = limparTermoPrincipalSemAspas(termo);
+  const termoLimpoParaEdge = sanitizarQuerySerperFree(termo, 80);
   const params = new URLSearchParams({
     engine: 'google_images',
     q: queryFinal,
@@ -1026,7 +1054,7 @@ export const buscarFotosGoogleImagesSerpApi = async (
     gl: 'br',
     api_key: chaveLimpa,
     num: String(num),
-    ancorar_aspas: opcoes?.desativarAspas ? 'false' : 'true'
+    ancorar_aspas: 'false'
   });
   if (termoLimpoParaEdge) params.set('termo_principal', termoLimpoParaEdge);
   if (opcoes?.grupoNome) params.set('grupo', opcoes.grupoNome);
@@ -1120,7 +1148,7 @@ export const buscarFotosGoogleImagesSerpApi = async (
           subcategoria: opcoes?.subcategoriaNome || undefined,
           categoria: opcoes?.categoriaNome || undefined,
           especialidade: opcoes?.especialidadeLoja || undefined,
-          ancorar_aspas: !opcoes?.desativarAspas,
+          ancorar_aspas: false,
           tipo_item: tipoItem,
           ramo_atividade: ramoCurto || ramoAtividade || undefined,
           safe: safeOff ? 'off' : 'active',
@@ -1154,6 +1182,8 @@ export const buscarFotosGoogleImagesSerpApi = async (
 
         if (!errorMsg) {
           errorMsg = 'Não foi possível consultar o serviço de busca de fotos. Tente novamente.';
+        } else {
+          errorMsg = traduzirErroSerperPtBr(errorMsg);
         }
 
         const status = (edgeError as any)?.context?.status;
@@ -1174,7 +1204,11 @@ export const buscarFotosGoogleImagesSerpApi = async (
           throw new SerpApiAuthError(edgeData.error || 'Chave do Serper.dev inválida ou expirada.');
         }
         if (edgeData.error) {
-          throw new Error(typeof edgeData.error === 'string' ? edgeData.error : 'Erro ao consultar o serviço de busca de fotos.');
+          throw new Error(
+            typeof edgeData.error === 'string'
+              ? traduzirErroSerperPtBr(edgeData.error)
+              : 'Erro ao consultar o serviço de busca de fotos.'
+          );
         }
         const listaResultados = edgeData.results || edgeData.images || [];
         if (Array.isArray(listaResultados) && listaResultados.length > 0) {

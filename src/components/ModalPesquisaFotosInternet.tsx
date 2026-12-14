@@ -13,6 +13,7 @@ import {
   extrairRamoCurtoLoja,
   montarQueryHierarquicaFotos,
   ranquearEFiltrarFotosParaServico,
+  sanitizarQuerySerperFree,
   type ContextoHierarquicoBuscaFotos
 } from '../services/serpApiService';
 import { obterTermoEspecificoTaxonomia } from '../utils/categoriasHierarquia';
@@ -168,8 +169,11 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
     contextoCategoria: contextoCategoriaBusca || undefined
   };
   const consultaEnriquecidaPreview =
-    montarQueryHierarquicaFotos(termoBusca, contextoHierarquico, { ancorarEntreAspas: true }) ||
-    termoBusca;
+    sanitizarQuerySerperFree(
+      montarQueryHierarquicaFotos(termoBusca, contextoHierarquico, { ancorarEntreAspas: false }) ||
+        termoBusca,
+      90
+    );
 
   // Captura direta via Ctrl+V (Colar Imagem da área de transferência)
   useEffect(() => {
@@ -237,7 +241,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
           }
         | string
     ): Promise<number> => {
-      const termoTratado = termo.trim();
+      const termoTratado = sanitizarQuerySerperFree(termo, 90);
       const opts = typeof opcoesBusca === 'object' ? opcoesBusca : undefined;
       const ignorarCache = Boolean(opts?.ignorarCache);
       const tipoBusca = opts?.tipoItemOverride ?? tipoItemLocal;
@@ -322,7 +326,21 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
             'A busca na web demorou mais de 30 segundos para responder. Tente pesquisar novamente ou cole a imagem diretamente com Ctrl+V.'
           );
         } else {
-          setErro(mensagemErr || 'Erro ao buscar fotos na internet. Tente novamente.');
+          const msgLower = mensagemErr.toLowerCase();
+          if (msgLower.includes('not allowed for free accounts') || msgLower.includes('query pattern')) {
+            setErro(
+              'O formato da consulta não é aceito no plano gratuito da busca de fotos. Simplifique o termo para marca e nome do produto e tente novamente.'
+            );
+          } else if (
+            msgLower.includes('bad request') ||
+            msgLower.includes('failed to fetch') ||
+            msgLower.includes('failed to send a request') ||
+            msgLower.includes('non-2xx')
+          ) {
+            setErro('Não foi possível consultar a busca de fotos no momento. Simplifique o termo e tente novamente.');
+          } else {
+            setErro(mensagemErr || 'Erro ao buscar fotos na internet. Tente novamente.');
+          }
         }
         return 0;
       } finally {
@@ -406,9 +424,11 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
           setIdentificandoFotoIA(false);
 
           if (ident?.termoCompleto) {
-            setTermoBusca(ident.termoCompleto);
-            termoSimplificadoIARef.current = ident.termoSimplificado || '';
-            await realizarBusca(ident.termoCompleto, ident.termoSimplificado);
+            const termoLimpoIA = sanitizarQuerySerperFree(ident.termoCompleto, 90);
+            const termoSimplificadoLimpo = sanitizarQuerySerperFree(ident.termoSimplificado || '', 60);
+            setTermoBusca(termoLimpoIA);
+            termoSimplificadoIARef.current = termoSimplificadoLimpo;
+            await realizarBusca(termoLimpoIA, termoSimplificadoLimpo);
           } else {
             setCarregando(false);
             setFotosEncontradas([]);
@@ -464,10 +484,14 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
           ) {
             return;
           }
-          if (ident?.termoCompleto && ident.termoCompleto.toLowerCase() !== termoInicial.toLowerCase()) {
-            setTermoBusca(ident.termoCompleto);
-            termoSimplificadoIARef.current = ident.termoSimplificado || '';
-            await realizarBusca(ident.termoCompleto, ident.termoSimplificado);
+          if (ident?.termoCompleto) {
+            const termoLimpoIA = sanitizarQuerySerperFree(ident.termoCompleto, 90);
+            if (termoLimpoIA && termoLimpoIA.toLowerCase() !== termoInicial.toLowerCase()) {
+              const termoSimplificadoLimpo = sanitizarQuerySerperFree(ident.termoSimplificado || '', 60);
+              setTermoBusca(termoLimpoIA);
+              termoSimplificadoIARef.current = termoSimplificadoLimpo;
+              await realizarBusca(termoLimpoIA, termoSimplificadoLimpo);
+            }
           }
         }
       });

@@ -58,6 +58,45 @@ function normalizarSemAcentos(texto: string): string {
     .trim();
 }
 
+function sanitizarQuerySerperFree(query: string, maxChars = 90): string {
+  let limpa = String(query || "")
+    .replace(/\b(?:site|inurl|allinurl|intitle|allintitle|filetype|ext|related|cache|define|intext|allintext)\s*:\s*\S+/gi, " ")
+    .replace(/(?:^|\s)-\S+/g, " ")
+    .replace(/["'“”‘’()[\]{}|:*~^?!/\\<>+,;]+/g, " ")
+    .replace(/(\d)\.(\d)/g, "$1__DEC__$2")
+    .replace(/\./g, " ")
+    .replace(/__DEC__/g, ".")
+    .replace(/\b(?:AND|OR|NOT)\b/gi, " ")
+    .replace(/(?:^|\s)[-–—]+(?:\s|$)/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (limpa.length > maxChars) {
+    const cortada = limpa.slice(0, maxChars);
+    const ultimoEspaco = cortada.lastIndexOf(" ");
+    limpa = (ultimoEspaco > 20 ? cortada.slice(0, ultimoEspaco) : cortada).trim();
+  }
+
+  return limpa;
+}
+
+function extrairPrimeirasPalavrasAlfanumericas(texto: string, maxPalavras = 4): string {
+  const base = sanitizarQuerySerperFree(texto, 120)
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!base) return "";
+  return base.split(/\s+/).filter(Boolean).slice(0, maxPalavras).join(" ");
+}
+
+function ehErroPadraoQuerySerperFree(msg?: string): boolean {
+  const lower = String(msg || "").toLowerCase();
+  return lower.includes("not allowed for free accounts") || lower.includes("query pattern");
+}
+
 function extrairRamoCurto(ramoBruto: string): string {
   const primeiro = String(ramoBruto || "").split("/")[0].trim();
   if (!primeiro) return "";
@@ -77,13 +116,9 @@ function montarQueryHierarquicaFotos(
     segmento?: string;
     especialidade?: string;
   },
-  ancorarEntreAspas = true
+  _ancorarEntreAspas = false
 ): string {
-  const termoLimpo = String(termoPrincipal || "")
-    .replace(/^"+|"+$/g, "")
-    .replace(/["“”]/g, " ")
-    .replace(/\s+/g, " ")
-    .trim();
+  const termoLimpo = sanitizarQuerySerperFree(termoPrincipal, 70);
   if (!termoLimpo) return "";
 
   const principalNorm = normalizarSemAcentos(termoLimpo);
@@ -142,8 +177,8 @@ function montarQueryHierarquicaFotos(
   adicionar(extrairRamoCurto(contexto.segmento || ""), { ignorarGenericas: true });
   adicionar(contexto.especialidade, { ignorarGenericas: true, maxCampo: 3 });
 
-  const base = ancorarEntreAspas ? `"${termoLimpo}"` : termoLimpo;
-  return complemento.length > 0 ? `${base} ${complemento.join(" ")}` : base;
+  const bruta = complemento.length > 0 ? `${termoLimpo} ${complemento.join(" ")}` : termoLimpo;
+  return sanitizarQuerySerperFree(bruta, 90);
 }
 
 function extrairChaveSerperDaLoja(
@@ -235,7 +270,7 @@ serve(async (req: Request) => {
     let subcategoriaNome = "";
     let categoriaNome = "";
     let especialidadeLoja = "";
-    let ancorarAspas = true;
+    let ancorarAspas = false;
     let apiKey = "";
     let lojaId = "";
     let num = 10;
@@ -423,8 +458,7 @@ serve(async (req: Request) => {
     }
 
     const ramoCurto = extrairRamoCurto(ramoAtividade);
-    let queryFinal = q.trim();
-    let querySemAspas = "";
+    let queryFinal = sanitizarQuerySerperFree(q, 90);
 
     if (engine === "google_images" && termoPrincipal) {
       const ctxEdge = {
@@ -434,23 +468,32 @@ serve(async (req: Request) => {
         segmento: ramoAtividade,
         especialidade: especialidadeLoja,
       };
-      querySemAspas = montarQueryHierarquicaFotos(termoPrincipal, ctxEdge, false);
-      queryFinal = ancorarAspas
-        ? montarQueryHierarquicaFotos(termoPrincipal, ctxEdge, true)
-        : querySemAspas;
-    } else if (engine === "google_images" && queryFinal.includes('"')) {
-      querySemAspas = queryFinal.replace(/"/g, "").replace(/\s+/g, " ").trim();
-    } else {
-      const possuiOperadoresNegativos = /\s-[a-zà-ú]/i.test(queryFinal);
+      const hierarquicaLimpa = montarQueryHierarquicaFotos(termoPrincipal, ctxEdge, false);
+      if (hierarquicaLimpa) {
+        queryFinal = hierarquicaLimpa;
+      }
+    } else if (engine === "google_images") {
       if (
-        engine === "google_images" &&
         tipoItem !== "servico" &&
-        !possuiOperadoresNegativos &&
         ramoCurto &&
         !normalizarSemAcentos(queryFinal).includes(normalizarSemAcentos(ramoCurto))
       ) {
-        queryFinal = `${queryFinal} ${ramoCurto}`.trim();
+        queryFinal = sanitizarQuerySerperFree(`${queryFinal} ${ramoCurto}`, 90);
       }
+    }
+
+    if (!queryFinal) {
+      queryFinal = extrairPrimeirasPalavrasAlfanumericas(termoPrincipal || q, 4);
+    }
+
+    if (!queryFinal) {
+      return new Response(
+        JSON.stringify({ results: [], images: [] }),
+        {
+          status: 200,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        }
+      );
     }
 
     const safeOff =
@@ -467,9 +510,15 @@ serve(async (req: Request) => {
         ? "https://google.serper.dev/search"
         : "https://google.serper.dev/images";
 
-    const consultarSerper = async (textoConsulta: string): Promise<{ erroResponse?: Response; serperData?: any }> => {
+    const consultarSerper = async (
+      textoConsulta: string
+    ): Promise<{ erroResponse?: Response; serperData?: any; erroStatus?: number; erroMensagem?: string }> => {
+      const qEnviada =
+        engine === "google_images"
+          ? sanitizarQuerySerperFree(textoConsulta, 90)
+          : sanitizarQuerySerperFree(textoConsulta, 100);
       const serperPayload: Record<string, unknown> = {
-        q: textoConsulta,
+        q: qEnviada,
         gl: "br",
         hl: "pt-br",
         num: engine === "google_images" ? 30 : num,
@@ -495,6 +544,8 @@ serve(async (req: Request) => {
         serperData.message?.toLowerCase?.().includes("not registered")
       ) {
         return {
+          erroStatus: 401,
+          erroMensagem: String(serperData.message || ""),
           erroResponse: new Response(
             JSON.stringify({
               error: "Chave do Serper.dev inválida ou expirada.",
@@ -516,6 +567,8 @@ serve(async (req: Request) => {
         serperData.message?.toLowerCase?.().includes("rate limit")
       ) {
         return {
+          erroStatus: 429,
+          erroMensagem: String(serperData.message || ""),
           erroResponse: new Response(
             JSON.stringify({
               error: "Limite de cota de pesquisas gratuitas do Serper atingido.",
@@ -531,10 +584,16 @@ serve(async (req: Request) => {
       }
 
       if (!serperResponse.ok) {
+        const msgBruta = String(serperData.message || "");
+        const msgTraduzida = ehErroPadraoQuerySerperFree(msgBruta)
+          ? "O formato do termo pesquisado não é permitido na conta gratuita do Serper.dev. Simplifique o nome do produto (ex: Marca e Produto) e tente novamente."
+          : msgBruta || "Erro ao consultar a API do Serper.dev.";
         return {
+          erroStatus: serperResponse.status,
+          erroMensagem: msgBruta,
           erroResponse: new Response(
             JSON.stringify({
-              error: serperData.message || "Erro ao consultar a API do Serper.dev",
+              error: msgTraduzida,
               error_type: "general",
             }),
             {
@@ -549,10 +608,26 @@ serve(async (req: Request) => {
     };
 
     const primeiraConsulta = await consultarSerper(queryFinal);
+    let serperData = primeiraConsulta.serperData;
+
     if (primeiraConsulta.erroResponse) {
-      return primeiraConsulta.erroResponse;
+      if (ehErroPadraoQuerySerperFree(primeiraConsulta.erroMensagem)) {
+        const queryFallback4 = extrairPrimeirasPalavrasAlfanumericas(termoPrincipal || q, 4);
+        if (queryFallback4 && queryFallback4.toLowerCase() !== queryFinal.toLowerCase()) {
+          const segundaConsulta = await consultarSerper(queryFallback4);
+          if (!segundaConsulta.erroResponse && segundaConsulta.serperData) {
+            serperData = segundaConsulta.serperData;
+            queryFinal = queryFallback4;
+          } else {
+            return segundaConsulta.erroResponse || primeiraConsulta.erroResponse;
+          }
+        } else {
+          return primeiraConsulta.erroResponse;
+        }
+      } else {
+        return primeiraConsulta.erroResponse;
+      }
     }
-    const serperData = primeiraConsulta.serperData;
 
     // 3. Mapeamento da Resposta:
     if (engine === "google_shopping" || engine === "shopping" || engine === "google" || engine === "search") {
@@ -678,17 +753,17 @@ serve(async (req: Request) => {
 
     let results = filtrarERanquearImagens(serperData, queryFinal);
 
-    // Fallback inteligente no servidor: se a consulta ancorada entre aspas retornou menos de 6 imagens,
-    // complementa automaticamente mantendo a mesma ordem hierárquica sem aspas e mesclando sem duplicatas.
+    // Fallback inteligente no servidor: se a consulta hierárquica retornou menos de 6 imagens,
+    // complementa automaticamente usando as 4 primeiras palavras alfanuméricas limpas sem duplicatas.
+    const queryCurta = extrairPrimeirasPalavrasAlfanumericas(termoPrincipal || q, 4);
     if (
       results.length < 6 &&
-      queryFinal.includes('"') &&
-      querySemAspas &&
-      querySemAspas.toLowerCase() !== queryFinal.toLowerCase()
+      queryCurta &&
+      queryCurta.toLowerCase() !== queryFinal.toLowerCase()
     ) {
-      const consultaFallback = await consultarSerper(querySemAspas);
+      const consultaFallback = await consultarSerper(queryCurta);
       if (!consultaFallback.erroResponse && consultaFallback.serperData) {
-        const extras = filtrarERanquearImagens(consultaFallback.serperData, querySemAspas);
+        const extras = filtrarERanquearImagens(consultaFallback.serperData, queryCurta);
         const urlsExistentes = new Set(results.map((r: any) => String(r?.url || r?.imageUrl || "")));
         for (const item of extras) {
           const urlItem = String(item?.url || item?.imageUrl || "");

@@ -1886,7 +1886,7 @@ export const pesquisarFotosProdutoNaInternet = async (
       especialidadeLoja: especialidadeEfetiva,
       contextoCategoria: contextoCatLimpo || undefined
     },
-    { ancorarEntreAspas: true }
+    { ancorarEntreAspas: false }
   );
 
   console.log(
