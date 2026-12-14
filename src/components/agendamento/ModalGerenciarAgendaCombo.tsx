@@ -283,7 +283,16 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
 
   const atualizarPosicaoPopover = useCallback(() => {
     if (!dropdownJuntoComBtnRef.current) return;
-    setPopoverPos(calcularPosicaoPopoverPorRect(dropdownJuntoComBtnRef.current.getBoundingClientRect()));
+    const rect = dropdownJuntoComBtnRef.current.getBoundingClientRect();
+    if (
+      (rect.width === 0 && rect.height === 0) ||
+      !Number.isFinite(rect.top) ||
+      !Number.isFinite(rect.bottom) ||
+      !Number.isFinite(rect.right)
+    ) {
+      return;
+    }
+    setPopoverPos(calcularPosicaoPopoverPorRect(rect));
   }, [calcularPosicaoPopoverPorRect]);
   const [conflitos, setConflitos] = useState<Record<string, Record<string, ConflitoProfissionalEtapa>>>({});
   const [verificandoConflitos, setVerificandoConflitos] = useState(false);
@@ -360,14 +369,16 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
     setDropdownJuntoComKey(null);
   }, [isOpen, agendamento, dataHojeStr]);
 
-  // Fechar popover "Junto com" ao clicar fora ou pressionar ESC e reposicionar em resize/scroll
+  // Fechar popover "Junto com" ao clicar fora, rolar container ou pressionar ESC e reposicionar em resize
   useEffect(() => {
     if (!dropdownJuntoComKey) {
       setPopoverPos(null);
       return;
     }
 
-    atualizarPosicaoPopover();
+    if (dropdownJuntoComBtnRef.current) {
+      atualizarPosicaoPopover();
+    }
 
     const handleMouseDown = (e: MouseEvent) => {
       const target = e.target as Node;
@@ -386,15 +397,21 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
       }
     };
 
+    const handleScroll = (e: Event) => {
+      const target = e.target as Node | null;
+      if (target && dropdownJuntoComMenuRef.current?.contains(target)) return;
+      setDropdownJuntoComKey(null);
+    };
+
     document.addEventListener('mousedown', handleMouseDown, true);
     window.addEventListener('keydown', handleKeyDown, true);
     window.addEventListener('resize', atualizarPosicaoPopover);
-    window.addEventListener('scroll', atualizarPosicaoPopover, true);
+    window.addEventListener('scroll', handleScroll, true);
     return () => {
       document.removeEventListener('mousedown', handleMouseDown, true);
       window.removeEventListener('keydown', handleKeyDown, true);
       window.removeEventListener('resize', atualizarPosicaoPopover);
-      window.removeEventListener('scroll', atualizarPosicaoPopover, true);
+      window.removeEventListener('scroll', handleScroll, true);
     };
   }, [dropdownJuntoComKey, atualizarPosicaoPopover]);
 
@@ -1173,12 +1190,14 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
                                 ref={dropdownJuntoComKey === et.key ? dropdownJuntoComBtnRef : null}
                                 type="button"
                                 onClick={(e) => {
+                                  e.stopPropagation();
                                   if (dropdownJuntoComKey === et.key) {
                                     setDropdownJuntoComKey(null);
+                                    setPopoverPos(null);
                                   } else {
-                                    setPopoverPos(
-                                      calcularPosicaoPopoverPorRect(e.currentTarget.getBoundingClientRect())
-                                    );
+                                    const rect = e.currentTarget.getBoundingClientRect();
+                                    dropdownJuntoComBtnRef.current = e.currentTarget;
+                                    setPopoverPos(calcularPosicaoPopoverPorRect(rect));
                                     setDropdownJuntoComKey(et.key);
                                   }
                                 }}
@@ -1195,15 +1214,28 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
                                 createPortal(
                                   <div
                                     ref={dropdownJuntoComMenuRef}
+                                    onClick={(e) => e.stopPropagation()}
+                                    onMouseDown={(e) => e.stopPropagation()}
                                     style={{
                                       top: popoverPos.top,
                                       bottom: popoverPos.bottom,
                                       right: popoverPos.right,
                                       maxHeight: popoverPos.maxHeight,
+                                      zIndex: 10000,
                                     }}
-                                    className="fixed z-[80] w-72 sm:w-80 max-w-[calc(100vw-2rem)] overflow-y-auto bg-white dark:bg-[#0f172a] border border-slate-300 dark:border-slate-700 shadow-2xl rounded-xl p-2 space-y-1"
+                                    className={`fixed z-[10000] w-72 sm:w-80 max-w-[calc(100vw-2rem)] overflow-y-auto border shadow-2xl rounded-xl p-2 space-y-1 ${
+                                      isDark
+                                        ? 'bg-[#0f172a] border-slate-700 text-slate-100'
+                                        : 'bg-white border-slate-300 text-black'
+                                    }`}
                                   >
-                                    <span className="block px-2 py-1 text-[11px] font-bold uppercase tracking-wide text-black dark:text-slate-200 border-b border-slate-200 dark:border-slate-800">
+                                    <span
+                                      className={`block px-2 py-1 text-[11px] font-bold uppercase tracking-wide border-b ${
+                                        isDark
+                                          ? 'text-slate-200 border-slate-800'
+                                          : 'text-black border-slate-200'
+                                      }`}
+                                    >
                                       Executar junto com ({formatarDataPtBr(et.dataExecucao)}):
                                     </span>
                                     {etapasMesmoDia.map(({ outra, outraIdx }) => {
@@ -1216,13 +1248,18 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
                                         <button
                                           key={outra.key}
                                           type="button"
-                                          onClick={() =>
-                                            handleVincularJuntoCom(et.key, outra.key, et.dataExecucao)
-                                          }
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            handleVincularJuntoCom(et.key, outra.key, et.dataExecucao);
+                                          }}
                                           className={`w-full text-left px-2.5 py-2 rounded-lg text-xs font-semibold flex items-start justify-between gap-2 cursor-pointer transition ${
                                             mesmoHorario
-                                              ? 'bg-emerald-50 text-emerald-950 border border-emerald-300 dark:bg-emerald-950/50 dark:text-emerald-200 dark:border-emerald-700'
-                                              : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-black dark:text-slate-100'
+                                              ? isDark
+                                                ? 'bg-emerald-950/50 text-emerald-200 border border-emerald-700'
+                                                : 'bg-emerald-50 text-emerald-950 border border-emerald-300'
+                                              : isDark
+                                                ? 'hover:bg-slate-800 text-slate-100'
+                                                : 'hover:bg-slate-100 text-black'
                                           }`}
                                         >
                                           <span className="whitespace-normal break-words leading-snug text-left">
