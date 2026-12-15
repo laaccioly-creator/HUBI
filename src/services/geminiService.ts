@@ -17,6 +17,7 @@ import {
   desembrulharUrlGoogle,
   classificarTipoLojaShopping,
   ehCompraInternacional,
+  ehOfertaKitOuMultipack,
   ofertaCorrespondeAoModeloPesquisado,
   SerpApiQuotaError,
   SerpApiAuthError,
@@ -1053,29 +1054,35 @@ REGRAS OBRIGATÓRIAS:
                 loja
               });
 
-              candidatosMapeados = candidatosJev.map((cand) => {
-                const dimsCand = extrairDimensoesEPesoTexto(cand.nome);
-                return {
-                  nome: cand.nome,
-                  categoria_sugerida: cand.categoriaSugerida || parsed.categoria_sugerida || 'Geral',
-                  preco_venda_estimado: cand.precoMediana,
-                  preco_custo_estimado: calcularCustoConservadorPorRadar(
-                    cand.precoMediana,
-                    cand.menorPreco > 0 ? cand.menorPreco : undefined
-                  ),
-                  descricao: descricaoIdentificada,
-                  tipo_unidade: normalizarSiglaUnidade(cand.tipo_unidade || parsed.unidade || 'un', 'lower'),
-                  codigo_barras: '',
-                  diferencial: cand.diferencial,
-                  termo_nucleo: termoNucleo,
-                  volumetria_nitida: Boolean(cand.volumetria),
-                  itens_radar: cand.itensRadar,
-                  peso_kg: dimsCand.peso_kg || pesoKgFinal,
-                  altura_cm: dimsCand.altura_cm || alturaFinal,
-                  largura_cm: dimsCand.largura_cm || larguraFinal,
-                  comprimento_cm: dimsCand.comprimento_cm || compFinal
-                };
-              });
+              const nucleoEhKit = ehOfertaKitOuMultipack(termoNucleo);
+              candidatosMapeados = candidatosJev
+                .filter((cand) => nucleoEhKit || !ehOfertaKitOuMultipack(cand.nome))
+                .map((cand) => {
+                  const dimsCand = extrairDimensoesEPesoTexto(cand.nome);
+                  const itensRadarUnitarios = nucleoEhKit
+                    ? cand.itensRadar
+                    : cand.itensRadar.filter((it) => !ehOfertaKitOuMultipack(it.titulo));
+                  return {
+                    nome: cand.nome,
+                    categoria_sugerida: cand.categoriaSugerida || parsed.categoria_sugerida || 'Geral',
+                    preco_venda_estimado: cand.precoMediana,
+                    preco_custo_estimado: calcularCustoConservadorPorRadar(
+                      cand.precoMediana,
+                      cand.menorPreco > 0 ? cand.menorPreco : undefined
+                    ),
+                    descricao: descricaoIdentificada,
+                    tipo_unidade: normalizarSiglaUnidade(cand.tipo_unidade || parsed.unidade || 'un', 'lower'),
+                    codigo_barras: '',
+                    diferencial: cand.diferencial,
+                    termo_nucleo: termoNucleo,
+                    volumetria_nitida: Boolean(cand.volumetria),
+                    itens_radar: itensRadarUnitarios,
+                    peso_kg: dimsCand.peso_kg || pesoKgFinal,
+                    altura_cm: dimsCand.altura_cm || alturaFinal,
+                    largura_cm: dimsCand.largura_cm || larguraFinal,
+                    comprimento_cm: dimsCand.comprimento_cm || compFinal
+                  };
+                });
             } catch (errCand) {
               console.warn('[IA-Produto] Aviso ao buscar candidatos Serper + Jev por foto:', errCand);
             }
@@ -2204,13 +2211,14 @@ const normalizarTextoFiltroRadar = (texto: string): string =>
 const ehProdutoPesquisadoUnitario = (nomeProduto: string): boolean => {
   const norm = normalizarTextoFiltroRadar(nomeProduto);
   if (!norm) return true;
-  return !/\b(kit|combo|duo|trio|cronograma|conjunto)\b/i.test(norm);
+  return !ehOfertaKitOuMultipack(nomeProduto) && !/\b(cronograma|conjunto)\b/i.test(norm);
 };
 
 const ehTituloKitOuCombo = (titulo: string): boolean => {
+  if (ehOfertaKitOuMultipack(titulo)) return true;
   const norm = normalizarTextoFiltroRadar(titulo);
   if (!norm) return false;
-  if (/\b(kit|combo|duo|trio|cronograma|conjunto|pack|2x|3x|4x)\b/i.test(norm)) {
+  if (/\b(cronograma|conjunto)\b/i.test(norm)) {
     return true;
   }
   if (
@@ -2253,16 +2261,25 @@ const possuiMedidaMaiorIncompativel = (titulo: string, volumetriaAlvo?: string):
 
   const normTitulo = normalizarTextoFiltroRadar(titulo);
   const regex = /\b(\d+(?:[.,]\d+)?)\s*(ml|l|lt|lts|litros?|g|gr|gramas?|kg|kilos?)\b/gi;
+  const medidasNoTitulo: Array<{ dimensao: 'vol' | 'peso'; valorBase: number }> = [];
   let match: RegExpExecArray | null;
   while ((match = regex.exec(normTitulo)) !== null) {
     const medidaItem = extrairMedidaNormalizada(match[0]);
-    if (medidaItem && medidaItem.dimensao === alvo.dimensao) {
-      if (medidaItem.valorBase > alvo.valorBase * 1.15) {
-        return true;
-      }
+    if (medidaItem) {
+      medidasNoTitulo.push(medidaItem);
     }
   }
-  return false;
+
+  // Se o título truncado ("...") omitiu a medida, não contradiz
+  if (medidasNoTitulo.length === 0) return false;
+
+  const mesmaDim = medidasNoTitulo.filter((m) => m.dimensao === alvo.dimensao);
+  if (mesmaDim.length > 0) {
+    return !mesmaDim.some((m) => m.valorBase >= alvo.valorBase * 0.70 && m.valorBase <= alvo.valorBase * 1.25);
+  }
+
+  // Dimensão explicitamente contraditória (ex.: 200ml para item de 55g)
+  return true;
 };
 
 const filtrarOfertasRadarLimpas = (
@@ -2324,18 +2341,17 @@ const filtrarOfertasRadarLimpas = (
   if (ordenados.length >= 3) {
     const mediana = calcularMedianaPrecos(ordenados.map((o) => o.preco));
     const fatorMin = opcoes?.ehModaVestuario ? 0.35 : 0.45;
-    const fatorMax = opcoes?.ehModaVestuario ? 2.50 : 1.85;
+    const fatorMax = opcoes?.ehModaVestuario ? 2.50 : 2.2;
     const semOutliers = ordenados.filter(
-      (o) => o.preco >= mediana * fatorMin && o.preco <= mediana * fatorMax
+      (o) => o.preco >= mediana * fatorMin && o.preco < mediana * fatorMax
     );
     return semOutliers.length > 0 ? semOutliers : ordenados;
   }
 
-  const maiorValido = Math.max(...ordenados.map((o) => o.preco));
-  const semAberrantes = ordenados.filter(
-    (o) => o.preco >= maiorValido * 0.30 && o.preco <= maiorValido * 2.50
-  );
-  return semAberrantes.length > 0 ? semAberrantes : ordenados;
+  if (ordenados.length === 2 && ordenados[1].preco >= ordenados[0].preco * 2.2) {
+    return [ordenados[0]];
+  }
+  return ordenados;
 };
 
 const calcularResumoPrecosRadar = (
@@ -3371,9 +3387,17 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
         )
     : '';
 
-  const [snippetsPrincipais, snippetsSecundarios] = await Promise.all([
+  const queryShoppingPura = !ehServico
+    ? sanitizarQuerySerperFree(
+        ehModaVestuario ? (termoCompactoModa || queryComercialPrincipal) : queryComercialPrincipal,
+        95
+      )
+    : '';
+
+  const [snippetsPrincipais, snippetsSecundarios, ofertasShoppingDireto] = await Promise.all([
     buscarSnippetsRadarSerper({
       query: querySerper,
+      queryShopping: queryShoppingPura || undefined,
       incluirShopping: !ehServico,
       loja: params.loja,
       num: 20
@@ -3381,11 +3405,17 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     querySecundaria && querySecundaria.toLowerCase() !== querySerper.toLowerCase()
       ? buscarSnippetsRadarSerper({
           query: querySecundaria,
+          queryShopping: ehModaVestuario ? queryShoppingPura : undefined,
           incluirShopping: ehModaVestuario,
           loja: params.loja,
           num: ehModaVestuario ? 12 : 10
         }).catch(() => [] as SnippetRadarSerper[])
-      : Promise.resolve([] as SnippetRadarSerper[])
+      : Promise.resolve([] as SnippetRadarSerper[]),
+    !ehServico && queryShoppingPura
+      ? buscarPrecosShoppingSerpApi(queryShoppingPura, params.loja, 20).catch(
+          () => [] as ItemShoppingSerpApi[]
+        )
+      : Promise.resolve([] as ItemShoppingSerpApi[])
   ]);
 
   const vistosIniciais = new Set<string>();
@@ -3449,19 +3479,24 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
           };
         });
 
-    let ofertasBrutas = converterSnippetsEmOfertas(snippetsBrutos);
+    let ofertasBrutas = mesclarOfertasUnicasSerper(
+      ofertasShoppingDireto,
+      converterSnippetsEmOfertas(snippetsBrutos)
+    );
 
     // Fallback automático de ampliação quando a busca inicial retornar < 4 ofertas unitárias válidas
     if (contarOfertasUnitariasValidas(ofertasBrutas, queryComercialPrincipal) < 4) {
       const queriesAmpliacao = queriesAmpliacaoProduto.slice(1);
       for (const queryAmpliada of queriesAmpliacao) {
         if (contarOfertasUnitariasValidas(ofertasBrutas, queryComercialPrincipal) >= 4) break;
+        const queryAmpliadaLimpa = sanitizarQuerySerperFree(queryAmpliada, 95);
         const [ofertasShoppingExtra, snippetsExtras] = await Promise.all([
-          buscarPrecosShoppingSerpApi(queryAmpliada, params.loja, 30).catch(
+          buscarPrecosShoppingSerpApi(queryAmpliadaLimpa, params.loja, 20).catch(
             () => [] as ItemShoppingSerpApi[]
           ),
           buscarSnippetsRadarSerper({
-            query: sanitizarQuerySerperFree(queryAmpliada, 95),
+            query: `${queryAmpliadaLimpa} preco`.trim(),
+            queryShopping: queryAmpliadaLimpa,
             incluirShopping: true,
             loja: params.loja,
             num: 20
@@ -3479,6 +3514,7 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
         if (queryAmplaProduto) {
           const snippetsExtras = await buscarSnippetsRadarSerper({
             query: queryAmplaProduto,
+            queryShopping: queryShoppingPura || queryComercialPrincipal,
             incluirShopping: true,
             loja: params.loja,
             num: 20

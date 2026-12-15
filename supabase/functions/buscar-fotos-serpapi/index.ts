@@ -457,10 +457,15 @@ serve(async (req: Request) => {
       );
     }
 
+    const ehShopping = engine === "google_shopping" || engine === "shopping";
     const ramoCurto = extrairRamoCurto(ramoAtividade);
     let queryFinal = sanitizarQuerySerperFree(q, 90);
 
-    if (engine === "google_images" && termoPrincipal) {
+    if (ehShopping) {
+      // Shopping exige exclusivamente o nome limpo do produto, sem categoria/subcategoria nem localização municipal
+      queryFinal = sanitizarQuerySerperFree(termoPrincipal || q, 90) || queryFinal;
+      num = 20;
+    } else if (engine === "google_images" && termoPrincipal) {
       const ctxEdge = {
         grupo: grupoNome,
         subcategoria: subcategoriaNome,
@@ -503,12 +508,11 @@ serve(async (req: Request) => {
       ehNichoAdulto(queryFinal);
 
     // 2. Chamada à API oficial do Serper.dev (suporta images, shopping e search):
-    const serperEndpoint =
-      engine === "google_shopping" || engine === "shopping"
-        ? "https://google.serper.dev/shopping"
-        : engine === "google" || engine === "search"
-        ? "https://google.serper.dev/search"
-        : "https://google.serper.dev/images";
+    const serperEndpoint = ehShopping
+      ? "https://google.serper.dev/shopping"
+      : engine === "google" || engine === "search"
+      ? "https://google.serper.dev/search"
+      : "https://google.serper.dev/images";
 
     const consultarSerper = async (
       textoConsulta: string
@@ -517,13 +521,20 @@ serve(async (req: Request) => {
         engine === "google_images"
           ? sanitizarQuerySerperFree(textoConsulta, 90)
           : sanitizarQuerySerperFree(textoConsulta, 100);
-      const serperPayload: Record<string, unknown> = {
-        q: qEnviada,
-        gl: "br",
-        hl: "pt-br",
-        num: engine === "google_images" ? 30 : num,
-        ...(safeOff ? { safe: "off" } : {}),
-      };
+      const serperPayload: Record<string, unknown> = ehShopping
+        ? {
+            q: qEnviada,
+            gl: "br",
+            hl: "pt-br",
+            num: 20,
+          }
+        : {
+            q: qEnviada,
+            gl: "br",
+            hl: "pt-br",
+            num: engine === "google_images" ? 30 : num,
+            ...(safeOff ? { safe: "off" } : {}),
+          };
 
       const serperResponse = await fetch(serperEndpoint, {
         method: "POST",

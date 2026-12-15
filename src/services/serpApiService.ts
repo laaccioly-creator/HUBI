@@ -445,7 +445,7 @@ export const extrairPartNumbersProduto = (termo: string): string[] => {
     .replace(/\s+/g, ' ')
     .trim();
   const tokens = limpo.split(/\s+/).filter(Boolean);
-  const regexUnidadeOuGenerico = /^(?:\d+(?:[.,]\d+)?(?:hz|khz|mhz|ms|mm|cm|m|kg|g|gb|tb|mb|w|v|rpm|fps|mah|pol)?|3d|2d|4k|8k|2k|fhd|wqhd|uhd|qhd|hdr10?|usb\d*|hdmi\d*|type-?c|110v|220v|127v)$/i;
+  const regexUnidadeOuGenerico = /^(?:\d+(?:[.,]\d+)?(?:hz|khz|mhz|ms|mm|cm|m|kg|g|gr|mg|ml|l|lt|lts|gb|tb|mb|w|v|rpm|fps|mah|pol|un|unid|caps|h)?|3d|2d|4k|8k|2k|fhd|wqhd|uhd|qhd|hdr10?|usb\d*|hdmi\d*|type-?c|110v|220v|127v|q\d+|b\d+|c\d+|d\d+|e\d+|fps\d+|spf\d+|ph\d+)$/i;
 
   const partNumbers: string[] = [];
   for (const tok of tokens) {
@@ -1559,12 +1559,14 @@ export const ofertaCorrespondeAoModeloPesquisado = (
     return false;
   }
 
-  // 1. Filtra modificadores de versão/modelo que mudam completamente a faixa de preço (título e slug de URL)
+  // 1. Filtra modificadores de versão/modelo que mudam completamente a faixa de preço (checa 'se' apenas no título)
   const modificadoresVersao = ['plus', 'pro', 'max', 'ultra', 'combo', 'cfs', 'mini', 'lite', 'se', 'neo', 'xl'];
+  const tituloLower = (tituloOferta || '').toLowerCase();
   const combinadoNormalizadoSlug = combinado.replace(/[-_/]/g, ' ');
   for (const mod of modificadoresVersao) {
     const regexMod = new RegExp(`\\b${mod}\\b`, 'i');
-    if (!regexMod.test(qLower) && regexMod.test(combinadoNormalizadoSlug)) {
+    const alvoTeste = mod === 'se' ? tituloLower : combinadoNormalizadoSlug;
+    if (!regexMod.test(qLower) && regexMod.test(alvoTeste)) {
       return false;
     }
   }
@@ -1586,12 +1588,95 @@ export const ofertaCorrespondeAoModeloPesquisado = (
   return true;
 };
 
+const aplicarPisoAltoTicketSeguro = (itens: ItemShoppingSerpApi[]): ItemShoppingSerpApi[] => {
+  if (!itens || itens.length === 0) return itens;
+  const precos = itens
+    .map((it) => Number(it.preco) || 0)
+    .filter((p) => p > 0)
+    .sort((a, b) => a - b);
+  if (precos.length < 3) return itens;
+  const meio = Math.floor(precos.length / 2);
+  const mediana =
+    precos.length % 2 === 0 ? (precos[meio - 1] + precos[meio]) / 2 : precos[meio];
+  // Só descarta ofertas < R$ 15 quando o produto for comprovadamente de alto ticket (mediana > R$ 150)
+  if (mediana > 150) {
+    const filtrados = itens.filter((it) => it.preco >= 15);
+    return filtrados.length > 0 ? filtrados : itens;
+  }
+  return itens;
+};
+/**
+ * Detecta na origem se um título de oferta representa Kit, Combo, Caixa, Display,
+ * Fardo ou Multipack (>= 2 unidades), preservando descrições legítimas unitárias
+ * (ex: "1 unid", "com 55g", "com 48h", "toque leve").
+ */
+export const ehOfertaKitOuMultipack = (titulo: string): boolean => {
+  const norm = (titulo || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!norm) return false;
+
+  const normSemSingular = norm
+    .replace(/\b1\s*(?:un|unid|unidade)\.?\b/gi, ' ')
+    .replace(/(?:\bpor|\/)\s*unid\.?\b/gi, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (/\b(?:kit|combo|pack|multipack|caixa|cx|display|fardo|atacado|lote|dupla|duo|trio)\b/i.test(norm)) {
+    return true;
+  }
+
+  if (
+    /\bleve\s*\d+\b/i.test(norm) ||
+    /\bleve\s+(?:mais|pague|gratis)\b/i.test(norm) ||
+    /\bpague\s*\d+\s*leve\b/i.test(norm) ||
+    (/\bleve\b/i.test(norm) &&
+      !/\b(?:toque|textura|aroma|fragrancia|perfume|creme|formula|hidratacao|sensacao|suave|super|ultra|bem|muito|peso|acabamento|cobertura|cheiro|espuma|gel|locao|oleo|serum|fluido)\s+leve\b/i.test(
+        norm
+      ))
+  ) {
+    return true;
+  }
+
+  if (/\bunidades\b/i.test(normSemSingular) || /\bunid\.?\b/i.test(normSemSingular)) {
+    return true;
+  }
+
+  if (/\b(?:[2-9]|\d{2,})\s*(?:un|unid|unidades|pcs|pecas|frascos|potes|bisnagas|tubos)\b/i.test(norm)) {
+    return true;
+  }
+
+  if (
+    /\b(?:[2-9]|[1-9]\d)\s*[x×]\b/i.test(norm) ||
+    /\b(?:[2-9]|[1-9]\d)\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:g|gr|kg|ml|l|lt|un|caps)\b/i.test(norm)
+  ) {
+    return true;
+  }
+
+  if (
+    /\b(?:c\/\s*|com\s+)(?:[2-9]|[1-9]\d+)(?!\s*(?:g|gr|gramas?|kg|kilos?|mg|ml|l|lt|lts|litros?|h|hr|hrs|horas?|%|cm|mm|m|gb|tb|mb|w|v|mah|hz|fps|spf|anos?|meses|dias?)\b)\b/i.test(
+      norm
+    )
+  ) {
+    return true;
+  }
+
+  return false;
+};
+
 const formatarItensShoppingBrutos = (rawItems: any[], queryPadrao: string): ItemShoppingSerpApi[] => {
   if (!Array.isArray(rawItems)) return [];
   const resultados: ItemShoppingSerpApi[] = [];
+  const queryPesquisadaEhKit = ehOfertaKitOuMultipack(queryPadrao);
 
   for (const item of rawItems) {
     const titulo = String(item.title || item.titulo || queryPadrao).trim();
+    if (!queryPesquisadaEhKit && ehOfertaKitOuMultipack(titulo)) {
+      continue;
+    }
     const urlOriginal = String(item.link || item.product_link || item.url || '').trim();
     const url = desembrulharUrlGoogle(urlOriginal);
     // Se a URL era redirecionamento do Google sem destino real de varejista, descarta o item
@@ -1656,11 +1741,8 @@ const formatarItensShoppingBrutos = (rawItems: any[], queryPadrao: string): Item
     });
   }
 
-  // Piso mínimo absoluto: descarta valores falsos (< R$ 15,00) quando há ofertas > R$ 100,00 para o mesmo produto
-  const temOfertaAcima100 = resultados.some(r => r.preco > 100);
-  const resultadosValidos = temOfertaAcima100
-    ? resultados.filter(r => r.preco >= 15)
-    : resultados;
+  // Piso mínimo seguro apenas para produtos de alto ticket (mediana > R$ 150)
+  const resultadosValidos = aplicarPisoAltoTicketSeguro(resultados);
 
   // Priorizar lojas distintas na ordenação (1ª oferta competitiva de cada loja distinta primeiro, depois demais)
   const porLoja = new Map<string, ItemShoppingSerpApi[]>();
@@ -1718,7 +1800,7 @@ export const buscarPrecosShoppingSerpApi = async (
     );
   }
 
-  const num = Math.min(Math.max(numResultados, 20), 30);
+  const num = 20;
 
   const sanitizarQuerySerperSimples = (texto: string): string =>
     sanitizarQuerySerperFree(texto, 95);
@@ -1742,7 +1824,7 @@ export const buscarPrecosShoppingSerpApi = async (
       engine,
       lojaId: lojaId || undefined,
       apiKey: chaveLimpa || undefined,
-      num: limite,
+      num: engine === 'google_shopping' ? 20 : limite,
       timeoutMs: 8000,
     });
     const brutos = [
@@ -1755,13 +1837,13 @@ export const buscarPrecosShoppingSerpApi = async (
   };
 
   const promessasParalelas: Promise<ItemShoppingSerpApi[]>[] = [
-    executarSerperEdge('google_shopping', querySimples, num),
+    executarSerperEdge('google_shopping', querySimples, 20),
     executarSerperEdge('google', `${querySimples} comprar preco`, 20),
   ];
 
   if (usarQueryCurtaParalela) {
     promessasParalelas.push(
-      executarSerperEdge('google_shopping', queryCurtaSimples, num),
+      executarSerperEdge('google_shopping', queryCurtaSimples, 20),
       executarSerperEdge('google', `${queryCurtaSimples} comprar preco`, 20)
     );
   }
@@ -1790,11 +1872,8 @@ export const buscarPrecosShoppingSerpApi = async (
     }
 
     if (todosItens.length > 0) {
-      // Piso mínimo absoluto global: descarta qualquer valor irrisório (< R$ 15,00) quando existem ofertas acima de R$ 100,00
-      const temOfertaAcima100Global = todosItens.some(it => it.preco > 100);
-      const itensFiltradosPiso = temOfertaAcima100Global
-        ? todosItens.filter(it => it.preco >= 15)
-        : todosItens;
+      // Piso mínimo seguro apenas para produtos de alto ticket (mediana > R$ 150)
+      const itensFiltradosPiso = aplicarPisoAltoTicketSeguro(todosItens);
 
       // Deduplica por domínio/loja mantendo o menor preço válido por loja de forma determinística
       const extrairChaveDominioOuLoja = (item: ItemShoppingSerpApi): string => {
@@ -2202,12 +2281,14 @@ export interface SnippetRadarSerper {
  */
 export const buscarSnippetsRadarSerper = async (params: {
   query: string;
+  queryShopping?: string;
   incluirShopping?: boolean;
   loja?: any;
   num?: number;
 }): Promise<SnippetRadarSerper[]> => {
   const queryLimpa = sanitizarQuerySerperFree(params.query || '', 95);
-  if (!queryLimpa) return [];
+  const queryShoppingLimpa = sanitizarQuerySerperFree(params.queryShopping || params.query || '', 95);
+  if (!queryLimpa && !queryShoppingLimpa) return [];
 
   let chaveLimpa = obterSerpApiKey(params.loja);
   if (!chaveLimpa && params.loja?.id) {
@@ -2228,11 +2309,13 @@ export const buscarSnippetsRadarSerper = async (params: {
     engine: 'google' | 'google_shopping',
     limite: number
   ): Promise<any> => {
+    const qEnvio = engine === 'google_shopping' ? (queryShoppingLimpa || queryLimpa) : (queryLimpa || queryShoppingLimpa);
+    if (!qEnvio) return null;
     try {
       return await invocarSerperViaEdge({
-        q: queryLimpa,
+        q: qEnvio,
         engine,
-        num: limite,
+        num: engine === 'google_shopping' ? 20 : limite,
         lojaId: params.loja?.id,
         apiKey: chaveLimpa || undefined,
         timeoutMs: 8000,
@@ -2261,6 +2344,7 @@ export const buscarSnippetsRadarSerper = async (params: {
 
   const vistos = new Set<string>();
   const resultados: SnippetRadarSerper[] = [];
+  const queryPesquisadaEhKit = ehOfertaKitOuMultipack(queryShoppingLimpa || queryLimpa);
 
   const adicionarItem = (item: SnippetRadarSerper) => {
     const chave = `${item.url || ''}|${item.titulo}`.toLowerCase();
@@ -2279,6 +2363,7 @@ export const buscarSnippetsRadarSerper = async (params: {
   for (const s of shoppingBrutos) {
     if (!s || typeof s !== 'object') continue;
     const titulo = String(s.title || '').trim();
+    if (!queryPesquisadaEhKit && ehOfertaKitOuMultipack(titulo)) continue;
     const url = String(s.link || '').trim();
     const precoTexto = String(s.price || '').trim();
     const precoNum = extrairPrecoNumericoBr(precoTexto || s.extracted_price) ?? undefined;
@@ -2325,6 +2410,9 @@ export const buscarSnippetsRadarSerper = async (params: {
     const textoPreco = `${priceRange} ${snippet} ${titulo}`;
     const precoNum = extrairPrecoNumericoBr(textoPreco) ?? undefined;
     if (!titulo && !snippet) continue;
+    if (precoNum && precoNum > 0 && !queryPesquisadaEhKit && ehOfertaKitOuMultipack(titulo)) {
+      continue;
+    }
     adicionarItem({
       titulo: titulo || fonte || queryLimpa,
       snippet: [priceRange, snippet].filter(Boolean).join(' | '),

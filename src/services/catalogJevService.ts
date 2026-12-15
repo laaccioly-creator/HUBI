@@ -3,6 +3,7 @@ import {
   buscarPrecosShoppingSerpApi,
   buscarCandidatosEanSerper,
   ehCompraInternacional,
+  ehOfertaKitOuMultipack,
   extrairTermoPrincipalProduto,
   extrairPartNumbersProduto,
   type CandidatoEanSerper,
@@ -269,16 +270,62 @@ export function ehOfertaKitOuLote(
   nomePesquisado: string,
   tituloOferta: string
 ): boolean {
-  const originalNorm = normalizarSemAcentosRadar(nomePesquisado);
-  const candidatoNorm = normalizarSemAcentosRadar(tituloOferta);
-  if (!candidatoNorm) return false;
+  if (ehOfertaKitOuMultipack(nomePesquisado)) return false;
+  return ehOfertaKitOuMultipack(tituloOferta);
+}
 
-  const pesquisadoEhKit = /\b(kit|combo|lote|pack|fardo|caixa|duo|trio|atacado|\d+\s*(?:un|unid|unidades|pcs|pecas))\b/i.test(originalNorm);
-  if (pesquisadoEhKit) return false;
+function extrairMedidasFisicasTexto(
+  texto: string
+): Array<{ dimensao: 'peso' | 'vol'; valorBase: number }> {
+  const norm = normalizarSemAcentosRadar(texto);
+  const medidas: Array<{ dimensao: 'peso' | 'vol'; valorBase: number }> = [];
+  const regex = /\b(\d+(?:[.,]\d+)?)\s*(ml|l|lt|lts|litros?|g|gr|gramas?|kg|kilos?|mg)\b/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(norm)) !== null) {
+    const val = parseFloat(match[1].replace(',', '.'));
+    if (!Number.isFinite(val) || val <= 0) continue;
+    const un = match[2].toLowerCase();
+    if (un === 'ml') {
+      medidas.push({ dimensao: 'vol', valorBase: val });
+    } else if (un === 'l' || un === 'lt' || un === 'lts' || un.startsWith('litro')) {
+      medidas.push({ dimensao: 'vol', valorBase: val * 1000 });
+    } else if (un === 'mg') {
+      medidas.push({ dimensao: 'peso', valorBase: val / 1000 });
+    } else if (un === 'g' || un === 'gr' || un.startsWith('grama')) {
+      medidas.push({ dimensao: 'peso', valorBase: val });
+    } else if (un === 'kg' || un.startsWith('kilo')) {
+      medidas.push({ dimensao: 'peso', valorBase: val * 1000 });
+    }
+  }
+  return medidas;
+}
 
-  return /\b(kit|combo|lote|pack|fardo|atacado|duo|trio|2x|3x|4x|5x|10x|c\/\s*\d+|\d+\s*(?:un|unid|unidades|pcs|pecas)|caixa\s+com\s+\d+)\b/i.test(
-    candidatoNorm
-  );
+/**
+ * Rejeita apenas se o título do anúncio contiver uma medida explícita CONTRADITÓRIA
+ * (ex.: "200ml" quando o produto pesquisado é "55g").
+ * Títulos truncados com "..." que omitem a gramatura/volumetria NUNCA são rejeitados aqui.
+ */
+export function possuiMedidaExplicitaContraditoria(
+  nomeReferencia: string,
+  tituloCandidato: string
+): boolean {
+  const medidasRef = extrairMedidasFisicasTexto(nomeReferencia);
+  if (medidasRef.length === 0) return false;
+
+  const medidasCand = extrairMedidasFisicasTexto(tituloCandidato);
+  if (medidasCand.length === 0) return false; // Omissão / truncamento "..." não contradiz
+
+  const ref = medidasRef[0];
+  const mesmaDim = medidasCand.filter((m) => m.dimensao === ref.dimensao);
+  if (mesmaDim.length > 0) {
+    const algumaCompativel = mesmaDim.some(
+      (m) => m.valorBase >= ref.valorBase * 0.70 && m.valorBase <= ref.valorBase * 1.30
+    );
+    return !algumaCompativel;
+  }
+
+  // Dimensão explicitamente oposta (ex: produto em g vs anúncio explicitamente em ml)
+  return true;
 }
 
 /**
@@ -314,10 +361,11 @@ export function calcularScoreEstritoModeloJev(
   // Normaliza hífens/barras para detectar sufixos mesmo em slugs de URL (ex: /creality-k2-se/)
   const candidatoComEspacos = candidatoLower.replace(/[-_/]/g, ' ');
 
-  // 1. Bloqueio rigoroso (score = 0) para variantes divergentes ausentes no nome digitado
+  // 1. Bloqueio rigoroso (score = 0) para variantes divergentes ausentes no nome digitado (checa 'se' só no título)
   for (const variacao of SUFIXOS_VARIACAO_DIVERGENTE) {
     const regexVar = new RegExp(`\\b${variacao}\\b`, 'i');
-    if (!regexVar.test(originalLower) && regexVar.test(candidatoComEspacos)) {
+    const alvoTeste = variacao === 'se' ? candidatoLower : candidatoComEspacos;
+    if (!regexVar.test(originalLower) && regexVar.test(alvoTeste)) {
       return {
         score: 0,
         penalizado: true,
@@ -326,7 +374,7 @@ export function calcularScoreEstritoModeloJev(
     }
   }
 
-  // 2. Bloqueio rigoroso (score = 0) para peças, insumos, acessórios, kits/lotes e capacidades incompatíveis
+  // 2. Bloqueio rigoroso (score = 0) para peças, insumos, acessórios, kits/lotes e medidas explícitas contraditórias
   if (ehOfertaAcessorioIncompativel(originalLower, candidatoLower)) {
     return {
       score: 0,
@@ -346,6 +394,13 @@ export function calcularScoreEstritoModeloJev(
       score: 0,
       penalizado: true,
       motivo: 'capacidade de armazenamento/memória divergente'
+    };
+  }
+  if (possuiMedidaExplicitaContraditoria(originalLower, candidatoLower)) {
+    return {
+      score: 0,
+      penalizado: true,
+      motivo: 'medida/volumetria explícita contraditória'
     };
   }
 
@@ -374,18 +429,28 @@ export function calcularScoreEstritoModeloJev(
     return { score: 0.85, penalizado: false };
   }
 
-  // Identifica apenas códigos reais de modelo/part-number (letras + dígitos, ex: "k2", "mb16ahve", "hmg00234pt", "se2726h", "a1m")
+  // Identifica apenas códigos reais de modelo/part-number (ignora medidas como 55g/100ml e ativos cosméticos como Q10/B5/FPS30)
   const tokensDescritoresGenericos = new Set(['3d', '2d', '4k', '8k', '2k', 'hd', 'fhd', 'wqhd', 'rgb', 'led']);
+  const regexMedidaOuAtivoCosmetico = /^(?:\d+(?:[.,]\d+)?(?:g|gr|kg|mg|ml|l|lt|lts|un|unid|caps|h)|(?:q|b|c|d|e|fps|spf|ph)\d+)$/i;
   const tokensCriticosModelo = Array.from(
     new Set([
-      ...partNumbersExtraidos,
+      ...partNumbersExtraidos.filter((p) => !regexMedidaOuAtivoCosmetico.test(p)),
       ...tokensOriginais.filter(
-        t => /[a-z]/i.test(t) && /\d/.test(t) && t.length >= 2 && !tokensDescritoresGenericos.has(t)
+        (t) =>
+          /[a-z]/i.test(t) &&
+          /\d/.test(t) &&
+          t.length >= 2 &&
+          !tokensDescritoresGenericos.has(t) &&
+          !regexMedidaOuAtivoCosmetico.test(t)
       )
     ])
   );
   const tokensTexto = tokensOriginais.filter(
-    t => !tokensCriticosModelo.includes(t) && !tokensDescritoresGenericos.has(t) && !/^\d+(?:[.,]\d+)?$/.test(t)
+    (t) =>
+      !tokensCriticosModelo.includes(t) &&
+      !tokensDescritoresGenericos.has(t) &&
+      !regexMedidaOuAtivoCosmetico.test(t) &&
+      !/^\d+(?:[.,]\d+)?$/.test(t)
   );
 
   // Bônus máximo imediato se o anúncio contiver o part-number exato (ex: MB16AHVE, HMG00234PT, SE2726H)
@@ -408,15 +473,19 @@ export function calcularScoreEstritoModeloJev(
     }
   }
 
-  // Conta os demais tokens de texto (marca, categoria, etc.) presentes no candidato
+  // Conta os demais tokens de texto (marca, linha, tipo) presentes no candidato (tolerando acentuação e truncamento "...")
+  const candidatoSemAcento = normalizarSemAcentosRadar(candidatoSanitizado);
   let tokensTextoEncontrados = 0;
   for (const token of tokensTexto) {
-    const regex = new RegExp(`\\b${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
-    if (regex.test(candidatoSanitizado) || candidatoSanitizado.includes(token)) {
+    const tokenNorm = normalizarSemAcentosRadar(token);
+    if (!tokenNorm) continue;
+    const regex = new RegExp(`\\b${tokenNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+    if (regex.test(candidatoSemAcento) || candidatoSemAcento.includes(tokenNorm)) {
       tokensTextoEncontrados++;
     }
   }
 
+  const tituloTruncado = candidatoLower.includes('...') || candidatoLower.includes('…');
   const proporcaoTexto = tokensTexto.length > 0
     ? tokensTextoEncontrados / tokensTexto.length
     : 1.0;
@@ -424,20 +493,25 @@ export function calcularScoreEstritoModeloJev(
   // Se o candidato contiver os tokens principais (modelo crítico + marca/produto), pontuação entre 85% e 100%
   let scoreCalculado = 0.85;
   if (tokensCriticosModelo.length > 0) {
-    // Modelo crítico presente (ex: K2). Se a marca também estiver presente, nota máxima (95%-100%)
     if (proporcaoTexto >= 0.50) {
-      scoreCalculado = Number((0.92 + proporcaoTexto * 0.08).toFixed(2)); // 0.95 a 1.00
+      scoreCalculado = Number((0.92 + proporcaoTexto * 0.08).toFixed(2));
     } else {
       scoreCalculado = 0.88;
     }
+  } else if (tituloTruncado && tokensTextoEncontrados >= 2 && proporcaoTexto >= 0.35) {
+    // Títulos truncados do Google Shopping (ex.: "Creme Desodorante Antitranspirante Herbíssimo Care...")
+    // batem marca + linha + tipo mesmo omitindo fragrância/gramatura final
+    scoreCalculado = Number((0.76 + Math.min(0.20, proporcaoTexto * 0.25)).toFixed(2));
   } else {
     // Sem código alfanumérico estrito, pontua pela proporção de tokens encontrados
-    if (proporcaoTexto >= 0.75) {
-      scoreCalculado = Number((0.85 + proporcaoTexto * 0.12).toFixed(2)); // 0.94 a 0.97
-    } else if (proporcaoTexto >= 0.50) {
-      scoreCalculado = Number((0.65 + proporcaoTexto * 0.20).toFixed(2)); // 0.75 a 0.85
+    if (proporcaoTexto >= 0.70) {
+      scoreCalculado = Number((0.85 + proporcaoTexto * 0.12).toFixed(2));
+    } else if (proporcaoTexto >= 0.45 && tokensTextoEncontrados >= 2) {
+      scoreCalculado = Number((0.68 + proporcaoTexto * 0.20).toFixed(2));
+    } else if (tokensTextoEncontrados >= 3) {
+      scoreCalculado = 0.65;
     } else {
-      scoreCalculado = Number((0.45 + proporcaoTexto * 0.20).toFixed(2)); // 0.45 a 0.55
+      scoreCalculado = Number((0.40 + proporcaoTexto * 0.20).toFixed(2));
     }
   }
 
@@ -1415,7 +1489,7 @@ export const catalogJevService = {
       candidatasJev.forEach((item) => {
         questions[`o_${item.idx}`] = {
           type: 'noul',
-          instructions: `Anúncio: "${item.oferta.titulo}" (R$ ${item.oferta.preco.toFixed(2)} em ${item.oferta.loja}). Trata-se do item exato "${nomeOriginalUsuario}"? Reprovar IMEDIATAMENTE se for acessório/peça avulsa (capa, case, película, carregador, fonte, teclado, mochila, cabo, suporte), kit/lote com múltiplas unidades, versão divergente (Plus, Pro, Combo, Mini, Lite) ou capacidade/volumetria diferente (ex: 64GB quando pedido 32GB). NÃO penalizar códigos SKU numéricos ou voltagens.`
+          instructions: `Anúncio: "${item.oferta.titulo}" (R$ ${item.oferta.preco.toFixed(2)} em ${item.oferta.loja}). Trata-se de 1 unidade do produto "${nomeOriginalUsuario}"? APROVAR (score alto) se marca + linha + tipo baterem mesmo quando o título estiver truncado com "..." omitindo fragrância/ativo ou gramatura (ex.: "Creme Desodorante Antitranspirante Herbíssimo Care..."), desde que NÃO contradiga a medida com outra medida explícita (ex.: 200ml). REPROVAR IMEDIATAMENTE se for Kit, Combo, Caixa, 2+/3/4/6 un, Leve 2+, acessório ou peça avulsa.`
         };
       });
 
@@ -1424,7 +1498,7 @@ export const catalogJevService = {
           {
             produto_pesquisado: nomeOriginalUsuario,
             nicho: segmentoLoja || 'Varejo Geral',
-            diretriz: 'Aprovar apenas o produto principal exato. Rejeitar acessórios, peças, kits/lotes, versões divergentes e capacidades/volumetrias diferentes.'
+            diretriz: 'Aprovar anúncios unitários cuja marca+linha+tipo batam mesmo com título truncado "...". Reprovar rigorosamente Kits, Combos, Caixas, múltiplos frascos (3 un, 4 un, 6 un, Leve), acessórios e medidas explícitas contraditórias.'
           },
           questions,
           'jev-latest',
@@ -1493,7 +1567,7 @@ export const catalogJevService = {
         .sort((a, b) => b.scoreDeterministico - a.scoreDeterministico);
 
       for (const comp of complementares) {
-        if (listaLojas.length >= 6) break;
+        if (listaLojas.length >= 10) break;
         listaLojas.push({
           ...comp.oferta,
           scoreJev: comp.scoreDeterministico
@@ -1503,23 +1577,22 @@ export const catalogJevService = {
     }
 
     // Filtro estatístico de outliers centrado na mediana:
-    // - Com 3+ lojas válidas: mantém ofertas na faixa de 45% a 185% da mediana (preserva menores e maiores preços reais)
-    // - Com 2 lojas: descarta apenas preços aberrantes (< 30% ou > 250% do maior valor válido)
+    // - Com 3+ lojas válidas: mantém ofertas na faixa de 45% até < 2.2x da mediana (rejeita kits/caixas caros >= 2.2x)
+    // - Com 2 lojas: se a mais cara for >= 2.2x da mais barata, descarta o kit caro e preserva a oferta unitária
     if (listaLojas.length >= 3) {
       const precosOrd = listaLojas.map(l => l.preco).sort((a, b) => a - b);
       const mid = Math.floor(precosOrd.length / 2);
       const mediana = precosOrd.length % 2 === 0
         ? (precosOrd[mid - 1] + precosOrd[mid]) / 2
         : precosOrd[mid];
-      const semOutliers = listaLojas.filter(l => l.preco >= mediana * 0.45 && l.preco <= mediana * 1.85);
+      const semOutliers = listaLojas.filter(l => l.preco >= mediana * 0.45 && l.preco < mediana * 2.2);
       if (semOutliers.length > 0) {
         listaLojas = semOutliers;
       }
     } else if (listaLojas.length === 2) {
-      const maiorValido = Math.max(...listaLojas.map(l => l.preco));
-      const semAberrantes = listaLojas.filter(l => l.preco >= maiorValido * 0.30 && l.preco <= maiorValido * 2.50);
-      if (semAberrantes.length > 0) {
-        listaLojas = semAberrantes;
+      const ordenadasDuas = [...listaLojas].sort((a, b) => a.preco - b.preco);
+      if (ordenadasDuas[1].preco >= ordenadasDuas[0].preco * 2.2) {
+        listaLojas = [ordenadasDuas[0]];
       }
     }
 
@@ -2025,7 +2098,7 @@ export const catalogJevService = {
       selecionadasLote.forEach((entry) => {
         questions[`c_${entry.idx}`] = {
           type: 'noul',
-          instructions: `Anúncio: "${entry.oferta.titulo}" (R$ ${entry.oferta.preco.toFixed(2)}). Trata-se de 1 (UMA) unidade avulsa real da mesma marca/linha de "${termoNucleo}"? Reprovar IMEDIATAMENTE (<=0.2) se for kit, combo, multipack, caixa fechada, leva 2+, fardo, lote ou acessório/brinde avulso.`
+          instructions: `Anúncio: "${entry.oferta.titulo}" (R$ ${entry.oferta.preco.toFixed(2)}). Trata-se de 1 (UMA) unidade avulsa real da marca/linha "${termoNucleo}"? APROVAR se marca+linha+tipo baterem mesmo com título truncado "..." omitindo fragrância/gramatura (desde que sem medida contraditória como 200ml). REPROVAR IMEDIATAMENTE (<=0.2) se for Kit, Combo, Caixa, 2+/3/4/6 un, Leve, multipack, fardo, lote ou acessório.`
         };
       });
 
@@ -2080,6 +2153,59 @@ export const catalogJevService = {
       gruposMap.set(chave, grupoAtual);
     }
 
+    // Consolida ofertas de títulos truncados ("...") sem volumetria explícita nos grupos unitários compatíveis
+    const gruposComVolumetria = Array.from(gruposMap.values())
+      .filter((g) => Boolean(g.volumetria))
+      .map((g) => ({
+        grupo: g,
+        mediana: calcularMedianaPrecosFoto(g.ofertas.map((o) => o.preco).filter((p) => p > 0))
+      }))
+      .sort((a, b) => b.grupo.ofertas.length - a.grupo.ofertas.length);
+
+    if (gruposComVolumetria.length > 0) {
+      for (const [chave, grupoSemVol] of Array.from(gruposMap.entries())) {
+        if (grupoSemVol.volumetria) continue;
+        const naoAbsorvidas: ItemShoppingSerpApi[] = [];
+
+        for (const oferta of grupoSemVol.ofertas) {
+          const alvosMesmoSubtipo = gruposComVolumetria.filter(
+            (c) => c.grupo.subtipo === grupoSemVol.subtipo
+          );
+          const candidatosAlvo =
+            alvosMesmoSubtipo.length > 0
+              ? alvosMesmoSubtipo
+              : grupoSemVol.subtipo === 'padrao'
+                ? gruposComVolumetria
+                : [];
+
+          let melhorAlvo: (typeof gruposComVolumetria)[number] | null = null;
+          let menorDistancia = Infinity;
+          for (const alvo of candidatosAlvo) {
+            if (alvo.mediana <= 0) continue;
+            if (oferta.preco >= alvo.mediana * 0.55 && oferta.preco <= alvo.mediana * 1.65) {
+              const dist = Math.abs(oferta.preco - alvo.mediana) / alvo.mediana;
+              if (dist < menorDistancia) {
+                menorDistancia = dist;
+                melhorAlvo = alvo;
+              }
+            }
+          }
+
+          if (melhorAlvo) {
+            melhorAlvo.grupo.ofertas.push(oferta);
+          } else {
+            naoAbsorvidas.push(oferta);
+          }
+        }
+
+        if (naoAbsorvidas.length === 0) {
+          gruposMap.delete(chave);
+        } else {
+          grupoSemVol.ofertas = naoAbsorvidas;
+        }
+      }
+    }
+
     const subtipoNucleo = extrairSubtipoComercialFoto(termoNucleo);
     const volDetectadaCanonica = params.volumetriaDetectada
       ? extrairVolumetriaCanonicaFoto(params.volumetriaDetectada)
@@ -2101,12 +2227,13 @@ export const catalogJevService = {
       let ofertasGrupo = Array.from(mapaPorLoja.values());
       if (ofertasGrupo.length >= 3) {
         const medBruta = calcularMedianaPrecosFoto(ofertasGrupo.map((o) => o.preco));
-        const filtradas = ofertasGrupo.filter((o) => o.preco >= medBruta * 0.45 && o.preco <= medBruta * 1.85);
+        const filtradas = ofertasGrupo.filter((o) => o.preco >= medBruta * 0.45 && o.preco < medBruta * 2.2);
         if (filtradas.length > 0) ofertasGrupo = filtradas;
       } else if (ofertasGrupo.length === 2) {
-        const maior = Math.max(...ofertasGrupo.map((o) => o.preco));
-        const filtradas = ofertasGrupo.filter((o) => o.preco >= maior * 0.30 && o.preco <= maior * 2.50);
-        if (filtradas.length > 0) ofertasGrupo = filtradas;
+        const ordenadasDuas = [...ofertasGrupo].sort((a, b) => a.preco - b.preco);
+        if (ordenadasDuas[1].preco >= ordenadasDuas[0].preco * 2.2) {
+          ofertasGrupo = [ordenadasDuas[0]];
+        }
       }
 
       ofertasGrupo.sort((a, b) => a.preco - b.preco);
@@ -2138,6 +2265,10 @@ export const catalogJevService = {
       }
       if (grupo.volumetria && !extrairVolumetriaCanonicaFoto(nomeLimpo)) {
         nomeLimpo = `${nomeLimpo} ${grupo.volumetria}`.trim();
+      }
+
+      if (!ehOfertaKitOuMultipack(termoNucleo) && ehOfertaKitOuMultipack(nomeLimpo)) {
+        continue;
       }
 
       const precoMedFmt = precoMediana.toFixed(2).replace('.', ',');
@@ -2198,25 +2329,7 @@ export interface CandidatoVariacaoFotoJev {
 }
 
 function ehKitOuMultipackFoto(titulo: string, termoBase: string): boolean {
-  if (ehOfertaKitOuLote(termoBase, titulo)) return true;
-  const titNorm = normalizarSemAcentosRadar(titulo);
-  const baseNorm = normalizarSemAcentosRadar(termoBase);
-  if (/\b(?:kit|combo|lote|pack|fardo|dupla|trio|atacado)\b/i.test(titNorm) && !/\b(?:kit|combo)\b/i.test(baseNorm)) {
-    return true;
-  }
-  if (/\b(?:leve|c\/|com)\s*\d+\s*(?:un|unid|unidades|potes|frascos|bisnagas|tubos|pecas|itens|g|ml)?\b/i.test(titNorm)) {
-    const matchQtd = titNorm.match(/\b(?:leve|c\/|com)\s*(\d+)/i);
-    if (matchQtd && Number(matchQtd[1]) >= 2 && Number(matchQtd[1]) <= 99) {
-      return true;
-    }
-  }
-  if (/\b\d+\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:g|gr|kg|ml|l|un|caps)?\b/i.test(titNorm)) {
-    return true;
-  }
-  if (/\b(?:[2-9]|1[0-9]|2[0-4])\s*(?:un|unid|unidades|potes|frascos|bisnagas|tubos|pecas)\b/i.test(titNorm)) {
-    return true;
-  }
-  return false;
+  return ehOfertaKitOuLote(termoBase, titulo);
 }
 
 function extrairVolumetriaCanonicaFoto(texto: string): string | undefined {
@@ -2224,6 +2337,9 @@ function extrairVolumetriaCanonicaFoto(texto: string): string | undefined {
   if (!m) return undefined;
   const num = m[1].replace(',', '.');
   let un = m[2].toLowerCase();
+  if ((un === 'un' || un === 'unid' || un === 'unidades') && Number(num) >= 2) {
+    return undefined;
+  }
   if (un === 'gr') un = 'g';
   if (un === 'lt' || un === 'litro' || un === 'litros' || un === 'l') un = 'L';
   if (un === 'gb' || un === 'tb') un = un.toUpperCase();
