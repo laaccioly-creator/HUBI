@@ -343,14 +343,27 @@ const processarListaConcorrentes = (
   const listaNacional = listaBruta.filter(c => !ehCompraInternacional(`${c.loja} ${c.url || ''}`));
   const baseCalculo = listaNacional.length > 0 ? listaNacional : listaBruta;
 
-  // Ordenar para calcular a mediana e deduplicar mantendo oferta mais competitiva por loja
-  const precosOrdenados = [...baseCalculo].map(c => c.preco).sort((a, b) => a - b);
+  // Deduplica por loja mantendo estritamente o menor preço válido de cada loja
+  const mapaLojasPre = new Map<string, PrecoConcorrente>();
+  for (const item of baseCalculo) {
+    const chaveLoja = item.loja.trim().toLowerCase();
+    const existente = mapaLojasPre.get(chaveLoja);
+    if (!existente || item.preco < existente.preco) {
+      mapaLojasPre.set(chaveLoja, item);
+    }
+  }
+  const baseDeduplicada = Array.from(mapaLojasPre.values()).sort(
+    (a, b) => a.preco - b.preco || a.loja.localeCompare(b.loja)
+  );
+
+  // Ordenar para calcular a mediana e aplicar piso/teto determinísticos
+  const precosOrdenados = baseDeduplicada.map(c => c.preco);
   const meio = Math.floor(precosOrdenados.length / 2);
   const mediana = precosOrdenados.length % 2 === 0
     ? (precosOrdenados[meio - 1] + precosOrdenados[meio]) / 2
     : precosOrdenados[meio];
 
-  const listaSemSubPiso = baseCalculo.filter(c => {
+  const listaSemSubPiso = baseDeduplicada.filter(c => {
     if (precosOrdenados.length >= 3 && c.preco < mediana * 0.45) {
       return false;
     }
@@ -360,9 +373,9 @@ const processarListaConcorrentes = (
     return true;
   });
 
-  let baseFiltrada = listaSemSubPiso.length > 0 ? listaSemSubPiso : baseCalculo;
+  let baseFiltrada = listaSemSubPiso.length > 0 ? listaSemSubPiso : baseDeduplicada;
   if (tipoItem !== 'servico' && baseFiltrada.length >= 2) {
-    const ordenadasPiso = [...baseFiltrada].sort((a, b) => a.preco - b.preco);
+    const ordenadasPiso = [...baseFiltrada].sort((a, b) => a.preco - b.preco || a.loja.localeCompare(b.loja));
     const menorPrecoValido = ordenadasPiso[0].preco;
     const dentroTetoUnitario = ordenadasPiso.filter(c => c.preco <= menorPrecoValido * 1.65);
     if (dentroTetoUnitario.length > 0) {
@@ -370,17 +383,9 @@ const processarListaConcorrentes = (
     }
   }
 
-  // Deduplicar por nome de loja (mantendo a oferta mais competitiva de cada loja distinta)
-  const mapaLojas = new Map<string, PrecoConcorrente>();
-  for (const item of baseFiltrada) {
-    const chaveLoja = item.loja.trim().toLowerCase();
-    const existente = mapaLojas.get(chaveLoja);
-    if (!existente || item.preco < existente.preco) {
-      mapaLojas.set(chaveLoja, item);
-    }
-  }
-  const baseFinal = Array.from(mapaLojas.values());
-  const ordenados = [...baseFinal].sort((a, b) => a.preco - b.preco);
+  const ordenados = [...baseFiltrada]
+    .sort((a, b) => a.preco - b.preco || a.loja.localeCompare(b.loja))
+    .slice(0, 10);
 
   // Evitar repetir as mesmas lojas nas colunas "Menores Preços" e "Maiores Preços"
   let menoresPrecos: PrecoConcorrente[] = [];
@@ -408,8 +413,8 @@ const processarListaConcorrentes = (
     precoMedio: precoSugeridoMediana,
     menorPreco: ordenados.length > 0 ? ordenados[0].preco : precoSugeridoMediana,
     maiorPreco: ordenados.length > 0 ? ordenados[ordenados.length - 1].preco : precoSugeridoMediana,
-    totalPesquisados: baseFinal.length,
-    concorrentes: baseFinal,
+    totalPesquisados: ordenados.length,
+    concorrentes: ordenados,
     menoresPrecos,
     maioresPrecos,
     dataConsulta: formatarDataLocal(new Date())
@@ -532,7 +537,7 @@ export const pesquisarPrecosMercadoIA = async (
   }
 ): Promise<DadosMercadoIA> => {
   const tInicioRadar = performance.now();
-  const nomeOriginal = (nomeProduto || '').trim();
+  const nomeOriginal = sanitizarNomeComercialProduto(nomeProduto || '');
   const tipoItemAtual: 'produto' | 'servico' = opcoesExtras?.tipoItem === 'servico' ? 'servico' : 'produto';
   const volumetriaBrutaRadar =
     tipoItemAtual === 'produto'
@@ -642,7 +647,7 @@ export const pesquisarPrecosMercadoIA = async (
     ...processarListaConcorrentes(
       rawList,
       medianaCalculada,
-      opcoesExtras?.precoCusto,
+      undefined,
       tipoItemAtual
     ),
     tipoItem: tipoItemAtual,
@@ -3442,7 +3447,7 @@ export const ProdutoCadastro: React.FC = () => {
 
   // Funções do Radar de Preços de Mercado
   const handleAbrirRadarPrecos = async (opcoes?: { nomeOverride?: string; volumetriaOverride?: string; pularVolumetria?: boolean }) => { // 🔴 [ALTERAÇÃO]
-    const nomeEfetivo = (opcoes?.nomeOverride ?? nome).trim();
+    const nomeEfetivo = sanitizarNomeComercialProduto((opcoes?.nomeOverride ?? nome).trim());
 
     if (!nomeEfetivo) {
       setModalRadarAberto(true);
@@ -3534,7 +3539,7 @@ export const ProdutoCadastro: React.FC = () => {
       return;
     }
 
-    await buscarConcorrentesMercado(Boolean(emCache || dadosMercado), nomeEfetivo, volumetriaEfetiva);
+    await buscarConcorrentesMercado(false, nomeEfetivo, volumetriaEfetiva);
   };
 
   const buscarConcorrentesMercado = async (
@@ -3542,7 +3547,7 @@ export const ProdutoCadastro: React.FC = () => {
     nomeOverride?: string,
     volumetriaOverride?: string
   ) => {
-    const nomeEfetivo = (nomeOverride ?? nome).trim();
+    const nomeEfetivo = sanitizarNomeComercialProduto((nomeOverride ?? nome).trim());
     if (!nomeEfetivo) {
       setDadosMercado(null);
       setErroMercado(

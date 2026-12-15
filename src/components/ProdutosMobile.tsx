@@ -1724,7 +1724,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
 
   // Funções do Radar de Preços de Mercado (IA)
   const handleAbrirRadarPrecos = async (opcoes?: { nomeOverride?: string; volumetriaOverride?: string; pularVolumetria?: boolean }) => { // 🔴 [ALTERAÇÃO]
-    const nomeEfetivo = (opcoes?.nomeOverride ?? formData.nome).trim();
+    const nomeEfetivo = sanitizarNomeComercialProduto((opcoes?.nomeOverride ?? formData.nome).trim());
 
     if (!nomeEfetivo) {
       setModalRadarAberto(true);
@@ -1812,8 +1812,8 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       return;
     }
 
-    // Executa a pesquisa completa/ampliada de mercado se ainda não houver >= 4 fontes reais em memória/cache
-    await buscarConcorrentesMercado(Boolean(emCache || dadosMercado), nomeEfetivo, volumetriaEfetiva);
+    // Executa a pesquisa completa/ampliada de mercado usando a mesma função e query canônica
+    await buscarConcorrentesMercado(false, nomeEfetivo, volumetriaEfetiva);
   };
 
   const buscarConcorrentesMercado = async (
@@ -1821,7 +1821,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     nomeOverride?: string,
     volumetriaOverride?: string
   ) => {
-    const nomeEfetivo = (nomeOverride ?? formData.nome).trim();
+    const nomeEfetivo = sanitizarNomeComercialProduto((nomeOverride ?? formData.nome).trim());
     if (!nomeEfetivo) {
       setDadosMercado(null);
       setErroMercado(

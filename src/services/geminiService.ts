@@ -1223,7 +1223,8 @@ REGRAS OBRIGATÓRIAS:
           const resumoRadar = calcularResumoPrecosRadar(
             itensRadarFoto,
             nomeIdentificado,
-            volumetriaCandidatoUnico
+            volumetriaCandidatoUnico,
+            true
           );
           const precoVendaFinal = resumoRadar.mediana > 0
             ? resumoRadar.mediana
@@ -2395,7 +2396,9 @@ const filtrarOfertasRadarLimpas = (
     }
   }
 
-  const ordenados = Array.from(mapaLojas.values()).sort((a, b) => a.preco - b.preco);
+  const ordenados = Array.from(mapaLojas.values()).sort(
+    (a, b) => a.preco - b.preco || a.loja.localeCompare(b.loja)
+  );
   if (ordenados.length === 0) return [];
 
   if (opcoes?.ehModaVestuario) {
@@ -2404,12 +2407,12 @@ const filtrarOfertasRadarLimpas = (
       const semOutliers = ordenados.filter(
         (o) => o.preco >= mediana * 0.35 && o.preco < mediana * 2.50
       );
-      return semOutliers.length > 0 ? semOutliers : ordenados;
+      return (semOutliers.length > 0 ? semOutliers : ordenados).slice(0, 10);
     }
     if (ordenados.length === 2 && ordenados[1].preco >= ordenados[0].preco * 2.2) {
       return [ordenados[0]];
     }
-    return ordenados;
+    return ordenados.slice(0, 10);
   }
 
   let basePiso = ordenados;
@@ -2424,22 +2427,40 @@ const filtrarOfertasRadarLimpas = (
   if (basePiso.length >= 2) {
     const menorPrecoValido = basePiso[0].preco;
     const dentroTetoUnitario = basePiso.filter((o) => o.preco <= menorPrecoValido * 1.65);
-    return dentroTetoUnitario.length > 0 ? dentroTetoUnitario : basePiso;
+    return (dentroTetoUnitario.length > 0 ? dentroTetoUnitario : basePiso).slice(0, 10);
   }
-  return basePiso;
+  return basePiso.slice(0, 10);
 };
 
 const calcularResumoPrecosRadar = (
   itens: ItemShoppingSerpApi[],
   nomeReferencia: string = '',
-  volumetriaAlvo?: string
+  volumetriaAlvo?: string,
+  jaConsolidado: boolean = false
 ): {
   mediana: number;
   menorPreco: number;
   maiorPreco: number;
   itensValidos: ItemShoppingSerpApi[];
 } => {
-  const ordenados = filtrarOfertasRadarLimpas(itens, nomeReferencia, volumetriaAlvo);
+  let ordenados: ItemShoppingSerpApi[];
+  if (jaConsolidado) {
+    const mapaLojas = new Map<string, ItemShoppingSerpApi>();
+    for (const item of Array.isArray(itens) ? itens : []) {
+      if (!(Number(item?.preco) > 0)) continue;
+      const chave = (item.loja || '').trim().toLowerCase();
+      if (!chave) continue;
+      const existente = mapaLojas.get(chave);
+      if (!existente || item.preco < existente.preco) {
+        mapaLojas.set(chave, item);
+      }
+    }
+    ordenados = Array.from(mapaLojas.values())
+      .sort((a, b) => a.preco - b.preco || a.loja.localeCompare(b.loja))
+      .slice(0, 10);
+  } else {
+    ordenados = filtrarOfertasRadarLimpas(itens, nomeReferencia, volumetriaAlvo);
+  }
   if (ordenados.length === 0) {
     return { mediana: 0, menorPreco: 0, maiorPreco: 0, itensValidos: [] };
   }
@@ -2571,7 +2592,7 @@ export const atualizarProdutoExistenteComIA = async (dados: {
             loja: dados.loja
           })
         : [];
-      const resumo = calcularResumoPrecosRadar(itensRadar, termoComVolumetria, volumetriaEfetiva);
+      const resumo = calcularResumoPrecosRadar(itensRadar, termoComVolumetria, volumetriaEfetiva, true);
       const precoVendaSug = resumo.mediana;
       const precoCustoSug = ehServico
         ? calcularCustoEstimadoServico(precoVendaSug)
@@ -3485,7 +3506,7 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
           queryShopping: ehModaVestuario ? queryShoppingPura : undefined,
           incluirShopping: ehModaVestuario,
           loja: params.loja,
-          num: ehModaVestuario ? 12 : 10
+          num: 20
         }).catch(() => [] as SnippetRadarSerper[])
       : Promise.resolve([] as SnippetRadarSerper[]),
     !ehServico && queryShoppingPura
@@ -3497,7 +3518,7 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
 
   const vistosIniciais = new Set<string>();
   const snippetsBrutos: SnippetRadarSerper[] = [];
-  for (const s of [...snippetsSecundarios, ...snippetsPrincipais]) {
+  for (const s of [...snippetsPrincipais, ...snippetsSecundarios]) {
     const k = `${s.url}|${s.titulo}`.toLowerCase();
     if (!vistosIniciais.has(k)) {
       vistosIniciais.add(k);
@@ -3607,6 +3628,13 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     if (ofertasBrutas.length === 0) {
       return [];
     }
+
+    ofertasBrutas.sort(
+      (a, b) =>
+        a.preco - b.preco ||
+        a.loja.localeCompare(b.loja) ||
+        a.titulo.localeCompare(b.titulo)
+    );
 
     const avaliacaoJev = await catalogJevService.pontuarOfertasShoppingComJev(
       queryComercialPrincipal,

@@ -1520,7 +1520,7 @@ export const catalogJevService = {
           a.oferta.titulo.localeCompare(b.oferta.titulo)
       );
 
-    const limiteLoteJev = ehPreencherIa ? 8 : 25;
+    const limiteLoteJev = 25;
     const candidatasJev = preAvaliadas
       .filter((item) => {
         const limiarMin = item.varejistaOficial ? 0.40 : LIMIAR_APROVACAO_JEV;
@@ -1591,26 +1591,29 @@ export const catalogJevService = {
       }
     });
 
-    // Deduplica por loja distinta priorizando a oferta de maior probabilidade e melhor preço
+    // Deduplica por loja distinta mantendo estritamente o menor preço válido de cada loja
     const mapaPorLoja = new Map<string, ItemShoppingAprovadoJev>();
     for (const item of todasAprovadas) {
       const k = item.loja.trim().toLowerCase();
       const existente = mapaPorLoja.get(k);
-      if (!existente || item.scoreJev > existente.scoreJev || (item.scoreJev === existente.scoreJev && item.preco < existente.preco)) {
+      if (!existente || item.preco < existente.preco || (item.preco === existente.preco && item.scoreJev > existente.scoreJev)) {
         mapaPorLoja.set(k, item);
       }
     }
 
     let listaLojas = Array.from(mapaPorLoja.values());
 
-    // No fluxo PREENCHER_IA (passada única), aceita imediatamente se aprovar 1+ lojas válidas.
-    // Nos demais fluxos (ex: RADAR_PRECOS), mantém garantia mínima de 5 lojas distintas.
-    const exigeMinimoCincoLojas = !ehPreencherIa;
-    if ((exigeMinimoCincoLojas && listaLojas.length < 5) || (!exigeMinimoCincoLojas && listaLojas.length === 0)) {
+    // Consolida até 10 lojas distintas de forma determinística (preço crescente + score/loja)
+    if (listaLojas.length < 5) {
       const lojasJaAdicionadas = new Set(listaLojas.map(l => l.loja.trim().toLowerCase()));
       const complementares = preAvaliadas
         .filter(item => !item.penalizado && item.scoreDeterministico >= 0.40 && !lojasJaAdicionadas.has(item.oferta.loja.trim().toLowerCase()))
-        .sort((a, b) => b.scoreDeterministico - a.scoreDeterministico);
+        .sort(
+          (a, b) =>
+            a.oferta.preco - b.oferta.preco ||
+            b.scoreDeterministico - a.scoreDeterministico ||
+            a.oferta.loja.localeCompare(b.oferta.loja)
+        );
 
       for (const comp of complementares) {
         if (listaLojas.length >= 10) break;
@@ -1644,6 +1647,7 @@ export const catalogJevService = {
         listaLojas = dentroTetoUnitario;
       }
     }
+    listaLojas.sort((a, b) => a.preco - b.preco || a.loja.localeCompare(b.loja));
     const aprovadasFinais = listaLojas.slice(0, 10);
     const totalDescartados = ofertas.length - aprovadasFinais.length;
 
@@ -1811,8 +1815,8 @@ export const catalogJevService = {
         const atual = mapaMesclado.get(chaveLoja);
         if (
           !atual ||
-          item.scoreJev > atual.scoreJev ||
-          (item.scoreJev === atual.scoreJev && item.preco < atual.preco)
+          item.preco < atual.preco ||
+          (item.preco === atual.preco && item.scoreJev > atual.scoreJev)
         ) {
           mapaMesclado.set(chaveLoja, item);
         }
