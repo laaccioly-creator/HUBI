@@ -1606,17 +1606,32 @@ const aplicarPisoAltoTicketSeguro = (itens: ItemShoppingSerpApi[]): ItemShopping
   return itens;
 };
 /**
- * Detecta na origem se um título de oferta representa Kit, Combo, Caixa, Display,
- * Fardo ou Multipack (>= 2 unidades), preservando descrições legítimas unitárias
- * (ex: "1 unid", "com 55g", "com 48h", "toque leve").
+ * Detecta na origem se um título (ou loja) de oferta representa Kit, Combo, Caixa, Display,
+ * Fardo, Atacado ou Multipack (>= 2 unidades), preservando descrições legítimas unitárias
+ * (ex: "1 unid", "com 55g", "com 48h", "toque leve", "2 em 1").
  */
-export const ehOfertaKitOuMultipack = (titulo: string): boolean => {
+export const ehOfertaKitOuMultipack = (titulo: string, loja?: string): boolean => {
   const norm = (titulo || '')
     .normalize('NFD')
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .replace(/\s+/g, ' ')
     .trim();
+  const lojaNorm = (loja || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!norm && !lojaNorm) return false;
+
+  if (
+    lojaNorm &&
+    /(?:atacad(?:o|ao|ista)?|ultratadakado|ultratacado|ultra\s*atacad|caixa\s+fechada)/i.test(lojaNorm)
+  ) {
+    return true;
+  }
+
   if (!norm) return false;
 
   const normSemSingular = norm
@@ -1625,7 +1640,21 @@ export const ehOfertaKitOuMultipack = (titulo: string): boolean => {
     .replace(/\s+/g, ' ')
     .trim();
 
-  if (/\b(?:kit|combo|pack|multipack|caixa|cx|display|fardo|atacado|lote|dupla|duo|trio)\b/i.test(norm)) {
+  if (
+    /\b(?:kit|combo|pack|multipack|caixa|cx|display|fardo|atacad(?:o|ao|ista)?|ultratadakado|ultratacado|lote|dupla|duo|trio)\b/i.test(
+      norm
+    ) ||
+    /\b(?:ultra\s*atacad(?:o|ao)?|caixa\s+fechada|cx\.?\s+fechada)\b/i.test(norm)
+  ) {
+    return true;
+  }
+
+  // Anúncios iniciados por quantidade múltipla (ex: "2 Protetor Solar...", "3 Unidades...", "12 Frascos...")
+  if (
+    /^\s*(?:[2-9]|[1-9]\d{1,2})\s+(?!(?:em\s+1\b|g\b|gr\b|gramas?\b|kg\b|kilos?\b|mg\b|ml\b|l\b|lt\b|lts\b|litros?\b|h\b|hs\b|hrs\b|horas?\b|%\b|cm\b|mm\b|m\b|gb\b|tb\b|mb\b|w\b|watts?\b|v\b|volts?\b|fps\b|spf\b))/i.test(
+      norm
+    )
+  ) {
     return true;
   }
 
@@ -1727,6 +1756,9 @@ const formatarItensShoppingBrutos = (rawItems: any[], queryPadrao: string): Item
     const loja = normalizarNomeLojaBr(fonteBruta, url);
     const lojaLower = loja.toLowerCase().trim();
     if (!lojaLower || lojaLower === 'google' || lojaLower === 'google shopping' || lojaLower.includes('google.com')) {
+      continue;
+    }
+    if (!queryPesquisadaEhKit && ehOfertaKitOuMultipack(titulo, `${fonteBruta} ${loja}`)) {
       continue;
     }
 
@@ -2363,11 +2395,12 @@ export const buscarSnippetsRadarSerper = async (params: {
   for (const s of shoppingBrutos) {
     if (!s || typeof s !== 'object') continue;
     const titulo = String(s.title || '').trim();
-    if (!queryPesquisadaEhKit && ehOfertaKitOuMultipack(titulo)) continue;
     const url = String(s.link || '').trim();
+    const fonteBruta = String(s.source || '').trim();
+    const fonte = normalizarNomeLojaBr(fonteBruta, url);
+    if (!queryPesquisadaEhKit && ehOfertaKitOuMultipack(titulo, `${fonteBruta} ${fonte}`)) continue;
     const precoTexto = String(s.price || '').trim();
     const precoNum = extrairPrecoNumericoBr(precoTexto || s.extracted_price) ?? undefined;
-    const fonte = normalizarNomeLojaBr(String(s.source || ''), url);
     if (!titulo || !precoNum || precoNum <= 0) continue;
     adicionarItem({
       titulo,
@@ -2410,7 +2443,7 @@ export const buscarSnippetsRadarSerper = async (params: {
     const textoPreco = `${priceRange} ${snippet} ${titulo}`;
     const precoNum = extrairPrecoNumericoBr(textoPreco) ?? undefined;
     if (!titulo && !snippet) continue;
-    if (precoNum && precoNum > 0 && !queryPesquisadaEhKit && ehOfertaKitOuMultipack(titulo)) {
+    if (precoNum && precoNum > 0 && !queryPesquisadaEhKit && ehOfertaKitOuMultipack(titulo, `${fonteRaw} ${fonte}`)) {
       continue;
     }
     adicionarItem({

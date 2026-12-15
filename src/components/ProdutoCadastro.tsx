@@ -159,6 +159,7 @@ import {
   obterOuBuscarSerpApiKey,
   buscarPrecosShoppingSerpApi,
   ehCompraInternacional,
+  ehOfertaKitOuMultipack,
   extrairTermoPrincipalProduto
 } from '../services/serpApiService';
 import { catalogJevService, limparTermoBuscaComercial } from '../services/catalogJevService';
@@ -304,7 +305,8 @@ const uploadFotoParaSupabase = async (
 const processarListaConcorrentes = (
   rawList: any[],
   precoMedioFallback: number,
-  precoCustoRef?: number
+  precoCustoRef?: number,
+  tipoItem?: 'produto' | 'servico'
 ): DadosMercadoIA => {
   const listaBruta: PrecoConcorrente[] = (Array.isArray(rawList) ? rawList : [])
     .map((c: any) => ({
@@ -314,7 +316,10 @@ const processarListaConcorrentes = (
       observacao: c.observacao ? String(c.observacao) : undefined,
       url: (c.url || c.link || c.uri) ? String(c.url || c.link || c.uri) : undefined
     }))
-    .filter((c: PrecoConcorrente) => c.preco > 0);
+    .filter(
+      (c: PrecoConcorrente) =>
+        c.preco > 0 && (tipoItem === 'servico' || !ehOfertaKitOuMultipack('', c.loja))
+    );
 
   if (listaBruta.length === 0) {
     const fallback = Number(precoMedioFallback) || 0;
@@ -334,18 +339,16 @@ const processarListaConcorrentes = (
   const listaNacional = listaBruta.filter(c => !ehCompraInternacional(`${c.loja} ${c.url || ''}`));
   const baseCalculo = listaNacional.length > 0 ? listaNacional : listaBruta;
 
-  // Ordenar para calcular a mediana
+  // Ordenar para calcular a mediana e deduplicar mantendo oferta mais competitiva por loja
   const precosOrdenados = [...baseCalculo].map(c => c.preco).sort((a, b) => a - b);
   const meio = Math.floor(precosOrdenados.length / 2);
   const mediana = precosOrdenados.length % 2 === 0
     ? (precosOrdenados[meio - 1] + precosOrdenados[meio]) / 2
     : precosOrdenados[meio];
 
-  // Filtragem leve apenas para discrepâncias extremas (< 45% ou > 175% da mediana), preservando todas as lojas já aprovadas pelo HUBI JEV
-  const listaFiltrada = baseCalculo.filter(c => {
-    if (precosOrdenados.length >= 4) {
-      if (c.preco < mediana * 0.45) return false;
-      if (c.preco > mediana * 1.75) return false;
+  const listaSemSubPiso = baseCalculo.filter(c => {
+    if (precosOrdenados.length >= 3 && c.preco < mediana * 0.45) {
+      return false;
     }
     if (precoCustoRef && precoCustoRef > 0 && c.preco < precoCustoRef * 0.65) {
       return false;
@@ -353,7 +356,15 @@ const processarListaConcorrentes = (
     return true;
   });
 
-  const baseFiltrada = listaFiltrada.length >= Math.min(4, baseCalculo.length) ? listaFiltrada : baseCalculo;
+  let baseFiltrada = listaSemSubPiso.length > 0 ? listaSemSubPiso : baseCalculo;
+  if (tipoItem !== 'servico' && baseFiltrada.length >= 2) {
+    const ordenadasPiso = [...baseFiltrada].sort((a, b) => a.preco - b.preco);
+    const menorPrecoValido = ordenadasPiso[0].preco;
+    const dentroTetoUnitario = ordenadasPiso.filter(c => c.preco <= menorPrecoValido * 1.65);
+    if (dentroTetoUnitario.length > 0) {
+      baseFiltrada = dentroTetoUnitario;
+    }
+  }
 
   // Deduplicar por nome de loja (mantendo a oferta mais competitiva de cada loja distinta)
   const mapaLojas = new Map<string, PrecoConcorrente>();
@@ -419,13 +430,15 @@ export const montarChaveCacheRadar = (
     estado?: string;
   }
 ): string => {
-  const normalizar = (v?: string) => (v || '').toLowerCase().trim().replace(/\s+/g, ' ');
+  const normalizar = (v?: string) =>
+    (v || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .toLowerCase()
+      .trim()
+      .replace(/\s+/g, ' ');
   const tipo = contexto?.tipoItem === 'servico' ? 'servico' : 'produto';
-  const vol = tipo === 'produto' ? normalizar(contexto?.volumetria) : '';
-  const seg = normalizar(contexto?.segmento);
-  const esp = normalizar(contexto?.especialidade);
-  const loc = `${normalizar(contexto?.cidade)}_${normalizar(contexto?.estado)}`;
-  return `hubi_radar_precos_cache_radar_v5_${tipo}_${vol}_${seg}_${esp}_${loc}_${normalizar(termo)}`;
+  return `hubi_radar_precos_cache_v6_${tipo}_${normalizar(termo)}`;
 };
 
 export const obterCacheRadarMercado = (
@@ -550,13 +563,9 @@ export const pesquisarPrecosMercadoIA = async (
   const chaveAtual = montarChaveCacheRadar(termoCache, contextoCache);
 
   // 1. Verificação instantânea no Cache Local (Memória + localStorage) em 0ms
-  // Para produtos, exige pelo menos 4 ofertas reais no cache; se houver < 4, amplia a busca automaticamente.
   if (!opcoesExtras?.forcarAtualizacao && termoCache) {
     const radarEmCache = obterCacheRadarMercado(termoCache, contextoCache);
-    const cacheSuficiente =
-      Boolean(radarEmCache) &&
-      (tipoItemAtual !== 'produto' || (radarEmCache?.totalPesquisados ?? 0) >= 4);
-    if (radarEmCache && cacheSuficiente) {
+    if (radarEmCache && radarEmCache.totalPesquisados > 0) {
       console.log(
         `%c[HUBI PERF ⏱️]%c [RADAR_PRECOS] ⚡ [CACHE INSTANTÂNEO] ${radarEmCache.totalPesquisados} fontes em ${Math.round(performance.now() - tInicioRadar)}ms para "${nomeOriginal}" (${contextoPesquisaTexto})`,
         'color: #0ea5e9; font-weight: bold;',
@@ -629,7 +638,8 @@ export const pesquisarPrecosMercadoIA = async (
     ...processarListaConcorrentes(
       rawList,
       medianaCalculada,
-      opcoesExtras?.precoCusto
+      opcoesExtras?.precoCusto,
+      tipoItemAtual
     ),
     tipoItem: tipoItemAtual,
     contextoPesquisa: contextoPesquisaTexto,
@@ -712,7 +722,7 @@ export const construirDadosMercadoDeItensRadar = (params: {
   }));
 
   const resultado: DadosMercadoIA = {
-    ...processarListaConcorrentes(rawList, medianaCalculada),
+    ...processarListaConcorrentes(rawList, medianaCalculada, undefined, tipoItemAtual),
     tipoItem: tipoItemAtual,
     contextoPesquisa: contextoPesquisaTexto,
     chaveCache: chaveAtual,
@@ -3029,9 +3039,13 @@ export const ProdutoCadastro: React.FC = () => {
       setComprimentoCm(String(dadosSugeridos.comprimento_cm));
     }
 
-    // Salvar dados de concorrentes e mercado identificados pela IA em memória
+    // Salvar dados de concorrentes e mercado identificados pela IA em memória e cache compartilhado
     if (dadosSugeridos.dados_mercado) {
       setDadosMercado(dadosSugeridos.dados_mercado);
+      const nomeCacheAplicado = (nomeExistente || dadosSugeridos.nome || '').trim();
+      if (nomeCacheAplicado && dadosSugeridos.dados_mercado.totalPesquisados > 0) {
+        salvarCacheRadarMercado(nomeCacheAplicado, dadosSugeridos.dados_mercado, { tipoItem });
+      }
     }
 
     // Vincular categoria e subcategoria reais da loja usando o nome exato do usuário como referência principal
@@ -3116,20 +3130,35 @@ export const ProdutoCadastro: React.FC = () => {
       }
 
       if (dadosSugeridos) {
-        if (dadosSugeridos.duvida && dadosSugeridos.opcoes_sugeridas && dadosSugeridos.opcoes_sugeridas.length > 0) {
-          setOpcoesDuvidaIA(dadosSugeridos.opcoes_sugeridas);
+        const opcoesSugeridas = Array.isArray(dadosSugeridos.opcoes_sugeridas) ? dadosSugeridos.opcoes_sugeridas : [];
+        if (dadosSugeridos.duvida && opcoesSugeridas.length >= 2) {
+          setOpcoesDuvidaIA(opcoesSugeridas);
           setModalDuvidaAberto(true);
         } else {
-          if (Array.isArray(dadosSugeridos.itens_radar) && dadosSugeridos.itens_radar.length > 0) {
-            const nomeRadarFoto = (dadosSugeridos.nome || nome || '').trim();
+          const dadosAplicar =
+            opcoesSugeridas.length === 1
+              ? {
+                  ...dadosSugeridos,
+                  ...opcoesSugeridas[0],
+                  duvida: false,
+                  descricao: opcoesSugeridas[0].descricao || dadosSugeridos.descricao,
+                  itens_radar:
+                    Array.isArray(opcoesSugeridas[0].itens_radar) && opcoesSugeridas[0].itens_radar.length > 0
+                      ? opcoesSugeridas[0].itens_radar
+                      : dadosSugeridos.itens_radar
+                }
+              : dadosSugeridos;
+
+          if (Array.isArray(dadosAplicar.itens_radar) && dadosAplicar.itens_radar.length > 0) {
+            const nomeFinalAplicado = (nome.trim() || dadosAplicar.nome || '').trim();
             const volumetriaFoto =
-              tipoItem === 'produto' ? extrairVolumetriaDoNome(nomeRadarFoto) || undefined : undefined;
+              tipoItem === 'produto' ? extrairVolumetriaDoNome(nomeFinalAplicado) || undefined : undefined;
             const dadosRadarCache = construirDadosMercadoDeItensRadar({
-              nomeItem: nomeRadarFoto,
-              itensRadar: dadosSugeridos.itens_radar,
+              nomeItem: nomeFinalAplicado,
+              itensRadar: dadosAplicar.itens_radar,
               tipoItem,
               volumetria: volumetriaFoto,
-              categoriaNome: contextoTaxonomia.categoriaNome || dadosSugeridos.categoria_sugerida,
+              categoriaNome: contextoTaxonomia.categoriaNome || dadosAplicar.categoria_sugerida,
               subcategoriaNome: contextoTaxonomia.subcategoriaNome,
               grupoNome: contextoTaxonomia.grupoNome,
               trilhaCategoria: contextoTaxonomia.trilhaCategoria,
@@ -3141,16 +3170,16 @@ export const ProdutoCadastro: React.FC = () => {
             if (dadosRadarCache && dadosRadarCache.totalPesquisados > 0) {
               setDadosMercado(dadosRadarCache);
               setVolumetriaAtivaRadar(volumetriaFoto);
-              dadosSugeridos.dados_mercado = dadosRadarCache;
+              dadosAplicar.dados_mercado = dadosRadarCache;
             }
           }
-          await aplicarDadosSugeridosIA(dadosSugeridos, { preservarNome: false });
+          await aplicarDadosSugeridosIA(dadosAplicar, { preservarNome: false });
           setSucessoIAMsg('✨ Informações e preços de mercado do produto identificados com sucesso a partir da foto!');
 
           if (!ehEdicao) {
             const resDup = buscarProdutoDuplicado(produtosDaLoja, {
-              nome: dadosSugeridos.nome || '',
-              codigoBarras: dadosSugeridos.codigo_barras
+              nome: dadosAplicar.nome || '',
+              codigoBarras: dadosAplicar.codigo_barras
             });
             if (resDup.encontrado && resDup.produto && resDup.motivo) {
               setDuplicadoModal({
@@ -3264,6 +3293,29 @@ export const ProdutoCadastro: React.FC = () => {
         especialidadeLoja,
         loja,
         onEstagio1Pronto: (parcialEstagio1) => {
+          const itensEstagio1 = (parcialEstagio1 as { itens_radar?: Array<{ loja: string; preco: number; tipo?: string; url?: string }> })?.itens_radar;
+          if (Array.isArray(itensEstagio1) && itensEstagio1.length > 0) {
+            const nomeFinalEstagio1 = (nomeInformado || parcialEstagio1.nome || '').trim();
+            const dadosRadarEstagio1 = construirDadosMercadoDeItensRadar({
+              nomeItem: nomeFinalEstagio1,
+              itensRadar: itensEstagio1,
+              tipoItem: tipoItemAtual,
+              volumetria: volumetriaEfetiva,
+              categoriaNome: contextoTaxonomia.categoriaNome,
+              subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+              grupoNome: contextoTaxonomia.grupoNome,
+              trilhaCategoria: contextoTaxonomia.trilhaCategoria,
+              segmento: segmentoLoja,
+              especialidade: especialidadeLoja,
+              cidade: localizacaoLoja.cidade,
+              estado: localizacaoLoja.estado
+            });
+            if (dadosRadarEstagio1 && dadosRadarEstagio1.totalPesquisados > 0) {
+              setDadosMercado(dadosRadarEstagio1);
+              setVolumetriaAtivaRadar(volumetriaEfetiva);
+              (parcialEstagio1 as { dados_mercado?: DadosMercadoIA }).dados_mercado = dadosRadarEstagio1;
+            }
+          }
           void aplicarDadosSugeridosIA(parcialEstagio1, {
             preservarNome: true,
             preservarDescricao: true,
@@ -3450,15 +3502,14 @@ export const ProdutoCadastro: React.FC = () => {
     if (
       dadosMercado &&
       dadosMercado.totalPesquisados > 0 &&
-      (tipoItem !== 'produto' || dadosMercado.totalPesquisados >= 4) &&
       dadosMercado.chaveCache === chaveAtual
     ) {
       return;
     }
 
-    // Verifica cache instantâneo (Memória / localStorage) para o termo e contexto atuais
+    // Verifica cache instantâneo (Memória / localStorage) em 0ms
     const emCache = obterCacheRadarMercado(nomeEfetivo, contextoCache);
-    if (emCache && (tipoItem !== 'produto' || emCache.totalPesquisados >= 4)) {
+    if (emCache && emCache.totalPesquisados > 0) {
       console.log(
         `%c[HUBI SERPAPI ✅]%c ⚡ [CACHE INSTANTÂNEO] Recuperadas ${emCache.totalPesquisados} fontes em 0ms para "${nomeEfetivo}"`,
         'background: #16a34a; color: #ffffff; font-weight: bold; padding: 2px 6px; border-radius: 4px;',
@@ -7167,7 +7218,7 @@ export const ProdutoCadastro: React.FC = () => {
 
       {/* Modal de Dúvida / Seleção de Produto pela IA */}
       <ModalDuvidaProdutoIA
-        isOpen={modalDuvidaAberto}
+        isOpen={modalDuvidaAberto && opcoesDuvidaIA.length >= 2}
         onClose={() => setModalDuvidaAberto(false)}
         opcoes={opcoesDuvidaIA}
         fotoUrl={fotoPrincipal || fotosUrls[0]}
@@ -7183,7 +7234,7 @@ export const ProdutoCadastro: React.FC = () => {
               nome: nomeHigienizado
             };
             if (Array.isArray(opcaoEscolhida.itens_radar) && opcaoEscolhida.itens_radar.length > 0) {
-              const nomeRadarOpcao = (nomeHigienizado || nome || '').trim();
+              const nomeRadarOpcao = (nome.trim() || nomeHigienizado || '').trim();
               const volumetriaOpcao =
                 tipoItem === 'produto' ? extrairVolumetriaDoNome(nomeRadarOpcao) || undefined : undefined;
               const dadosRadarCache = construirDadosMercadoDeItensRadar({
@@ -7203,7 +7254,7 @@ export const ProdutoCadastro: React.FC = () => {
               if (dadosRadarCache && dadosRadarCache.totalPesquisados > 0) {
                 setDadosMercado(dadosRadarCache);
                 setVolumetriaAtivaRadar(volumetriaOpcao);
-                opcaoComRadar = { ...opcaoEscolhida, dados_mercado: dadosRadarCache };
+                opcaoComRadar = { ...opcaoComRadar, dados_mercado: dadosRadarCache };
               }
             }
 

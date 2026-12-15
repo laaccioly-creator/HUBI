@@ -109,6 +109,7 @@ import {
   pesquisarPrecosMercadoIA,
   montarChaveCacheRadar,
   obterCacheRadarMercado,
+  salvarCacheRadarMercado,
   construirDadosMercadoDeItensRadar,
   DadosMercadoIA,
   promoverFotoParaCapa
@@ -1786,18 +1787,17 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       return;
     }
 
-    // Se já temos dados do radar em memória (>= 4 ofertas para produtos) para o mesmo item, tipo e contexto, apresenta imediatamente
+    // Se já temos dados do radar em memória ou cache para o mesmo item e tipo, apresenta imediatamente em 0ms
     if (
       dadosMercado &&
       dadosMercado.totalPesquisados > 0 &&
-      (tipoItemAtual !== 'produto' || dadosMercado.totalPesquisados >= 4) &&
       dadosMercado.chaveCache === chaveAtual
     ) {
       return;
     }
 
     const emCache = obterCacheRadarMercado(nomeEfetivo, contextoCache);
-    if (emCache && (tipoItemAtual !== 'produto' || emCache.totalPesquisados >= 4)) {
+    if (emCache && emCache.totalPesquisados > 0) {
       setDadosMercado({
         ...emCache,
         tipoItem: tipoItemAtual,
@@ -2040,6 +2040,30 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         especialidadeLoja,
         loja,
         onEstagio1Pronto: (parcialEstagio1) => {
+          const itensEstagio1 = (parcialEstagio1 as { itens_radar?: Array<{ loja: string; preco: number; tipo?: string; url?: string }> })?.itens_radar;
+          if (Array.isArray(itensEstagio1) && itensEstagio1.length > 0) {
+            const nomeFinalEstagio1 = (nomeEfetivo || parcialEstagio1.nome || '').trim();
+            if (nomeFinalEstagio1) {
+              const dadosRadarEstagio1 = construirDadosMercadoDeItensRadar({
+                nomeItem: nomeFinalEstagio1,
+                itensRadar: itensEstagio1,
+                tipoItem: tipoItemAtual,
+                volumetria: volumetriaEfetiva,
+                categoriaNome: contextoTaxonomia.categoriaNome,
+                subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+                grupoNome: contextoTaxonomia.grupoNome,
+                trilhaCategoria: contextoTaxonomia.trilhaCategoria,
+                segmento: segmentoLoja,
+                especialidade: especialidadeLoja,
+                cidade: localizacaoLoja.cidade,
+                estado: localizacaoLoja.estado
+              });
+              if (dadosRadarEstagio1 && dadosRadarEstagio1.totalPesquisados > 0) {
+                setDadosMercado(dadosRadarEstagio1);
+                setVolumetriaAtivaRadar(volumetriaEfetiva);
+              }
+            }
+          }
           aplicarCamposEstagio1(parcialEstagio1);
           setProcessandoIA(false);
           setMensagemStatusIA('');
@@ -2049,8 +2073,9 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
 
       if (dadosAtualizados) {
         if (Array.isArray(dadosAtualizados.itens_radar) && dadosAtualizados.itens_radar.length > 0) {
+          const nomeFinalAtualizado = (nomeEfetivo || dadosAtualizados.nome || '').trim();
           const dadosRadarCache = construirDadosMercadoDeItensRadar({
-            nomeItem: nomeEfetivo,
+            nomeItem: nomeFinalAtualizado,
             itensRadar: dadosAtualizados.itens_radar,
             tipoItem: tipoItemAtual,
             volumetria: volumetriaEfetiva,
@@ -3282,6 +3307,11 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         setDadosMercado(dadosRadarSugestao);
         setVolumetriaAtivaRadar(volumetriaSugestao);
       }
+    } else if (sugestao.dados_mercado && sugestao.dados_mercado.totalPesquisados > 0 && nomeParaCacheRadar) {
+      dadosRadarSugestao = sugestao.dados_mercado;
+      salvarCacheRadarMercado(nomeParaCacheRadar, sugestao.dados_mercado, { tipoItem: tipoEfetivoAplicacao });
+      setDadosMercado(sugestao.dados_mercado);
+      setVolumetriaAtivaRadar(volumetriaSugestao);
     }
 
     let atacadoSugerido: string | undefined = undefined;
@@ -3401,16 +3431,31 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
 
       if (sugestao) {
         const fotoReferenciaFinal = fotoGaleriaUrl || valor;
-        if (tipo === 'foto' && sugestao.duvida && sugestao.opcoes_sugeridas && sugestao.opcoes_sugeridas.length > 0) {
-          setOpcoesDuvidaIA(sugestao.opcoes_sugeridas);
-          setFotoTemporariaDuvida(fotoReferenciaFinal || null);
+        const opcoesSugeridas = Array.isArray(sugestao.opcoes_sugeridas) ? sugestao.opcoes_sugeridas : [];
+        if (sugestao.duvida && opcoesSugeridas.length >= 2) {
+          setOpcoesDuvidaIA(opcoesSugeridas);
+          setFotoTemporariaDuvida(tipo === 'foto' ? (fotoReferenciaFinal || null) : null);
           setModalDuvidaAberto(true);
           setModalCriarComIAAberto(false);
           return;
         }
 
+        const sugestaoParaAplicar: ProdutoSugeridoIA =
+          opcoesSugeridas.length === 1
+            ? {
+                ...sugestao,
+                ...opcoesSugeridas[0],
+                duvida: false,
+                descricao: opcoesSugeridas[0].descricao || sugestao.descricao,
+                itens_radar:
+                  Array.isArray(opcoesSugeridas[0].itens_radar) && opcoesSugeridas[0].itens_radar.length > 0
+                    ? opcoesSugeridas[0].itens_radar
+                    : sugestao.itens_radar
+              }
+            : sugestao;
+
         await aplicarSugestaoMobile(
-          sugestao,
+          sugestaoParaAplicar,
           tipo === 'foto' && fotoReferenciaFinal ? fotoReferenciaFinal : undefined,
           opcoesContexto?.tipoItem
         );
@@ -3418,10 +3463,10 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         setMensagemFeedback({ texto: 'Dados e descrição preenchidos com sucesso pela IA!', tipo: 'sucesso' });
 
         if (tipo === 'foto' && !produtoEditando?.id) {
-          const nomeIdentificado = (sugestao as any).nome_identificado || sugestao.nome || '';
+          const nomeIdentificado = (sugestaoParaAplicar as any).nome_identificado || sugestaoParaAplicar.nome || '';
           const resDup = buscarProdutoDuplicado(produtos, {
             nome: nomeIdentificado,
-            codigoBarras: sugestao.codigo_barras
+            codigoBarras: sugestaoParaAplicar.codigo_barras
           });
           if (resDup.encontrado && resDup.produto && resDup.motivo) {
             setDuplicadoModal({
@@ -8765,7 +8810,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
 
         {/* MODAL DE DÚVIDA DA IA ENTRE MÚLTIPLOS PRODUTOS */}
         <ModalDuvidaProdutoIA
-          isOpen={modalDuvidaAberto}
+          isOpen={modalDuvidaAberto && opcoesDuvidaIA.length >= 2}
           onClose={() => setModalDuvidaAberto(false)}
           opcoes={opcoesDuvidaIA}
           fotoUrl={fotoTemporariaDuvida || formData.fotos[0]}

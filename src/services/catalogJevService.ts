@@ -268,10 +268,11 @@ export function possuiCapacidadeDigitalIncompativel(
 
 export function ehOfertaKitOuLote(
   nomePesquisado: string,
-  tituloOferta: string
+  tituloOferta: string,
+  lojaOferta?: string
 ): boolean {
   if (ehOfertaKitOuMultipack(nomePesquisado)) return false;
-  return ehOfertaKitOuMultipack(tituloOferta);
+  return ehOfertaKitOuMultipack(tituloOferta, lojaOferta);
 }
 
 function extrairMedidasFisicasTexto(
@@ -586,10 +587,10 @@ export function preFiltrarOfertasSerperLocalmente(
     if (ehOfertaAcessorioIncompativel(termoPrincipal, textoOferta)) {
       return false;
     }
-    if (ehOfertaKitOuLote(termoPrincipal, oferta.titulo || '')) {
+    if (ehOfertaKitOuLote(termoPrincipal, oferta.titulo || '', oferta.loja)) {
       return false;
     }
-    if (ehKitOuMultipackFoto(oferta.titulo || '', termoPrincipal)) {
+    if (ehKitOuMultipackFoto(oferta.titulo || '', termoPrincipal, oferta.loja)) {
       return false;
     }
     if (possuiCapacidadeDigitalIncompativel(termoPrincipal, oferta.titulo || '')) {
@@ -1576,28 +1577,28 @@ export const catalogJevService = {
       }
     }
 
-    // Filtro estatístico de outliers centrado na mediana:
-    // - Com 3+ lojas válidas: mantém ofertas na faixa de 45% até < 2.2x da mediana (rejeita kits/caixas caros >= 2.2x)
-    // - Com 2 lojas: se a mais cara for >= 2.2x da mais barata, descarta o kit caro e preserva a oferta unitária
+    // Ordena pelo preço (menor para maior) e aplica filtro estatístico de outliers pós-Jev:
+    // - Com 3+ lojas válidas: descarta sub-pisos extremos (< 45% da mediana)
+    // - Teto rígido unitário: descarta ofertas > menorPrecoValido * 1.65 (bloqueia kits não rotulados de 2x/3x)
+    listaLojas.sort((a, b) => a.preco - b.preco || a.loja.localeCompare(b.loja));
     if (listaLojas.length >= 3) {
       const precosOrd = listaLojas.map(l => l.preco).sort((a, b) => a - b);
       const mid = Math.floor(precosOrd.length / 2);
       const mediana = precosOrd.length % 2 === 0
         ? (precosOrd[mid - 1] + precosOrd[mid]) / 2
         : precosOrd[mid];
-      const semOutliers = listaLojas.filter(l => l.preco >= mediana * 0.45 && l.preco < mediana * 2.2);
-      if (semOutliers.length > 0) {
-        listaLojas = semOutliers;
-      }
-    } else if (listaLojas.length === 2) {
-      const ordenadasDuas = [...listaLojas].sort((a, b) => a.preco - b.preco);
-      if (ordenadasDuas[1].preco >= ordenadasDuas[0].preco * 2.2) {
-        listaLojas = [ordenadasDuas[0]];
+      const basePiso = listaLojas.filter(l => l.preco >= mediana * 0.45);
+      if (basePiso.length > 0) {
+        listaLojas = basePiso;
       }
     }
-
-    // Ordena pelo preço (menor para maior) e desempate determinístico por loja
-    listaLojas.sort((a, b) => a.preco - b.preco || a.loja.localeCompare(b.loja));
+    if (listaLojas.length >= 2) {
+      const menorPrecoValido = listaLojas[0].preco;
+      const dentroTetoUnitario = listaLojas.filter(l => l.preco <= menorPrecoValido * 1.65);
+      if (dentroTetoUnitario.length > 0) {
+        listaLojas = dentroTetoUnitario;
+      }
+    }
     const aprovadasFinais = listaLojas.slice(0, 10);
     const totalDescartados = ofertas.length - aprovadasFinais.length;
 
@@ -2043,7 +2044,7 @@ export const catalogJevService = {
       const titulo = (oferta.titulo || '').trim();
       if (preco <= 0 || !titulo) return false;
       if (ehCompraInternacional(`${titulo} ${oferta.loja || ''} ${oferta.url || ''}`)) return false;
-      if (ehKitOuMultipackFoto(titulo, termoNucleo)) return false;
+      if (ehKitOuMultipackFoto(titulo, termoNucleo, oferta.loja)) return false;
       if (ehOfertaAcessorioIncompativel(termoNucleo, titulo)) return false;
 
       const tituloNorm = normalizarSemAcentosRadar(titulo);
@@ -2224,16 +2225,16 @@ export const catalogJevService = {
         }
       }
 
-      let ofertasGrupo = Array.from(mapaPorLoja.values());
+      let ofertasGrupo = Array.from(mapaPorLoja.values()).sort((a, b) => a.preco - b.preco);
       if (ofertasGrupo.length >= 3) {
         const medBruta = calcularMedianaPrecosFoto(ofertasGrupo.map((o) => o.preco));
-        const filtradas = ofertasGrupo.filter((o) => o.preco >= medBruta * 0.45 && o.preco < medBruta * 2.2);
-        if (filtradas.length > 0) ofertasGrupo = filtradas;
-      } else if (ofertasGrupo.length === 2) {
-        const ordenadasDuas = [...ofertasGrupo].sort((a, b) => a.preco - b.preco);
-        if (ordenadasDuas[1].preco >= ordenadasDuas[0].preco * 2.2) {
-          ofertasGrupo = [ordenadasDuas[0]];
-        }
+        const basePiso = ofertasGrupo.filter((o) => o.preco >= medBruta * 0.45);
+        if (basePiso.length > 0) ofertasGrupo = basePiso;
+      }
+      if (ofertasGrupo.length >= 2) {
+        const menorPrecoValido = ofertasGrupo[0].preco;
+        const filtradasTeto = ofertasGrupo.filter((o) => o.preco <= menorPrecoValido * 1.65);
+        if (filtradasTeto.length > 0) ofertasGrupo = filtradasTeto;
       }
 
       ofertasGrupo.sort((a, b) => a.preco - b.preco);
@@ -2328,8 +2329,8 @@ export interface CandidatoVariacaoFotoJev {
   descricaoCurta?: string;
 }
 
-function ehKitOuMultipackFoto(titulo: string, termoBase: string): boolean {
-  return ehOfertaKitOuLote(termoBase, titulo);
+function ehKitOuMultipackFoto(titulo: string, termoBase: string, lojaOferta?: string): boolean {
+  return ehOfertaKitOuLote(termoBase, titulo, lojaOferta);
 }
 
 function extrairVolumetriaCanonicaFoto(texto: string): string | undefined {
@@ -2578,7 +2579,10 @@ export function limparTermoBuscaComercial(
       return true;
     });
     const baseTitulo = tokensTitulo.join(' ').trim();
-    return volCanonica ? `${baseTitulo} ${volCanonica}`.trim() : baseTitulo;
+    const jaContemVol =
+      volCanonica &&
+      baseTitulo.toLowerCase().replace(/\s+/g, '').includes(volCanonica.toLowerCase().replace(/\s+/g, ''));
+    return volCanonica && !jaContemVol ? `${baseTitulo} ${volCanonica}`.trim() : baseTitulo;
   }
 
   const maxTermos = Math.max(2, Math.min(opcoes?.maxTermos ?? 5, 6));
@@ -2602,9 +2606,16 @@ export function limparTermoBuscaComercial(
   }
 
   const baseSelecionada = [...principais, ...secundarios].slice(0, maxBase);
-  const resultado = volCanonica
-    ? `${baseSelecionada.join(' ')} ${volCanonica}`.trim()
-    : baseSelecionada.join(' ').trim();
+  const textoBaseSelecionado = baseSelecionada.join(' ').trim();
+  const baseJaContemVol =
+    volCanonica &&
+    textoBaseSelecionado
+      .toLowerCase()
+      .replace(/\s+/g, '')
+      .includes(volCanonica.toLowerCase().replace(/\s+/g, ''));
+  const resultado = volCanonica && !baseJaContemVol
+    ? `${textoBaseSelecionado} ${volCanonica}`.trim()
+    : textoBaseSelecionado;
 
   return resultado || limpo.trim();
 }
@@ -2704,7 +2715,7 @@ export function contarOfertasUnitariasValidas(
     const titulo = (ofItem.titulo || '').trim();
     if (preco <= 0 || !titulo) continue;
     if (ehCompraInternacional(`${titulo} ${ofItem.loja || ''} ${ofItem.url || ''}`)) continue;
-    if (ehKitOuMultipackFoto(titulo, termoRef)) continue;
+    if (ehKitOuMultipackFoto(titulo, termoRef, ofItem.loja)) continue;
     if (ehOfertaAcessorioIncompativel(termoRef, titulo)) continue;
     lojasValidas.add((ofItem.loja || ofItem.url || titulo).trim().toLowerCase());
   }

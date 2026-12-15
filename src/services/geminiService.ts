@@ -1088,8 +1088,8 @@ REGRAS OBRIGATÓRIAS:
             }
           }
 
-          // Abre automaticamente o modal de seleção existente se volumetria não estiver nítida OU houver 2+ candidatos distintos
-          if (candidatosMapeados.length > 0 && (!volumetriaNitida || candidatosMapeados.length >= 2)) {
+          // Abre automaticamente o modal de seleção existente SOMENTE quando houver 2 ou mais candidatos distintos
+          if (candidatosMapeados.length >= 2) {
             const principal = candidatosMapeados[0];
             return {
               duvida: true,
@@ -1112,7 +1112,7 @@ REGRAS OBRIGATÓRIAS:
             };
           }
 
-          // Caso único confirmado (ex.: volumetria nítida com 1 variação única, ou serviço)
+          // Caso único confirmado (ex.: apenas 1 variação retornada pelo mercado, ou serviço)
           const candidatoUnico = candidatosMapeados.length === 1 ? candidatosMapeados[0] : null;
           if (candidatoUnico) {
             nomeIdentificado = candidatoUnico.nome;
@@ -1121,6 +1121,8 @@ REGRAS OBRIGATÓRIAS:
             larguraFinal = candidatoUnico.largura_cm || larguraFinal;
             compFinal = candidatoUnico.comprimento_cm || compFinal;
           }
+          const volumetriaCandidatoUnico =
+            volumetriaDetectada || (candidatoUnico?.nome ? extrairVolumetriaTexto(candidatoUnico.nome) : '') || undefined;
 
           if (!pesoKgFinal || !alturaFinal || !larguraFinal || !compFinal) {
             const tEtapa3 = performance.now();
@@ -1165,7 +1167,7 @@ REGRAS OBRIGATÓRIAS:
               ? pesquisarPrecosRadarUnificadoProxy({
                   nomeItem: nomeIdentificado,
                   tipoItem: tipoEfetivo,
-                  volumetria: volumetriaDetectada || undefined,
+                  volumetria: volumetriaCandidatoUnico,
                   segmento: segmentoLoja,
                   categoriaNome: parsed.categoria_sugerida || undefined,
                   loja
@@ -1189,7 +1191,7 @@ REGRAS OBRIGATÓRIAS:
           const resumoRadar = calcularResumoPrecosRadar(
             itensRadarFoto,
             nomeIdentificado,
-            volumetriaDetectada || undefined
+            volumetriaCandidatoUnico
           );
           const precoVendaFinal = resumoRadar.mediana > 0
             ? resumoRadar.mediana
@@ -1210,9 +1212,9 @@ REGRAS OBRIGATÓRIAS:
           return {
             duvida: false,
             termo_nucleo: termoNucleo,
-            volumetria_nitida: volumetriaNitida,
+            volumetria_nitida: volumetriaNitida || Boolean(candidatoUnico?.volumetria_nitida),
             nome: nomeIdentificado,
-            categoria_sugerida: parsed.categoria_sugerida || 'Geral',
+            categoria_sugerida: candidatoUnico?.categoria_sugerida || parsed.categoria_sugerida || 'Geral',
             preco_venda_estimado: precoVendaFinal,
             preco_custo_estimado: precoCustoFinal || Number(parsed.preco_custo_estimado) || 0,
             descricao: descricaoIdentificada,
@@ -1221,7 +1223,12 @@ REGRAS OBRIGATÓRIAS:
               'lower'
             ),
             codigo_barras: codigoBarrasFinal,
-            itens_radar: resumoRadar.itensValidos.length > 0 ? resumoRadar.itensValidos : undefined,
+            itens_radar:
+              resumoRadar.itensValidos.length > 0
+                ? resumoRadar.itensValidos
+                : candidatoUnico?.itens_radar && candidatoUnico.itens_radar.length > 0
+                  ? candidatoUnico.itens_radar
+                  : undefined,
             diferencial: candidatoUnico?.diferencial || parsed.diferencial || '',
             peso_kg: pesoKgFinal,
             altura_cm: alturaFinal,
@@ -2176,7 +2183,17 @@ const anexarVolumetriaNoTermo = (termo: string, volumetria?: string): string => 
   const vol = (volumetria || '').trim();
   if (!vol || ehVolumetriaUnidadePadrao(vol)) return base;
   if (!base) return vol;
-  if (base.toLowerCase().includes(vol.toLowerCase())) return base;
+  const baseCompacto = base
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, '');
+  const volCompacto = vol
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, '');
+  if (volCompacto && baseCompacto.includes(volCompacto)) return base;
   return `${base} ${vol}`;
 };
 
@@ -2311,7 +2328,12 @@ const filtrarOfertasRadarLimpas = (
     if (possuiCapacidadeDigitalIncompativel(nomeReferencia, tituloItem)) {
       return false;
     }
-    if (produtoUnitario && (ehTituloKitOuCombo(tituloItem) || ehOfertaKitOuLote(nomeReferencia, tituloItem))) {
+    if (
+      produtoUnitario &&
+      (ehOfertaKitOuMultipack(tituloItem, item?.loja) ||
+        ehTituloKitOuCombo(tituloItem) ||
+        ehOfertaKitOuLote(nomeReferencia, tituloItem, item?.loja))
+    ) {
       return false;
     }
     if (filtrarPorMedida && possuiMedidaMaiorIncompativel(tituloItem, volAlvo)) {
@@ -2338,20 +2360,35 @@ const filtrarOfertasRadarLimpas = (
   const ordenados = Array.from(mapaLojas.values()).sort((a, b) => a.preco - b.preco);
   if (ordenados.length === 0) return [];
 
-  if (ordenados.length >= 3) {
-    const mediana = calcularMedianaPrecos(ordenados.map((o) => o.preco));
-    const fatorMin = opcoes?.ehModaVestuario ? 0.35 : 0.45;
-    const fatorMax = opcoes?.ehModaVestuario ? 2.50 : 2.2;
-    const semOutliers = ordenados.filter(
-      (o) => o.preco >= mediana * fatorMin && o.preco < mediana * fatorMax
-    );
-    return semOutliers.length > 0 ? semOutliers : ordenados;
+  if (opcoes?.ehModaVestuario) {
+    if (ordenados.length >= 3) {
+      const mediana = calcularMedianaPrecos(ordenados.map((o) => o.preco));
+      const semOutliers = ordenados.filter(
+        (o) => o.preco >= mediana * 0.35 && o.preco < mediana * 2.50
+      );
+      return semOutliers.length > 0 ? semOutliers : ordenados;
+    }
+    if (ordenados.length === 2 && ordenados[1].preco >= ordenados[0].preco * 2.2) {
+      return [ordenados[0]];
+    }
+    return ordenados;
   }
 
-  if (ordenados.length === 2 && ordenados[1].preco >= ordenados[0].preco * 2.2) {
-    return [ordenados[0]];
+  let basePiso = ordenados;
+  if (ordenados.length >= 3) {
+    const mediana = calcularMedianaPrecos(ordenados.map((o) => o.preco));
+    const filtradosPiso = ordenados.filter((o) => o.preco >= mediana * 0.45);
+    if (filtradosPiso.length > 0) {
+      basePiso = filtradosPiso;
+    }
   }
-  return ordenados;
+
+  if (basePiso.length >= 2) {
+    const menorPrecoValido = basePiso[0].preco;
+    const dentroTetoUnitario = basePiso.filter((o) => o.preco <= menorPrecoValido * 1.65);
+    return dentroTetoUnitario.length > 0 ? dentroTetoUnitario : basePiso;
+  }
+  return basePiso;
 };
 
 const calcularResumoPrecosRadar = (
