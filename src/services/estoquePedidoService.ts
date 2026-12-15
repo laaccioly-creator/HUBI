@@ -1,5 +1,5 @@
 import { supabase } from '../lib/supabase';
-import { ItemPedido, Pedido } from '../types';
+import { ItemPedido, TipoMovimentacaoEstoque } from '../types';
 
 /**
  * Status operacionais e concluídos que demandam consumo/baixa de estoque físico
@@ -166,6 +166,64 @@ async function prepararItensExpandidosLoja(
   });
 }
 
+interface RegistroMovimentacaoEstoqueInsert {
+  loja_id: string;
+  produto_id: string;
+  variacao_id: string | null;
+  pedido_id: string;
+  usuario_id: string | null;
+  tipo_movimentacao: TipoMovimentacaoEstoque;
+  quantidade: number;
+  saldo_anterior: number;
+  saldo_posterior: number;
+  motivo: string;
+  criado_em: string;
+}
+
+const REGEX_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function sanitizarUuid(valor?: string | null): string | null {
+  if (!valor) return null;
+  const limpo = String(valor).trim();
+  return REGEX_UUID.test(limpo) ? limpo : null;
+}
+
+/**
+ * Persiste registros de auditoria na tabela `public.movimentacoes_estoque`,
+ * verificando explicitamente o retorno de erro do PostgREST e tratando FK opcional de usuario_id.
+ */
+async function inserirMovimentacoesAuditoria(
+  logs: RegistroMovimentacaoEstoqueInsert[]
+): Promise<boolean> {
+  if (!logs || logs.length === 0) return true;
+  try {
+    const { error } = await supabase.from('movimentacoes_estoque').insert(logs);
+    if (!error) return true;
+
+    if (error.code === '23503') {
+      const logsSemUsuario = logs.map((l) => ({ ...l, usuario_id: null }));
+      const { error: errRetry } = await supabase
+        .from('movimentacoes_estoque')
+        .insert(logsSemUsuario);
+      if (!errRetry) return true;
+      console.warn(
+        '[EstoquePedidoService] Aviso ao registrar movimentacoes_estoque (fallback):',
+        errRetry.message || errRetry.code
+      );
+      return false;
+    }
+
+    console.warn(
+      '[EstoquePedidoService] Aviso ao registrar movimentacoes_estoque:',
+      error.message || error.code
+    );
+    return false;
+  } catch (errLog) {
+    console.warn('[EstoquePedidoService] Exceção ao registrar movimentacoes_estoque:', errLog);
+    return false;
+  }
+}
+
 /**
  * Serviço responsável pela gestão estritamente idempotente de estoque de pedidos.
  * Garante que:
@@ -174,6 +232,13 @@ async function prepararItensExpandidosLoja(
  * 3. Movimentações analíticas fiquem registradas em `movimentacoes_estoque`.
  */
 export class EstoquePedidoService {
+  /**
+   * Indica se o status informado demanda baixa física de estoque.
+   */
+  static statusConsomeEstoque(status?: string | null): boolean {
+    return Boolean(status && STATUS_QUE_BAIXAM_ESTOQUE.includes(status));
+  }
+
   /**
    * Executa a baixa idempotente de estoque para um pedido.
    * Só efetua a saída se `pedido.estoque_baixado !== true`.
@@ -184,12 +249,13 @@ export class EstoquePedidoService {
     usuarioId?: string | null;
     itens?: ItemPedido[];
   }): Promise<ProcessamentoEstoqueResultado> {
-    const { pedidoId, lojaId, usuarioId } = params;
+    const { pedidoId, lojaId } = params;
+    const usuarioIdValido = sanitizarUuid(params.usuarioId);
 
-    // 1. Consultar estado atômico mais recente do pedido no banco de dados
+    // 1. Consultar estado mais recente do pedido no banco de dados
     const { data: pedidoDb, error: errPed } = await supabase
       .from('pedidos')
-      .select('id, loja_id, estoque_baixado, status')
+      .select('id, loja_id, numero_pedido, origem, estoque_baixado, status')
       .eq('id', pedidoId)
       .eq('loja_id', lojaId)
       .single();
@@ -204,39 +270,64 @@ export class EstoquePedidoService {
       return { estoqueBaixado: true, movimentou: false, mensagem: 'Estoque já baixado anteriormente' };
     }
 
-    // 2. Carregar itens do pedido caso não fornecidos
+    // 2. Carregar itens do pedido caso não fornecidos (antes da trava atômica para não travar em caso de erro de leitura)
     let itensParaBaixar = params.itens;
     if (!itensParaBaixar || itensParaBaixar.length === 0) {
-      const { data: itensDb } = await supabase
+      const { data: itensDb, error: errItens } = await supabase
         .from('itens_pedido')
         .select('*')
         .eq('pedido_id', pedidoId)
         .eq('loja_id', lojaId);
 
+      if (errItens) {
+        console.warn('[EstoquePedidoService] Erro ao carregar itens_pedido para baixa:', errItens.message);
+        return {
+          estoqueBaixado: false,
+          movimentou: false,
+          mensagem: 'Não foi possível carregar os itens do pedido para baixa de estoque'
+        };
+      }
+
       itensParaBaixar = (itensDb || []) as ItemPedido[];
     }
 
+    const dataIso = new Date().toISOString();
+
+    // 3. Trava atômica (claim) contra corrida / dupla baixa simultânea
+    const { data: claimRows, error: errClaim } = await supabase
+      .from('pedidos')
+      .update({ estoque_baixado: true, atualizado_em: dataIso })
+      .eq('id', pedidoId)
+      .eq('loja_id', lojaId)
+      .not('estoque_baixado', 'is', true)
+      .select('id');
+
+    if (errClaim) {
+      console.warn('[EstoquePedidoService] Erro ao travar baixa de estoque do pedido:', errClaim.message);
+      return { estoqueBaixado: false, movimentou: false, mensagem: 'Falha ao travar baixa de estoque do pedido' };
+    }
+
+    if (!claimRows || claimRows.length === 0) {
+      return { estoqueBaixado: true, movimentou: false, mensagem: 'Estoque já baixado anteriormente' };
+    }
+
     if (!itensParaBaixar || itensParaBaixar.length === 0) {
-      // Sem itens, apenas marca como baixado para evitar retrabalho
-      await supabase
-        .from('pedidos')
-        .update({ estoque_baixado: true, atualizado_em: new Date().toISOString() })
-        .eq('id', pedidoId)
-        .eq('loja_id', lojaId);
       return { estoqueBaixado: true, movimentou: false, mensagem: 'Pedido sem itens para baixar' };
     }
 
-    // 3. Expandir Kits/Combos para componentes filhos e processar decremento sequencialmente (evita race condition em componentes repetidos)
+    const numeroPedidoRef =
+      pedidoDb.numero_pedido != null ? `#${pedidoDb.numero_pedido}` : `#${pedidoId.slice(0, 6)}`;
+
+    // 4. Expandir Kits/Combos para componentes filhos e processar decremento sequencialmente (evita race condition em componentes repetidos)
     const itensExpandidos = await prepararItensExpandidosLoja(lojaId, itensParaBaixar);
-    const dataIso = new Date().toISOString();
-    const logsMovimentacao: any[] = [];
+    const logsMovimentacao: RegistroMovimentacaoEstoqueInsert[] = [];
 
     for (const item of itensExpandidos) {
       const qtdVenda = Number(item.quantidade) || 0;
       if (qtdVenda <= 0 || !item.produto_id) continue;
       const motivoSaida = item.ehComponenteCombo
-        ? `Saída por venda de Kit/Combo (${item.produtoComboNome || 'Combo'})`
-        : 'Saída por venda - Pedido';
+        ? `Saída por venda de Kit/Combo (${item.produtoComboNome || 'Combo'}) - Pedido ${numeroPedidoRef}`
+        : `Saída por venda - Pedido ${numeroPedidoRef}`;
 
       try {
         if (item.variacao_id) {
@@ -251,11 +342,16 @@ export class EstoquePedidoService {
             const saldoAnteriorVar = Number(varDb.quantidade_estoque || 0);
             const saldoPosteriorVar = saldoAnteriorVar - qtdVenda;
 
-            await supabase
+            const { error: errUpdVar } = await supabase
               .from('variacoes_produto')
               .update({ quantidade_estoque: saldoPosteriorVar })
               .eq('id', item.variacao_id)
               .eq('loja_id', lojaId);
+
+            if (errUpdVar) {
+              console.warn(`[EstoquePedidoService] Erro ao atualizar variação ${item.variacao_id}:`, errUpdVar.message);
+              continue;
+            }
 
             const { data: todasVars } = await supabase
               .from('variacoes_produto')
@@ -282,7 +378,7 @@ export class EstoquePedidoService {
               produto_id: item.produto_id,
               variacao_id: item.variacao_id,
               pedido_id: pedidoId,
-              usuario_id: usuarioId || null,
+              usuario_id: usuarioIdValido,
               tipo_movimentacao: 'saida_venda',
               quantidade: qtdVenda,
               saldo_anterior: saldoAnteriorVar,
@@ -303,7 +399,7 @@ export class EstoquePedidoService {
             const saldoAnterior = Number(prodDb.quantidade_estoque || 0);
             const saldoPosterior = saldoAnterior - qtdVenda;
 
-            await supabase
+            const { error: errUpdProd } = await supabase
               .from('produtos')
               .update({
                 quantidade_estoque: saldoPosterior,
@@ -312,12 +408,17 @@ export class EstoquePedidoService {
               .eq('id', item.produto_id)
               .eq('loja_id', lojaId);
 
+            if (errUpdProd) {
+              console.warn(`[EstoquePedidoService] Erro ao atualizar produto ${item.produto_id}:`, errUpdProd.message);
+              continue;
+            }
+
             logsMovimentacao.push({
               loja_id: lojaId,
               produto_id: item.produto_id,
               variacao_id: null,
               pedido_id: pedidoId,
-              usuario_id: usuarioId || null,
+              usuario_id: usuarioIdValido,
               tipo_movimentacao: 'saida_venda',
               quantidade: qtdVenda,
               saldo_anterior: saldoAnterior,
@@ -332,26 +433,16 @@ export class EstoquePedidoService {
       }
     }
 
-    // 4. Inserir logs na tabela movimentacoes_estoque (com tratamento seguro se tabela não existir)
+    // 5. Inserir logs obrigatórios de auditoria em public.movimentacoes_estoque
     if (logsMovimentacao.length > 0) {
-      try {
-        await supabase.from('movimentacoes_estoque').insert(logsMovimentacao);
-      } catch (errLog) {
-        console.warn('[EstoquePedidoService] Aviso ao registrar movimentacoes_estoque:', errLog);
-      }
+      await inserirMovimentacoesAuditoria(logsMovimentacao);
     }
 
-    // 5. Marcar estoque_baixado = true no pedido
-    await supabase
-      .from('pedidos')
-      .update({
-        estoque_baixado: true,
-        atualizado_em: dataIso
-      })
-      .eq('id', pedidoId)
-      .eq('loja_id', lojaId);
-
-    return { estoqueBaixado: true, movimentou: true, mensagem: 'Baixa de estoque realizada com sucesso' };
+    return {
+      estoqueBaixado: true,
+      movimentou: logsMovimentacao.length > 0,
+      mensagem: 'Baixa de estoque realizada com sucesso'
+    };
   }
 
   /**
@@ -364,12 +455,13 @@ export class EstoquePedidoService {
     usuarioId?: string | null;
     itens?: ItemPedido[];
   }): Promise<ProcessamentoEstoqueResultado> {
-    const { pedidoId, lojaId, usuarioId } = params;
+    const { pedidoId, lojaId } = params;
+    const usuarioIdValido = sanitizarUuid(params.usuarioId);
 
     // 1. Consultar estado no banco de dados
     const { data: pedidoDb, error: errPed } = await supabase
       .from('pedidos')
-      .select('id, loja_id, estoque_baixado, status')
+      .select('id, loja_id, numero_pedido, origem, estoque_baixado, status')
       .eq('id', pedidoId)
       .eq('loja_id', lojaId)
       .single();
@@ -384,29 +476,59 @@ export class EstoquePedidoService {
       return { estoqueBaixado: false, movimentou: false, mensagem: 'Pedido não possuía baixa de estoque a estornar' };
     }
 
-    // 2. Carregar itens do pedido
+    // 2. Carregar itens do pedido antes da trava atômica
     let itensParaEstornar = params.itens;
     if (!itensParaEstornar || itensParaEstornar.length === 0) {
-      const { data: itensDb } = await supabase
+      const { data: itensDb, error: errItens } = await supabase
         .from('itens_pedido')
         .select('*')
         .eq('pedido_id', pedidoId)
         .eq('loja_id', lojaId);
 
+      if (errItens) {
+        console.warn('[EstoquePedidoService] Erro ao carregar itens_pedido para estorno:', errItens.message);
+        return {
+          estoqueBaixado: true,
+          movimentou: false,
+          mensagem: 'Não foi possível carregar os itens do pedido para estorno de estoque'
+        };
+      }
+
       itensParaEstornar = (itensDb || []) as ItemPedido[];
     }
 
-    const itensExpandidosEstorno = await prepararItensExpandidosLoja(lojaId, itensParaEstornar || []);
     const dataIso = new Date().toISOString();
-    const logsMovimentacao: any[] = [];
 
-    // 3. Devolver quantidades aos produtos, variações e componentes de Kits/Combos
+    // 3. Trava atômica (claim) contra corrida / duplo estorno simultâneo
+    const { data: claimEstornoRows, error: errClaimEstorno } = await supabase
+      .from('pedidos')
+      .update({ estoque_baixado: false, atualizado_em: dataIso })
+      .eq('id', pedidoId)
+      .eq('loja_id', lojaId)
+      .eq('estoque_baixado', true)
+      .select('id');
+
+    if (errClaimEstorno) {
+      console.warn('[EstoquePedidoService] Erro ao travar estorno de estoque do pedido:', errClaimEstorno.message);
+      return { estoqueBaixado: true, movimentou: false, mensagem: 'Falha ao travar estorno de estoque do pedido' };
+    }
+
+    if (!claimEstornoRows || claimEstornoRows.length === 0) {
+      return { estoqueBaixado: false, movimentou: false, mensagem: 'Pedido não possuía baixa de estoque a estornar' };
+    }
+
+    const numeroPedidoRef =
+      pedidoDb.numero_pedido != null ? `#${pedidoDb.numero_pedido}` : `#${pedidoId.slice(0, 6)}`;
+    const itensExpandidosEstorno = await prepararItensExpandidosLoja(lojaId, itensParaEstornar || []);
+    const logsMovimentacao: RegistroMovimentacaoEstoqueInsert[] = [];
+
+    // 4. Devolver quantidades aos produtos, variações e componentes de Kits/Combos
     for (const item of itensExpandidosEstorno) {
       const qtdEstorno = Number(item.quantidade) || 0;
       if (qtdEstorno <= 0 || !item.produto_id) continue;
       const motivoEstorno = item.ehComponenteCombo
-        ? `Estorno por cancelamento de Kit/Combo (${item.produtoComboNome || 'Combo'})`
-        : 'Estorno por cancelamento do pedido';
+        ? `Estorno por cancelamento de Kit/Combo (${item.produtoComboNome || 'Combo'}) - Pedido ${numeroPedidoRef}`
+        : `Estorno por cancelamento - Pedido ${numeroPedidoRef}`;
 
       try {
         if (item.variacao_id) {
@@ -421,11 +543,16 @@ export class EstoquePedidoService {
             const saldoAnteriorVar = Number(varDb.quantidade_estoque || 0);
             const saldoPosteriorVar = saldoAnteriorVar + qtdEstorno;
 
-            await supabase
+            const { error: errUpdVar } = await supabase
               .from('variacoes_produto')
               .update({ quantidade_estoque: saldoPosteriorVar })
               .eq('id', item.variacao_id)
               .eq('loja_id', lojaId);
+
+            if (errUpdVar) {
+              console.warn(`[EstoquePedidoService] Erro ao estornar variação ${item.variacao_id}:`, errUpdVar.message);
+              continue;
+            }
 
             // Recalcular saldo total do produto pai
             const { data: todasVars } = await supabase
@@ -453,7 +580,7 @@ export class EstoquePedidoService {
               produto_id: item.produto_id,
               variacao_id: item.variacao_id,
               pedido_id: pedidoId,
-              usuario_id: usuarioId || null,
+              usuario_id: usuarioIdValido,
               tipo_movimentacao: 'entrada_estorno_cancelamento',
               quantidade: qtdEstorno,
               saldo_anterior: saldoAnteriorVar,
@@ -475,7 +602,7 @@ export class EstoquePedidoService {
             const saldoAnterior = Number(prodDb.quantidade_estoque || 0);
             const saldoPosterior = saldoAnterior + qtdEstorno;
 
-            await supabase
+            const { error: errUpdProd } = await supabase
               .from('produtos')
               .update({
                 quantidade_estoque: saldoPosterior,
@@ -484,12 +611,17 @@ export class EstoquePedidoService {
               .eq('id', item.produto_id)
               .eq('loja_id', lojaId);
 
+            if (errUpdProd) {
+              console.warn(`[EstoquePedidoService] Erro ao estornar produto ${item.produto_id}:`, errUpdProd.message);
+              continue;
+            }
+
             logsMovimentacao.push({
               loja_id: lojaId,
               produto_id: item.produto_id,
               variacao_id: null,
               pedido_id: pedidoId,
-              usuario_id: usuarioId || null,
+              usuario_id: usuarioIdValido,
               tipo_movimentacao: 'entrada_estorno_cancelamento',
               quantidade: qtdEstorno,
               saldo_anterior: saldoAnterior,
@@ -504,25 +636,15 @@ export class EstoquePedidoService {
       }
     }
 
-    // 4. Inserir logs analíticos
+    // 5. Inserir logs analíticos obrigatórios
     if (logsMovimentacao.length > 0) {
-      try {
-        await supabase.from('movimentacoes_estoque').insert(logsMovimentacao);
-      } catch (errLog) {
-        console.warn('[EstoquePedidoService] Aviso ao registrar movimentacoes_estoque no estorno:', errLog);
-      }
+      await inserirMovimentacoesAuditoria(logsMovimentacao);
     }
 
-    // 5. Marcar estoque_baixado = false no pedido
-    await supabase
-      .from('pedidos')
-      .update({
-        estoque_baixado: false,
-        atualizado_em: dataIso
-      })
-      .eq('id', pedidoId)
-      .eq('loja_id', lojaId);
-
-    return { estoqueBaixado: false, movimentou: true, mensagem: 'Estorno de estoque realizado com sucesso' };
+    return {
+      estoqueBaixado: false,
+      movimentou: logsMovimentacao.length > 0,
+      mensagem: 'Estorno de estoque realizado com sucesso'
+    };
   }
 }

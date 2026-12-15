@@ -81,6 +81,8 @@ export interface ProdutoSugeridoIA {
   itens_radar?: ItemShoppingSerpApi[];
   duvida?: boolean;
   diferencial?: string;
+  termo_nucleo?: string;
+  volumetria_nitida?: boolean;
   opcoes_sugeridas?: ProdutoSugeridoIA[];
   peso_kg?: number;
   altura_cm?: number;
@@ -932,8 +934,13 @@ export const identificarProdutoPorFoto = async (
     }
     console.log(`[IA-Produto] Etapa 1: Base64 pronto em ${Math.round(performance.now() - tEtapa1)}ms`);
 
-    const promptInstrucao = `Identifique o produto da foto${segmentoLoja ? ` (segmento: "${segmentoLoja}")` : ''}. Retorne APENAS JSON válido:
-{"nome":"Nome comercial completo com marca e peso/volume","marca":"Marca","unidade":"un","categoria_sugerida":"Categoria","preco_venda_estimado":0,"descricao_curta":"Frase curta de 1 linha"}`;
+    const promptInstrucao = `Analise APENAS o que está claramente legível na embalagem desta foto${segmentoLoja ? ` (segmento: "${segmentoLoja}")` : ''}.
+REGRAS OBRIGATÓRIAS:
+1. NUNCA chute ou invente peso/volume (ex.: 100ml, 50g, 200ml). Se o peso/volume não estiver nítido e legível, defina "volumetria_nitida": false, "volumetria_detectada": "" e omita peso/volume de "termo_nucleo" e "nome".
+2. NUNCA troque o tipo do produto impresso no rótulo (ex.: jamais trocar "Desodorante" por "Hidratante" ou vice-versa).
+3. Extraia "termo_nucleo" com Marca + tipo exato legível + linha/fragrância visível (ex.: "Herbissimo Care Desodorante Creme").
+4. Retorne APENAS JSON válido:
+{"termo_nucleo":"Marca + tipo exato legível + linha","nome":"Nome comercial APENAS com dados legíveis na foto","marca":"Marca","volumetria_nitida":false,"volumetria_detectada":"","unidade":"un","categoria_sugerida":"Categoria","descricao_curta":"Frase curta factual de 1 linha"}`;
 
     const contextoSistema = montarContextoSegmentoSistema(segmentoLoja, loja);
     const requestBody: Record<string, unknown> = {
@@ -954,7 +961,7 @@ export const identificarProdutoPorFoto = async (
       safetySettings: SAFETY_SETTINGS_VAREJO,
       generationConfig: {
         temperature: 0.1,
-        maxOutputTokens: 256,
+        maxOutputTokens: 384,
         responseMimeType: 'application/json'
       }
     };
@@ -970,138 +977,230 @@ export const identificarProdutoPorFoto = async (
       if (rawText) {
         const parsed = extrairJsonDoTexto(rawText);
         if (parsed) {
-          const precoEstimado = Number(parsed.preco_venda_estimado) || 0;
-        const semCentavos = precoEstimado > 0 ? Math.floor(precoEstimado) : 0;
+          const tipoEfetivo: 'produto' | 'servico' = opcoes?.tipoItem === 'servico' ? 'servico' : 'produto';
+          const volumetriaDetectadaRaw = String(parsed.volumetria_detectada || '').trim();
+          const volumetriaNoNome = extrairVolumetriaTexto(String(parsed.nome || ''));
+          const volumetriaNitida =
+            parsed.volumetria_nitida === true &&
+            Boolean(volumetriaDetectadaRaw || volumetriaNoNome);
+          const volumetriaDetectada = volumetriaNitida
+            ? volumetriaDetectadaRaw || volumetriaNoNome || ''
+            : '';
 
-        let opcoesFormatadas: ProdutoSugeridoIA[] | undefined = undefined;
-        if (Array.isArray(parsed.opcoes_sugeridas) && parsed.opcoes_sugeridas.length > 0) {
-          opcoesFormatadas = parsed.opcoes_sugeridas.map((op: any) => {
-            const p = Number(op.preco_venda_estimado) || 0;
-            return {
-              nome: op.nome || 'Opção Sugerida',
-              categoria_sugerida: op.categoria_sugerida || parsed.categoria_sugerida || 'Geral',
-              preco_venda_estimado: p > 0 ? Math.floor(p) : 0,
-              preco_custo_estimado: Number(op.preco_custo_estimado) || 0,
-              descricao: op.descricao || '',
-              tipo_unidade: normalizarSiglaUnidade(op.tipo_unidade, 'lower'),
-              codigo_barras: op.codigo_barras || '',
-              diferencial: op.diferencial || '',
-              peso_kg: Number(op.peso_kg) > 0 ? Number(op.peso_kg) : undefined,
-              altura_cm: Number(op.altura_cm) > 0 ? Number(op.altura_cm) : undefined,
-              largura_cm: Number(op.largura_cm) > 0 ? Number(op.largura_cm) : undefined,
-              comprimento_cm: Number(op.comprimento_cm) > 0 ? Number(op.comprimento_cm) : undefined
-            };
-          });
-        }
+          const limparVolumetriaNaoNitida = (txt: string): string =>
+            txt
+              .replace(/\b\d+(?:[.,]\d+)?\s*(?:ml|g|gr|kg|mg|l|lt|litro|litros|un|unid|unidades|gb|tb|caps)\b/gi, ' ')
+              .replace(/\s+/g, ' ')
+              .trim();
 
-        // Se houver dúvida e opções sugeridas, inclui a opção principal também na lista se ela não estiver presente
-        const temDuvida = Boolean(parsed.duvida && opcoesFormatadas && opcoesFormatadas.length > 1);
+          let termoNucleo = String(parsed.termo_nucleo || parsed.nome || '').trim();
+          let nomeIdentificado = String(parsed.nome || termoNucleo || 'Produto Identificado').trim();
 
-        const extraidos = extrairDimensoesEPesoTexto(`${parsed.nome || ''} ${parsed.descricao_curta || parsed.descricao || ''}`);
-        let pesoKgFinal = Number(parsed.peso_kg) > 0 ? Number(parsed.peso_kg) : extraidos.peso_kg;
-        let alturaFinal = Number(parsed.altura_cm) > 0 ? Number(parsed.altura_cm) : extraidos.altura_cm;
-        let larguraFinal = Number(parsed.largura_cm) > 0 ? Number(parsed.largura_cm) : extraidos.largura_cm;
-        let compFinal = Number(parsed.comprimento_cm) > 0 ? Number(parsed.comprimento_cm) : extraidos.comprimento_cm;
+          if (!volumetriaNitida) {
+            const semVolNucleo = limparVolumetriaNaoNitida(termoNucleo);
+            if (semVolNucleo) termoNucleo = semVolNucleo;
+            const semVolNome = limparVolumetriaNaoNitida(nomeIdentificado);
+            if (semVolNome) nomeIdentificado = semVolNome;
+          }
 
-        if (!pesoKgFinal || !alturaFinal || !larguraFinal || !compFinal) {
-          const tEtapa3 = performance.now();
-          try {
-            const dimsJev = await catalogJevService.estimarDimensoesComJev(
-              parsed.nome || '',
-              parsed.categoria_sugerida,
-              parsed.descricao_curta || parsed.descricao
-            );
-            pesoKgFinal = pesoKgFinal || dimsJev.peso_kg;
-            alturaFinal = alturaFinal || dimsJev.altura_cm;
-            larguraFinal = larguraFinal || dimsJev.largura_cm;
-            compFinal = compFinal || dimsJev.comprimento_cm;
-          } catch {}
-          console.log(`[IA-Produto] Etapa 3: Jev TypeSafe em ${Math.round(performance.now() - tEtapa3)}ms`);
-        }
+          let descricaoIdentificada = sanitizarDescricaoPlainText(
+            parsed.descricao_curta || parsed.descricao || ''
+          );
 
-        const nomeIdentificado = parsed.nome || 'Produto Identificado';
-        const tipoEfetivo: 'produto' | 'servico' = opcoes?.tipoItem === 'servico' ? 'servico' : 'produto';
-        let descricaoIdentificada = sanitizarDescricaoPlainText(
-          parsed.descricao_curta || parsed.descricao || ''
-        );
+          const extraidos = extrairDimensoesEPesoTexto(`${nomeIdentificado} ${descricaoIdentificada}`);
+          let pesoKgFinal = Number(parsed.peso_kg) > 0 ? Number(parsed.peso_kg) : extraidos.peso_kg;
+          let alturaFinal = Number(parsed.altura_cm) > 0 ? Number(parsed.altura_cm) : extraidos.altura_cm;
+          let larguraFinal = Number(parsed.largura_cm) > 0 ? Number(parsed.largura_cm) : extraidos.largura_cm;
+          let compFinal = Number(parsed.comprimento_cm) > 0 ? Number(parsed.comprimento_cm) : extraidos.comprimento_cm;
 
-        const precisaDesc = nomeIdentificado !== 'Produto Identificado' && descricaoEhGenericaOuCurta(descricaoIdentificada);
-        const podeConsultarWeb = nomeIdentificado !== 'Produto Identificado' && Boolean(loja?.id);
-
-        const [descProf, itensRadarFoto, eanDescoberto] = await Promise.all([
-          precisaDesc
-            ? gerarDescricaoComercialProfissional({
-                nome: nomeIdentificado,
-                tipo: tipoEfetivo,
-                marca: parsed.marca || undefined,
-                categoriaNome: parsed.categoria_sugerida || undefined,
-                descricaoAtual: descricaoIdentificada || undefined,
-                codigoBarras: parsed.codigo_barras || undefined,
-                pesoKg: pesoKgFinal,
-                alturaCm: alturaFinal,
-                larguraCm: larguraFinal,
-                comprimentoCm: compFinal,
+          // Se for produto com núcleo legível, consulta Serper Shopping + Jev para descobrir variações reais unitárias
+          let candidatosMapeados: ProdutoSugeridoIA[] = [];
+          if (
+            tipoEfetivo === 'produto' &&
+            termoNucleo &&
+            termoNucleo !== 'Produto Identificado' &&
+            Boolean(loja?.id)
+          ) {
+            try {
+              const candidatosJev = await catalogJevService.buscarCandidatosReaisPorFoto({
+                termoNucleo,
+                nomeCompleto: nomeIdentificado,
+                marca: parsed.marca ? String(parsed.marca) : undefined,
+                categoriaSugerida: parsed.categoria_sugerida || 'Geral',
                 segmentoLoja,
-                loja,
-                canal: 'cadastro',
-              }).catch(() => '')
-            : Promise.resolve(''),
-          podeConsultarWeb
-            ? pesquisarPrecosRadarUnificadoProxy({
-                nomeItem: nomeIdentificado,
-                tipoItem: tipoEfetivo,
-                segmento: segmentoLoja,
-                categoriaNome: parsed.categoria_sugerida || undefined,
+                volumetriaNitida,
+                volumetriaDetectada: volumetriaDetectada || undefined,
                 loja
-              }).catch(() => [] as ItemShoppingSerpApi[])
-            : Promise.resolve([] as ItemShoppingSerpApi[]),
-          podeConsultarWeb && tipoEfetivo === 'produto' && !parsed.codigo_barras
-            ? catalogJevService
-                .descobrirEAuditarEanComSerperJev({
-                  nomeProduto: nomeIdentificado,
-                  categoriaNome: parsed.categoria_sugerida || undefined,
-                  loja,
-                })
-                .catch(() => null)
-            : Promise.resolve(null),
-        ]);
+              });
 
-        if (descProf && descProf.trim().length >= 350) {
-          descricaoIdentificada = descProf;
-        }
+              candidatosMapeados = candidatosJev.map((cand) => {
+                const dimsCand = extrairDimensoesEPesoTexto(cand.nome);
+                return {
+                  nome: cand.nome,
+                  categoria_sugerida: cand.categoriaSugerida || parsed.categoria_sugerida || 'Geral',
+                  preco_venda_estimado: cand.precoMediana,
+                  preco_custo_estimado: calcularCustoConservadorPorRadar(
+                    cand.precoMediana,
+                    cand.menorPreco > 0 ? cand.menorPreco : undefined
+                  ),
+                  descricao: descricaoIdentificada,
+                  tipo_unidade: normalizarSiglaUnidade(cand.tipo_unidade || parsed.unidade || 'un', 'lower'),
+                  codigo_barras: '',
+                  diferencial: cand.diferencial,
+                  termo_nucleo: termoNucleo,
+                  volumetria_nitida: Boolean(cand.volumetria),
+                  itens_radar: cand.itensRadar,
+                  peso_kg: dimsCand.peso_kg || pesoKgFinal,
+                  altura_cm: dimsCand.altura_cm || alturaFinal,
+                  largura_cm: dimsCand.largura_cm || larguraFinal,
+                  comprimento_cm: dimsCand.comprimento_cm || compFinal
+                };
+              });
+            } catch (errCand) {
+              console.warn('[IA-Produto] Aviso ao buscar candidatos Serper + Jev por foto:', errCand);
+            }
+          }
 
-        const resumoRadar = calcularResumoPrecosRadar(itensRadarFoto, nomeIdentificado);
-        const precoVendaFinal = resumoRadar.mediana > 0 ? resumoRadar.mediana : semCentavos;
-        const precoCustoFinal =
-          tipoEfetivo === 'servico'
-            ? calcularCustoEstimadoServico(precoVendaFinal)
-            : calcularCustoConservadorPorRadar(
-                precoVendaFinal,
-                resumoRadar.menorPreco > 0 ? resumoRadar.menorPreco : undefined
+          // Abre automaticamente o modal de seleção existente se volumetria não estiver nítida OU houver 2+ candidatos distintos
+          if (candidatosMapeados.length > 0 && (!volumetriaNitida || candidatosMapeados.length >= 2)) {
+            const principal = candidatosMapeados[0];
+            return {
+              duvida: true,
+              termo_nucleo: termoNucleo,
+              volumetria_nitida: volumetriaNitida,
+              nome: principal.nome,
+              categoria_sugerida: principal.categoria_sugerida || 'Geral',
+              preco_venda_estimado: principal.preco_venda_estimado || 0,
+              preco_custo_estimado: principal.preco_custo_estimado || 0,
+              descricao: descricaoIdentificada,
+              tipo_unidade: principal.tipo_unidade || 'un',
+              codigo_barras: '',
+              itens_radar: principal.itens_radar,
+              diferencial: principal.diferencial,
+              peso_kg: principal.peso_kg,
+              altura_cm: principal.altura_cm,
+              largura_cm: principal.largura_cm,
+              comprimento_cm: principal.comprimento_cm,
+              opcoes_sugeridas: candidatosMapeados
+            };
+          }
+
+          // Caso único confirmado (ex.: volumetria nítida com 1 variação única, ou serviço)
+          const candidatoUnico = candidatosMapeados.length === 1 ? candidatosMapeados[0] : null;
+          if (candidatoUnico) {
+            nomeIdentificado = candidatoUnico.nome;
+            pesoKgFinal = candidatoUnico.peso_kg || pesoKgFinal;
+            alturaFinal = candidatoUnico.altura_cm || alturaFinal;
+            larguraFinal = candidatoUnico.largura_cm || larguraFinal;
+            compFinal = candidatoUnico.comprimento_cm || compFinal;
+          }
+
+          if (!pesoKgFinal || !alturaFinal || !larguraFinal || !compFinal) {
+            const tEtapa3 = performance.now();
+            try {
+              const dimsJev = await catalogJevService.estimarDimensoesComJev(
+                nomeIdentificado,
+                parsed.categoria_sugerida,
+                descricaoIdentificada
               );
-        const codigoBarrasFinal =
-          parsed.codigo_barras ||
-          (tipoEfetivo === 'produto' && eanDescoberto?.ean && validarGtinGs1(eanDescoberto.ean)
-            ? eanDescoberto.ean
-            : '');
+              pesoKgFinal = pesoKgFinal || dimsJev.peso_kg;
+              alturaFinal = alturaFinal || dimsJev.altura_cm;
+              larguraFinal = larguraFinal || dimsJev.largura_cm;
+              compFinal = compFinal || dimsJev.comprimento_cm;
+            } catch {}
+            console.log(`[IA-Produto] Etapa 3: Jev TypeSafe em ${Math.round(performance.now() - tEtapa3)}ms`);
+          }
 
-        return {
-          duvida: temDuvida,
-          nome: nomeIdentificado,
-          categoria_sugerida: parsed.categoria_sugerida || 'Geral',
-          preco_venda_estimado: precoVendaFinal,
-          preco_custo_estimado: precoCustoFinal || Number(parsed.preco_custo_estimado) || 0,
-          descricao: descricaoIdentificada,
-          tipo_unidade: normalizarSiglaUnidade(parsed.unidade || parsed.tipo_unidade, 'lower'),
-          codigo_barras: codigoBarrasFinal,
-          itens_radar: resumoRadar.itensValidos.length > 0 ? resumoRadar.itensValidos : undefined,
-          diferencial: parsed.diferencial || '',
-          peso_kg: pesoKgFinal,
-          altura_cm: alturaFinal,
-          largura_cm: larguraFinal,
-          comprimento_cm: compFinal,
-          opcoes_sugeridas: opcoesFormatadas
-        };
+          const precisaDesc = nomeIdentificado !== 'Produto Identificado' && descricaoEhGenericaOuCurta(descricaoIdentificada);
+          const podeConsultarWeb = nomeIdentificado !== 'Produto Identificado' && Boolean(loja?.id);
+
+          const [descProf, itensRadarFoto, eanDescoberto] = await Promise.all([
+            precisaDesc
+              ? gerarDescricaoComercialProfissional({
+                  nome: nomeIdentificado,
+                  tipo: tipoEfetivo,
+                  marca: parsed.marca || undefined,
+                  categoriaNome: parsed.categoria_sugerida || undefined,
+                  descricaoAtual: descricaoIdentificada || undefined,
+                  codigoBarras: parsed.codigo_barras || undefined,
+                  pesoKg: pesoKgFinal,
+                  alturaCm: alturaFinal,
+                  larguraCm: larguraFinal,
+                  comprimentoCm: compFinal,
+                  segmentoLoja,
+                  loja,
+                  canal: 'cadastro',
+                }).catch(() => '')
+              : Promise.resolve(''),
+            candidatoUnico?.itens_radar && candidatoUnico.itens_radar.length > 0
+              ? Promise.resolve(candidatoUnico.itens_radar)
+              : podeConsultarWeb
+              ? pesquisarPrecosRadarUnificadoProxy({
+                  nomeItem: nomeIdentificado,
+                  tipoItem: tipoEfetivo,
+                  volumetria: volumetriaDetectada || undefined,
+                  segmento: segmentoLoja,
+                  categoriaNome: parsed.categoria_sugerida || undefined,
+                  loja
+                }).catch(() => [] as ItemShoppingSerpApi[])
+              : Promise.resolve([] as ItemShoppingSerpApi[]),
+            podeConsultarWeb && tipoEfetivo === 'produto' && !parsed.codigo_barras
+              ? catalogJevService
+                  .descobrirEAuditarEanComSerperJev({
+                    nomeProduto: nomeIdentificado,
+                    categoriaNome: parsed.categoria_sugerida || undefined,
+                    loja,
+                  })
+                  .catch(() => null)
+              : Promise.resolve(null),
+          ]);
+
+          if (descProf && descProf.trim().length >= 350) {
+            descricaoIdentificada = descProf;
+          }
+
+          const resumoRadar = calcularResumoPrecosRadar(
+            itensRadarFoto,
+            nomeIdentificado,
+            volumetriaDetectada || undefined
+          );
+          const precoVendaFinal = resumoRadar.mediana > 0
+            ? resumoRadar.mediana
+            : (candidatoUnico?.preco_venda_estimado || 0);
+          const precoCustoFinal =
+            tipoEfetivo === 'servico'
+              ? calcularCustoEstimadoServico(precoVendaFinal)
+              : calcularCustoConservadorPorRadar(
+                  precoVendaFinal,
+                  resumoRadar.menorPreco > 0 ? resumoRadar.menorPreco : undefined
+                );
+          const codigoBarrasFinal =
+            parsed.codigo_barras ||
+            (tipoEfetivo === 'produto' && eanDescoberto?.ean && validarGtinGs1(eanDescoberto.ean)
+              ? eanDescoberto.ean
+              : '');
+
+          return {
+            duvida: false,
+            termo_nucleo: termoNucleo,
+            volumetria_nitida: volumetriaNitida,
+            nome: nomeIdentificado,
+            categoria_sugerida: parsed.categoria_sugerida || 'Geral',
+            preco_venda_estimado: precoVendaFinal,
+            preco_custo_estimado: precoCustoFinal || Number(parsed.preco_custo_estimado) || 0,
+            descricao: descricaoIdentificada,
+            tipo_unidade: normalizarSiglaUnidade(
+              candidatoUnico?.tipo_unidade || parsed.unidade || parsed.tipo_unidade || 'un',
+              'lower'
+            ),
+            codigo_barras: codigoBarrasFinal,
+            itens_radar: resumoRadar.itensValidos.length > 0 ? resumoRadar.itensValidos : undefined,
+            diferencial: candidatoUnico?.diferencial || parsed.diferencial || '',
+            peso_kg: pesoKgFinal,
+            altura_cm: alturaFinal,
+            largura_cm: larguraFinal,
+            comprimento_cm: compFinal
+          };
         }
       }
     }

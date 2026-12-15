@@ -28,6 +28,7 @@ import { useAuth } from '../../contexts/AuthContext';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { normalizarTelefoneComDDI } from '../../utils/formatters';
 import { formatarDataHoraLocal } from '../../utils/dateTime';
+import { EstoquePedidoService } from '../../services/estoquePedidoService';
 
 /**
  * Formata defensivamente datas retornadas por APIs de rastreamento (Correios, Melhor Envio, Jadlog).
@@ -304,6 +305,17 @@ export const ModalRastreioPedido: React.FC<ModalRastreioPedidoProps> = ({
                 })
                 .eq('id', pedido.id)
                 .eq('loja_id', lojaId);
+
+              try {
+                await EstoquePedidoService.baixarEstoquePedido({
+                  pedidoId: pedido.id,
+                  lojaId,
+                  usuarioId: usuario?.id || null,
+                  itens: pedido.itens || pedido.itens_pedido
+                });
+              } catch (errEst) {
+                console.warn('[ModalRastreioPedido] Aviso ao garantir baixa de estoque na entrega:', errEst);
+              }
             }
 
             await supabase

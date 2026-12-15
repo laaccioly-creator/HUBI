@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { X, User, Phone, Mail, Calendar, FileText, Check, MessageCircle } from 'lucide-react';
+import { extrairDigitosTelefoneNacional, formatarTelefoneInput } from '../utils/formatters';
 
 export interface DadosContatoCliente {
   nome: string;
@@ -26,9 +27,9 @@ export const ModalContatoClienteCatalogo: React.FC<ModalContatoClienteCatalogoPr
   onSalvar
 }) => {
   const [nome, setNome] = useState(dadosIniciais.nome || '');
-  const [telefone, setTelefone] = useState(dadosIniciais.telefone || '');
+  const [telefone, setTelefone] = useState(formatarTelefoneInput(dadosIniciais.telefone || ''));
   const [telefoneIsWhatsapp, setTelefoneIsWhatsapp] = useState(dadosIniciais.telefoneIsWhatsapp ?? true);
-  const [telefone2, setTelefone2] = useState(dadosIniciais.telefone2 || '');
+  const [telefone2, setTelefone2] = useState(formatarTelefoneInput(dadosIniciais.telefone2 || ''));
   const [telefone2IsWhatsapp, setTelefone2IsWhatsapp] = useState(dadosIniciais.telefone2IsWhatsapp ?? false);
   const [cpfCnpj, setCpfCnpj] = useState(dadosIniciais.cpfCnpj || '');
   const [dataAniversario, setDataAniversario] = useState(dadosIniciais.dataAniversario || '');
@@ -38,9 +39,9 @@ export const ModalContatoClienteCatalogo: React.FC<ModalContatoClienteCatalogoPr
   useEffect(() => {
     if (isOpen) {
       setNome(dadosIniciais.nome || '');
-      setTelefone(dadosIniciais.telefone || '');
+      setTelefone(formatarTelefoneInput(dadosIniciais.telefone || ''));
       setTelefoneIsWhatsapp(dadosIniciais.telefoneIsWhatsapp ?? true);
-      setTelefone2(dadosIniciais.telefone2 || '');
+      setTelefone2(formatarTelefoneInput(dadosIniciais.telefone2 || ''));
       setTelefone2IsWhatsapp(dadosIniciais.telefone2IsWhatsapp ?? false);
       setCpfCnpj(dadosIniciais.cpfCnpj || '');
       setDataAniversario(dadosIniciais.dataAniversario || '');
@@ -50,14 +51,6 @@ export const ModalContatoClienteCatalogo: React.FC<ModalContatoClienteCatalogoPr
   }, [isOpen, dadosIniciais]);
 
   if (!isOpen) return null;
-
-  const formatarTelefone = (valor: string) => {
-    const limpo = valor.replace(/\D/g, '').slice(0, 11);
-    if (limpo.length <= 2) return limpo;
-    if (limpo.length <= 6) return `(${limpo.slice(0, 2)}) ${limpo.slice(2)}`;
-    if (limpo.length <= 10) return `(${limpo.slice(0, 2)}) ${limpo.slice(2, 6)}-${limpo.slice(6)}`;
-    return `(${limpo.slice(0, 2)}) ${limpo.slice(2, 7)}-${limpo.slice(7, 11)}`;
-  };
 
   const formatarCpfCnpj = (valor: string) => {
     const limpo = valor.replace(/\D/g, '').slice(0, 14);
@@ -78,7 +71,7 @@ export const ModalContatoClienteCatalogo: React.FC<ModalContatoClienteCatalogoPr
       setErro('Por favor, informe seu nome completo.');
       return;
     }
-    if (!telefone.trim() || telefone.replace(/\D/g, '').length < 10) {
+    if (!telefone.trim() || extrairDigitosTelefoneNacional(telefone).length < 10) {
       setErro('Por favor, informe um telefone válido com DDD (mínimo 10 dígitos).');
       return;
     }
@@ -161,7 +154,7 @@ export const ModalContatoClienteCatalogo: React.FC<ModalContatoClienteCatalogoPr
                   required
                   placeholder="(00) 00000-0000"
                   value={telefone}
-                  onChange={(e) => setTelefone(formatarTelefone(e.target.value))}
+                  onChange={(e) => setTelefone(formatarTelefoneInput(e.target.value))}
                   className="w-full bg-slate-800/80 border border-slate-700/80 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
                 />
               </div>
@@ -188,7 +181,7 @@ export const ModalContatoClienteCatalogo: React.FC<ModalContatoClienteCatalogoPr
                   type="tel"
                   placeholder="(00) 0000-0000"
                   value={telefone2}
-                  onChange={(e) => setTelefone2(formatarTelefone(e.target.value))}
+                  onChange={(e) => setTelefone2(formatarTelefoneInput(e.target.value))}
                   className="w-full bg-slate-800/80 border border-slate-700/80 rounded-xl pl-10 pr-3.5 py-2.5 text-xs text-slate-100 placeholder:text-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
                 />
               </div>

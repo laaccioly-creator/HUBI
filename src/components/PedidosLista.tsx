@@ -1419,9 +1419,24 @@ export const PedidosLista: React.FC = () => {
             .eq('loja_id', loja.id)
             .then(() => {});
 
+          const pedidosSemBaixa = pedidosEntregaParaAguardando.filter((p: any) => p.estoque_baixado !== true);
+          if (pedidosSemBaixa.length > 0) {
+            void Promise.allSettled(
+              pedidosSemBaixa.map((p: any) =>
+                EstoquePedidoService.baixarEstoquePedido({
+                  pedidoId: p.id,
+                  lojaId: loja.id,
+                  usuarioId: usuario?.id || null,
+                  itens: p.itens || p.itens_pedido
+                })
+              )
+            );
+          }
+
           pedidosNormalizados.forEach((p: any) => {
             if (idsEntrega.includes(p.id)) {
               p.status = 'aguardando_envio';
+              p.estoque_baixado = true;
             }
           });
         }
@@ -1918,6 +1933,9 @@ export const PedidosLista: React.FC = () => {
                     pedidosRef.current = atualizados;
                     return atualizados;
                   });
+                  setPedidoSelecionado((prev) =>
+                    prev && prev.id === pedidoId ? { ...prev, estoque_baixado: true } : prev
+                  );
                 }
               } catch (errBaixaEstoque) {
                 console.warn('Aviso ao baixar estoque do pedido:', errBaixaEstoque);
@@ -2001,19 +2019,17 @@ export const PedidosLista: React.FC = () => {
       let novoEstoqueBaixado = Boolean(pedAlvo.estoque_baixado);
       if (loja?.id) {
         if (novoStatus === 'cancelado') {
-          // Gatilho de Estorno: se tinha baixado, estorna e marca estoque_baixado = false
-          if (pedAlvo.estoque_baixado === true) {
-            try {
-              const resEstorno = await EstoquePedidoService.estornarEstoquePedido({
-                pedidoId,
-                lojaId: loja.id,
-                usuarioId: usuario?.id || null,
-                itens: pedAlvo.itens || pedAlvo.itens_pedido
-              });
-              novoEstoqueBaixado = resEstorno.estoqueBaixado;
-            } catch (errEstornoEstoque) {
-              console.warn('Aviso ao estornar estoque do pedido cancelado:', errEstornoEstoque);
-            }
+          // Gatilho de Estorno: consulta autoritativamente o estado no banco (estoque_baixado === true) e estorna de forma idempotente
+          try {
+            const resEstorno = await EstoquePedidoService.estornarEstoquePedido({
+              pedidoId,
+              lojaId: loja.id,
+              usuarioId: usuario?.id || null,
+              itens: pedAlvo.itens || pedAlvo.itens_pedido
+            });
+            novoEstoqueBaixado = resEstorno.estoqueBaixado;
+          } catch (errEstornoEstoque) {
+            console.warn('Aviso ao estornar estoque do pedido cancelado:', errEstornoEstoque);
           }
 
           // 5. Estorno financeiro e de gaveta de caixa no cancelamento
@@ -2984,6 +3000,27 @@ export const PedidosLista: React.FC = () => {
 
       // Executar tarefas secundárias em paralelo e sem bloquear a interface
       void Promise.allSettled([
+        (async () => {
+          try {
+            const resBaixa = await EstoquePedidoService.baixarEstoquePedido({
+              pedidoId: pedidoIdConcluido,
+              lojaId: lojaIdAtual,
+              usuarioId: usuario?.id || null,
+              itens: pedidoSelecionado.itens || pedidoSelecionado.itens_pedido
+            });
+            if (resBaixa.estoqueBaixado) {
+              setPedidos((prev) => {
+                const atualizados = prev.map((p) =>
+                  p.id === pedidoIdConcluido ? { ...p, estoque_baixado: true } : p
+                );
+                pedidosRef.current = atualizados;
+                return atualizados;
+              });
+            }
+          } catch (eEst) {
+            console.warn('Aviso ao baixar estoque na conclusão direta do pedido:', eEst);
+          }
+        })(),
         (async () => {
           try {
             await supabase
@@ -6019,6 +6056,20 @@ export const PedidosLista: React.FC = () => {
               );
               const proxStatus = isRetirada || ehExclusivoServico ? 'confirmado' : 'aguardando_envio';
               await atualizarStatus(pedidoAtualizado.id, proxStatus);
+            } else if (
+              loja?.id &&
+              STATUS_QUE_BAIXAM_ESTOQUE.includes(pedidoAtualizado.status) &&
+              pedidoAtualizado.estoque_baixado !== true
+            ) {
+              const resBaixa = await EstoquePedidoService.baixarEstoquePedido({
+                pedidoId: pedidoAtualizado.id,
+                lojaId: loja.id,
+                usuarioId: usuario?.id || null,
+                itens: pedidoAtualizado.itens || pedidoAtualizado.itens_pedido
+              });
+              if (resBaixa.estoqueBaixado) {
+                pedidoAtualizado.estoque_baixado = true;
+              }
             }
             if (pedidoSelecionado?.id === pedidoAtualizado.id) {
               setPedidoSelecionado(pedidoAtualizado);

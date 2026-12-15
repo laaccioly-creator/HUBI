@@ -29,6 +29,7 @@ import { obterInfoVencimentoFiado } from '../utils/statusPedidoUtils';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import { normalizarTelefoneComDDI } from '../utils/formatters';
 import { formatarDataLocal } from '../utils/dateTime';
+import { EstoquePedidoService } from '../services/estoquePedidoService';
 
 interface ModalHistoricoFiadoClienteProps {
   isOpen: boolean;
@@ -381,6 +382,16 @@ export const ModalHistoricoFiadoCliente: React.FC<ModalHistoricoFiadoClienteProp
 
         if (quitado && loja?.id) {
           try {
+            await EstoquePedidoService.baixarEstoquePedido({
+              pedidoId: ped.id,
+              lojaId: loja.id,
+              usuarioId: usuario?.id || null,
+              itens: ped.itens || ped.itens_pedido
+            });
+          } catch (eEst) {
+            console.warn('Aviso ao baixar estoque na quitação de fiado:', eEst);
+          }
+          try {
             await supabase.from('historico_pedidos').insert([{
               loja_id: loja.id,
               pedido_id: ped.id,
@@ -417,6 +428,16 @@ export const ModalHistoricoFiadoCliente: React.FC<ModalHistoricoFiadoClienteProp
             }).eq('id', ped.id).eq('loja_id', loja.id);
 
             if (quitado && loja?.id) {
+              try {
+                await EstoquePedidoService.baixarEstoquePedido({
+                  pedidoId: ped.id,
+                  lojaId: loja.id,
+                  usuarioId: usuario?.id || null,
+                  itens: ped.itens || ped.itens_pedido
+                });
+              } catch (eEst) {
+                console.warn('Aviso ao baixar estoque na quitação de fiado em lote:', eEst);
+              }
               try {
                 await supabase.from('historico_pedidos').insert([{
                   loja_id: loja.id,

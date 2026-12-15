@@ -23,6 +23,11 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { Cliente } from '../../types';
 import { ClienteEndereco, NovoEnderecoFormInput } from '../../types/shipping';
 import { ShippingOrchestrator } from '../../services/shippingOrchestrator';
+import {
+  extrairDigitosTelefoneNacional,
+  formatarTelefoneInput,
+  normalizarTelefoneComDDI
+} from '../../utils/formatters';
 
 export const ESTADOS_BRASIL = [
   'AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA',
@@ -84,7 +89,7 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
   useEffect(() => {
     if (isOpen && cliente) {
       setNome(cliente.nome || '');
-      setWhatsapp(cliente.whatsapp || cliente.telefone || '');
+      setWhatsapp(formatarTelefoneInput(cliente.whatsapp || cliente.telefone || ''));
       setEmail(cliente.email || '');
       setErroMsg(null);
       setSucessoMsg(null);
@@ -111,7 +116,8 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
     if (!cliente?.id || !lojaId) return;
 
     const nomeTrim = nome.trim();
-    const telLimpo = whatsapp.replace(/\D/g, '');
+    const telNacional = extrairDigitosTelefoneNacional(whatsapp);
+    const telNormalizado = normalizarTelefoneComDDI(telNacional);
     const emailTrim = email.trim();
 
     if (!nomeTrim) {
@@ -119,7 +125,7 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
       return;
     }
 
-    if (telLimpo.length < 10) {
+    if (telNacional.length < 10) {
       setErroMsg('Informe um número de WhatsApp válido com DDD (mínimo 10 dígitos).');
       return;
     }
@@ -138,8 +144,8 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
         .from('clientes')
         .update({
           nome: nomeTrim,
-          whatsapp: telLimpo,
-          telefone: telLimpo,
+          whatsapp: telNormalizado,
+          telefone: telNormalizado,
           email: emailTrim || null,
           atualizado_em: new Date().toISOString()
         })
@@ -475,7 +481,7 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
                   <input
                     type="tel"
                     value={whatsapp}
-                    onChange={(e) => setWhatsapp(e.target.value)}
+                    onChange={(e) => setWhatsapp(formatarTelefoneInput(e.target.value))}
                     placeholder="(00) 00000-0000"
                     className={`w-full pl-10 pr-3.5 py-2.5 rounded-2xl border text-xs font-semibold focus:outline-none focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 transition ${
                       isDark ? 'bg-slate-950 border-slate-800 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'

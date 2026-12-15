@@ -208,6 +208,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
             ...match,
             status: match.status,
             status_pagamento: match.status_pagamento,
+            estoque_baixado: match.estoque_baixado,
             valor_pago: match.valor_pago,
             saldo_devedor: match.saldo_devedor,
             valor_total: match.valor_total,
@@ -686,6 +687,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
       const pedidoAtualizado: Pedido = {
         ...pedidoSelecionado,
         status: 'enviado',
+        estoque_baixado: true,
         entregador_nome: entregadorNomeDespacho.trim() || pedidoSelecionado.entregador_nome,
         contato_entregador: contatoEntregadorDespacho.trim() || pedidoSelecionado.contato_entregador,
         codigo_rastreio: codigoRastreioDespacho.trim() || pedidoSelecionado.codigo_rastreio,

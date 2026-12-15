@@ -3112,7 +3112,7 @@ export const ProdutoCadastro: React.FC = () => {
       }
 
       if (dadosSugeridos) {
-        if (dadosSugeridos.duvida && dadosSugeridos.opcoes_sugeridas && dadosSugeridos.opcoes_sugeridas.length > 1) {
+        if (dadosSugeridos.duvida && dadosSugeridos.opcoes_sugeridas && dadosSugeridos.opcoes_sugeridas.length > 0) {
           setOpcoesDuvidaIA(dadosSugeridos.opcoes_sugeridas);
           setModalDuvidaAberto(true);
         } else {
@@ -7169,7 +7169,34 @@ export const ProdutoCadastro: React.FC = () => {
         loja={loja}
         onSelecionarOpcao={(opcaoEscolhida) => {
           void (async () => {
-            await aplicarDadosSugeridosIA(opcaoEscolhida);
+            medidaJaPerguntadaRef.current = true;
+            let opcaoComRadar = opcaoEscolhida;
+            if (Array.isArray(opcaoEscolhida.itens_radar) && opcaoEscolhida.itens_radar.length > 0) {
+              const nomeRadarOpcao = (opcaoEscolhida.nome || nome || '').trim();
+              const volumetriaOpcao =
+                tipoItem === 'produto' ? extrairVolumetriaDoNome(nomeRadarOpcao) || undefined : undefined;
+              const dadosRadarCache = construirDadosMercadoDeItensRadar({
+                nomeItem: nomeRadarOpcao,
+                itensRadar: opcaoEscolhida.itens_radar,
+                tipoItem,
+                volumetria: volumetriaOpcao,
+                categoriaNome: contextoTaxonomia.categoriaNome || opcaoEscolhida.categoria_sugerida,
+                subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+                grupoNome: contextoTaxonomia.grupoNome,
+                trilhaCategoria: contextoTaxonomia.trilhaCategoria,
+                segmento: segmentoLoja,
+                especialidade: especialidadeLoja,
+                cidade: localizacaoLoja.cidade,
+                estado: localizacaoLoja.estado
+              });
+              if (dadosRadarCache && dadosRadarCache.totalPesquisados > 0) {
+                setDadosMercado(dadosRadarCache);
+                setVolumetriaAtivaRadar(volumetriaOpcao);
+                opcaoComRadar = { ...opcaoEscolhida, dados_mercado: dadosRadarCache };
+              }
+            }
+
+            await aplicarDadosSugeridosIA(opcaoComRadar, { preservarNome: false });
             setSucessoIAMsg(`✨ Produto preenchido com base na opção selecionada: "${opcaoEscolhida.nome}"!`);
             if (!ehEdicao) {
               const resDup = buscarProdutoDuplicado(produtosDaLoja, {

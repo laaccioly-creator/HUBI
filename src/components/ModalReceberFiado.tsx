@@ -24,6 +24,7 @@ import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import { useStatusCaixaAtivo } from '../hooks/useStatusCaixaAtivo';
 import { ModalCaixaFechadoAviso } from './caixa/ModalCaixaFechadoAviso';
 import { normalizarTelefoneComDDI } from '../utils/formatters';
+import { EstoquePedidoService } from '../services/estoquePedidoService';
 
 export interface ModalReceberFiadoProps {
   isOpen: boolean;
@@ -300,6 +301,20 @@ export const ModalReceberFiado: React.FC<ModalReceberFiadoProps> = ({
         };
 
         if (quitado && loja?.id) {
+          try {
+            const resBaixa = await EstoquePedidoService.baixarEstoquePedido({
+              pedidoId: ped.id,
+              lojaId: loja.id,
+              usuarioId: usuario?.id || null,
+              itens: ped.itens || ped.itens_pedido
+            });
+            if (resBaixa.estoqueBaixado) {
+              pedidoAtualizado = { ...pedidoAtualizado, estoque_baixado: true };
+            }
+          } catch (eEst) {
+            console.warn('Aviso ao garantir baixa de estoque na quitação do fiado:', eEst);
+          }
+
           try {
             await supabase.from('historico_pedidos').insert([{
               loja_id: loja.id,

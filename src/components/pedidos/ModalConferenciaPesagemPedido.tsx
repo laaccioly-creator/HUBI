@@ -224,12 +224,14 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
       }
 
       // 3. Efetuar baixa idempotente de estoque no peso real aferido
+      let estoqueBaixadoFlag = Boolean((pedidoAtualizado as any).estoque_baixado);
       try {
-        await EstoquePedidoService.baixarEstoquePedido({
+        const resEstoque = await EstoquePedidoService.baixarEstoquePedido({
           pedidoId: pedido.id,
           lojaId: loja.id,
           usuarioId: usuarioId || null
         });
+        estoqueBaixadoFlag = resEstoque.estoqueBaixado;
       } catch (errEstoque) {
         console.warn('[ModalConferenciaPesagemPedido] Aviso ao movimentar estoque:', errEstoque);
       }
@@ -299,9 +301,13 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
         }
       }
 
-      setPedidoConcluido(pedidoAtualizado as Pedido);
+      const pedidoFinalComEstoque = {
+        ...(pedidoAtualizado as Pedido),
+        estoque_baixado: estoqueBaixadoFlag
+      } as Pedido;
+      setPedidoConcluido(pedidoFinalComEstoque);
       setSucessoDisparo(resultadoEnvio);
-      onPesagemConfirmada(pedidoAtualizado as Pedido);
+      onPesagemConfirmada(pedidoFinalComEstoque);
     } catch (e: any) {
       console.error('[ModalConferenciaPesagemPedido] Erro ao confirmar pesagem:', e);
       setErro(e?.message || 'Ocorreu um erro ao registrar os pesos do pedido. Tente novamente.');

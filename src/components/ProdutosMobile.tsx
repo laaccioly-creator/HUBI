@@ -3399,7 +3399,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
 
       if (sugestao) {
         const fotoReferenciaFinal = fotoGaleriaUrl || valor;
-        if (tipo === 'foto' && sugestao.duvida && sugestao.opcoes_sugeridas && sugestao.opcoes_sugeridas.length > 1) {
+        if (tipo === 'foto' && sugestao.duvida && sugestao.opcoes_sugeridas && sugestao.opcoes_sugeridas.length > 0) {
           setOpcoesDuvidaIA(sugestao.opcoes_sugeridas);
           setFotoTemporariaDuvida(fotoReferenciaFinal || null);
           setModalDuvidaAberto(true);
@@ -8770,7 +8770,12 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           loja={loja}
           onSelecionarOpcao={(opcaoEscolhida) => {
             void (async () => {
-              await aplicarSugestaoMobile(opcaoEscolhida, fotoTemporariaDuvida || undefined);
+              medidaJaPerguntadaRef.current = true;
+              await aplicarSugestaoMobile(
+                opcaoEscolhida,
+                fotoTemporariaDuvida || undefined,
+                formData.tipoItem
+              );
               setMensagemFeedback({
                 texto: `Produto "${opcaoEscolhida.nome}" preenchido com sucesso!`,
                 tipo: 'sucesso'

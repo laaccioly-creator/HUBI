@@ -1022,6 +1022,84 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
   const [picpaySellerToken, setPicpaySellerToken] = useState<string>('');
 
   const [googlePayMerchantId, setGooglePayMerchantId] = useState<string>('');
+  const [credencialPagamentoCopiada, setCredencialPagamentoCopiada] = useState<string | null>(null);
+  const [credenciaisPagamentoVisiveis, setCredenciaisPagamentoVisiveis] = useState<Record<string, boolean>>({});
+  const timerCopiaCredencialPagamentoRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (timerCopiaCredencialPagamentoRef.current !== null) {
+        window.clearTimeout(timerCopiaCredencialPagamentoRef.current);
+      }
+    };
+  }, []);
+
+  const handleCopiarCredencialPagamento = async (chaveCampo: string, valor: string) => {
+    if (!valor) return;
+    try {
+      await navigator.clipboard.writeText(valor);
+      if (timerCopiaCredencialPagamentoRef.current !== null) {
+        window.clearTimeout(timerCopiaCredencialPagamentoRef.current);
+      }
+      setCredencialPagamentoCopiada(chaveCampo);
+      setMensagemToast('Copiado!');
+      timerCopiaCredencialPagamentoRef.current = window.setTimeout(() => {
+        setCredencialPagamentoCopiada((atual) => (atual === chaveCampo ? null : atual));
+        setMensagemToast((atual) => (atual === 'Copiado!' ? '' : atual));
+      }, 2000);
+    } catch {
+      // Fallback silencioso sem expor credenciais em logs
+    }
+  };
+
+  const alternarVisibilidadeCredencialPagamento = (chaveCampo: string) => {
+    setCredenciaisPagamentoVisiveis((prev) => ({
+      ...prev,
+      [chaveCampo]: !prev[chaveCampo],
+    }));
+  };
+
+  const renderAcoesCredencialPagamento = (
+    chaveCampo: string,
+    valor: string,
+    rotuloCampo: string,
+    mascaravel: boolean
+  ) => {
+    const copiado = credencialPagamentoCopiada === chaveCampo;
+    const visivel = Boolean(credenciaisPagamentoVisiveis[chaveCampo]);
+    return (
+      <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-1">
+        <button
+          type="button"
+          onClick={() => void handleCopiarCredencialPagamento(chaveCampo, valor)}
+          disabled={!valor}
+          className="inline-flex items-center gap-1 text-slate-600 dark:text-slate-400 hover:text-black dark:hover:text-slate-200 p-1 cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed transition"
+          title={`Copiar ${rotuloCampo}`}
+          aria-label={`Copiar ${rotuloCampo}`}
+        >
+          {copiado ? (
+            <>
+              <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+              <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400">Copiado!</span>
+            </>
+          ) : (
+            <Copy className="w-4 h-4" />
+          )}
+        </button>
+        {mascaravel && (
+          <button
+            type="button"
+            onClick={() => alternarVisibilidadeCredencialPagamento(chaveCampo)}
+            className="text-slate-600 dark:text-slate-400 hover:text-black dark:hover:text-slate-200 p-1 cursor-pointer transition"
+            title={visivel ? `Ocultar ${rotuloCampo}` : `Exibir ${rotuloCampo}`}
+            aria-label={visivel ? `Ocultar ${rotuloCampo}` : `Exibir ${rotuloCampo}`}
+          >
+            {visivel ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+          </button>
+        )}
+      </div>
+    );
+  };
 
   // Meios Manuais / Presenciais
   const [pixAtivo, setPixAtivo] = useState<boolean>(true);
@@ -3730,23 +3808,29 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                       <label className="text-sm font-semibold text-black dark:text-slate-200 block">
                         Access Token
                       </label>
-                      <input
-                        type="password"
-                        value={mpAccessToken}
-                        onChange={(e) => setMpAccessToken(e.target.value)}
-                        placeholder="APP_USR-xxxxxxxxxxxxxxxxxxxxxxxx"
-                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-black placeholder:text-slate-500 font-mono focus:border-sky-500 focus:bg-white"
-                      />
+                      <div className="relative">
+                        <input
+                          type={credenciaisPagamentoVisiveis['mp_access_token'] ? 'text' : 'password'}
+                          value={mpAccessToken}
+                          onChange={(e) => setMpAccessToken(e.target.value)}
+                          placeholder="APP_USR-xxxxxxxxxxxxxxxxxxxxxxxx"
+                          className={`w-full bg-slate-50 border border-slate-300 rounded-xl px-3 ${credencialPagamentoCopiada === 'mp_access_token' ? 'pr-36' : 'pr-20'} py-2 text-sm text-black placeholder:text-slate-500 font-mono focus:border-sky-500 focus:bg-white`}
+                        />
+                        {renderAcoesCredencialPagamento('mp_access_token', mpAccessToken, 'Access Token do Mercado Pago', true)}
+                      </div>
                     </div>
                     <div className="space-y-1">
                       <label className="text-sm font-semibold text-black dark:text-slate-200 block">Public Key</label>
-                      <input
-                        type="text"
-                        value={mpPublicKey}
-                        onChange={(e) => setMpPublicKey(e.target.value)}
-                        placeholder="APP_USR-xxxxxxxx"
-                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-black placeholder:text-slate-500 font-mono focus:border-sky-500 focus:bg-white"
-                      />
+                      <div className="relative">
+                        <input
+                          type="text"
+                          value={mpPublicKey}
+                          onChange={(e) => setMpPublicKey(e.target.value)}
+                          placeholder="APP_USR-xxxxxxxx"
+                          className={`w-full bg-slate-50 border border-slate-300 rounded-xl px-3 ${credencialPagamentoCopiada === 'mp_public_key' ? 'pr-28' : 'pr-11'} py-2 text-sm text-black placeholder:text-slate-500 font-mono focus:border-sky-500 focus:bg-white`}
+                        />
+                        {renderAcoesCredencialPagamento('mp_public_key', mpPublicKey, 'Public Key do Mercado Pago', false)}
+                      </div>
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <div className="space-y-1">
@@ -3788,23 +3872,29 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                     </div>
                     <div className="space-y-1">
                       <label className="text-sm font-semibold text-black dark:text-slate-200 block">E-mail da Conta</label>
-                      <input
-                        type="email"
-                        value={pagseguroEmail}
-                        onChange={(e) => setPagseguroEmail(e.target.value)}
-                        placeholder="seu-email@pagseguro.com.br"
-                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-black placeholder:text-slate-500"
-                      />
+                      <div className="relative">
+                        <input
+                          type="email"
+                          value={pagseguroEmail}
+                          onChange={(e) => setPagseguroEmail(e.target.value)}
+                          placeholder="seu-email@pagseguro.com.br"
+                          className={`w-full bg-slate-50 border border-slate-300 rounded-xl px-3 ${credencialPagamentoCopiada === 'pagbank_email' ? 'pr-28' : 'pr-11'} py-2 text-sm text-black placeholder:text-slate-500`}
+                        />
+                        {renderAcoesCredencialPagamento('pagbank_email', pagseguroEmail, 'E-mail da Conta PagBank', false)}
+                      </div>
                     </div>
                     <div className="space-y-1">
                       <label className="text-sm font-semibold text-black dark:text-slate-200 block">Token</label>
-                      <input
-                        type="password"
-                        value={pagseguroToken}
-                        onChange={(e) => setPagseguroToken(e.target.value)}
-                        placeholder="Token gerado no painel"
-                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-black placeholder:text-slate-500 font-mono"
-                      />
+                      <div className="relative">
+                        <input
+                          type={credenciaisPagamentoVisiveis['pagbank_token'] ? 'text' : 'password'}
+                          value={pagseguroToken}
+                          onChange={(e) => setPagseguroToken(e.target.value)}
+                          placeholder="Token gerado no painel"
+                          className={`w-full bg-slate-50 border border-slate-300 rounded-xl px-3 ${credencialPagamentoCopiada === 'pagbank_token' ? 'pr-36' : 'pr-20'} py-2 text-sm text-black placeholder:text-slate-500 font-mono`}
+                        />
+                        {renderAcoesCredencialPagamento('pagbank_token', pagseguroToken, 'Token do PagBank', true)}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -3824,13 +3914,16 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                     </div>
                     <div className="space-y-1">
                       <label className="text-sm font-semibold text-black dark:text-slate-200 block">API Key ($aact_...)</label>
-                      <input
-                        type="password"
-                        value={asaasApiKey}
-                        onChange={(e) => setAsaasApiKey(e.target.value)}
-                        placeholder="$aact_..."
-                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-black placeholder:text-slate-500 font-mono"
-                      />
+                      <div className="relative">
+                        <input
+                          type={credenciaisPagamentoVisiveis['asaas_api_key'] ? 'text' : 'password'}
+                          value={asaasApiKey}
+                          onChange={(e) => setAsaasApiKey(e.target.value)}
+                          placeholder="$aact_..."
+                          className={`w-full bg-slate-50 border border-slate-300 rounded-xl px-3 ${credencialPagamentoCopiada === 'asaas_api_key' ? 'pr-36' : 'pr-20'} py-2 text-sm text-black placeholder:text-slate-500 font-mono`}
+                        />
+                        {renderAcoesCredencialPagamento('asaas_api_key', asaasApiKey, 'API Key do Asaas', true)}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -3850,13 +3943,16 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                     </div>
                     <div className="space-y-1">
                       <label className="text-sm font-semibold text-black dark:text-slate-200 block">Publishable Key</label>
-                      <input
-                        type="text"
-                        value={stripePublishableKey}
-                        onChange={(e) => setStripePublishableKey(e.target.value)}
-                        placeholder="pk_live_..."
-                        className="w-full bg-slate-50 border border-slate-300 rounded-xl px-3 py-2 text-sm text-black placeholder:text-slate-500 font-mono"
-                      />
+                      <div className="relative">
+                        <input
+                          type="text"
+                          value={stripePublishableKey}
+                          onChange={(e) => setStripePublishableKey(e.target.value)}
+                          placeholder="pk_live_..."
+                          className={`w-full bg-slate-50 border border-slate-300 rounded-xl px-3 ${credencialPagamentoCopiada === 'stripe_publishable_key' ? 'pr-28' : 'pr-11'} py-2 text-sm text-black placeholder:text-slate-500 font-mono`}
+                        />
+                        {renderAcoesCredencialPagamento('stripe_publishable_key', stripePublishableKey, 'Publishable Key da Stripe', false)}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -6411,23 +6507,29 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                     <label className="text-sm font-semibold text-black dark:text-slate-200 block mb-1">
                       Access Token
                     </label>
-                    <input
-                      type="password"
-                      value={mpAccessToken}
-                      onChange={(e) => setMpAccessToken(e.target.value)}
-                      placeholder="APP_USR-xxxxxxxxxxxxxxxxxxxxxxxx"
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition"
-                    />
+                    <div className="relative">
+                      <input
+                        type={credenciaisPagamentoVisiveis['mp_access_token'] ? 'text' : 'password'}
+                        value={mpAccessToken}
+                        onChange={(e) => setMpAccessToken(e.target.value)}
+                        placeholder="APP_USR-xxxxxxxxxxxxxxxxxxxxxxxx"
+                        className={`w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 ${credencialPagamentoCopiada === 'mp_access_token' ? 'pr-36' : 'pr-20'} text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition`}
+                      />
+                      {renderAcoesCredencialPagamento('mp_access_token', mpAccessToken, 'Access Token do Mercado Pago', true)}
+                    </div>
                   </div>
                   <div>
                     <label className="text-sm font-semibold text-black dark:text-slate-200 block mb-1">Public Key</label>
-                    <input
-                      type="text"
-                      value={mpPublicKey}
-                      onChange={(e) => setMpPublicKey(e.target.value)}
-                      placeholder="APP_USR-xxxxxxxx"
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition"
-                    />
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={mpPublicKey}
+                        onChange={(e) => setMpPublicKey(e.target.value)}
+                        placeholder="APP_USR-xxxxxxxx"
+                        className={`w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 ${credencialPagamentoCopiada === 'mp_public_key' ? 'pr-28' : 'pr-11'} text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition`}
+                      />
+                      {renderAcoesCredencialPagamento('mp_public_key', mpPublicKey, 'Public Key do Mercado Pago', false)}
+                    </div>
                   </div>
                 </div>
               )}
@@ -6446,33 +6548,42 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                   </div>
                   <div>
                     <label className="text-sm font-semibold text-black dark:text-slate-200 block mb-1">E-mail da Conta PagBank</label>
-                    <input
-                      type="email"
-                      value={pagseguroEmail}
-                      onChange={(e) => setPagseguroEmail(e.target.value)}
-                      placeholder="seu-email@pagseguro.com.br"
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:border-emerald-500 outline-hidden transition"
-                    />
+                    <div className="relative">
+                      <input
+                        type="email"
+                        value={pagseguroEmail}
+                        onChange={(e) => setPagseguroEmail(e.target.value)}
+                        placeholder="seu-email@pagseguro.com.br"
+                        className={`w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 ${credencialPagamentoCopiada === 'pagbank_email' ? 'pr-28' : 'pr-11'} text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 focus:border-emerald-500 outline-hidden transition`}
+                      />
+                      {renderAcoesCredencialPagamento('pagbank_email', pagseguroEmail, 'E-mail da Conta PagBank', false)}
+                    </div>
                   </div>
                   <div>
                     <label className="text-sm font-semibold text-black dark:text-slate-200 block mb-1">Token de Integração</label>
-                    <input
-                      type="password"
-                      value={pagseguroToken}
-                      onChange={(e) => setPagseguroToken(e.target.value)}
-                      placeholder="Token gerado no painel PagBank"
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition"
-                    />
+                    <div className="relative">
+                      <input
+                        type={credenciaisPagamentoVisiveis['pagbank_token'] ? 'text' : 'password'}
+                        value={pagseguroToken}
+                        onChange={(e) => setPagseguroToken(e.target.value)}
+                        placeholder="Token gerado no painel PagBank"
+                        className={`w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 ${credencialPagamentoCopiada === 'pagbank_token' ? 'pr-36' : 'pr-20'} text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition`}
+                      />
+                      {renderAcoesCredencialPagamento('pagbank_token', pagseguroToken, 'Token do PagBank', true)}
+                    </div>
                   </div>
                   <div>
                     <label className="text-sm font-semibold text-black dark:text-slate-200 block mb-1">Chave Pública (Public Key)</label>
-                    <input
-                      type="text"
-                      value={pagseguroPublicKey}
-                      onChange={(e) => setPagseguroPublicKey(e.target.value)}
-                      placeholder="Public Key PagBank"
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition"
-                    />
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={pagseguroPublicKey}
+                        onChange={(e) => setPagseguroPublicKey(e.target.value)}
+                        placeholder="Public Key PagBank"
+                        className={`w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 ${credencialPagamentoCopiada === 'pagbank_public_key' ? 'pr-28' : 'pr-11'} text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition`}
+                      />
+                      {renderAcoesCredencialPagamento('pagbank_public_key', pagseguroPublicKey, 'Chave Pública do PagBank', false)}
+                    </div>
                   </div>
                 </div>
               )}
@@ -6491,13 +6602,16 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                   </div>
                   <div>
                     <label className="text-sm font-semibold text-black dark:text-slate-200 block mb-1">API Key ($aact_...)</label>
-                    <input
-                      type="password"
-                      value={asaasApiKey}
-                      onChange={(e) => setAsaasApiKey(e.target.value)}
-                      placeholder="$aact_YTU5YTE0M2M6N2Z..."
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition"
-                    />
+                    <div className="relative">
+                      <input
+                        type={credenciaisPagamentoVisiveis['asaas_api_key'] ? 'text' : 'password'}
+                        value={asaasApiKey}
+                        onChange={(e) => setAsaasApiKey(e.target.value)}
+                        placeholder="$aact_YTU5YTE0M2M6N2Z..."
+                        className={`w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 ${credencialPagamentoCopiada === 'asaas_api_key' ? 'pr-36' : 'pr-20'} text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition`}
+                      />
+                      {renderAcoesCredencialPagamento('asaas_api_key', asaasApiKey, 'API Key do Asaas', true)}
+                    </div>
                   </div>
                 </div>
               )}
@@ -6516,23 +6630,29 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                   </div>
                   <div>
                     <label className="text-sm font-semibold text-black dark:text-slate-200 block mb-1">Publishable Key (pk_live_...)</label>
-                    <input
-                      type="text"
-                      value={stripePublishableKey}
-                      onChange={(e) => setStripePublishableKey(e.target.value)}
-                      placeholder="pk_live_..."
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition"
-                    />
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={stripePublishableKey}
+                        onChange={(e) => setStripePublishableKey(e.target.value)}
+                        placeholder="pk_live_..."
+                        className={`w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 ${credencialPagamentoCopiada === 'stripe_publishable_key' ? 'pr-28' : 'pr-11'} text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition`}
+                      />
+                      {renderAcoesCredencialPagamento('stripe_publishable_key', stripePublishableKey, 'Publishable Key da Stripe', false)}
+                    </div>
                   </div>
                   <div>
                     <label className="text-sm font-semibold text-black dark:text-slate-200 block mb-1">Secret Key (sk_live_...)</label>
-                    <input
-                      type="password"
-                      value={stripeSecretKey}
-                      onChange={(e) => setStripeSecretKey(e.target.value)}
-                      placeholder="sk_live_..."
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition"
-                    />
+                    <div className="relative">
+                      <input
+                        type={credenciaisPagamentoVisiveis['stripe_secret_key'] ? 'text' : 'password'}
+                        value={stripeSecretKey}
+                        onChange={(e) => setStripeSecretKey(e.target.value)}
+                        placeholder="sk_live_..."
+                        className={`w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 ${credencialPagamentoCopiada === 'stripe_secret_key' ? 'pr-36' : 'pr-20'} text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition`}
+                      />
+                      {renderAcoesCredencialPagamento('stripe_secret_key', stripeSecretKey, 'Secret Key da Stripe', true)}
+                    </div>
                   </div>
                 </div>
               )}
@@ -6551,23 +6671,29 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                   </div>
                   <div>
                     <label className="text-sm font-semibold text-black dark:text-slate-200 block mb-1">PicPay Token</label>
-                    <input
-                      type="password"
-                      value={picpayToken}
-                      onChange={(e) => setPicpayToken(e.target.value)}
-                      placeholder="Token PicPay E-commerce"
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition"
-                    />
+                    <div className="relative">
+                      <input
+                        type={credenciaisPagamentoVisiveis['picpay_token'] ? 'text' : 'password'}
+                        value={picpayToken}
+                        onChange={(e) => setPicpayToken(e.target.value)}
+                        placeholder="Token PicPay E-commerce"
+                        className={`w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 ${credencialPagamentoCopiada === 'picpay_token' ? 'pr-36' : 'pr-20'} text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition`}
+                      />
+                      {renderAcoesCredencialPagamento('picpay_token', picpayToken, 'PicPay Token', true)}
+                    </div>
                   </div>
                   <div>
                     <label className="text-sm font-semibold text-black dark:text-slate-200 block mb-1">Seller Token</label>
-                    <input
-                      type="password"
-                      value={picpaySellerToken}
-                      onChange={(e) => setPicpaySellerToken(e.target.value)}
-                      placeholder="Seller Token PicPay"
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition"
-                    />
+                    <div className="relative">
+                      <input
+                        type={credenciaisPagamentoVisiveis['picpay_seller_token'] ? 'text' : 'password'}
+                        value={picpaySellerToken}
+                        onChange={(e) => setPicpaySellerToken(e.target.value)}
+                        placeholder="Seller Token PicPay"
+                        className={`w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 ${credencialPagamentoCopiada === 'picpay_seller_token' ? 'pr-36' : 'pr-20'} text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition`}
+                      />
+                      {renderAcoesCredencialPagamento('picpay_seller_token', picpaySellerToken, 'Seller Token do PicPay', true)}
+                    </div>
                   </div>
                 </div>
               )}
@@ -6586,13 +6712,16 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                   </div>
                   <div>
                     <label className="text-sm font-semibold text-black dark:text-slate-200 block mb-1">Google Merchant ID</label>
-                    <input
-                      type="text"
-                      value={googlePayMerchantId}
-                      onChange={(e) => setGooglePayMerchantId(e.target.value)}
-                      placeholder="BCR2DN6TZ6XXXXXX"
-                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition"
-                    />
+                    <div className="relative">
+                      <input
+                        type="text"
+                        value={googlePayMerchantId}
+                        onChange={(e) => setGooglePayMerchantId(e.target.value)}
+                        placeholder="BCR2DN6TZ6XXXXXX"
+                        className={`w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 ${credencialPagamentoCopiada === 'google_pay_merchant_id' ? 'pr-28' : 'pr-11'} text-sm text-black dark:text-slate-100 placeholder:text-slate-500 dark:placeholder:text-slate-400 font-mono focus:border-emerald-500 outline-hidden transition`}
+                      />
+                      {renderAcoesCredencialPagamento('google_pay_merchant_id', googlePayMerchantId, 'Google Merchant ID', false)}
+                    </div>
                   </div>
                 </div>
               )}

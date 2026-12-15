@@ -72,7 +72,16 @@ import { getCategoriaPeso } from './PosCheckout';
 import { obterDataOperacaoISO, obterDataOperacaoISOParaLoja, definirDataOperacao } from '../utils/dataOperacao';
 import { obterDataLocalYYYYMMDD } from '../utils/dateTime';
 import { isUuidValido } from '../services/syncService';
-import { formatarMoeda, ehProdutoFracionado, formatarQuantidadeUnidade, obterSiglaUnidade, formatarLinhaCalculoItem } from '../utils/formatters';
+import {
+  formatarMoeda,
+  ehProdutoFracionado,
+  formatarQuantidadeUnidade,
+  obterSiglaUnidade,
+  formatarLinhaCalculoItem,
+  extrairDigitosTelefoneNacional,
+  formatarTelefoneInput,
+  normalizarTelefoneComDDI
+} from '../utils/formatters';
 import { filterOutCanaryItems, loadShieldConfig } from '../../packages/anti-rea-shield/src';
 import {
   SELECT_AGENDAMENTO_PUBLICO,
@@ -636,15 +645,16 @@ export const CatalogoPublico: React.FC = () => {
       setNomeCliente(prev => prev || clienteSelecionado.nome || '');
     }
     const tel = clienteSelecionado.whatsapp || clienteSelecionado.telefone || clienteSelecionado.telefone2 || '';
-    if (tel) {
-      setWhatsappCliente(prev => prev || tel);
+    const telFormatado = formatarTelefoneInput(tel);
+    if (telFormatado) {
+      setWhatsappCliente(prev => prev || telFormatado);
     }
 
     setDadosContato(prev => ({
       nome: prev.nome || clienteSelecionado.nome || '',
-      telefone: prev.telefone || tel,
+      telefone: prev.telefone || telFormatado,
       telefoneIsWhatsapp: clienteSelecionado.telefone_is_whatsapp ?? prev.telefoneIsWhatsapp ?? true,
-      telefone2: prev.telefone2 || clienteSelecionado.telefone2 || '',
+      telefone2: prev.telefone2 || (clienteSelecionado.telefone2 ? formatarTelefoneInput(clienteSelecionado.telefone2) : ''),
       telefone2IsWhatsapp: clienteSelecionado.telefone2_is_whatsapp ?? prev.telefone2IsWhatsapp ?? false,
       cpfCnpj: prev.cpfCnpj || clienteSelecionado.numero_documento || '',
       dataAniversario: prev.dataAniversario || clienteSelecionado.data_aniversario || '',
@@ -972,14 +982,24 @@ export const CatalogoPublico: React.FC = () => {
   }, [carregando, loja?.id, clienteSelecionado?.id, searchParams]);
 
   const handleSalvarContato = (novosDados: DadosContatoCliente) => {
-    setDadosContato(novosDados);
-    setNomeCliente(novosDados.nome);
-    setWhatsappCliente(novosDados.telefone);
+    const telMascarado = formatarTelefoneInput(novosDados.telefone);
+    const tel2Mascarado = novosDados.telefone2 ? formatarTelefoneInput(novosDados.telefone2) : undefined;
+    const dadosHigienizados: DadosContatoCliente = {
+      ...novosDados,
+      telefone: telMascarado || novosDados.telefone,
+      telefone2: tel2Mascarado
+    };
+    const telDdi = normalizarTelefoneComDDI(novosDados.telefone);
+    const tel2Ddi = novosDados.telefone2 ? normalizarTelefoneComDDI(novosDados.telefone2) : undefined;
+
+    setDadosContato(dadosHigienizados);
+    setNomeCliente(dadosHigienizados.nome);
+    setWhatsappCliente(dadosHigienizados.telefone);
 
     try {
-      sessionStorage.setItem(`hubi_contato_catalogo_${slugKey}`, JSON.stringify(novosDados));
-      sessionStorage.setItem(`hubi_nome_cliente_catalogo_${slugKey}`, novosDados.nome);
-      sessionStorage.setItem(`hubi_whatsapp_cliente_catalogo_${slugKey}`, novosDados.telefone);
+      sessionStorage.setItem(`hubi_contato_catalogo_${slugKey}`, JSON.stringify(dadosHigienizados));
+      sessionStorage.setItem(`hubi_nome_cliente_catalogo_${slugKey}`, dadosHigienizados.nome);
+      sessionStorage.setItem(`hubi_whatsapp_cliente_catalogo_${slugKey}`, dadosHigienizados.telefone);
     } catch (e) {
       console.warn('Erro ao salvar contato no sessionStorage:', e);
     }
@@ -987,15 +1007,15 @@ export const CatalogoPublico: React.FC = () => {
     if (clienteSelecionado) {
       const cliAtualizado: Cliente = {
         ...clienteSelecionado,
-        nome: novosDados.nome,
-        telefone: novosDados.telefone,
-        whatsapp: novosDados.telefone,
-        telefone_is_whatsapp: novosDados.telefoneIsWhatsapp,
-        telefone2: novosDados.telefone2,
-        telefone2_is_whatsapp: novosDados.telefone2IsWhatsapp,
-        numero_documento: novosDados.cpfCnpj,
-        data_aniversario: novosDados.dataAniversario,
-        email: novosDados.email
+        nome: dadosHigienizados.nome,
+        telefone: telDdi || dadosHigienizados.telefone,
+        whatsapp: telDdi || dadosHigienizados.telefone,
+        telefone_is_whatsapp: dadosHigienizados.telefoneIsWhatsapp,
+        telefone2: tel2Ddi || tel2Mascarado,
+        telefone2_is_whatsapp: dadosHigienizados.telefone2IsWhatsapp,
+        numero_documento: dadosHigienizados.cpfCnpj,
+        data_aniversario: dadosHigienizados.dataAniversario,
+        email: dadosHigienizados.email
       };
       setClienteSelecionado(cliAtualizado);
       try {
@@ -1059,8 +1079,9 @@ export const CatalogoPublico: React.FC = () => {
       setDadosContato(prev => ({ ...prev, nome: dados.nome! }));
     }
     if (dados.telefone) {
-      setWhatsappCliente(dados.telefone);
-      setDadosContato(prev => ({ ...prev, telefone: dados.telefone!, telefoneIsWhatsapp: true }));
+      const telMascara = formatarTelefoneInput(dados.telefone);
+      setWhatsappCliente(telMascara);
+      setDadosContato(prev => ({ ...prev, telefone: telMascara, telefoneIsWhatsapp: true }));
     }
     if (dados.endereco) {
       setEnderecoEntrega(dados.endereco);
@@ -1069,7 +1090,7 @@ export const CatalogoPublico: React.FC = () => {
 
     if (loja?.id && (dados.nome || nomeCliente)) {
       const nomeFinal = (dados.nome || nomeCliente).trim();
-      const telFinal = (dados.telefone || whatsappCliente || '').trim();
+      const telFinal = normalizarTelefoneComDDI(dados.telefone || whatsappCliente || '');
       const endFinal = (dados.endereco || enderecoEntrega || '').trim();
 
       if (nomeFinal) {
@@ -2138,17 +2159,18 @@ export const CatalogoPublico: React.FC = () => {
     })();
 
     let nomeEfetivo = nomeCliente.trim();
-    let telEfetivo = whatsappCliente.replace(/\D/g, '');
+    let telEfetivo = extrairDigitosTelefoneNacional(whatsappCliente);
 
     if (clienteAtivo?.id) {
       if (!nomeEfetivo && clienteAtivo.nome) {
         nomeEfetivo = clienteAtivo.nome.trim();
         setNomeCliente(clienteAtivo.nome);
       }
-      const telCli = (clienteAtivo.whatsapp || clienteAtivo.telefone || clienteAtivo.telefone2 || '').replace(/\D/g, '');
+      const telCliBruto = clienteAtivo.whatsapp || clienteAtivo.telefone || clienteAtivo.telefone2 || '';
+      const telCli = extrairDigitosTelefoneNacional(telCliBruto);
       if (!telEfetivo && telCli) {
         telEfetivo = telCli;
-        setWhatsappCliente(clienteAtivo.whatsapp || clienteAtivo.telefone || clienteAtivo.telefone2 || '');
+        setWhatsappCliente(formatarTelefoneInput(telCliBruto));
       }
     }
 
@@ -2377,18 +2399,13 @@ export const CatalogoPublico: React.FC = () => {
 
       // 1. Criar ou Atualizar Cliente na base de dados do HUBI
       let clienteFinalId = clienteSelecionado?.id || null;
-
-      console.group('🛒 [HUBI Catálogo] Processando Pedido e Cliente');
-      console.info('Cliente selecionado prévio:', clienteSelecionado);
-      console.info('Dados de contato:', { nomeCliente, whatsappCliente, dadosContato });
-      console.info('Dados de endereço:', { enderecoEntrega, dadosEndereco });
+      const telefonePedidoDdi = normalizarTelefoneComDDI(whatsappCliente) || whatsappCliente.trim();
 
       try {
-        console.log('💾 Persistindo cliente na base HUBI...');
         const { data: rpcCli, error: rpcCliErr } = await supabase.rpc('salvar_cliente_catalogo', {
           p_loja_id: loja.id,
           p_nome: nomeCliente.trim(),
-          p_telefone: whatsappCliente.trim(),
+          p_telefone: telefonePedidoDdi,
           p_email: dadosContato.email?.trim() || null,
           p_cpf_cnpj: dadosContato.cpfCnpj?.trim() || null,
           p_aniversario: dadosContato.dataAniversario || null,
@@ -2397,21 +2414,19 @@ export const CatalogoPublico: React.FC = () => {
         });
 
         if (!rpcCliErr && rpcCli?.sucesso && rpcCli?.cliente_id) {
-          console.log('✅ Cliente persistido via RPC no HUBI! ID:', rpcCli.cliente_id, rpcCli.cliente);
           clienteFinalId = rpcCli.cliente_id;
           if (rpcCli.cliente) setClienteSelecionado(rpcCli.cliente);
         } else {
           // Fallback para operação direta na tabela caso RPC ainda não exista
           if (!clienteFinalId) {
-            console.log('Tentando inserção direta na tabela public.clientes...');
             const { data: novoCliente, error: erroNovoCliente } = await supabase
               .from('clientes')
               .insert([
                 {
                   loja_id: loja.id,
                   nome: nomeCliente.trim(),
-                  telefone: whatsappCliente.trim(),
-                  whatsapp: whatsappCliente.trim(),
+                  telefone: telefonePedidoDdi,
+                  whatsapp: telefonePedidoDdi,
                   email: dadosContato.email?.trim() || null,
                   numero_documento: dadosContato.cpfCnpj?.trim() || null,
                   data_aniversario: dadosContato.dataAniversario || null,
@@ -2423,20 +2438,18 @@ export const CatalogoPublico: React.FC = () => {
               .single();
 
             if (erroNovoCliente) {
-              console.error('❌ Erro ao salvar novo cliente no Supabase:', erroNovoCliente);
+              console.warn('Erro ao salvar novo cliente no Supabase:', erroNovoCliente.message);
             } else if (novoCliente) {
-              console.log('✅ Novo cliente cadastrado com sucesso no HUBI! ID:', novoCliente.id, novoCliente);
               clienteFinalId = novoCliente.id;
               setClienteSelecionado(novoCliente);
             }
           } else {
-            console.log('Tentando atualização direta na tabela public.clientes...');
             const { data: cliAtualizado, error: erroAtualizar } = await supabase
               .from('clientes')
               .update({
                 nome: nomeCliente.trim(),
-                telefone: whatsappCliente.trim(),
-                whatsapp: whatsappCliente.trim(),
+                telefone: telefonePedidoDdi,
+                whatsapp: telefonePedidoDdi,
                 email: dadosContato.email?.trim() || null,
                 numero_documento: dadosContato.cpfCnpj?.trim() || null,
                 data_aniversario: dadosContato.dataAniversario || null,
@@ -2447,16 +2460,15 @@ export const CatalogoPublico: React.FC = () => {
               .single();
 
             if (erroAtualizar) {
-              console.warn('Aviso ao atualizar cliente:', erroAtualizar);
+              console.warn('Aviso ao atualizar cliente:', erroAtualizar.message);
             } else if (cliAtualizado) {
-              console.log('✅ Cliente atualizado no banco HUBI:', cliAtualizado);
+              setClienteSelecionado(cliAtualizado);
             }
           }
         }
       } catch (cliErr) {
-        console.error('Exceção ao persistir cliente:', cliErr);
+        console.warn('Exceção ao persistir cliente no checkout:', cliErr);
       }
-      console.groupEnd();
 
       const dataOperacaoIso = obterDataOperacaoISOParaLoja(loja);
 
@@ -2527,7 +2539,7 @@ export const CatalogoPublico: React.FC = () => {
           ? (temServicoDomicilioCatalogo ? 'entrega' : 'retirada') as any
           : (pedidoEntrega?.tipo_atendimento || (formaEntregaEscolhida?.tipo === 'entrega' ? 'entrega' : 'retirada')) as any,
         cliente_nome_avulso: nomeCliente || null,
-        cliente_telefone_avulso: whatsappCliente || null,
+        cliente_telefone_avulso: telefonePedidoDdi || null,
         cliente_documento_avulso: dadosContato.cpfCnpj || null,
         cliente_email_avulso: dadosContato.email || null,
         metadados: null,
@@ -5621,7 +5633,7 @@ Fico no aguardo da confirmação! ✨`;
           onClienteAtualizado={(novoCli) => {
             setClienteSelecionado(novoCli);
             setNomeCliente(novoCli.nome || '');
-            setWhatsappCliente(novoCli.whatsapp || novoCli.telefone || '');
+            setWhatsappCliente(formatarTelefoneInput(novoCli.whatsapp || novoCli.telefone || ''));
           }}
         />
       )}

@@ -534,7 +534,7 @@ export const VendasHistorico: React.FC = () => {
       setVendas((prev) =>
         prev.map((v) =>
           v.id === vendaCancelarModal.id
-            ? { ...v, status: 'cancelado' as StatusPedido, motivo_cancelamento: motivoCancelamento }
+            ? { ...v, status: 'cancelado' as StatusPedido, estoque_baixado: false, motivo_cancelamento: motivoCancelamento }
             : v
         )
       );

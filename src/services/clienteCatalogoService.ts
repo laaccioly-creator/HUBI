@@ -12,7 +12,12 @@ import {
   SELECT_PRODUTO_PUBLICO,
 } from '../lib/publicSelects';
 import { Cliente, ClienteFavorito, ClienteNotificacao, ClienteCarrinhoItem, Pedido } from '../types';
-import { normalizarTelefoneComDDI } from '../utils/formatters';
+import {
+  extrairDigitosTelefoneNacional,
+  formatarTelefone,
+  formatarTelefoneInput,
+  normalizarTelefoneComDDI
+} from '../utils/formatters';
 
 /**
  * Utilitário seguro para gerar hash de senha usando Web Crypto API nativa do navegador
@@ -46,6 +51,77 @@ export interface DadosCadastroEndereco {
 
 export const ClienteCatalogoService = {
   /**
+   * Verifica se já existe cliente cadastrado na loja para o telefone informado
+   * (independentemente de estar salvo com DDI 55, sem DDI ou com máscara).
+   */
+  async verificarClienteExistentePorTelefone(
+    lojaId: string,
+    telefone: string
+  ): Promise<{ existe: boolean; nome?: string | null }> {
+    const telDDI = normalizarTelefoneComDDI(telefone);
+    const telSemDDI = extrairDigitosTelefoneNacional(telefone);
+    if (!lojaId || !telDDI || telSemDDI.length < 10) {
+      return { existe: false };
+    }
+
+    try {
+      const { data: rpcRows, error: rpcErr } = await supabase.rpc(
+        'rpc_verificar_cliente_catalogo_por_telefone',
+        {
+          p_loja_id: lojaId,
+          p_telefone: telDDI
+        }
+      );
+
+      if (!rpcErr && rpcRows) {
+        const res = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+        if (res && typeof res.existe === 'boolean') {
+          return { existe: res.existe, nome: res.primeiro_nome || null };
+        }
+      }
+
+      if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
+        console.warn('Aviso na verificação RPC de cliente por telefone:', rpcErr.message);
+      }
+    } catch (errRpc) {
+      console.warn('Exceção na verificação RPC de cliente:', errRpc);
+    }
+
+    try {
+      const candidatos = Array.from(
+        new Set(
+          [
+            telDDI,
+            telSemDDI,
+            formatarTelefoneInput(telSemDDI),
+            formatarTelefone(telDDI)
+          ].filter(Boolean)
+        )
+      );
+
+      const filtroOr = candidatos
+        .flatMap((valor) => [`telefone.eq.${valor}`, `whatsapp.eq.${valor}`])
+        .join(',');
+
+      const { data: existente } = await supabase
+        .from('clientes')
+        .select('id, nome')
+        .eq('loja_id', lojaId)
+        .or(filtroOr)
+        .limit(1)
+        .maybeSingle();
+
+      if (existente?.id) {
+        return { existe: true, nome: existente.nome || null };
+      }
+    } catch (errFallback) {
+      console.warn('Aviso no fallback de verificação de cliente por telefone:', errFallback);
+    }
+
+    return { existe: false };
+  },
+
+  /**
    * Autenticação direta por Telefone/WhatsApp e Senha
    */
   async autenticarPorTelefone(
@@ -54,13 +130,13 @@ export const ClienteCatalogoService = {
     senha: string
   ): Promise<{ sucesso: boolean; cliente?: Cliente; erro?: string; precisaDefinirSenha?: boolean }> {
     try {
-      const telDigitos = telefone.replace(/\D/g, '');
-      if (telDigitos.length < 10) {
+      const telNacional = extrairDigitosTelefoneNacional(telefone);
+      if (telNacional.length < 10) {
         return { sucesso: false, erro: 'Informe um número de celular válido com DDD (mínimo 10 dígitos).' };
       }
 
-      const telDDI = normalizarTelefoneComDDI(telefone);
-      const telSemDDI = telDDI.startsWith('55') ? telDDI.slice(2) : telDDI;
+      const telDDI = normalizarTelefoneComDDI(telNacional);
+      const telSemDDI = extrairDigitosTelefoneNacional(telDDI);
 
       const saltDDI = `${lojaId}:${telDDI}`;
       const saltSemDDI = `${lojaId}:${telSemDDI}`;
@@ -138,7 +214,7 @@ export const ClienteCatalogoService = {
     endereco: DadosCadastroEndereco
   ): Promise<{ sucesso: boolean; cliente?: Cliente; erro?: string; jaCadastrado?: boolean }> {
     try {
-      const telDigitos = identificacao.telefone.replace(/\D/g, '');
+      const telDigitos = extrairDigitosTelefoneNacional(identificacao.telefone);
       const cepLimpo = endereco.cep.replace(/\D/g, '');
 
       if (!identificacao.nome.trim()) {
@@ -157,22 +233,15 @@ export const ClienteCatalogoService = {
         return { sucesso: false, erro: 'Por favor, preencha todos os campos obrigatórios do endereço.' };
       }
 
-      const telDDI = normalizarTelefoneComDDI(identificacao.telefone);
-      const telSemDDI = telDDI.startsWith('55') ? telDDI.slice(2) : telDDI;
+      const telDDI = normalizarTelefoneComDDI(telDigitos);
 
       // 1. Regra de Chave Única: Bloquear tentativas de cadastro com número já existente
-      const { data: existente } = await supabase
-        .from('clientes')
-        .select('id, nome, telefone, whatsapp')
-        .eq('loja_id', lojaId)
-        .or(`telefone.eq.${telDDI},whatsapp.eq.${telDDI},telefone.eq.${telSemDDI},whatsapp.eq.${telSemDDI}`)
-        .limit(1)
-        .maybeSingle();
+      const verificacaoExistente = await this.verificarClienteExistentePorTelefone(lojaId, telDDI);
 
-      if (existente?.id) {
+      if (verificacaoExistente.existe) {
         return {
           sucesso: false,
-          erro: `O celular informado já possui cadastro na loja (${existente.nome || 'Cliente'}). Por favor, clique em "Entrar" com sua senha ou solicite redefinição.`,
+          erro: `O celular informado já possui cadastro na loja (${verificacaoExistente.nome || 'Cliente'}). Por favor, clique em "Entrar" com sua senha ou solicite redefinição.`,
           jaCadastrado: true
         };
       }
@@ -244,8 +313,15 @@ export const ClienteCatalogoService = {
 
       return { sucesso: true, cliente: clienteSalvo };
     } catch (err: any) {
+      if (err?.code === '23505') {
+        return {
+          sucesso: false,
+          jaCadastrado: true,
+          erro: 'O celular informado já possui cadastro na loja. Por favor, clique em "Entrar" com sua senha.'
+        };
+      }
       console.error('Erro ao cadastrar cliente no catálogo:', err);
-      return { sucesso: false, erro: err.message || 'Erro ao registrar cadastro. Tente novamente.' };
+      return { sucesso: false, erro: 'Erro ao registrar cadastro. Tente novamente.' };
     }
   },
 

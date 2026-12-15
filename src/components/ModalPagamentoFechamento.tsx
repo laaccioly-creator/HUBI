@@ -33,6 +33,7 @@ import { formatarMoeda, formatarValorBRL } from '../utils/formatters';
 import { ehPedidoExclusivoServico } from '../utils/statusPedidoUtils';
 import { ModalDefinirEnvio } from './pedidos/ModalDefinirEnvio';
 import { ShippingOrchestrator } from '../services/shippingOrchestrator';
+import { EstoquePedidoService, STATUS_QUE_BAIXAM_ESTOQUE } from '../services/estoquePedidoService';
 
 interface MoneyInputProps {
   valor: number;
@@ -1010,6 +1011,23 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
         .single();
 
       if (erroUpd) throw erroUpd;
+
+      const statusEfetivo = String(pedUpd?.status || payloadUpdate.status || pedido.status || '');
+      if (lojaIdEfetivo && STATUS_QUE_BAIXAM_ESTOQUE.includes(statusEfetivo) && pedUpd?.estoque_baixado !== true) {
+        try {
+          const resBaixa = await EstoquePedidoService.baixarEstoquePedido({
+            pedidoId: pedido.id,
+            lojaId: lojaIdEfetivo,
+            usuarioId: usuario?.id || null,
+            itens: (pedUpd as any)?.itens || pedido.itens || pedido.itens_pedido
+          });
+          if (resBaixa.estoqueBaixado && pedUpd) {
+            (pedUpd as any).estoque_baixado = true;
+          }
+        } catch (errBaixaEst) {
+          console.warn('Aviso ao baixar estoque no recebimento do pedido:', errBaixaEst);
+        }
+      }
 
       // 3. Atualizar saldo devedor do cliente e auditoria contábil
       const totalAbatimentoFiado = linhasAtivas

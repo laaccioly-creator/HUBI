@@ -15,8 +15,27 @@ import { UberDirectService } from './uberDirectService';
 import { MelhorEnvioService } from './melhorEnvioService';
 import { isUuidValido } from './syncService';
 import { normalizarTexto, calcularDistanciaKm, obterCoordenadasPorCepOuEndereco } from '../utils/geoUtils';
+import { EstoquePedidoService, STATUS_QUE_BAIXAM_ESTOQUE } from './estoquePedidoService';
 
 export class ShippingOrchestrator {
+  private static async garantirBaixaEstoqueSeNecessario(
+    pedidoId: string,
+    lojaId?: string | null,
+    statusDestino?: string | null,
+    usuarioId?: string | null
+  ): Promise<void> {
+    if (!pedidoId || !lojaId || !statusDestino) return;
+    if (!STATUS_QUE_BAIXAM_ESTOQUE.includes(statusDestino)) return;
+    try {
+      await EstoquePedidoService.baixarEstoquePedido({
+        pedidoId,
+        lojaId,
+        usuarioId: usuarioId || null
+      });
+    } catch (errEst) {
+      console.warn('[ShippingOrchestrator] Aviso ao garantir baixa de estoque:', errEst);
+    }
+  }
   /**
    * Busca a configuração de frete ativa para a loja
    */
@@ -1065,6 +1084,8 @@ export class ShippingOrchestrator {
       throw new Error(`Falha ao persistir status enviado no pedido: ${errUpdateUber.message}`);
     }
 
+    await this.garantirBaixaEstoqueSeNecessario(pedido.id, loja.id, statusDestinoUber, usuarioId);
+
     // Auditoria de despacho em historico_pedidos
     try {
       await supabase.from('historico_pedidos').insert({
@@ -1149,6 +1170,8 @@ export class ShippingOrchestrator {
         })
         .eq('id', pedido.id);
 
+      await this.garantirBaixaEstoqueSeNecessario(pedido.id, loja.id, statusDestinoME, usuarioId);
+
       // Auditoria de despacho em historico_pedidos
       const codRast = resultado.codigo_rastreio || pedido.codigo_rastreio || 'Gerado';
       const transpNome = resultado.transportadora || (pedido as any)?.nome_transportadora || 'Melhor Envio';
@@ -1220,6 +1243,7 @@ export class ShippingOrchestrator {
     // Auditoria de despacho em historico_pedidos
     try {
       const { data: pedAtual } = await supabase.from('pedidos').select('loja_id, status').eq('id', pedidoId).maybeSingle();
+      await this.garantirBaixaEstoqueSeNecessario(pedidoId, pedAtual?.loja_id, statusDestinoProprio, usuarioId);
       if (pedAtual?.loja_id) {
         await supabase.from('historico_pedidos').insert({
           loja_id: pedAtual.loja_id,
@@ -1278,6 +1302,7 @@ export class ShippingOrchestrator {
     // Auditoria de despacho em historico_pedidos
     try {
       const { data: pedAtual } = await supabase.from('pedidos').select('loja_id, status').eq('id', pedidoId).maybeSingle();
+      await this.garantirBaixaEstoqueSeNecessario(pedidoId, pedAtual?.loja_id, statusDestinoManual, usuarioLojaId);
       if (pedAtual?.loja_id) {
         await supabase.from('historico_pedidos').insert({
           loja_id: pedAtual.loja_id,
@@ -1339,6 +1364,13 @@ export class ShippingOrchestrator {
       })
       .eq('id', pedidoId);
 
+    await this.garantirBaixaEstoqueSeNecessario(
+      pedidoId,
+      pedDbDesp?.loja_id,
+      'concluido',
+      dadosDespacho.despachado_por
+    );
+
     // Auditoria em historico_pedidos
     try {
       if (pedDbDesp?.loja_id) {
@@ -1389,6 +1421,13 @@ export class ShippingOrchestrator {
         atualizado_em: agora
       })
       .eq('id', pedidoId);
+
+    await this.garantirBaixaEstoqueSeNecessario(
+      pedidoId,
+      pedDbConc?.loja_id,
+      'concluido',
+      usuarioLojaId
+    );
 
     // Auditoria em historico_pedidos
     try {
@@ -2012,6 +2051,7 @@ export class ShippingOrchestrator {
     // Auditoria de despacho em historico_pedidos
     try {
       const { data: pedAtual } = await supabase.from('pedidos').select('loja_id, status').eq('id', pedidoId).maybeSingle();
+      await this.garantirBaixaEstoqueSeNecessario(pedidoId, pedAtual?.loja_id, statusDestinoTransp, dados.usuarioId);
       if (pedAtual?.loja_id) {
         const modo = dados.tipoOperacao === 'transportadora'
           ? `Transportadora (${dados.nomeTransportadora || 'Manual'})`
@@ -2286,6 +2326,8 @@ export class ShippingOrchestrator {
       console.error('[ShippingOrchestrator] Erro ao atualizar pedido:', errPed);
       throw new Error(`Erro ao atualizar pedido: ${errPed.message}`);
     }
+
+    await this.garantirBaixaEstoqueSeNecessario(pedidoId, pedAtual?.loja_id, statusDestinoEnvio, usuarioId);
 
     // Registrar no histórico se frete foi alterado em pedido já liquidado/pago (preservando custo operacional)
     if (pedidoJaPago && pedAtual?.loja_id && Math.abs(valorFrete - Number(pedAtual.valor_frete || 0)) > 0.001) {

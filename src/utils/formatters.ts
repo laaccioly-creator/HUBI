@@ -94,24 +94,55 @@ export const formatarDataHora = (dataIso?: string | null): string => {
 };
 
 /**
+ * Extrai os dígitos nacionais do telefone brasileiro (10 ou 11 dígitos),
+ * removendo DDI 55 único ou duplicado (ex.: 5585999997000 -> 85999997000)
+ * antes de aplicar a máscara ou truncamento em 11 dígitos.
+ */
+export const extrairDigitosTelefoneNacional = (valor?: string | null): string => {
+  if (!valor) return '';
+  let digits = String(valor).replace(/\D/g, '');
+  if (!digits) return '';
+
+  while (digits.startsWith('5555') && digits.length >= 12) {
+    digits = digits.slice(2);
+  }
+
+  if (digits.startsWith('55') && (digits.length === 12 || digits.length === 13)) {
+    digits = digits.slice(2);
+  }
+
+  return digits.slice(0, 11);
+};
+
+/**
  * Normaliza número de telefone armazenando apenas dígitos com DDI 55 (ex: 5585997374372)
  */
 export const normalizarTelefoneComDDI = (tel?: string | null): string => {
   if (!tel) return '';
-  const digits = tel.replace(/\D/g, '');
+  let digits = String(tel).replace(/\D/g, '');
   if (!digits) return '';
+
+  while (digits.startsWith('5555') && digits.length >= 12) {
+    digits = digits.slice(2);
+  }
+
   if (digits.startsWith('55') && (digits.length === 12 || digits.length === 13)) {
     return digits;
   }
+
   if (digits.length === 10 || digits.length === 11) {
-    return `55${digits}`;
+    return digits.startsWith('55') ? digits : `55${digits}`;
   }
+
   return digits;
 };
 
 export const formatarTelefone = (tel?: string | null): string => {
   if (!tel) return '';
-  const digits = tel.replace(/\D/g, '');
+  let digits = String(tel).replace(/\D/g, '');
+  while (digits.startsWith('5555') && digits.length >= 12) {
+    digits = digits.slice(2);
+  }
   if (digits.length === 13 && digits.startsWith('55')) {
     return `+55 (${digits.slice(2, 4)}) ${digits.slice(4, 9)}-${digits.slice(9)}`;
   }
@@ -136,10 +167,11 @@ export const gerarEmailSintetico = (telefone: string): string => {
 };
 
 /**
- * Aplica máscara dinâmica de telefone/celular: (99) 99999-9999 ou (99) 9999-9999
+ * Aplica máscara dinâmica de telefone/celular: (99) 99999-9999 ou (99) 9999-9999,
+ * removendo DDI 55 inicial/duplicado antes de limitar aos 11 dígitos nacionais.
  */
 export const formatarTelefoneInput = (valor: string): string => {
-  const digits = valor.replace(/\D/g, '').slice(0, 11);
+  const digits = extrairDigitosTelefoneNacional(valor);
   if (digits.length <= 2) return digits.length > 0 ? `(${digits}` : '';
   if (digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
   if (digits.length <= 10) return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;

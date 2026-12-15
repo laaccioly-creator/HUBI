@@ -9,6 +9,7 @@ import { SELECT_PROFISSIONAL_PUBLICO } from '../lib/publicSelects';
 import { whatsappWalletService } from './whatsappWalletService';
 import { configuracoesPlataformaService } from './configuracoesPlataformaService';
 import { logger } from './loggerService';
+import { EstoquePedidoService } from './estoquePedidoService';
 import type {
   AgendamentoServico,
   ProfissionalHorario,
@@ -2519,6 +2520,12 @@ export const agendamentoService = {
                   })
                   .eq('id', pedidoId)
                   .eq('loja_id', lojaId);
+
+                await EstoquePedidoService.baixarEstoquePedido({
+                  pedidoId,
+                  lojaId,
+                  usuarioId: null
+                });
               }
             }
           }

@@ -1891,7 +1891,359 @@ export const catalogJevService = {
       };
     }
   },
+
+  /**
+   * Descobre e agrupa variações unitárias reais de mercado via Serper Shopping + Jev
+   * a partir do núcleo legível identificado na foto (ex.: sem volumetria nítida ou com ambiguidade).
+   * Bloqueia kits, multipacks, lotes e acessórios avulsos.
+   */
+  async buscarCandidatosReaisPorFoto(params: {
+    termoNucleo: string;
+    nomeCompleto?: string;
+    marca?: string;
+    categoriaSugerida?: string;
+    segmentoLoja?: string;
+    volumetriaNitida: boolean;
+    volumetriaDetectada?: string;
+    loja?: any;
+  }): Promise<CandidatoVariacaoFotoJev[]> {
+    const termoNucleo = (params.termoNucleo || '').trim();
+    if (!termoNucleo) return [];
+
+    // 1. Consulta real de mercado no Serper Shopping (via Edge Proxy)
+    const ofertasRaw = await buscarPrecosShoppingSerpApi(termoNucleo, params.loja, 30);
+    if (!ofertasRaw || ofertasRaw.length === 0) return [];
+
+    const nucleoNorm = normalizarSemAcentosRadar(termoNucleo);
+    const tokensNucleo = nucleoNorm
+      .split(/\s+/)
+      .filter((t) => t.length >= 3 && !['com', 'para', 'creme', 'spray', 'un', 'ml', 'gr'].includes(t));
+    const marcaNorm = normalizarSemAcentosRadar(params.marca || '');
+
+    // 2. Pré-filtro determinístico estrito (unitários, nacionais, sem kits/multipacks/acessórios)
+    const candidatasUnitarias = ofertasRaw.filter((oferta) => {
+      const preco = Number(oferta.preco) || 0;
+      const titulo = (oferta.titulo || '').trim();
+      if (preco <= 0 || !titulo) return false;
+      if (ehCompraInternacional(`${titulo} ${oferta.loja || ''} ${oferta.url || ''}`)) return false;
+      if (ehKitOuMultipackFoto(titulo, termoNucleo)) return false;
+      if (ehOfertaAcessorioIncompativel(termoNucleo, titulo)) return false;
+
+      const tituloNorm = normalizarSemAcentosRadar(titulo);
+      if (marcaNorm && marcaNorm.length >= 3 && !tituloNorm.includes(marcaNorm)) {
+        return false;
+      }
+
+      if (tokensNucleo.length > 0) {
+        const hits = tokensNucleo.filter((tok) => tituloNorm.includes(tok)).length;
+        const minimoHits = tokensNucleo.length === 1 ? 1 : Math.min(2, tokensNucleo.length);
+        if (hits < minimoHits) return false;
+      }
+      return true;
+    });
+
+    if (candidatasUnitarias.length === 0) return [];
+
+    // Seleciona até 16 ofertas diversas para auditoria semântica em lote pelo Jev
+    const selecionadasLote: Array<{ oferta: ItemShoppingSerpApi; idx: number; subtipo: string; vol?: string }> = [];
+    const contagemPorGrupoLote = new Map<string, number>();
+
+    for (let i = 0; i < candidatasUnitarias.length; i++) {
+      const oferta = candidatasUnitarias[i];
+      const subtipo = extrairSubtipoComercialFoto(oferta.titulo);
+      const vol = extrairVolumetriaCanonicaFoto(oferta.titulo);
+      const chaveGrupo = `${subtipo}|${vol || 'padrao'}`;
+      const atual = contagemPorGrupoLote.get(chaveGrupo) || 0;
+      if (atual < 3 && selecionadasLote.length < 16) {
+        selecionadasLote.push({ oferta, idx: i, subtipo, vol });
+        contagemPorGrupoLote.set(chaveGrupo, atual + 1);
+      }
+    }
+
+    if (selecionadasLote.length < 16) {
+      const jaIncluidos = new Set(selecionadasLote.map((s) => s.idx));
+      for (let i = 0; i < candidatasUnitarias.length && selecionadasLote.length < 16; i++) {
+        if (jaIncluidos.has(i)) continue;
+        const oferta = candidatasUnitarias[i];
+        selecionadasLote.push({
+          oferta,
+          idx: i,
+          subtipo: extrairSubtipoComercialFoto(oferta.titulo),
+          vol: extrairVolumetriaCanonicaFoto(oferta.titulo)
+        });
+      }
+    }
+
+    // 3. Auditoria em lote via Jev (typesafe-eval): unidade avulsa real x kit/lote/acessório
+    const aprovacaoJevMap = new Map<number, number>();
+    if (selecionadasLote.length > 0) {
+      const questions: Record<string, PerguntaTypeSafe> = {};
+      selecionadasLote.forEach((entry) => {
+        questions[`c_${entry.idx}`] = {
+          type: 'noul',
+          instructions: `Anúncio: "${entry.oferta.titulo}" (R$ ${entry.oferta.preco.toFixed(2)}). Trata-se de 1 (UMA) unidade avulsa real da mesma marca/linha de "${termoNucleo}"? Reprovar IMEDIATAMENTE (<=0.2) se for kit, combo, multipack, caixa fechada, leva 2+, fardo, lote ou acessório/brinde avulso.`
+        };
+      });
+
+      try {
+        const resJev = await typesafeService.avaliar(
+          {
+            termo_nucleo_embalagem: termoNucleo,
+            segmento: params.segmentoLoja || 'Varejo Geral',
+            diretriz: 'Aprovar exclusivamente vendas unitárias reais da marca/linha fotografada; bloquear kits, multipacks e acessórios.'
+          },
+          questions,
+          'jev-latest',
+          1400
+        );
+
+        if (resJev?.answers) {
+          selecionadasLote.forEach((entry) => {
+            const resp = resJev.answers[`c_${entry.idx}`];
+            if (resp?.type === 'noul' && typeof resp.noul === 'number') {
+              aprovacaoJevMap.set(entry.idx, resp.noul);
+            }
+          });
+        }
+      } catch (err) {
+        console.warn('[catalogJevService] Fallback determinístico nos candidatos de foto Jev:', (err as Error).message);
+      }
+    }
+
+    const ofertasAprovadas = candidatasUnitarias.filter((_oferta, idx) => {
+      if (!aprovacaoJevMap.has(idx)) return true;
+      return (aprovacaoJevMap.get(idx) ?? 0) >= LIMIAR_APROVACAO_JEV;
+    });
+
+    const baseAgrupamento = ofertasAprovadas.length > 0 ? ofertasAprovadas : candidatasUnitarias;
+
+    // 4. Agrupamento por variação real (${subtipo}|${volumetria})
+    const gruposMap = new Map<
+      string,
+      {
+        subtipo: string;
+        volumetria?: string;
+        ofertas: ItemShoppingSerpApi[];
+      }
+    >();
+
+    for (const oferta of baseAgrupamento) {
+      const subtipo = extrairSubtipoComercialFoto(oferta.titulo);
+      const volumetria = extrairVolumetriaCanonicaFoto(oferta.titulo);
+      const chave = `${subtipo}|${volumetria || 'sem_vol'}`;
+      const grupoAtual = gruposMap.get(chave) || { subtipo, volumetria, ofertas: [] };
+      grupoAtual.ofertas.push(oferta);
+      gruposMap.set(chave, grupoAtual);
+    }
+
+    const subtipoNucleo = extrairSubtipoComercialFoto(termoNucleo);
+    const volDetectadaCanonica = params.volumetriaDetectada
+      ? extrairVolumetriaCanonicaFoto(params.volumetriaDetectada)
+      : undefined;
+
+    const candidatosFinalizados: Array<CandidatoVariacaoFotoJev & { _prioridade: number }> = [];
+
+    for (const grupo of gruposMap.values()) {
+      // Deduplica por loja mantendo oferta mais fiel e competitiva
+      const mapaPorLoja = new Map<string, ItemShoppingSerpApi>();
+      for (const ofItem of grupo.ofertas) {
+        const lojaKey = (ofItem.loja || 'varejo').trim().toLowerCase();
+        const atual = mapaPorLoja.get(lojaKey);
+        if (!atual || ofItem.preco < atual.preco) {
+          mapaPorLoja.set(lojaKey, ofItem);
+        }
+      }
+
+      let ofertasGrupo = Array.from(mapaPorLoja.values());
+      if (ofertasGrupo.length >= 3) {
+        const medBruta = calcularMedianaPrecosFoto(ofertasGrupo.map((o) => o.preco));
+        const filtradas = ofertasGrupo.filter((o) => o.preco >= medBruta * 0.45 && o.preco <= medBruta * 1.85);
+        if (filtradas.length > 0) ofertasGrupo = filtradas;
+      } else if (ofertasGrupo.length === 2) {
+        const maior = Math.max(...ofertasGrupo.map((o) => o.preco));
+        const filtradas = ofertasGrupo.filter((o) => o.preco >= maior * 0.30 && o.preco <= maior * 2.50);
+        if (filtradas.length > 0) ofertasGrupo = filtradas;
+      }
+
+      ofertasGrupo.sort((a, b) => a.preco - b.preco);
+      const precos = ofertasGrupo.map((o) => o.preco).filter((p) => p > 0);
+      if (precos.length === 0) continue;
+
+      const precoMediana = calcularMedianaPrecosFoto(precos);
+      const menorPreco = Number(precos[0].toFixed(2));
+      const maiorPreco = Number(precos[precos.length - 1].toFixed(2));
+
+      // Seleciona o título mais limpo e representativo
+      const melhorTituloRaw =
+        [...ofertasGrupo]
+          .sort((a, b) => {
+            const lenA = a.titulo.length;
+            const lenB = b.titulo.length;
+            const idealA = lenA >= 18 && lenA <= 75 ? 0 : 1;
+            const idealB = lenB >= 18 && lenB <= 75 ? 0 : 1;
+            if (idealA !== idealB) return idealA - idealB;
+            return lenA - lenB;
+          })[0]?.titulo || termoNucleo;
+
+      let nomeLimpo = limparTituloComercialCandidato(melhorTituloRaw);
+      if (grupo.volumetria && !extrairVolumetriaCanonicaFoto(nomeLimpo)) {
+        nomeLimpo = `${nomeLimpo} ${grupo.volumetria}`.trim();
+      }
+
+      const precoMedFmt = precoMediana.toFixed(2).replace('.', ',');
+      const rotuloSubtipo = formatarRotuloSubtipoFoto(grupo.subtipo);
+      const partesDiferencial = [
+        grupo.volumetria || undefined,
+        rotuloSubtipo || undefined,
+        `~R$ ${precoMedFmt}`,
+        `${ofertasGrupo.length} ${ofertasGrupo.length === 1 ? 'loja' : 'lojas'}`
+      ].filter(Boolean);
+
+      let prioridade = ofertasGrupo.length * 10;
+      if (subtipoNucleo !== 'padrao' && grupo.subtipo === subtipoNucleo) {
+        prioridade += 100;
+      }
+      if (params.volumetriaNitida && volDetectadaCanonica && grupo.volumetria === volDetectadaCanonica) {
+        prioridade += 80;
+      }
+      if (grupo.volumetria) {
+        prioridade += 15;
+      }
+
+      candidatosFinalizados.push({
+        nome: nomeLimpo,
+        diferencial: partesDiferencial.join(' • '),
+        volumetria: grupo.volumetria,
+        tipo_unidade: 'un',
+        precoMediana,
+        menorPreco,
+        maiorPreco,
+        quantidadeOfertas: ofertasGrupo.length,
+        itensRadar: ofertasGrupo,
+        categoriaSugerida: params.categoriaSugerida,
+        _prioridade: prioridade
+      });
+    }
+
+    candidatosFinalizados.sort((a, b) => b._prioridade - a._prioridade);
+
+    return candidatosFinalizados
+      .slice(0, 5)
+      .map(({ _prioridade: _ignorado, ...cand }) => cand);
+  },
 };
+
+export interface CandidatoVariacaoFotoJev {
+  nome: string;
+  diferencial: string;
+  volumetria?: string;
+  tipo_unidade: string;
+  precoMediana: number;
+  menorPreco: number;
+  maiorPreco: number;
+  quantidadeOfertas: number;
+  itensRadar: ItemShoppingSerpApi[];
+  categoriaSugerida?: string;
+  descricaoCurta?: string;
+}
+
+function ehKitOuMultipackFoto(titulo: string, termoBase: string): boolean {
+  if (ehOfertaKitOuLote(termoBase, titulo)) return true;
+  const titNorm = normalizarSemAcentosRadar(titulo);
+  const baseNorm = normalizarSemAcentosRadar(termoBase);
+  if (/\b(?:kit|combo|lote|pack|fardo|dupla|trio|atacado)\b/i.test(titNorm) && !/\b(?:kit|combo)\b/i.test(baseNorm)) {
+    return true;
+  }
+  if (/\b(?:leve|c\/|com)\s*\d+\s*(?:un|unid|unidades|potes|frascos|bisnagas|tubos|pecas|itens|g|ml)?\b/i.test(titNorm)) {
+    const matchQtd = titNorm.match(/\b(?:leve|c\/|com)\s*(\d+)/i);
+    if (matchQtd && Number(matchQtd[1]) >= 2 && Number(matchQtd[1]) <= 99) {
+      return true;
+    }
+  }
+  if (/\b\d+\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:g|gr|kg|ml|l|un|caps)?\b/i.test(titNorm)) {
+    return true;
+  }
+  if (/\b(?:[2-9]|1[0-9]|2[0-4])\s*(?:un|unid|unidades|potes|frascos|bisnagas|tubos|pecas)\b/i.test(titNorm)) {
+    return true;
+  }
+  return false;
+}
+
+function extrairVolumetriaCanonicaFoto(texto: string): string | undefined {
+  const m = (texto || '').match(/\b(\d+(?:[.,]\d+)?)\s*(ml|g|gr|kg|mg|l|lt|litro|litros|gb|tb|caps|un|unid|unidades)\b/i);
+  if (!m) return undefined;
+  const num = m[1].replace(',', '.');
+  let un = m[2].toLowerCase();
+  if (un === 'gr') un = 'g';
+  if (un === 'lt' || un === 'litro' || un === 'litros' || un === 'l') un = 'L';
+  if (un === 'gb' || un === 'tb') un = un.toUpperCase();
+  if (un === 'unid' || un === 'unidades') un = 'un';
+  if (un === 'caps') un = 'caps';
+  return `${num}${un}`;
+}
+
+function extrairSubtipoComercialFoto(titulo: string): string {
+  const t = normalizarSemAcentosRadar(titulo);
+  if (t.includes('desodorante')) {
+    if (t.includes('creme')) return 'desodorante_creme';
+    if (t.includes('roll on') || t.includes('roll-on') || t.includes('rollon')) return 'desodorante_roll_on';
+    if (t.includes('aerosol') || t.includes('aerossol')) return 'desodorante_aerosol';
+    if (t.includes('spray')) return 'desodorante_spray';
+    return 'desodorante';
+  }
+  if (t.includes('hidratante')) return 'hidratante';
+  if (t.includes('sabonete')) return 'sabonete';
+  if (t.includes('shampoo')) return 'shampoo';
+  if (t.includes('condicionador')) return 'condicionador';
+  if (t.includes('protetor solar') || t.includes('bloqueador solar')) return 'protetor_solar';
+  if (t.includes('mascara')) return 'mascara';
+  if (t.includes('locao')) return 'locao';
+  if (t.includes('oleo')) return 'oleo';
+  if (t.includes('gel')) return 'gel';
+  if (t.includes('refil')) return 'refil';
+  if (t.includes('creme')) return 'creme';
+  return 'padrao';
+}
+
+function formatarRotuloSubtipoFoto(subtipo: string): string {
+  const mapa: Record<string, string> = {
+    desodorante_creme: 'Desodorante Creme',
+    desodorante_roll_on: 'Desodorante Roll-On',
+    desodorante_aerosol: 'Desodorante Aerosol',
+    desodorante_spray: 'Desodorante Spray',
+    desodorante: 'Desodorante',
+    hidratante: 'Hidratante',
+    sabonete: 'Sabonete',
+    shampoo: 'Shampoo',
+    condicionador: 'Condicionador',
+    protetor_solar: 'Protetor Solar',
+    mascara: 'Máscara',
+    locao: 'Loção',
+    oleo: 'Óleo',
+    gel: 'Gel',
+    refil: 'Refil',
+    creme: 'Creme'
+  };
+  return mapa[subtipo] || '';
+}
+
+function limparTituloComercialCandidato(titulo: string): string {
+  let limpo = (titulo || '')
+    .replace(/\b(?:original|lacrado|novo|pronta\s+entrega|envio\s+imediato|nota\s+fiscal|nf-e|oferta|promocao|promoção|barato|liquidação)\b/gi, ' ')
+    .replace(/[|•–—]+\s*.*$/g, (match) => (match.length > 18 ? '' : match))
+    .replace(/\s+/g, ' ')
+    .trim();
+  limpo = limpo.replace(/[-–—|/,\s]+$/, '').trim();
+  return limpo || (titulo || '').trim();
+}
+
+function calcularMedianaPrecosFoto(precos: number[]): number {
+  const ord = [...precos].filter((p) => p > 0).sort((a, b) => a - b);
+  if (ord.length === 0) return 0;
+  const meio = Math.floor(ord.length / 2);
+  const val = ord.length % 2 === 0 ? (ord[meio - 1] + ord[meio]) / 2 : ord[meio];
+  return Number(val.toFixed(2));
+}
 
 export const LIMIAR_CONFIANCA_EAN_JEV = 0.85;
 

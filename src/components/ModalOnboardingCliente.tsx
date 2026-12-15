@@ -16,10 +16,14 @@ import {
   EyeOff,
   ShoppingBag
 } from 'lucide-react';
-import { supabase } from '../lib/supabase';
 import { Cliente } from '../types';
 import { ClienteCatalogoService, DadosCadastroIdentificacao, DadosCadastroEndereco } from '../services/clienteCatalogoService';
-import { formatarTelefoneInput, formatarTelefone, normalizarTelefoneComDDI } from '../utils/formatters';
+import {
+  extrairDigitosTelefoneNacional,
+  formatarTelefoneInput,
+  formatarTelefone,
+  normalizarTelefoneComDDI
+} from '../utils/formatters';
 
 interface ModalOnboardingClienteProps {
   isOpen: boolean;
@@ -120,15 +124,6 @@ export const ModalOnboardingCliente: React.FC<ModalOnboardingClienteProps> = ({
   }, [isOpen, onClose, emFluxoCadastroAtivo, bloqueioObrigatorio]);
 
   if (!isOpen) return null;
-
-  // Formatação dinâmica do Celular / WhatsApp: (00) 00000-0000
-  const formatarTelefone = (valor: string) => {
-    const limpo = valor.replace(/\D/g, '').slice(0, 11);
-    if (limpo.length <= 2) return limpo;
-    if (limpo.length <= 6) return `(${limpo.slice(0, 2)}) ${limpo.slice(2)}`;
-    if (limpo.length <= 10) return `(${limpo.slice(0, 2)}) ${limpo.slice(2, 6)}-${limpo.slice(6)}`;
-    return `(${limpo.slice(0, 2)}) ${limpo.slice(2, 7)}-${limpo.slice(7, 11)}`;
-  };
 
   // Formatação de CEP: 00000-000
   const formatarCep = (valor: string) => {
@@ -232,7 +227,7 @@ export const ModalOnboardingCliente: React.FC<ModalOnboardingClienteProps> = ({
       setErro('Por favor, informe seu nome completo.');
       return;
     }
-    const telDigitos = telefone.replace(/\D/g, '');
+    const telDigitos = extrairDigitosTelefoneNacional(telefone);
     if (telDigitos.length < 10) {
       setErro('Informe um celular válido com DDD (mínimo 10 dígitos).');
       return;
@@ -244,19 +239,10 @@ export const ModalOnboardingCliente: React.FC<ModalOnboardingClienteProps> = ({
 
     try {
       setCarregando(true);
-      const telDDI = normalizarTelefoneComDDI(telefone);
-      const telSemDDI = telDDI.startsWith('55') ? telDDI.slice(2) : telDDI;
+      const existente = await ClienteCatalogoService.verificarClienteExistentePorTelefone(lojaId, telefone);
 
-      const { data: existente } = await supabase
-        .from('clientes')
-        .select('id, nome')
-        .eq('loja_id', lojaId)
-        .or(`telefone.eq.${telDDI},whatsapp.eq.${telDDI},telefone.eq.${telSemDDI},whatsapp.eq.${telSemDDI}`)
-        .limit(1)
-        .maybeSingle();
-
-      if (existente?.id) {
-        setErro(`O celular ${formatarTelefone(telefone)} já possui cadastro na loja (${existente.nome || 'Cliente'}). Por favor, acesse com sua senha.`);
+      if (existente.existe) {
+        setErro(`O celular ${formatarTelefone(normalizarTelefoneComDDI(telefone))} já possui cadastro na loja (${existente.nome || 'Cliente'}). Por favor, acesse com sua senha.`);
         setAvisoJaCadastrado(true);
         return;
       }
@@ -289,7 +275,7 @@ export const ModalOnboardingCliente: React.FC<ModalOnboardingClienteProps> = ({
       setCarregando(true);
       const dadosIdentificacao: DadosCadastroIdentificacao = {
         nome: nome.trim(),
-        telefone: telefone.replace(/\D/g, ''),
+        telefone: normalizarTelefoneComDDI(telefone),
         senha: senha.trim()
       };
 
@@ -326,7 +312,7 @@ export const ModalOnboardingCliente: React.FC<ModalOnboardingClienteProps> = ({
     e.preventDefault();
     setErro(null);
 
-    const telLimpo = loginTelefone.replace(/\D/g, '');
+    const telLimpo = extrairDigitosTelefoneNacional(loginTelefone);
     if (telLimpo.length < 10) {
       setErro('Informe seu número de celular com DDD.');
       return;
@@ -338,7 +324,11 @@ export const ModalOnboardingCliente: React.FC<ModalOnboardingClienteProps> = ({
 
     try {
       setCarregando(true);
-      const res = await ClienteCatalogoService.autenticarPorTelefone(lojaId, telLimpo, loginSenha);
+      const res = await ClienteCatalogoService.autenticarPorTelefone(
+        lojaId,
+        normalizarTelefoneComDDI(telLimpo),
+        loginSenha
+      );
 
       if (!res.sucesso || !res.cliente) {
         setErro(res.erro || 'Telefone ou senha inválidos.');
@@ -431,7 +421,7 @@ export const ModalOnboardingCliente: React.FC<ModalOnboardingClienteProps> = ({
               <button
                 type="button"
                 onClick={() => {
-                  setLoginTelefone(telefone);
+                  setLoginTelefone(formatarTelefoneInput(telefone));
                   setLoginSenha('');
                   setErro(null);
                   setAvisoJaCadastrado(false);
