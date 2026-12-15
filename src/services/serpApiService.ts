@@ -399,7 +399,20 @@ export const montarQueryFotoServico = (
  */
 export const limparTermoParaBuscaGoogle = (termo: string): string => {
   if (!termo) return '';
-  return String(termo).replace(/\s+/g, ' ').trim();
+  return String(termo)
+    .split(/\s*[|•–—]\s*/)[0]
+    .replace(
+      /\s+-\s+(?:com\s+(?:o\s+)?menor\s+pre[cç]o|menor\s+pre[cç]o|melhor\s+pre[cç]o|oferta|promo|envio|pronta|frete\s+gr[aá]tis|desconto).*$/i,
+      ''
+    )
+    .replace(
+      /\b(?:com\s+(?:o\s+)?menor\s+pre[cç]o|com\s+(?:o\s+)?melhor\s+pre[cç]o|menor\s+pre[cç]o|melhor\s+pre[cç]o|pre[cç]o\s+baixo|mais\s+barato|frete\s+gr[aá]tis|envio\s+imediato|pronta\s+entrega|compre\s+online)\b/gi,
+      ' '
+    )
+    .replace(/\b(?:oferta|promo[cç][aã]o|promocional|barato|desconto|liquida[cç][aã]o)\b/gi, ' ')
+    .replace(/\s+[-–—/|,;:]+\s*$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
 };
 
 /**

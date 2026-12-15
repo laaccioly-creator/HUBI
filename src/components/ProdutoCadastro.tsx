@@ -162,7 +162,11 @@ import {
   ehOfertaKitOuMultipack,
   extrairTermoPrincipalProduto
 } from '../services/serpApiService';
-import { catalogJevService, limparTermoBuscaComercial } from '../services/catalogJevService';
+import {
+  catalogJevService,
+  limparTermoBuscaComercial,
+  sanitizarNomeComercialProduto
+} from '../services/catalogJevService';
 import {
   comprimirFotoProduto,
   gerarPayloadBase64IA,
@@ -2947,11 +2951,14 @@ export const ProdutoCadastro: React.FC = () => {
     const devePreservarNome = opcoes?.preservarNome ?? (nomeExistente.length > 0);
 
     // Só preenche o Nome do Produto se o campo estiver completamente vazio
-    if (!devePreservarNome && !nomeExistente && dadosSugeridos.nome) {
-      setNome(dadosSugeridos.nome);
+    const nomeSugeridoLimpo = dadosSugeridos.nome
+      ? sanitizarNomeComercialProduto(dadosSugeridos.nome)
+      : '';
+    if (!devePreservarNome && !nomeExistente && nomeSugeridoLimpo) {
+      setNome(nomeSugeridoLimpo);
     }
 
-    const nomeReferenciaPrincipal = nomeExistente || dadosSugeridos.nome || '';
+    const nomeReferenciaPrincipal = nomeExistente || nomeSugeridoLimpo || '';
 
     if (dadosSugeridos.descricao && !opcoes?.preservarDescricao) {
       setDescricao(dadosSugeridos.descricao);
@@ -3042,7 +3049,7 @@ export const ProdutoCadastro: React.FC = () => {
     // Salvar dados de concorrentes e mercado identificados pela IA em memória e cache compartilhado
     if (dadosSugeridos.dados_mercado) {
       setDadosMercado(dadosSugeridos.dados_mercado);
-      const nomeCacheAplicado = (nomeExistente || dadosSugeridos.nome || '').trim();
+      const nomeCacheAplicado = (nomeExistente || nomeSugeridoLimpo || '').trim();
       if (nomeCacheAplicado && dadosSugeridos.dados_mercado.totalPesquisados > 0) {
         salvarCacheRadarMercado(nomeCacheAplicado, dadosSugeridos.dados_mercado, { tipoItem });
       }
@@ -3150,7 +3157,9 @@ export const ProdutoCadastro: React.FC = () => {
               : dadosSugeridos;
 
           if (Array.isArray(dadosAplicar.itens_radar) && dadosAplicar.itens_radar.length > 0) {
-            const nomeFinalAplicado = (nome.trim() || dadosAplicar.nome || '').trim();
+            const nomeFinalAplicado = sanitizarNomeComercialProduto(
+              (nome.trim() || dadosAplicar.nome || '').trim()
+            );
             const volumetriaFoto =
               tipoItem === 'produto' ? extrairVolumetriaDoNome(nomeFinalAplicado) || undefined : undefined;
             const dadosRadarCache = construirDadosMercadoDeItensRadar({
@@ -7114,7 +7123,7 @@ export const ProdutoCadastro: React.FC = () => {
           setModalFotosInternetAberto(false);
           setNomeBuscaFotosOverride(null);
         }}
-        nomeInicial={nomeBuscaFotosOverride || nome}
+        nomeInicial={sanitizarNomeComercialProduto(nomeBuscaFotosOverride || nome)}
         codigoBarrasInicial={tipoItem === 'produto' ? codigoBarras : ''}
         fotosAtuaisCount={fotosUrls.length}
         maxFotos={7}
@@ -7226,9 +7235,10 @@ export const ProdutoCadastro: React.FC = () => {
         onSelecionarOpcao={(opcaoEscolhida) => {
           void (async () => {
             medidaJaPerguntadaRef.current = true;
-            const nomeHigienizado =
+            const nomeHigienizado = sanitizarNomeComercialProduto(
               limparTermoBuscaComercial(opcaoEscolhida.nome, { paraTituloCandidato: true }) ||
-              opcaoEscolhida.nome;
+                opcaoEscolhida.nome
+            );
             const nomeRadarOpcao = (nome.trim() || nomeHigienizado || '').trim();
             const volumetriaOpcao =
               tipoItem === 'produto' ? extrairVolumetriaDoNome(nomeRadarOpcao) || undefined : undefined;

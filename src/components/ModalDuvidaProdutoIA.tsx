@@ -159,11 +159,11 @@ export const ModalDuvidaProdutoIA: React.FC<ModalDuvidaProdutoIAProps> = ({
 
                   {/* Informações da Opção */}
                   <div className="space-y-1.5 flex-1 min-w-0">
-                    <div className="flex items-center gap-2 flex-wrap">
-                      <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-teal-500/20 text-teal-300 border border-teal-500/40 text-xs font-black flex items-center justify-center shrink-0">
+                    <div className="flex items-start gap-2">
+                      <span className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-teal-500/20 text-teal-300 border border-teal-500/40 text-xs font-black flex items-center justify-center shrink-0 mt-0.5">
                         {idx + 1}
                       </span>
-                      <h4 className="font-bold text-xs sm:text-sm text-slate-100 group-hover:text-teal-300 transition truncate">
+                      <h4 className="font-bold text-xs sm:text-sm text-slate-100 group-hover:text-teal-300 transition leading-snug break-words">
                         {opcao.nome}
                       </h4>
                     </div>

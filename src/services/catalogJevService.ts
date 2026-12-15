@@ -404,6 +404,20 @@ export function calcularScoreEstritoModeloJev(
       motivo: 'medida/volumetria explícita contraditória'
     };
   }
+  if (possuiFatorOuGraduacaoContraditoria(originalLower, candidatoLower)) {
+    return {
+      score: 0,
+      penalizado: true,
+      motivo: 'fator/graduação (ex: FPS/SPF) divergente'
+    };
+  }
+  if (ehAmostraOuMiniaturaIncompativel(originalLower, candidatoLower)) {
+    return {
+      score: 0,
+      penalizado: true,
+      motivo: 'amostra/miniatura incompatível com embalagem padrão'
+    };
+  }
 
   // 3. Sanitização do título do candidato:
   // Remove SKUs numéricos, voltagem, unidades e especificações técnicas sem penalizar o score
@@ -594,6 +608,12 @@ export function preFiltrarOfertasSerperLocalmente(
       return false;
     }
     if (possuiCapacidadeDigitalIncompativel(termoPrincipal, oferta.titulo || '')) {
+      return false;
+    }
+    if (possuiFatorOuGraduacaoContraditoria(termoPrincipal, oferta.titulo || '')) {
+      return false;
+    }
+    if (ehAmostraOuMiniaturaIncompativel(termoPrincipal, oferta.titulo || '')) {
       return false;
     }
     return true;
@@ -1272,6 +1292,12 @@ export const catalogJevService = {
     if (!fotos || fotos.length === 0) return [];
 
     const ehServico = tipoItem === 'servico';
+    const fatoresRefFoto = !ehServico ? extrairFatoresProtecaoTexto(termo) : [];
+    const tokensSublinhaFoto = !ehServico
+      ? normalizarSemAcentosRadar(termo)
+          .split(/\s+/)
+          .filter((t) => t.includes('-') || (t.length >= 4 && !/^(?:para|com|sem|uso|diario|ultra|fluido|creme|protetor|solar|facial)$/i.test(t)))
+      : [];
 
     // 1. Pré-pontuação determinística equilibrada
     const preAvaliadas = fotos.map((foto, idx) => {
@@ -1281,27 +1307,46 @@ export const catalogJevService = {
           foto,
           idx,
           scoreDeterministico: res.score,
-          bloqueadoServico: res.bloqueadoServico
+          bloqueadoServico: res.bloqueadoServico,
+          bloqueadoVariante: false
         };
+      }
+      const textoFotoCompleto = `${foto.titulo} ${foto.fonte || ''} ${foto.urlOriginal || ''}`;
+      const textoFotoTituloFonte = `${foto.titulo} ${foto.fonte || ''}`;
+      const bloqueadoVariante =
+        possuiFatorOuGraduacaoContraditoria(termo, textoFotoCompleto) ||
+        ehAmostraOuMiniaturaIncompativel(termo, textoFotoCompleto) ||
+        possuiMedidaExplicitaContraditoria(termo, textoFotoTituloFonte);
+      let scoreDet = calcularScoreEstritoModeloJev(termo, textoFotoTituloFonte).score;
+      if (!bloqueadoVariante) {
+        const textoFotoNorm = normalizarSemAcentosRadar(textoFotoCompleto);
+        const bateFator = fatoresRefFoto.length > 0 && fatoresRefFoto.some((f) => new RegExp(`\\b(?:fps|spf)\\s*${f}\\b`, 'i').test(textoFotoNorm));
+        const bateSublinha = tokensSublinhaFoto.some((tok) => textoFotoNorm.includes(tok));
+        if (bateFator || bateSublinha) {
+          scoreDet = Math.min(1, Number((scoreDet + 0.15).toFixed(2)));
+        }
+      } else {
+        scoreDet = 0;
       }
       return {
         foto,
         idx,
-        scoreDeterministico: calcularScoreEstritoModeloJev(termo, `${foto.titulo} ${foto.fonte || ''}`).score,
-        bloqueadoServico: false
+        scoreDeterministico: scoreDet,
+        bloqueadoServico: false,
+        bloqueadoVariante
       };
     });
 
     // Seleciona as candidatas viáveis para o JEV
     const candidatas = preAvaliadas
-      .filter(item => !item.bloqueadoServico && item.scoreDeterministico >= LIMIAR_APROVACAO_JEV)
+      .filter(item => !item.bloqueadoServico && !item.bloqueadoVariante && item.scoreDeterministico >= LIMIAR_APROVACAO_JEV)
       .slice(0, 20);
     const descartadasPorSufixo = preAvaliadas.filter(
-      item => item.bloqueadoServico || item.scoreDeterministico < 0.30
+      item => item.bloqueadoServico || item.bloqueadoVariante || item.scoreDeterministico < 0.30
     ).length;
 
     const aprovadasDeterministicasFortes = preAvaliadas.filter(
-      item => !item.bloqueadoServico && item.scoreDeterministico >= 0.70
+      item => !item.bloqueadoServico && !item.bloqueadoVariante && item.scoreDeterministico >= 0.70
     );
 
     const scoresJevMap = new Map<number, number>();
@@ -1312,7 +1357,7 @@ export const catalogJevService = {
           type: 'noul',
           instructions: ehServico
             ? `Foto: "${item.foto.titulo}" (Fonte: "${item.foto.fonte || ''}"). Retrata o serviço/procedimento "${termo}" sendo realizado em atendimento profissional ou resultado aplicado (ex: cabelo tratado, lavatório, aplicação no salão)? Penalizar fortemente se for embalagem, pote, frasco, kit de cosmético ou anúncio de loja virtual.`
-            : `Foto: "${item.foto.titulo}". Representa o produto "${termo}"? NÃO penalizar códigos SKU numéricos (ex: 1002110107), voltagens (Bivolt/110v/220v) ou velocidades/especificações técnicas. Penalizar apenas se for variante diferente (Plus, Pro, Max, Combo) ou peça/acessório avulso.`
+            : `Foto: "${item.foto.titulo}". Representa EXATAMENTE a embalagem/produto "${termo}"? REPROVAR IMEDIATAMENTE (<=0.2) se mostrar fator/graduação diferente (ex: FPS 60/70/30 quando pedido FPS 50), sublinha/versão divergente (Plus, Pro, Max, Combo), kit/lote, amostra ou peça avulsa.`
         };
       });
 
@@ -1352,8 +1397,8 @@ export const catalogJevService = {
     const aprovadas: Array<{ foto: FotoResultadoSerpApi; score: number }> = [];
 
     preAvaliadas.forEach((item) => {
-      // Descarta de imediato itens bloqueados (serviços) ou com penalização severa (< 30%)
-      if (item.bloqueadoServico || item.scoreDeterministico < 0.30) {
+      // Descarta de imediato itens bloqueados (serviços/variantes divergentes) ou com penalização severa (< 30%)
+      if (item.bloqueadoServico || item.bloqueadoVariante || item.scoreDeterministico < 0.30) {
         return;
       }
       const noulJev = scoresJevMap.get(item.idx);
@@ -1379,7 +1424,7 @@ export const catalogJevService = {
       const urlsPresentes = new Set(aprovadas.map(a => a.foto.urlOriginal || a.foto.urlThumbnail));
       // 1ª camada de preenchimento: fotos não bloqueadas com score >= 0.40
       const complementares = preAvaliadas
-        .filter(item => !item.bloqueadoServico && item.scoreDeterministico >= 0.40 && !urlsPresentes.has(item.foto.urlOriginal || item.foto.urlThumbnail))
+        .filter(item => !item.bloqueadoServico && !item.bloqueadoVariante && item.scoreDeterministico >= 0.40 && !urlsPresentes.has(item.foto.urlOriginal || item.foto.urlThumbnail))
         .sort((a, b) => b.scoreDeterministico - a.scoreDeterministico);
 
       for (const comp of complementares) {
@@ -1388,12 +1433,12 @@ export const catalogJevService = {
         urlsPresentes.add(comp.foto.urlOriginal || comp.foto.urlThumbnail);
       }
 
-      // 2ª camada de segurança: apenas itens não bloqueados
+      // 2ª camada de segurança: apenas itens não bloqueados e sem fator/variante divergente
       if (aprovadas.length < 12) {
         const termosPecaStrict = ['filamento', 'bico', 'nozzle', 'hotend', 'correia', 'capa', 'resina', 'extrusora'];
         for (const item of preAvaliadas) {
           if (aprovadas.length >= 12) break;
-          if (item.bloqueadoServico) continue;
+          if (item.bloqueadoServico || item.bloqueadoVariante) continue;
           const urlKey = item.foto.urlOriginal || item.foto.urlThumbnail;
           if (urlsPresentes.has(urlKey)) continue;
           const titLower = `${item.foto.titulo} ${item.foto.fonte || ''}`.toLowerCase();
@@ -2046,6 +2091,8 @@ export const catalogJevService = {
       if (ehCompraInternacional(`${titulo} ${oferta.loja || ''} ${oferta.url || ''}`)) return false;
       if (ehKitOuMultipackFoto(titulo, termoNucleo, oferta.loja)) return false;
       if (ehOfertaAcessorioIncompativel(termoNucleo, titulo)) return false;
+      if (possuiFatorOuGraduacaoContraditoria(termoNucleo, titulo)) return false;
+      if (ehAmostraOuMiniaturaIncompativel(termoNucleo, titulo)) return false;
 
       const tituloNorm = normalizarSemAcentosRadar(titulo);
       if (marcaNorm && marcaNorm.length >= 3 && !tituloNorm.includes(marcaNorm)) {
@@ -2264,8 +2311,9 @@ export const catalogJevService = {
       if (!nomeLimpo) {
         nomeLimpo = limparTituloComercialCandidato(melhorTituloRaw);
       }
+      nomeLimpo = sanitizarNomeComercialProduto(nomeLimpo);
       if (grupo.volumetria && !extrairVolumetriaCanonicaFoto(nomeLimpo)) {
-        nomeLimpo = `${nomeLimpo} ${grupo.volumetria}`.trim();
+        nomeLimpo = sanitizarNomeComercialProduto(`${nomeLimpo} ${grupo.volumetria}`.trim());
       }
 
       if (!ehOfertaKitOuMultipack(termoNucleo) && ehOfertaKitOuMultipack(nomeLimpo)) {
@@ -2394,18 +2442,100 @@ function formatarRotuloSubtipoFoto(subtipo: string): string {
   return mapa[subtipo] || '';
 }
 
+function extrairFatoresProtecaoTexto(texto: string): number[] {
+  const norm = normalizarSemAcentosRadar(texto).replace(/[-_/]/g, ' ');
+  const fatores = new Set<number>();
+  const regex = /\b(?:fps|spf)\s*(\d{1,3})\b/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(norm)) !== null) {
+    const num = Number(match[1]);
+    if (Number.isFinite(num) && num >= 2 && num <= 200) {
+      fatores.add(num);
+    }
+  }
+  return Array.from(fatores);
+}
+
+/**
+ * Rejeita ofertas/fotos com fator ou graduação explícita divergente (ex: FPS 60/70/30 quando o item é FPS 50).
+ */
+export function possuiFatorOuGraduacaoContraditoria(
+  nomeReferencia: string,
+  tituloCandidato: string
+): boolean {
+  const fatoresRef = extrairFatoresProtecaoTexto(nomeReferencia);
+  if (fatoresRef.length === 0) return false;
+  const fatoresCand = extrairFatoresProtecaoTexto(tituloCandidato);
+  if (fatoresCand.length === 0) return false;
+  return !fatoresCand.some((f) => fatoresRef.includes(f));
+}
+
+/**
+ * Rejeita amostras, sachês, flaconetes ou miniaturas (< 45% da embalagem padrão).
+ */
+export function ehAmostraOuMiniaturaIncompativel(
+  nomeReferencia: string,
+  tituloCandidato: string
+): boolean {
+  const refNorm = normalizarSemAcentosRadar(nomeReferencia);
+  const candNorm = normalizarSemAcentosRadar(tituloCandidato);
+  if (!candNorm) return false;
+
+  const regexAmostra = /\b(?:amostra(?:\s+gratis)?|miniatura|mini\s+\d+|sache|travel\s*size|flaconete|provador|tester)\b/i;
+  if (!regexAmostra.test(refNorm) && regexAmostra.test(candNorm)) {
+    return true;
+  }
+
+  const medidasRef = extrairMedidasFisicasTexto(nomeReferencia);
+  const medidasCand = extrairMedidasFisicasTexto(tituloCandidato);
+  if (medidasRef.length > 0 && medidasCand.length > 0) {
+    const ref = medidasRef[0];
+    if (ref.valorBase >= 20) {
+      const mesmaDim = medidasCand.filter((m) => m.dimensao === ref.dimensao);
+      if (mesmaDim.length > 0 && mesmaDim.every((m) => m.valorBase < ref.valorBase * 0.45)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/**
+ * Remove frases promocionais/lixo de anúncios ("com menor preço", "oferta", "frete grátis", etc.)
+ * preservando integralmente marca, linha/sublinha, fator (FPS 50) e volumetria (40g).
+ */
+export function sanitizarNomeComercialProduto(texto: string): string {
+  const bruto = String(texto || '').trim();
+  if (!bruto) return '';
+
+  let limpo = bruto
+    .split(/\s*[|•–—]\s*/)[0]
+    .replace(/\s+-\s+(?:com\s+(?:o\s+)?menor\s+pre[cç]o|menor\s+pre[cç]o|melhor\s+pre[cç]o|oferta|promo|envio|pronta|frete\s+gr[aá]tis|desconto).*$/i, '')
+    .replace(/\([^)]*(?:menor\s+pre[cç]o|melhor\s+pre[cç]o|envio|pronta|nf|original|oferta|promo|brinde|gr[aá]tis|desconto)[^)]*\)/gi, ' ')
+    .replace(/\b(?:com\s+(?:o\s+)?menor\s+pre[cç]o|com\s+(?:o\s+)?melhor\s+pre[cç]o|menor\s+pre[cç]o|melhor\s+pre[cç]o|pre[cç]o\s+baixo|mais\s+barato|frete\s+gr[aá]tis|envio\s+imediato|pronta\s+entrega|compre\s+online|em\s+oferta|na\s+promo[cç][aã]o|super\s+oferta|mega\s+promo[cç][aã]o|nota\s+fiscal|nf-e)\b/gi, ' ')
+    .replace(/\b(?:oferta|promo[cç][aã]o|promocional|barato|desconto|liquida[cç][aã]o)\b/gi, ' ')
+    .replace(/\s+[-–—/|,;:]+\s*$/g, '')
+    .replace(/^\s*[-–—/|,;:]+\s+/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  limpo = limpo.replace(/\b(\d+(?:[.,]\d+)?\s*(?:ml|g|gr|kg|mg|l|lt|gb|tb))\s+\1\b/gi, '$1').trim();
+  return limpo || bruto;
+}
+
 function limparTituloComercialCandidato(titulo: string): string {
-  let limpo = (titulo || '')
-    .replace(/\b(?:original|lacrado|novo|pronta\s+entrega|envio\s+imediato|nota\s+fiscal|nf-e|oferta|promocao|promoção|barato|liquidação)\b/gi, ' ')
+  const sanitizado = sanitizarNomeComercialProduto(titulo);
+  let limpo = (sanitizado || '')
+    .replace(/\b(?:original|lacrado|novo|pronta\s+entrega|envio\s+imediato|nota\s+fiscal|nf-e|oferta|promocao|promoção|barato|liquidação|desconto)\b/gi, ' ')
     .replace(/[|•–—]+\s*.*$/g, (match) => (match.length > 18 ? '' : match))
     .replace(/\s+/g, ' ')
     .trim();
   limpo = limpo.replace(/[-–—|/,\s]+$/, '').trim();
-  return limpo || (titulo || '').trim();
+  return limpo || sanitizado || (titulo || '').trim();
 }
 
 const REGEX_FRASES_PREENCHIMENTO_COMERCIAL =
-  /\b(?:nova\s+formula|uso\s+diario|edicao\s+limitada|edicao\s+especial|pronta\s+entrega|envio\s+imediato|nota\s+fiscal|alta\s+protecao|cuidado\s+diario|acao\s+prolongada|toque\s+seco|sem\s+alcool|zero\s+alcool|pele\s+sensivel|todos\s+os\s+tipos\s+de\s+pele|dermatologicamente\s+testado|super\s+oferta|mega\s+promocao)\b/gi;
+  /\b(?:com\s+(?:o\s+)?menor\s+preco|com\s+(?:o\s+)?melhor\s+preco|menor\s+preco|melhor\s+preco|preco\s+baixo|mais\s+barato|frete\s+gratis|compre\s+online|nova\s+formula|uso\s+diario|edicao\s+limitada|edicao\s+especial|pronta\s+entrega|envio\s+imediato|nota\s+fiscal|alta\s+protecao|cuidado\s+diario|acao\s+prolongada|toque\s+seco|sem\s+alcool|zero\s+alcool|pele\s+sensivel|todos\s+os\s+tipos\s+de\s+pele|dermatologicamente\s+testado|super\s+oferta|mega\s+promocao)\b/gi;
 
 const PALAVRAS_PREENCHIMENTO_COMERCIAL = new Set([
   'linha',
@@ -2417,8 +2547,10 @@ const PALAVRAS_PREENCHIMENTO_COMERCIAL = new Set([
   'lacrada',
   'oficial',
   'promocao',
+  'promocional',
   'oferta',
   'barato',
+  'desconto',
   'liquidacao',
   'nf',
   'nfe',
@@ -2429,6 +2561,24 @@ const PALAVRAS_PREENCHIMENTO_COMERCIAL = new Set([
 ]);
 
 const PALAVRAS_CONECTORAS_CURTAS = new Set(['de', 'da', 'do', 'das', 'dos', 'com', 'para', 'em', 'na', 'no', 'e', 'ou']);
+
+const CATEGORIAS_GENERICAS_DESPRIORIZADAS_BUSCA = new Set([
+  'protetor',
+  'solar',
+  'facial',
+  'corporal',
+  'ultra',
+  'fluido',
+  'creme',
+  'desodorante',
+  'shampoo',
+  'condicionador',
+  'sabonete',
+  'locao',
+  'hidratante',
+  'gel',
+  'serum'
+]);
 
 const ADJETIVOS_SECUNDARIOS_BUSCA = new Set([
   'antitranspirante',
@@ -2506,14 +2656,14 @@ export function limparTermoBuscaComercial(
     volumetriaExplicita?: string;
   }
 ): string {
-  const bruto = (texto || '').trim();
+  const bruto = sanitizarNomeComercialProduto(texto);
   if (!bruto) return '';
 
   // Remove subtítulos genéricos após separadores e textos promocionais entre parênteses
   let limpo = bruto
     .split(/\s*[|•–—]\s*/)[0]
     .replace(/\s+-\s+(?:oferta|promo|envio|pronta|kit|leve|c\/|com\s+\d+).*$/i, '')
-    .replace(/\([^)]*(?:envio|pronta|nf|original|oferta|promo|brinde|gratis)[^)]*\)/gi, ' ')
+    .replace(/\([^)]*(?:envio|pronta|nf|original|oferta|promo|brinde|gratis|menor\s+pre[cç]o|desconto)[^)]*\)/gi, ' ')
     .replace(/[()[\]{}]/g, ' ');
 
   // Normaliza apenas para detectar frases de preenchimento mantendo palavras acentuadas depois
@@ -2585,7 +2735,9 @@ export function limparTermoBuscaComercial(
     return volCanonica && !jaContemVol ? `${baseTitulo} ${volCanonica}`.trim() : baseTitulo;
   }
 
-  const maxTermos = Math.max(2, Math.min(opcoes?.maxTermos ?? 5, 6));
+  const possuiFatorOuSublinha =
+    /\b(?:fps|spf)\s*\d+/i.test(texto) || tokensSemVol.some((t) => t.includes('-'));
+  const maxTermos = Math.max(2, Math.min(opcoes?.maxTermos ?? (possuiFatorOuSublinha ? 7 : 5), 7));
   const maxBase = volCanonica ? Math.max(2, maxTermos - 1) : maxTermos;
 
   const essenciais = tokensSemVol.filter((t) => {
@@ -2593,19 +2745,32 @@ export function limparTermoBuscaComercial(
     return !PALAVRAS_CONECTORAS_CURTAS.has(norm);
   });
 
-  // Prioriza marca + linha + tipo antes de adjetivos secundários ao cortar para 4-5 termos
+  // Prioriza marca + linha/sublinha + fator (FPS/SPF) antes de categorias genéricas e adjetivos secundários
   const principais: string[] = [];
+  const genericosCategoria: string[] = [];
   const secundarios: string[] = [];
-  for (const tok of essenciais) {
+  for (let idx = 0; idx < essenciais.length; idx++) {
+    const tok = essenciais[idx];
     const norm = normalizarSemAcentosRadar(tok);
-    if (ADJETIVOS_SECUNDARIOS_BUSCA.has(norm)) {
+    const proxNorm = essenciais[idx + 1] ? normalizarSemAcentosRadar(essenciais[idx + 1]) : '';
+    const prevNorm = idx > 0 ? normalizarSemAcentosRadar(essenciais[idx - 1]) : '';
+    const fazParteFator =
+      /^(?:fps|spf)\d*$/i.test(norm) ||
+      (/^\d{1,3}\+?$/.test(norm) && /^(?:fps|spf)$/i.test(prevNorm)) ||
+      (/^(?:fps|spf)$/i.test(norm) && /^\d{1,3}\+?$/.test(proxNorm));
+
+    if (fazParteFator || tok.includes('-')) {
+      principais.push(tok);
+    } else if (ADJETIVOS_SECUNDARIOS_BUSCA.has(norm)) {
       secundarios.push(tok);
+    } else if (CATEGORIAS_GENERICAS_DESPRIORIZADAS_BUSCA.has(norm) && essenciais.length > maxBase) {
+      genericosCategoria.push(tok);
     } else {
       principais.push(tok);
     }
   }
 
-  const baseSelecionada = [...principais, ...secundarios].slice(0, maxBase);
+  const baseSelecionada = [...principais, ...genericosCategoria, ...secundarios].slice(0, maxBase);
   const textoBaseSelecionado = baseSelecionada.join(' ').trim();
   const baseJaContemVol =
     volCanonica &&
@@ -2628,7 +2793,6 @@ export function limparTermoBuscaComercial(
  */
 export function gerarQueriesAmpliacaoComercial(termo: string, volumetria?: string): string[] {
   const termoPrincipal = limparTermoBuscaComercial(termo, {
-    maxTermos: 5,
     volumetriaExplicita: volumetria
   });
   if (!termoPrincipal) return [];

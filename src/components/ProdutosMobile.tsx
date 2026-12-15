@@ -114,7 +114,10 @@ import {
   DadosMercadoIA,
   promoverFotoParaCapa
 } from './ProdutoCadastro';
-import { limparTermoBuscaComercial } from '../services/catalogJevService';
+import {
+  limparTermoBuscaComercial,
+  sanitizarNomeComercialProduto
+} from '../services/catalogJevService';
 import { UNIDADES_PADRAO } from './CadastrosAuxiliares';
 import { formatarDataLocal, formatarHoraLocal, formatarDataHoraLocal } from '../utils/dateTime';
 import {
@@ -3296,7 +3299,9 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     }
 
     let dadosRadarSugestao: DadosMercadoIA | null = null;
-    const nomeParaCacheRadar = ((sugestao as any).nome_identificado || sugestao.nome || formData.nome || '').trim();
+    const nomeParaCacheRadar = sanitizarNomeComercialProduto(
+      ((sugestao as any).nome_identificado || sugestao.nome || formData.nome || '').trim()
+    );
     const volumetriaBrutaSug =
       tipoEfetivoAplicacao === 'produto' ? extrairVolumetriaDoNome(nomeParaCacheRadar) : undefined;
     const volumetriaSugestao =
@@ -3363,7 +3368,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
 
     setFormData(prev => ({
       ...prev,
-      nome: (sugestao as any).nome_identificado || sugestao.nome || prev.nome,
+      nome: sanitizarNomeComercialProduto((sugestao as any).nome_identificado || sugestao.nome || '') || prev.nome,
       categoriaId: categoriaMatchId,
       precoVenda: precoVendaFmt || prev.precoVenda,
       precoCusto: precoCustoFmt || prev.precoCusto,
@@ -8675,7 +8680,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
             setModalFotosInternetAberto(false);
             setNomeBuscaFotosOverride(null);
           }}
-          nomeInicial={nomeBuscaFotosOverride || formData.nome}
+          nomeInicial={sanitizarNomeComercialProduto(nomeBuscaFotosOverride || formData.nome)}
           codigoBarrasInicial={formData.tipoItem === 'produto' ? formData.codigoBarras : ''}
           fotosAtuaisCount={formData.fotos.length}
           maxFotos={7}
@@ -8831,9 +8836,10 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           onSelecionarOpcao={(opcaoEscolhida) => {
             void (async () => {
               medidaJaPerguntadaRef.current = true;
-              const nomeHigienizado =
+              const nomeHigienizado = sanitizarNomeComercialProduto(
                 limparTermoBuscaComercial(opcaoEscolhida.nome, { paraTituloCandidato: true }) ||
-                opcaoEscolhida.nome;
+                  opcaoEscolhida.nome
+              );
               const volumetriaOpcao =
                 tipoItemAtual === 'produto' ? extrairVolumetriaDoNome(nomeHigienizado) || undefined : undefined;
               let itensUnificados = Array.isArray(opcaoEscolhida.itens_radar) ? opcaoEscolhida.itens_radar : [];

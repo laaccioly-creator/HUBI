@@ -36,6 +36,9 @@ import {
   lerCacheHibridoSessao,
   salvarCacheHibridoSessao,
   limparTermoBuscaComercial,
+  sanitizarNomeComercialProduto,
+  possuiFatorOuGraduacaoContraditoria,
+  ehAmostraOuMiniaturaIncompativel,
   gerarQueriesAmpliacaoComercial,
   mesclarOfertasUnicasSerper,
   contarOfertasUnitariasValidas
@@ -941,12 +944,13 @@ export const identificarProdutoPorFoto = async (
 
     const promptInstrucao = `Analise APENAS o que está claramente legível na embalagem desta foto${segmentoLoja ? ` (segmento: "${segmentoLoja}")` : ''}.
 REGRAS OBRIGATÓRIAS:
-1. NUNCA chute ou invente peso/volume (ex.: 100ml, 50g, 200ml). Se o peso/volume não estiver nítido e legível, defina "volumetria_nitida": false, "volumetria_detectada": "" e omita peso/volume de "termo_nucleo" e "nome".
-2. NUNCA troque o tipo do produto impresso no rótulo (ex.: jamais trocar "Desodorante" por "Hidratante" ou vice-versa).
-3. Extraia "termo_nucleo" com no máximo 4 a 5 termos essenciais (Marca + Linha/Modelo + Tipo exato legível, ex.: "Herbissimo Care Desodorante Creme").
-4. PROIBIDO incluir palavras de preenchimento ("LINHA", "EDIÇÃO", "NOVA FÓRMULA", "USO DIÁRIO", "ORIGINAL"), subtítulos genéricos ou repetir a marca/categoria.
-5. Retorne APENAS JSON válido:
-{"termo_nucleo":"Marca + linha + tipo exato legível","nome":"Nome comercial APENAS com dados legíveis na foto","marca":"Marca","volumetria_nitida":false,"volumetria_detectada":"","unidade":"un","categoria_sugerida":"Categoria","descricao_curta":"Frase curta factual de 1 linha"}`;
+1. Extraia em "nome" o NOME TÉCNICO COMPLETO E FIEL impresso na embalagem: Marca + Linha/Sublinha + Variante/Textura + Fator de proteção (ex.: FPS 50, SPF 50) + Volumetria exata (ex.: "Protetor Solar Facial Avène Mat Perfect Tri-Defense Ultra Fluido FPS 50 40g").
+2. NUNCA chute ou invente peso/volume (ex.: 100ml, 50g). Se peso/volume estiver nítido na embalagem, defina "volumetria_nitida": true e "volumetria_detectada": "40g" (com a unidade correta). Só defina "volumetria_nitida": false se a medida realmente estiver ilegível/cortada.
+3. NUNCA troque o tipo ou fator do produto impresso no rótulo (ex.: jamais trocar "Desodorante" por "Hidratante" ou "FPS 50" por "FPS 60").
+4. PROIBIDO incluir lixo comercial/promocional ("com menor preço", "menor preço", "oferta", "promoção", "barato", "desconto", "frete grátis", "original", "nova fórmula", "edição limitada").
+5. Extraia "termo_nucleo" com Marca + Linha/Sublinha + Fator (se houver) + Tipo para busca web limpa.
+6. Retorne APENAS JSON válido:
+{"termo_nucleo":"Marca + linha/sublinha + fator + tipo legível","nome":"Nome técnico completo fiel à embalagem (sem frases promocionais)","marca":"Marca","volumetria_nitida":true,"volumetria_detectada":"40g","unidade":"un","categoria_sugerida":"Categoria","descricao_curta":"Frase curta factual de 1 linha"}`;
 
     const contextoSistema = montarContextoSegmentoSistema(segmentoLoja, loja);
     const requestBody: Record<string, unknown> = {
@@ -1000,29 +1004,28 @@ REGRAS OBRIGATÓRIAS:
               .trim();
 
           let termoNucleo = String(parsed.termo_nucleo || parsed.nome || '').trim();
-          let nomeIdentificado = String(parsed.nome || termoNucleo || 'Produto Identificado').trim();
+          let nomeIdentificado = sanitizarNomeComercialProduto(
+            String(parsed.nome || termoNucleo || 'Produto Identificado').trim()
+          );
 
           if (!volumetriaNitida) {
             const semVolNucleo = limparVolumetriaNaoNitida(termoNucleo);
             if (semVolNucleo) termoNucleo = semVolNucleo;
             const semVolNome = limparVolumetriaNaoNitida(nomeIdentificado);
             if (semVolNome) nomeIdentificado = semVolNome;
+          } else if (volumetriaDetectada) {
+            nomeIdentificado = anexarVolumetriaNoTermo(nomeIdentificado, volumetriaDetectada);
           }
 
           const termoNucleoLimpo = limparTermoBuscaComercial(termoNucleo, {
-            maxTermos: 5,
             volumetriaExplicita: volumetriaNitida ? volumetriaDetectada : undefined
           });
           if (termoNucleoLimpo) {
-            termoNucleo = termoNucleoLimpo;
+            termoNucleo = sanitizarNomeComercialProduto(termoNucleoLimpo);
+          } else {
+            termoNucleo = sanitizarNomeComercialProduto(termoNucleo);
           }
-          const nomeLimpo = limparTermoBuscaComercial(nomeIdentificado, {
-            paraTituloCandidato: true,
-            volumetriaExplicita: volumetriaNitida ? volumetriaDetectada : undefined
-          });
-          if (nomeLimpo) {
-            nomeIdentificado = nomeLimpo;
-          }
+          nomeIdentificado = sanitizarNomeComercialProduto(nomeIdentificado);
 
           let descricaoIdentificada = sanitizarDescricaoPlainText(
             parsed.descricao_curta || parsed.descricao || ''
@@ -1034,9 +1037,20 @@ REGRAS OBRIGATÓRIAS:
           let larguraFinal = Number(parsed.largura_cm) > 0 ? Number(parsed.largura_cm) : extraidos.largura_cm;
           let compFinal = Number(parsed.comprimento_cm) > 0 ? Number(parsed.comprimento_cm) : extraidos.comprimento_cm;
 
-          // Se for produto com núcleo legível, consulta Serper Shopping + Jev para descobrir variações reais unitárias
+          // Se a embalagem já foi identificada com clareza (marca + sublinha/fator + volumetria nítida), pula desambiguação e preenche direto
+          const tokensIdentificadosClaros = nomeIdentificado
+            .split(/\s+/)
+            .filter((t) => t.length >= 2);
+          const fotoIdentificadaComClareza =
+            tipoEfetivo === 'produto' &&
+            volumetriaNitida &&
+            nomeIdentificado !== 'Produto Identificado' &&
+            tokensIdentificadosClaros.length >= 3;
+
+          // Se a volumetria não estiver legível na embalagem, consulta Serper Shopping + Jev para descobrir variações unitárias
           let candidatosMapeados: ProdutoSugeridoIA[] = [];
           if (
+            !fotoIdentificadaComClareza &&
             tipoEfetivo === 'produto' &&
             termoNucleo &&
             termoNucleo !== 'Produto Identificado' &&
@@ -1056,12 +1070,16 @@ REGRAS OBRIGATÓRIAS:
 
               const nucleoEhKit = ehOfertaKitOuMultipack(termoNucleo);
               candidatosMapeados = candidatosJev
+                .map((cand) => ({
+                  ...cand,
+                  nome: sanitizarNomeComercialProduto(cand.nome)
+                }))
                 .filter((cand) => nucleoEhKit || !ehOfertaKitOuMultipack(cand.nome))
                 .map((cand) => {
                   const dimsCand = extrairDimensoesEPesoTexto(cand.nome);
                   const itensRadarUnitarios = nucleoEhKit
                     ? cand.itensRadar
-                    : cand.itensRadar.filter((it) => !ehOfertaKitOuMultipack(it.titulo));
+                    : cand.itensRadar.filter((it) => !ehOfertaKitOuMultipack(it.titulo, it.loja));
                   return {
                     nome: cand.nome,
                     categoria_sugerida: cand.categoriaSugerida || parsed.categoria_sugerida || 'Geral',
@@ -1088,14 +1106,14 @@ REGRAS OBRIGATÓRIAS:
             }
           }
 
-          // Abre automaticamente o modal de seleção existente SOMENTE quando houver 2 ou mais candidatos distintos
-          if (candidatosMapeados.length >= 2) {
+          // Abre automaticamente o modal de seleção existente SOMENTE quando a embalagem não estiver clara e houver 2+ candidatos distintos
+          if (!fotoIdentificadaComClareza && candidatosMapeados.length >= 2) {
             const principal = candidatosMapeados[0];
             return {
               duvida: true,
               termo_nucleo: termoNucleo,
               volumetria_nitida: volumetriaNitida,
-              nome: principal.nome,
+              nome: nomeIdentificado !== 'Produto Identificado' ? nomeIdentificado : principal.nome,
               categoria_sugerida: principal.categoria_sugerida || 'Geral',
               preco_venda_estimado: principal.preco_venda_estimado || 0,
               preco_custo_estimado: principal.preco_custo_estimado || 0,
@@ -1112,15 +1130,21 @@ REGRAS OBRIGATÓRIAS:
             };
           }
 
-          // Caso único confirmado (ex.: apenas 1 variação retornada pelo mercado, ou serviço)
+          // Caso único ou foto clara: preserva SEMPRE o nome técnico completo extraído da embalagem (nunca sobrescreve por título de anúncio)
           const candidatoUnico = candidatosMapeados.length === 1 ? candidatosMapeados[0] : null;
           if (candidatoUnico) {
-            nomeIdentificado = candidatoUnico.nome;
+            if (!volumetriaNitida) {
+              const volDescobertaUnica = extrairVolumetriaTexto(candidatoUnico.nome);
+              if (volDescobertaUnica) {
+                nomeIdentificado = anexarVolumetriaNoTermo(nomeIdentificado, volDescobertaUnica);
+              }
+            }
             pesoKgFinal = candidatoUnico.peso_kg || pesoKgFinal;
             alturaFinal = candidatoUnico.altura_cm || alturaFinal;
             larguraFinal = candidatoUnico.largura_cm || larguraFinal;
             compFinal = candidatoUnico.comprimento_cm || compFinal;
           }
+          nomeIdentificado = sanitizarNomeComercialProduto(nomeIdentificado);
           const volumetriaCandidatoUnico =
             volumetriaDetectada || (candidatoUnico?.nome ? extrairVolumetriaTexto(candidatoUnico.nome) : '') || undefined;
 
@@ -2336,6 +2360,12 @@ const filtrarOfertasRadarLimpas = (
     if (possuiCapacidadeDigitalIncompativel(nomeReferencia, tituloItem)) {
       return false;
     }
+    if (possuiFatorOuGraduacaoContraditoria(nomeReferencia, tituloItem)) {
+      return false;
+    }
+    if (ehAmostraOuMiniaturaIncompativel(nomeReferencia, tituloItem)) {
+      return false;
+    }
     if (
       produtoUnitario &&
       (ehOfertaKitOuMultipack(tituloItem, item?.loja) ||
@@ -3337,7 +3367,7 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
   estado?: string;
   loja?: any;
 }): Promise<ItemShoppingSerpApi[]> => {
-  const nomeItem = (params.nomeItem || '').trim();
+  const nomeItem = sanitizarNomeComercialProduto(params.nomeItem || '');
   if (!nomeItem) return [];
 
   const lojaId = String(params.loja?.id || '').trim();
@@ -3386,7 +3416,6 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     : nomeItemLimpo;
   const termoProdutoParaBusca = !ehServico
     ? (limparTermoBuscaComercial(termoProdutoParaBuscaBruto, {
-        maxTermos: 5,
         volumetriaExplicita: volumetriaEfetiva || undefined
       }) || termoProdutoParaBuscaBruto)
     : termoProdutoParaBuscaBruto;
