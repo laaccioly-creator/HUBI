@@ -8835,7 +8835,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                 limparTermoBuscaComercial(opcaoEscolhida.nome, { paraTituloCandidato: true }) ||
                 opcaoEscolhida.nome;
               const volumetriaOpcao =
-                formData.tipoItem === 'produto' ? extrairVolumetriaDoNome(nomeHigienizado) || undefined : undefined;
+                tipoItemAtual === 'produto' ? extrairVolumetriaDoNome(nomeHigienizado) || undefined : undefined;
               let itensUnificados = Array.isArray(opcaoEscolhida.itens_radar) ? opcaoEscolhida.itens_radar : [];
               if (loja?.id && nomeHigienizado.trim()) {
                 try {
@@ -8843,7 +8843,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                   setMensagemStatusIA('Consultando preços reais de mercado para a variação selecionada...');
                   const resultadoUnificado = await pesquisarPrecosRadarUnificadoProxy({
                     nomeItem: nomeHigienizado,
-                    tipoItem: formData.tipoItem,
+                    tipoItem: tipoItemAtual,
                     volumetria: volumetriaOpcao,
                     categoriaNome: contextoTaxonomia.categoriaNome || opcaoEscolhida.categoria_sugerida,
                     subcategoriaNome: contextoTaxonomia.subcategoriaNome,
