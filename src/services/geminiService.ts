@@ -1142,6 +1142,8 @@ REGRAS OBRIGATÓRIAS:
 
           const precisaDesc = nomeIdentificado !== 'Produto Identificado' && descricaoEhGenericaOuCurta(descricaoIdentificada);
           const podeConsultarWeb = nomeIdentificado !== 'Produto Identificado' && Boolean(loja?.id);
+          const locLojaFoto = obterLocalizacaoLoja(loja);
+          const especialidadeLojaFoto = obterEspecialidadeLoja(loja);
 
           const [descProf, itensRadarFoto, eanDescoberto] = await Promise.all([
             precisaDesc
@@ -1149,7 +1151,7 @@ REGRAS OBRIGATÓRIAS:
                   nome: nomeIdentificado,
                   tipo: tipoEfetivo,
                   marca: parsed.marca || undefined,
-                  categoriaNome: parsed.categoria_sugerida || undefined,
+                  categoriaNome: candidatoUnico?.categoria_sugerida || parsed.categoria_sugerida || undefined,
                   descricaoAtual: descricaoIdentificada || undefined,
                   codigoBarras: parsed.codigo_barras || undefined,
                   pesoKg: pesoKgFinal,
@@ -1157,22 +1159,28 @@ REGRAS OBRIGATÓRIAS:
                   larguraCm: larguraFinal,
                   comprimentoCm: compFinal,
                   segmentoLoja,
+                  especialidadeLoja: especialidadeLojaFoto || undefined,
                   loja,
                   canal: 'cadastro',
                 }).catch(() => '')
               : Promise.resolve(''),
-            candidatoUnico?.itens_radar && candidatoUnico.itens_radar.length > 0
-              ? Promise.resolve(candidatoUnico.itens_radar)
-              : podeConsultarWeb
+            podeConsultarWeb
               ? pesquisarPrecosRadarUnificadoProxy({
                   nomeItem: nomeIdentificado,
                   tipoItem: tipoEfetivo,
                   volumetria: volumetriaCandidatoUnico,
                   segmento: segmentoLoja,
-                  categoriaNome: parsed.categoria_sugerida || undefined,
+                  especialidade: especialidadeLojaFoto || undefined,
+                  cidade: locLojaFoto.cidade || undefined,
+                  estado: locLojaFoto.estado || undefined,
+                  categoriaNome: candidatoUnico?.categoria_sugerida || parsed.categoria_sugerida || undefined,
                   loja
-                }).catch(() => [] as ItemShoppingSerpApi[])
-              : Promise.resolve([] as ItemShoppingSerpApi[]),
+                })
+                  .then((itensUnificados) =>
+                    itensUnificados.length > 0 ? itensUnificados : (candidatoUnico?.itens_radar || [])
+                  )
+                  .catch(() => candidatoUnico?.itens_radar || ([] as ItemShoppingSerpApi[]))
+              : Promise.resolve(candidatoUnico?.itens_radar || ([] as ItemShoppingSerpApi[])),
             podeConsultarWeb && tipoEfetivo === 'produto' && !parsed.codigo_barras
               ? catalogJevService
                   .descobrirEAuditarEanComSerperJev({
@@ -1226,8 +1234,8 @@ REGRAS OBRIGATÓRIAS:
             itens_radar:
               resumoRadar.itensValidos.length > 0
                 ? resumoRadar.itensValidos
-                : candidatoUnico?.itens_radar && candidatoUnico.itens_radar.length > 0
-                  ? candidatoUnico.itens_radar
+                : itensRadarFoto.length > 0
+                  ? itensRadarFoto
                   : undefined,
             diferencial: candidatoUnico?.diferencial || parsed.diferencial || '',
             peso_kg: pesoKgFinal,
@@ -2480,7 +2488,7 @@ export const atualizarProdutoExistenteComIA = async (dados: {
   const sufixoLocalCache = ehServico ? `::${locLoja.cidade}::${locLoja.estado}` : '';
   const sufixoVolumetriaCache = volumetriaEfetiva ? `::vol=${volumetriaEfetiva.toLowerCase()}` : '';
   const chaveCache = criarChaveCacheEscopada(
-    'hubi_preencher_ia_sessao_v27',
+    'hubi_preencher_ia_sessao_v28',
     `${tipoEfetivo}::${termoReferencia}${sufixoVolumetriaCache}::${ramoEfetivo}::${trilhaCompleta}${sufixoLocalCache}`,
     dados.loja?.id
   );
@@ -2539,10 +2547,13 @@ export const atualizarProdutoExistenteComIA = async (dados: {
         ? calcularCustoEstimadoServico(precoVendaSug)
         : calcularCustoConservadorPorRadar(precoVendaSug, resumo.menorPreco);
 
+      const itensRadarUnificados =
+        resumo.itensValidos.length > 0 ? resumo.itensValidos : itensRadar;
+
       return {
         nomeOriginal: termoReferencia,
         termoCanonico: termoComVolumetria,
-        itensRadar,
+        itensRadar: itensRadarUnificados,
         ofertasAprovadas: resumo.itensValidos.map((it) => ({
           ...it,
           scoreJev: 1

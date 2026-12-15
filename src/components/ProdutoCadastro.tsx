@@ -7229,17 +7229,45 @@ export const ProdutoCadastro: React.FC = () => {
             const nomeHigienizado =
               limparTermoBuscaComercial(opcaoEscolhida.nome, { paraTituloCandidato: true }) ||
               opcaoEscolhida.nome;
+            const nomeRadarOpcao = (nome.trim() || nomeHigienizado || '').trim();
+            const volumetriaOpcao =
+              tipoItem === 'produto' ? extrairVolumetriaDoNome(nomeRadarOpcao) || undefined : undefined;
+            let itensUnificados = Array.isArray(opcaoEscolhida.itens_radar) ? opcaoEscolhida.itens_radar : [];
+            if (loja?.id && nomeRadarOpcao) {
+              try {
+                setAnalisandoIA(true);
+                const resultadoUnificado = await pesquisarPrecosRadarUnificadoProxy({
+                  nomeItem: nomeRadarOpcao,
+                  tipoItem,
+                  volumetria: volumetriaOpcao,
+                  categoriaNome: contextoTaxonomia.categoriaNome || opcaoEscolhida.categoria_sugerida,
+                  subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+                  grupoNome: contextoTaxonomia.grupoNome,
+                  trilhaCategoria: contextoTaxonomia.trilhaCategoria,
+                  segmento: segmentoLoja,
+                  especialidade: especialidadeLoja,
+                  cidade: localizacaoLoja.cidade,
+                  estado: localizacaoLoja.estado,
+                  loja
+                });
+                if (resultadoUnificado.length > 0) {
+                  itensUnificados = resultadoUnificado;
+                }
+              } catch {
+                // Mantém os itens já descobertos no candidato em caso de falha na rede
+              } finally {
+                setAnalisandoIA(false);
+              }
+            }
             let opcaoComRadar: typeof opcaoEscolhida = {
               ...opcaoEscolhida,
-              nome: nomeHigienizado
+              nome: nomeHigienizado,
+              itens_radar: itensUnificados
             };
-            if (Array.isArray(opcaoEscolhida.itens_radar) && opcaoEscolhida.itens_radar.length > 0) {
-              const nomeRadarOpcao = (nome.trim() || nomeHigienizado || '').trim();
-              const volumetriaOpcao =
-                tipoItem === 'produto' ? extrairVolumetriaDoNome(nomeRadarOpcao) || undefined : undefined;
+            if (itensUnificados.length > 0) {
               const dadosRadarCache = construirDadosMercadoDeItensRadar({
                 nomeItem: nomeRadarOpcao,
-                itensRadar: opcaoEscolhida.itens_radar,
+                itensRadar: itensUnificados,
                 tipoItem,
                 volumetria: volumetriaOpcao,
                 categoriaNome: contextoTaxonomia.categoriaNome || opcaoEscolhida.categoria_sugerida,
@@ -7254,7 +7282,11 @@ export const ProdutoCadastro: React.FC = () => {
               if (dadosRadarCache && dadosRadarCache.totalPesquisados > 0) {
                 setDadosMercado(dadosRadarCache);
                 setVolumetriaAtivaRadar(volumetriaOpcao);
-                opcaoComRadar = { ...opcaoComRadar, dados_mercado: dadosRadarCache };
+                opcaoComRadar = {
+                  ...opcaoComRadar,
+                  preco_venda_estimado: dadosRadarCache.precoMedio || opcaoComRadar.preco_venda_estimado,
+                  dados_mercado: dadosRadarCache
+                };
               }
             }
 

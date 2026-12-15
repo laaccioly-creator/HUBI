@@ -631,7 +631,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 animate-in fade-in">
+    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 pb-[max(0.75rem,env(safe-area-inset-bottom))] animate-in fade-in">
       <div
         onDragOver={(e) => {
           e.preventDefault();
@@ -660,7 +660,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
             reader.readAsDataURL(imageFile);
           }
         }}
-        className={`bg-white dark:bg-slate-900 border rounded-3xl w-full max-w-3xl max-h-[92vh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 transition-all ${
+        className={`bg-white dark:bg-slate-900 border rounded-3xl w-full max-w-3xl max-h-[88vh] [@supports(height:100dvh)]:max-h-[88dvh] flex flex-col shadow-2xl overflow-hidden animate-in zoom-in-95 duration-150 transition-all ${
           arrastandoSobre ? 'border-teal-400 ring-4 ring-teal-500/30' : 'border-slate-200 dark:border-slate-800'
         }`}
       >
@@ -838,7 +838,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
         </div>
 
         {/* Conteúdo: Spinner / Erro / Grid de Fotos */}
-        <div className="p-4 sm:p-5 overflow-y-auto flex-1 min-h-[300px]">
+        <div className="p-4 sm:p-5 overflow-y-auto flex-1 min-h-0">
           {carregando ? (
             <div className="py-12 flex items-center justify-center">
               <SpinnerPesquisandoIA
@@ -1028,7 +1028,7 @@ export const ModalPesquisaFotosInternet: React.FC<ModalPesquisaFotosInternetProp
         )}
 
         {/* Footer do Modal */}
-        <div className="p-4 border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/95 flex items-center justify-between gap-2 shrink-0">
+        <div className="px-4 pt-3 pb-[calc(1rem+env(safe-area-inset-bottom))] border-t border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900/95 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <div className="text-xs text-slate-600 dark:text-slate-400">
             {salvandoGaleria ? (
               <span className="text-emerald-600 dark:text-emerald-300 font-bold flex items-center gap-1.5">

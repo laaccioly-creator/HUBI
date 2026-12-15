@@ -140,6 +140,7 @@ import {
   obterEspecialidadeLoja,
   obterLocalizacaoLoja,
   montarTextoContextoRadar,
+  pesquisarPrecosRadarUnificadoProxy,
   calcularCustoEstimadoServico,
   calcularCustoConservadorPorRadar
 } from '../services/geminiService';
@@ -2040,6 +2041,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         especialidadeLoja,
         loja,
         onEstagio1Pronto: (parcialEstagio1) => {
+          let parcialComRadar = parcialEstagio1;
           const itensEstagio1 = (parcialEstagio1 as { itens_radar?: Array<{ loja: string; preco: number; tipo?: string; url?: string }> })?.itens_radar;
           if (Array.isArray(itensEstagio1) && itensEstagio1.length > 0) {
             const nomeFinalEstagio1 = (nomeEfetivo || parcialEstagio1.nome || '').trim();
@@ -2061,10 +2063,15 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
               if (dadosRadarEstagio1 && dadosRadarEstagio1.totalPesquisados > 0) {
                 setDadosMercado(dadosRadarEstagio1);
                 setVolumetriaAtivaRadar(volumetriaEfetiva);
+                parcialComRadar = {
+                  ...parcialEstagio1,
+                  preco_venda_estimado: dadosRadarEstagio1.precoMedio || parcialEstagio1.preco_venda_estimado,
+                  dados_mercado: dadosRadarEstagio1
+                };
               }
             }
           }
-          aplicarCamposEstagio1(parcialEstagio1);
+          aplicarCamposEstagio1(parcialComRadar);
           setProcessandoIA(false);
           setMensagemStatusIA('');
           setRedigindoDescricaoIA(true);
@@ -2072,6 +2079,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       });
 
       if (dadosAtualizados) {
+        let dadosComRadarFinal = dadosAtualizados;
         if (Array.isArray(dadosAtualizados.itens_radar) && dadosAtualizados.itens_radar.length > 0) {
           const nomeFinalAtualizado = (nomeEfetivo || dadosAtualizados.nome || '').trim();
           const dadosRadarCache = construirDadosMercadoDeItensRadar({
@@ -2091,9 +2099,14 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           if (dadosRadarCache && dadosRadarCache.totalPesquisados > 0) {
             setDadosMercado(dadosRadarCache);
             setVolumetriaAtivaRadar(volumetriaEfetiva);
+            dadosComRadarFinal = {
+              ...dadosAtualizados,
+              preco_venda_estimado: dadosRadarCache.precoMedio || dadosAtualizados.preco_venda_estimado,
+              dados_mercado: dadosRadarCache
+            };
           }
         }
-        aplicarCamposEstagio1(dadosAtualizados);
+        aplicarCamposEstagio1(dadosComRadarFinal);
         if (dadosAtualizados.descricao && !descricaoEditadaManualRef.current) {
           setFormData(prev => ({
             ...prev,
@@ -8821,7 +8834,42 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
               const nomeHigienizado =
                 limparTermoBuscaComercial(opcaoEscolhida.nome, { paraTituloCandidato: true }) ||
                 opcaoEscolhida.nome;
-              const opcaoLimpa = { ...opcaoEscolhida, nome: nomeHigienizado };
+              const volumetriaOpcao =
+                formData.tipoItem === 'produto' ? extrairVolumetriaDoNome(nomeHigienizado) || undefined : undefined;
+              let itensUnificados = Array.isArray(opcaoEscolhida.itens_radar) ? opcaoEscolhida.itens_radar : [];
+              if (loja?.id && nomeHigienizado.trim()) {
+                try {
+                  setProcessandoIA(true);
+                  setMensagemStatusIA('Consultando preços reais de mercado para a variação selecionada...');
+                  const resultadoUnificado = await pesquisarPrecosRadarUnificadoProxy({
+                    nomeItem: nomeHigienizado,
+                    tipoItem: formData.tipoItem,
+                    volumetria: volumetriaOpcao,
+                    categoriaNome: contextoTaxonomia.categoriaNome || opcaoEscolhida.categoria_sugerida,
+                    subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+                    grupoNome: contextoTaxonomia.grupoNome,
+                    trilhaCategoria: contextoTaxonomia.trilhaCategoria,
+                    segmento: segmentoLoja,
+                    especialidade: especialidadeLoja,
+                    cidade: localizacaoLoja.cidade,
+                    estado: localizacaoLoja.estado,
+                    loja
+                  });
+                  if (resultadoUnificado.length > 0) {
+                    itensUnificados = resultadoUnificado;
+                  }
+                } catch {
+                  // Mantém os itens já descobertos no candidato em caso de falha na rede
+                } finally {
+                  setProcessandoIA(false);
+                  setMensagemStatusIA('');
+                }
+              }
+              const opcaoLimpa = {
+                ...opcaoEscolhida,
+                nome: nomeHigienizado,
+                itens_radar: itensUnificados
+              };
               await aplicarSugestaoMobile(
                 opcaoLimpa,
                 fotoTemporariaDuvida || undefined,
