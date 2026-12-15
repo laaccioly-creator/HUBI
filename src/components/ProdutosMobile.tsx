@@ -113,6 +113,7 @@ import {
   DadosMercadoIA,
   promoverFotoParaCapa
 } from './ProdutoCadastro';
+import { limparTermoBuscaComercial } from '../services/catalogJevService';
 import { UNIDADES_PADRAO } from './CadastrosAuxiliares';
 import { formatarDataLocal, formatarHoraLocal, formatarDataHoraLocal } from '../utils/dateTime';
 import {
@@ -1785,17 +1786,18 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       return;
     }
 
-    // Se já temos dados do radar em memória para o mesmo item, tipo e contexto, apresenta imediatamente
+    // Se já temos dados do radar em memória (>= 4 ofertas para produtos) para o mesmo item, tipo e contexto, apresenta imediatamente
     if (
       dadosMercado &&
       dadosMercado.totalPesquisados > 0 &&
+      (tipoItemAtual !== 'produto' || dadosMercado.totalPesquisados >= 4) &&
       dadosMercado.chaveCache === chaveAtual
     ) {
       return;
     }
 
     const emCache = obterCacheRadarMercado(nomeEfetivo, contextoCache);
-    if (emCache) {
+    if (emCache && (tipoItemAtual !== 'produto' || emCache.totalPesquisados >= 4)) {
       setDadosMercado({
         ...emCache,
         tipoItem: tipoItemAtual,
@@ -1806,8 +1808,8 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       return;
     }
 
-    // Executa a pesquisa completa e aprofundada de mercado se ainda não houver dados compatíveis em memória/cache
-    await buscarConcorrentesMercado(false, nomeEfetivo, volumetriaEfetiva);
+    // Executa a pesquisa completa/ampliada de mercado se ainda não houver >= 4 fontes reais em memória/cache
+    await buscarConcorrentesMercado(Boolean(emCache || dadosMercado), nomeEfetivo, volumetriaEfetiva);
   };
 
   const buscarConcorrentesMercado = async (
@@ -8771,13 +8773,17 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           onSelecionarOpcao={(opcaoEscolhida) => {
             void (async () => {
               medidaJaPerguntadaRef.current = true;
+              const nomeHigienizado =
+                limparTermoBuscaComercial(opcaoEscolhida.nome, { paraTituloCandidato: true }) ||
+                opcaoEscolhida.nome;
+              const opcaoLimpa = { ...opcaoEscolhida, nome: nomeHigienizado };
               await aplicarSugestaoMobile(
-                opcaoEscolhida,
+                opcaoLimpa,
                 fotoTemporariaDuvida || undefined,
                 formData.tipoItem
               );
               setMensagemFeedback({
-                texto: `Produto "${opcaoEscolhida.nome}" preenchido com sucesso!`,
+                texto: `Produto "${nomeHigienizado}" preenchido com sucesso!`,
                 tipo: 'sucesso'
               });
               if (!produtoEditando?.id) {

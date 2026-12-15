@@ -161,7 +161,7 @@ import {
   ehCompraInternacional,
   extrairTermoPrincipalProduto
 } from '../services/serpApiService';
-import { catalogJevService } from '../services/catalogJevService';
+import { catalogJevService, limparTermoBuscaComercial } from '../services/catalogJevService';
 import {
   comprimirFotoProduto,
   gerarPayloadBase64IA,
@@ -550,9 +550,13 @@ export const pesquisarPrecosMercadoIA = async (
   const chaveAtual = montarChaveCacheRadar(termoCache, contextoCache);
 
   // 1. Verificação instantânea no Cache Local (Memória + localStorage) em 0ms
+  // Para produtos, exige pelo menos 4 ofertas reais no cache; se houver < 4, amplia a busca automaticamente.
   if (!opcoesExtras?.forcarAtualizacao && termoCache) {
     const radarEmCache = obterCacheRadarMercado(termoCache, contextoCache);
-    if (radarEmCache) {
+    const cacheSuficiente =
+      Boolean(radarEmCache) &&
+      (tipoItemAtual !== 'produto' || (radarEmCache?.totalPesquisados ?? 0) >= 4);
+    if (radarEmCache && cacheSuficiente) {
       console.log(
         `%c[HUBI PERF ⏱️]%c [RADAR_PRECOS] ⚡ [CACHE INSTANTÂNEO] ${radarEmCache.totalPesquisados} fontes em ${Math.round(performance.now() - tInicioRadar)}ms para "${nomeOriginal}" (${contextoPesquisaTexto})`,
         'color: #0ea5e9; font-weight: bold;',
@@ -3446,6 +3450,7 @@ export const ProdutoCadastro: React.FC = () => {
     if (
       dadosMercado &&
       dadosMercado.totalPesquisados > 0 &&
+      (tipoItem !== 'produto' || dadosMercado.totalPesquisados >= 4) &&
       dadosMercado.chaveCache === chaveAtual
     ) {
       return;
@@ -3453,7 +3458,7 @@ export const ProdutoCadastro: React.FC = () => {
 
     // Verifica cache instantâneo (Memória / localStorage) para o termo e contexto atuais
     const emCache = obterCacheRadarMercado(nomeEfetivo, contextoCache);
-    if (emCache) {
+    if (emCache && (tipoItem !== 'produto' || emCache.totalPesquisados >= 4)) {
       console.log(
         `%c[HUBI SERPAPI ✅]%c ⚡ [CACHE INSTANTÂNEO] Recuperadas ${emCache.totalPesquisados} fontes em 0ms para "${nomeEfetivo}"`,
         'background: #16a34a; color: #ffffff; font-weight: bold; padding: 2px 6px; border-radius: 4px;',
@@ -3469,7 +3474,7 @@ export const ProdutoCadastro: React.FC = () => {
       return;
     }
 
-    await buscarConcorrentesMercado(false, nomeEfetivo, volumetriaEfetiva);
+    await buscarConcorrentesMercado(Boolean(emCache || dadosMercado), nomeEfetivo, volumetriaEfetiva);
   };
 
   const buscarConcorrentesMercado = async (
@@ -7170,9 +7175,15 @@ export const ProdutoCadastro: React.FC = () => {
         onSelecionarOpcao={(opcaoEscolhida) => {
           void (async () => {
             medidaJaPerguntadaRef.current = true;
-            let opcaoComRadar = opcaoEscolhida;
+            const nomeHigienizado =
+              limparTermoBuscaComercial(opcaoEscolhida.nome, { paraTituloCandidato: true }) ||
+              opcaoEscolhida.nome;
+            let opcaoComRadar: typeof opcaoEscolhida = {
+              ...opcaoEscolhida,
+              nome: nomeHigienizado
+            };
             if (Array.isArray(opcaoEscolhida.itens_radar) && opcaoEscolhida.itens_radar.length > 0) {
-              const nomeRadarOpcao = (opcaoEscolhida.nome || nome || '').trim();
+              const nomeRadarOpcao = (nomeHigienizado || nome || '').trim();
               const volumetriaOpcao =
                 tipoItem === 'produto' ? extrairVolumetriaDoNome(nomeRadarOpcao) || undefined : undefined;
               const dadosRadarCache = construirDadosMercadoDeItensRadar({

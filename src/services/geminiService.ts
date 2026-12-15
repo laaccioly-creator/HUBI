@@ -33,7 +33,11 @@ import {
   type EntradaCacheSessao,
   criarChaveCacheEscopada,
   lerCacheHibridoSessao,
-  salvarCacheHibridoSessao
+  salvarCacheHibridoSessao,
+  limparTermoBuscaComercial,
+  gerarQueriesAmpliacaoComercial,
+  mesclarOfertasUnicasSerper,
+  contarOfertasUnitariasValidas
 } from './catalogJevService';
 import {
   getAvailableGeminiModels,
@@ -938,9 +942,10 @@ export const identificarProdutoPorFoto = async (
 REGRAS OBRIGATÓRIAS:
 1. NUNCA chute ou invente peso/volume (ex.: 100ml, 50g, 200ml). Se o peso/volume não estiver nítido e legível, defina "volumetria_nitida": false, "volumetria_detectada": "" e omita peso/volume de "termo_nucleo" e "nome".
 2. NUNCA troque o tipo do produto impresso no rótulo (ex.: jamais trocar "Desodorante" por "Hidratante" ou vice-versa).
-3. Extraia "termo_nucleo" com Marca + tipo exato legível + linha/fragrância visível (ex.: "Herbissimo Care Desodorante Creme").
-4. Retorne APENAS JSON válido:
-{"termo_nucleo":"Marca + tipo exato legível + linha","nome":"Nome comercial APENAS com dados legíveis na foto","marca":"Marca","volumetria_nitida":false,"volumetria_detectada":"","unidade":"un","categoria_sugerida":"Categoria","descricao_curta":"Frase curta factual de 1 linha"}`;
+3. Extraia "termo_nucleo" com no máximo 4 a 5 termos essenciais (Marca + Linha/Modelo + Tipo exato legível, ex.: "Herbissimo Care Desodorante Creme").
+4. PROIBIDO incluir palavras de preenchimento ("LINHA", "EDIÇÃO", "NOVA FÓRMULA", "USO DIÁRIO", "ORIGINAL"), subtítulos genéricos ou repetir a marca/categoria.
+5. Retorne APENAS JSON válido:
+{"termo_nucleo":"Marca + linha + tipo exato legível","nome":"Nome comercial APENAS com dados legíveis na foto","marca":"Marca","volumetria_nitida":false,"volumetria_detectada":"","unidade":"un","categoria_sugerida":"Categoria","descricao_curta":"Frase curta factual de 1 linha"}`;
 
     const contextoSistema = montarContextoSegmentoSistema(segmentoLoja, loja);
     const requestBody: Record<string, unknown> = {
@@ -1001,6 +1006,21 @@ REGRAS OBRIGATÓRIAS:
             if (semVolNucleo) termoNucleo = semVolNucleo;
             const semVolNome = limparVolumetriaNaoNitida(nomeIdentificado);
             if (semVolNome) nomeIdentificado = semVolNome;
+          }
+
+          const termoNucleoLimpo = limparTermoBuscaComercial(termoNucleo, {
+            maxTermos: 5,
+            volumetriaExplicita: volumetriaNitida ? volumetriaDetectada : undefined
+          });
+          if (termoNucleoLimpo) {
+            termoNucleo = termoNucleoLimpo;
+          }
+          const nomeLimpo = limparTermoBuscaComercial(nomeIdentificado, {
+            paraTituloCandidato: true,
+            volumetriaExplicita: volumetriaNitida ? volumetriaDetectada : undefined
+          });
+          if (nomeLimpo) {
+            nomeIdentificado = nomeLimpo;
           }
 
           let descricaoIdentificada = sanitizarDescricaoPlainText(
@@ -3297,24 +3317,34 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     : '';
   const volumetriaEfetiva =
     volumetriaBruta && !ehVolumetriaUnidadePadrao(volumetriaBruta) ? volumetriaBruta : '';
-  const termoProdutoParaBusca = !ehServico
+  const termoProdutoParaBuscaBruto = !ehServico
     ? anexarVolumetriaNoTermo(nomeItemLimpo, volumetriaEfetiva)
-    : nomeItemLimpo; // 🔴 [ALTERAÇÃO]
-  const ehModaVestuario = !ehServico && ehSegmentoModaOuVestuario(segmento, especialidade); // 🔴 [INCLUSÃO]
+    : nomeItemLimpo;
+  const termoProdutoParaBusca = !ehServico
+    ? (limparTermoBuscaComercial(termoProdutoParaBuscaBruto, {
+        maxTermos: 5,
+        volumetriaExplicita: volumetriaEfetiva || undefined
+      }) || termoProdutoParaBuscaBruto)
+    : termoProdutoParaBuscaBruto;
+  const queriesAmpliacaoProduto = !ehServico
+    ? gerarQueriesAmpliacaoComercial(termoProdutoParaBusca, volumetriaEfetiva || undefined)
+    : [];
+  const queryComercialPrincipal = queriesAmpliacaoProduto[0] || termoProdutoParaBusca;
+  const ehModaVestuario = !ehServico && ehSegmentoModaOuVestuario(segmento, especialidade);
   const termoCompactoModa = ehModaVestuario
     ? extrairTermoCompactoModaVestuario(termoProdutoParaBusca, 5)
-    : ''; // 🔴 [INCLUSÃO] Extrai 3 a 5 termos principais da peça
+    : '';
   const pistaEspecialidadeModa = ehModaVestuario
     ? extrairPistaEspecialidadeModa(especialidade, termoCompactoModa)
-    : ''; // 🔴 [INCLUSÃO]
+    : '';
   const marcaDetectada = !ehServico
-    ? extrairMarcaFabricanteProduto(nomeItemLimpo, grupoLimpo) // 🔴 [ALTERAÇÃO]
+    ? extrairMarcaFabricanteProduto(nomeItemLimpo, grupoLimpo)
     : '';
   const perfilPublico = ehServico
     ? detectarPerfilPublicoServico(nomeItem, trilhaCompleta || categoriaLimpa)
     : 'neutro';
 
-  // 1. Queries limpas compatíveis com Serper Free (sem aspas nem operador -)
+  // 1. Queries comerciais limpas (4 a 5 termos essenciais) compatíveis com Serper Free
   let querySerper = '';
   if (ehServico) {
     const localQuery = [cidade, estado].filter(Boolean).join(' ').trim();
@@ -3326,17 +3356,17 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       querySerper = sanitizarQuerySerperFree(`${nomeItem} ${taxonomiaParaQuery} preco ${ramoCurto || 'salao'} ${localQuery}`, 95);
     }
   } else if (ehModaVestuario) {
-    const termoPrincipalModa = termoCompactoModa || termoProdutoParaBusca;
-    querySerper = sanitizarQuerySerperFree(`${termoPrincipalModa} ${pistaEspecialidadeModa} ${taxonomiaParaQuery} preco`, 95);
+    const termoPrincipalModa = termoCompactoModa || queryComercialPrincipal;
+    querySerper = sanitizarQuerySerperFree(`${termoPrincipalModa} ${pistaEspecialidadeModa} preco`, 95);
   } else {
-    querySerper = sanitizarQuerySerperFree(`${termoProdutoParaBusca} ${taxonomiaParaQuery} ${ramoCurto} preco`, 95);
+    querySerper = sanitizarQuerySerperFree(`${queryComercialPrincipal} preco`, 95);
   }
 
   const querySecundaria = !ehServico
     ? ehModaVestuario
-      ? sanitizarQuerySerperFree(`${termoCompactoModa || termoProdutoParaBusca} ${pistaEspecialidadeModa} comprar loja online brasil`, 95)
+      ? sanitizarQuerySerperFree(`${termoCompactoModa || queryComercialPrincipal} ${pistaEspecialidadeModa} comprar loja online brasil`, 95)
       : sanitizarQuerySerperFree(
-          `${termoProdutoParaBusca} ${marcaDetectada || ''} loja oficial preco`.trim(),
+          `${queryComercialPrincipal} comprar`.trim(),
           95
         )
     : '';
@@ -3420,16 +3450,44 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
         });
 
     let ofertasBrutas = converterSnippetsEmOfertas(snippetsBrutos);
-    if (ofertasBrutas.length === 0) {
-      const queryAmplaProduto = sanitizarQuerySerperFree(`${termoProdutoParaBusca} comprar`, 95);
-      if (queryAmplaProduto) {
-        const snippetsExtras = await buscarSnippetsRadarSerper({
-          query: queryAmplaProduto,
-          incluirShopping: true,
-          loja: params.loja,
-          num: 20
-        }).catch(() => [] as SnippetRadarSerper[]);
-        ofertasBrutas = converterSnippetsEmOfertas(snippetsExtras);
+
+    // Fallback automático de ampliação quando a busca inicial retornar < 4 ofertas unitárias válidas
+    if (contarOfertasUnitariasValidas(ofertasBrutas, queryComercialPrincipal) < 4) {
+      const queriesAmpliacao = queriesAmpliacaoProduto.slice(1);
+      for (const queryAmpliada of queriesAmpliacao) {
+        if (contarOfertasUnitariasValidas(ofertasBrutas, queryComercialPrincipal) >= 4) break;
+        const [ofertasShoppingExtra, snippetsExtras] = await Promise.all([
+          buscarPrecosShoppingSerpApi(queryAmpliada, params.loja, 30).catch(
+            () => [] as ItemShoppingSerpApi[]
+          ),
+          buscarSnippetsRadarSerper({
+            query: sanitizarQuerySerperFree(queryAmpliada, 95),
+            incluirShopping: true,
+            loja: params.loja,
+            num: 20
+          }).catch(() => [] as SnippetRadarSerper[])
+        ]);
+        const convertidosExtras = converterSnippetsEmOfertas(snippetsExtras);
+        ofertasBrutas = mesclarOfertasUnicasSerper(ofertasBrutas, [
+          ...ofertasShoppingExtra,
+          ...convertidosExtras
+        ]);
+      }
+
+      if (contarOfertasUnitariasValidas(ofertasBrutas, queryComercialPrincipal) < 4) {
+        const queryAmplaProduto = sanitizarQuerySerperFree(`${queryComercialPrincipal} comprar`, 95);
+        if (queryAmplaProduto) {
+          const snippetsExtras = await buscarSnippetsRadarSerper({
+            query: queryAmplaProduto,
+            incluirShopping: true,
+            loja: params.loja,
+            num: 20
+          }).catch(() => [] as SnippetRadarSerper[]);
+          ofertasBrutas = mesclarOfertasUnicasSerper(
+            ofertasBrutas,
+            converterSnippetsEmOfertas(snippetsExtras)
+          );
+        }
       }
     }
 
@@ -3438,7 +3496,7 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     }
 
     const avaliacaoJev = await catalogJevService.pontuarOfertasShoppingComJev(
-      termoProdutoParaBusca,
+      queryComercialPrincipal,
       [segmento, especialidade].filter(Boolean).join(' - ') || undefined,
       ofertasBrutas,
       'RADAR_PRECOS'
@@ -3448,7 +3506,7 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       ? avaliacaoJev.aprovadas.map(({ scoreJev: _s, ...oferta }) => oferta)
       : ofertasBrutas;
 
-    return filtrarOfertasRadarLimpas(aprovadas, termoProdutoParaBusca, volumetriaEfetiva, { ehModaVestuario }).slice(0, 10);
+    return filtrarOfertasRadarLimpas(aprovadas, queryComercialPrincipal, volumetriaEfetiva, { ehModaVestuario }).slice(0, 10);
   }
 
   // =========================================================================

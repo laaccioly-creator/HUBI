@@ -515,6 +515,9 @@ export function preFiltrarOfertasSerperLocalmente(
     if (ehOfertaKitOuLote(termoPrincipal, oferta.titulo || '')) {
       return false;
     }
+    if (ehKitOuMultipackFoto(oferta.titulo || '', termoPrincipal)) {
+      return false;
+    }
     if (possuiCapacidadeDigitalIncompativel(termoPrincipal, oferta.titulo || '')) {
       return false;
     }
@@ -1618,27 +1621,45 @@ export const catalogJevService = {
       cacheAnteriorCanonico?.ofertasAprovadas || cacheAnteriorOriginal?.ofertasAprovadas || [];
 
     const partNumbers = extrairPartNumbersProduto(nomeOriginal);
+    const termoComercialLimpo =
+      limparTermoBuscaComercial(termoCanonico || nomeOriginal, { maxTermos: 5 }) ||
+      termoCanonico ||
+      nomeOriginal;
+    const queriesAmpliacao = gerarQueriesAmpliacaoComercial(termoComercialLimpo);
+    const queryPrincipalCtx = queriesAmpliacao[0] || termoComercialLimpo;
 
     let ofertasBrutas = await buscarPrecosShoppingSerpApi(
-      termoCanonico || nomeOriginal,
+      queryPrincipalCtx,
       params.loja,
       30
     );
 
+    const ehPreencherIa = params.etapa === 'PREENCHER_IA';
+
+    // Ampliação automática em cascata sempre que houver < 4 ofertas unitárias válidas
+    if (!ehPreencherIa && contarOfertasUnitariasValidas(ofertasBrutas, termoComercialLimpo) < 4) {
+      for (const queryExtra of queriesAmpliacao.slice(1)) {
+        if (contarOfertasUnitariasValidas(ofertasBrutas, termoComercialLimpo) >= 4) break;
+        const extras = await buscarPrecosShoppingSerpApi(queryExtra, params.loja, 30).catch(
+          () => [] as ItemShoppingSerpApi[]
+        );
+        if (extras.length > 0) {
+          ofertasBrutas = mesclarOfertasUnicasSerper(ofertasBrutas, extras);
+        }
+      }
+    }
+
     let avaliacao = await this.pontuarOfertasShoppingComJev(
-      termoCanonico || nomeOriginal,
+      termoComercialLimpo,
       contextoSegmentoCompleto || params.segmentoLoja,
       ofertasBrutas,
       params.etapa
     );
 
-    const ehPreencherIa = params.etapa === 'PREENCHER_IA';
-
-    // No fluxo PREENCHER_IA é proibida segunda chamada/retry no JEV: passada única com até 8 ofertas pré-filtradas.
     // Fallback de query por Marca + Part-Number (apenas fora de PREENCHER_IA) se retornou < 2 lojas aprovadas
     if (!ehPreencherIa && avaliacao.aprovadas.length < 2 && partNumbers.length > 0) {
       const pnPrincipal = partNumbers[partNumbers.length - 1];
-      const palavrasCanonicas = (termoCanonico || nomeOriginal)
+      const palavrasCanonicas = termoComercialLimpo
         .split(/\s+/)
         .filter(p => p.length >= 2 && p.toLowerCase() !== pnPrincipal.toLowerCase());
       const marcaProvavel = palavrasCanonicas.find(
@@ -1646,12 +1667,12 @@ export const catalogJevService = {
       ) || palavrasCanonicas[0] || '';
       const queryPartNumber = `${marcaProvavel} ${pnPrincipal}`.trim();
 
-      if (queryPartNumber && queryPartNumber.toLowerCase() !== (termoCanonico || '').toLowerCase()) {
+      if (queryPartNumber && queryPartNumber.toLowerCase() !== queryPrincipalCtx.toLowerCase()) {
         const ofertasPn = await buscarPrecosShoppingSerpApi(queryPartNumber, params.loja, 30);
         if (ofertasPn.length > 0) {
-          ofertasBrutas = [...ofertasBrutas, ...ofertasPn];
+          ofertasBrutas = mesclarOfertasUnicasSerper(ofertasBrutas, ofertasPn);
           avaliacao = await this.pontuarOfertasShoppingComJev(
-            termoCanonico || nomeOriginal,
+            termoComercialLimpo,
             contextoSegmentoCompleto || params.segmentoLoja,
             ofertasBrutas,
             params.etapa
@@ -1907,11 +1928,34 @@ export const catalogJevService = {
     volumetriaDetectada?: string;
     loja?: any;
   }): Promise<CandidatoVariacaoFotoJev[]> {
-    const termoNucleo = (params.termoNucleo || '').trim();
-    if (!termoNucleo) return [];
+    const termoBruto = (params.termoNucleo || '').trim();
+    if (!termoBruto) return [];
 
-    // 1. Consulta real de mercado no Serper Shopping (via Edge Proxy)
-    const ofertasRaw = await buscarPrecosShoppingSerpApi(termoNucleo, params.loja, 30);
+    const volExplicita =
+      params.volumetriaNitida && params.volumetriaDetectada
+        ? extrairVolumetriaCanonicaFoto(params.volumetriaDetectada) || params.volumetriaDetectada
+        : undefined;
+    const termoNucleo =
+      limparTermoBuscaComercial(termoBruto, {
+        maxTermos: 5,
+        volumetriaExplicita: volExplicita
+      }) || termoBruto;
+    const queriesAmpliacao = gerarQueriesAmpliacaoComercial(termoNucleo, volExplicita);
+    const queryInicialFoto = queriesAmpliacao[0] || termoNucleo;
+
+    // 1. Consulta real de mercado no Serper Shopping (com ampliação automática se < 4 ofertas unitárias válidas)
+    let ofertasRaw = await buscarPrecosShoppingSerpApi(queryInicialFoto, params.loja, 30);
+    if (contarOfertasUnitariasValidas(ofertasRaw, termoNucleo) < 4) {
+      for (const queryExtra of queriesAmpliacao.slice(1)) {
+        if (contarOfertasUnitariasValidas(ofertasRaw, termoNucleo) >= 4) break;
+        const extras = await buscarPrecosShoppingSerpApi(queryExtra, params.loja, 30).catch(
+          () => [] as ItemShoppingSerpApi[]
+        );
+        if (extras.length > 0) {
+          ofertasRaw = mesclarOfertasUnicasSerper(ofertasRaw, extras);
+        }
+      }
+    }
     if (!ofertasRaw || ofertasRaw.length === 0) return [];
 
     const nucleoNorm = normalizarSemAcentosRadar(termoNucleo);
@@ -2085,7 +2129,13 @@ export const catalogJevService = {
             return lenA - lenB;
           })[0]?.titulo || termoNucleo;
 
-      let nomeLimpo = limparTituloComercialCandidato(melhorTituloRaw);
+      let nomeLimpo = limparTermoBuscaComercial(melhorTituloRaw, {
+        paraTituloCandidato: true,
+        volumetriaExplicita: grupo.volumetria
+      });
+      if (!nomeLimpo) {
+        nomeLimpo = limparTituloComercialCandidato(melhorTituloRaw);
+      }
       if (grupo.volumetria && !extrairVolumetriaCanonicaFoto(nomeLimpo)) {
         nomeLimpo = `${nomeLimpo} ${grupo.volumetria}`.trim();
       }
@@ -2235,6 +2285,314 @@ function limparTituloComercialCandidato(titulo: string): string {
     .trim();
   limpo = limpo.replace(/[-–—|/,\s]+$/, '').trim();
   return limpo || (titulo || '').trim();
+}
+
+const REGEX_FRASES_PREENCHIMENTO_COMERCIAL =
+  /\b(?:nova\s+formula|uso\s+diario|edicao\s+limitada|edicao\s+especial|pronta\s+entrega|envio\s+imediato|nota\s+fiscal|alta\s+protecao|cuidado\s+diario|acao\s+prolongada|toque\s+seco|sem\s+alcool|zero\s+alcool|pele\s+sensivel|todos\s+os\s+tipos\s+de\s+pele|dermatologicamente\s+testado|super\s+oferta|mega\s+promocao)\b/gi;
+
+const PALAVRAS_PREENCHIMENTO_COMERCIAL = new Set([
+  'linha',
+  'edicao',
+  'formula',
+  'nova',
+  'original',
+  'lacrado',
+  'lacrada',
+  'oficial',
+  'promocao',
+  'oferta',
+  'barato',
+  'liquidacao',
+  'nf',
+  'nfe',
+  'unissex',
+  '24h',
+  '48h',
+  '72h'
+]);
+
+const PALAVRAS_CONECTORAS_CURTAS = new Set(['de', 'da', 'do', 'das', 'dos', 'com', 'para', 'em', 'na', 'no', 'e', 'ou']);
+
+const ADJETIVOS_SECUNDARIOS_BUSCA = new Set([
+  'antitranspirante',
+  'antiperspirante',
+  'tradicional',
+  'neutro',
+  'neutra',
+  'suave',
+  'fresh',
+  'classic',
+  'classico',
+  'soft',
+  'intense',
+  'intenso',
+  'floral',
+  'lavanda',
+  'algodao',
+  'feminino',
+  'feminina',
+  'masculino',
+  'masculina',
+  'sem',
+  'perfume',
+  'invisible',
+  'invisivel',
+  'clinical',
+  'hidratacao',
+  'nutricao',
+  'diario',
+  'protetor'
+]);
+
+const TIPOS_COMERCIAIS_BUSCA = new Set([
+  'desodorante',
+  'creme',
+  'hidratante',
+  'roll',
+  'on',
+  'rollon',
+  'aerosol',
+  'aerossol',
+  'spray',
+  'sabonete',
+  'shampoo',
+  'condicionador',
+  'mascara',
+  'locao',
+  'oleo',
+  'gel',
+  'refil',
+  'protetor',
+  'solar',
+  'serum',
+  'tonico',
+  'notebook',
+  'monitor',
+  'impressora',
+  'pendrive',
+  'ssd',
+  'fone',
+  'mouse',
+  'teclado'
+]);
+
+/**
+ * Sanitiza nomes de candidatos e termos de busca comercial removendo palavras de preenchimento
+ * ("LINHA", "EDIÇÃO", "NOVA FÓRMULA", "USO DIÁRIO", subtítulos genéricos e repetições),
+ * preservando marca, linha/modelo, tipo e volumetria em no máximo 4-5 termos essenciais para busca.
+ */
+export function limparTermoBuscaComercial(
+  texto: string,
+  opcoes?: {
+    maxTermos?: number;
+    paraTituloCandidato?: boolean;
+    volumetriaExplicita?: string;
+  }
+): string {
+  const bruto = (texto || '').trim();
+  if (!bruto) return '';
+
+  // Remove subtítulos genéricos após separadores e textos promocionais entre parênteses
+  let limpo = bruto
+    .split(/\s*[|•–—]\s*/)[0]
+    .replace(/\s+-\s+(?:oferta|promo|envio|pronta|kit|leve|c\/|com\s+\d+).*$/i, '')
+    .replace(/\([^)]*(?:envio|pronta|nf|original|oferta|promo|brinde|gratis)[^)]*\)/gi, ' ')
+    .replace(/[()[\]{}]/g, ' ');
+
+  // Normaliza apenas para detectar frases de preenchimento mantendo palavras acentuadas depois
+  const tokensOriginais = limpo
+    .replace(/\s+/g, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter(Boolean);
+
+  // Remove frases compostas conhecidas sem acento
+  const textoSemAcentoEspacado = normalizarSemAcentosRadar(tokensOriginais.join(' '))
+    .replace(REGEX_FRASES_PREENCHIMENTO_COMERCIAL, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const tokensPermitidosSemAcento = new Set(textoSemAcentoEspacado.split(/\s+/).filter(Boolean));
+
+  const tokensSemPreenchimento: string[] = [];
+  const vistos = new Set<string>();
+
+  for (const tokOriginal of tokensOriginais) {
+    const tokLimpoPontuacao = tokOriginal.replace(/^[,.;:!?/-]+|[,.;:!?/-]+$/g, '');
+    if (!tokLimpoPontuacao) continue;
+    const norm = normalizarSemAcentosRadar(tokLimpoPontuacao);
+    if (!norm) continue;
+    if (PALAVRAS_PREENCHIMENTO_COMERCIAL.has(norm)) continue;
+    if (!tokensPermitidosSemAcento.has(norm) && !/^\d/.test(norm)) continue;
+    if (vistos.has(norm)) continue;
+    vistos.add(norm);
+    tokensSemPreenchimento.push(tokLimpoPontuacao);
+  }
+
+  let volCanonica = opcoes?.volumetriaExplicita
+    ? extrairVolumetriaCanonicaFoto(opcoes.volumetriaExplicita) || opcoes.volumetriaExplicita.trim()
+    : undefined;
+
+  const tokensSemVol: string[] = [];
+  for (let i = 0; i < tokensSemPreenchimento.length; i++) {
+    const atual = tokensSemPreenchimento[i];
+    const prox = tokensSemPreenchimento[i + 1];
+    const parCombinado = prox ? `${atual} ${prox}` : atual;
+    const matchPar = parCombinado.match(/^\d+(?:[.,]\d+)?\s*(ml|g|gr|kg|mg|l|lt|litro|litros|gb|tb|caps|un|unid|unidades)$/i);
+    if (prox && matchPar && /^\d+(?:[.,]\d+)?$/.test(atual)) {
+      if (!volCanonica) {
+        volCanonica = extrairVolumetriaCanonicaFoto(parCombinado) || `${atual}${prox}`;
+      }
+      i++;
+      continue;
+    }
+    const volUnica = extrairVolumetriaCanonicaFoto(atual);
+    if (volUnica && /^\d/.test(atual)) {
+      if (!volCanonica) volCanonica = volUnica;
+      continue;
+    }
+    tokensSemVol.push(atual);
+  }
+
+  if (opcoes?.paraTituloCandidato) {
+    const tokensTitulo = tokensSemVol.filter((t, idx) => {
+      const norm = normalizarSemAcentosRadar(t);
+      if (idx > 0 && PALAVRAS_CONECTORAS_CURTAS.has(norm) && tokensSemVol.length > 6) {
+        return false;
+      }
+      return true;
+    });
+    const baseTitulo = tokensTitulo.join(' ').trim();
+    return volCanonica ? `${baseTitulo} ${volCanonica}`.trim() : baseTitulo;
+  }
+
+  const maxTermos = Math.max(2, Math.min(opcoes?.maxTermos ?? 5, 6));
+  const maxBase = volCanonica ? Math.max(2, maxTermos - 1) : maxTermos;
+
+  const essenciais = tokensSemVol.filter((t) => {
+    const norm = normalizarSemAcentosRadar(t);
+    return !PALAVRAS_CONECTORAS_CURTAS.has(norm);
+  });
+
+  // Prioriza marca + linha + tipo antes de adjetivos secundários ao cortar para 4-5 termos
+  const principais: string[] = [];
+  const secundarios: string[] = [];
+  for (const tok of essenciais) {
+    const norm = normalizarSemAcentosRadar(tok);
+    if (ADJETIVOS_SECUNDARIOS_BUSCA.has(norm)) {
+      secundarios.push(tok);
+    } else {
+      principais.push(tok);
+    }
+  }
+
+  const baseSelecionada = [...principais, ...secundarios].slice(0, maxBase);
+  const resultado = volCanonica
+    ? `${baseSelecionada.join(' ')} ${volCanonica}`.trim()
+    : baseSelecionada.join(' ').trim();
+
+  return resultado || limpo.trim();
+}
+
+/**
+ * Gera queries progressivas de ampliação comercial para evitar retornos pobres (< 4 ofertas):
+ * 1) Marca + Linha + Tipo + Volumetria (até 5 termos essenciais)
+ * 2) Ampliação 1: Marca + Linha + Volumetria (ou Marca + Linha + Tipo sem adjetivos)
+ * 3) Ampliação 2: Marca + Linha + Tipo (sem volumetria) ou Marca + Linha
+ */
+export function gerarQueriesAmpliacaoComercial(termo: string, volumetria?: string): string[] {
+  const termoPrincipal = limparTermoBuscaComercial(termo, {
+    maxTermos: 5,
+    volumetriaExplicita: volumetria
+  });
+  if (!termoPrincipal) return [];
+
+  const volCanonica =
+    (volumetria ? extrairVolumetriaCanonicaFoto(volumetria) : undefined) ||
+    extrairVolumetriaCanonicaFoto(termoPrincipal);
+
+  const tokensSemVol = termoPrincipal
+    .split(/\s+/)
+    .filter((t) => !(volCanonica && /^\d/.test(t) && extrairVolumetriaCanonicaFoto(t) === volCanonica));
+
+  const marcaLinha: string[] = [];
+  const tipos: string[] = [];
+
+  for (const tok of tokensSemVol) {
+    const norm = normalizarSemAcentosRadar(tok);
+    if (ADJETIVOS_SECUNDARIOS_BUSCA.has(norm)) continue;
+    if (TIPOS_COMERCIAIS_BUSCA.has(norm)) {
+      tipos.push(tok);
+    } else {
+      marcaLinha.push(tok);
+    }
+  }
+
+  const baseMarcaLinha = (marcaLinha.length > 0 ? marcaLinha : tokensSemVol).slice(0, 3);
+  const tipoPrincipal = tipos[0] || '';
+
+  const candidatas = [termoPrincipal];
+  if (volCanonica) {
+    // 2ª tentativa: mantém Marca + Linha + Volumetria (ex.: "Herbissimo Care 55g")
+    if (baseMarcaLinha.length >= 2) {
+      candidatas.push(`${baseMarcaLinha.slice(0, 2).join(' ')} ${volCanonica}`.trim());
+    }
+    // 3ª tentativa: mantém Marca + Linha + Tipo principal sem volumetria/fragrância (ex.: "Herbissimo Care Desodorante")
+    if (tipoPrincipal) {
+      candidatas.push(`${baseMarcaLinha.slice(0, 2).join(' ')} ${tipoPrincipal}`.trim());
+    } else if (baseMarcaLinha.length >= 2) {
+      candidatas.push(baseMarcaLinha.slice(0, 3).join(' ').trim());
+    }
+  } else {
+    if (tipoPrincipal && baseMarcaLinha.length >= 1) {
+      candidatas.push(`${baseMarcaLinha.slice(0, 2).join(' ')} ${tipoPrincipal}`.trim());
+    }
+    if (baseMarcaLinha.length >= 2) {
+      candidatas.push(baseMarcaLinha.slice(0, 2).join(' ').trim());
+    }
+  }
+
+  const unicas: string[] = [];
+  const vistas = new Set<string>();
+  for (const q of candidatas) {
+    const norm = normalizarSemAcentosRadar(q);
+    if (!norm || vistas.has(norm)) continue;
+    vistas.add(norm);
+    unicas.push(q);
+  }
+  return unicas;
+}
+
+export function mesclarOfertasUnicasSerper(
+  base: ItemShoppingSerpApi[],
+  extras: ItemShoppingSerpApi[]
+): ItemShoppingSerpApi[] {
+  const mapa = new Map<string, ItemShoppingSerpApi>();
+  for (const item of [...(base || []), ...(extras || [])]) {
+    const chave = `${(item.url || '').trim().toLowerCase()}|${normalizarSemAcentosRadar(item.loja || '')}|${normalizarSemAcentosRadar(item.titulo || '').slice(0, 48)}`;
+    const atual = mapa.get(chave);
+    if (!atual || item.preco < atual.preco) {
+      mapa.set(chave, item);
+    }
+  }
+  return Array.from(mapa.values());
+}
+
+export function contarOfertasUnitariasValidas(
+  ofertas: ItemShoppingSerpApi[],
+  termoRef: string
+): number {
+  if (!ofertas || ofertas.length === 0) return 0;
+  const lojasValidas = new Set<string>();
+  for (const ofItem of ofertas) {
+    const preco = Number(ofItem.preco) || 0;
+    const titulo = (ofItem.titulo || '').trim();
+    if (preco <= 0 || !titulo) continue;
+    if (ehCompraInternacional(`${titulo} ${ofItem.loja || ''} ${ofItem.url || ''}`)) continue;
+    if (ehKitOuMultipackFoto(titulo, termoRef)) continue;
+    if (ehOfertaAcessorioIncompativel(termoRef, titulo)) continue;
+    lojasValidas.add((ofItem.loja || ofItem.url || titulo).trim().toLowerCase());
+  }
+  return lojasValidas.size;
 }
 
 function calcularMedianaPrecosFoto(precos: number[]): number {
