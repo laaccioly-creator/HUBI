@@ -647,6 +647,8 @@ serve(async (req: Request) => {
           shopping: shoppingList,
           shopping_results: shoppingList,
           organic: organicList,
+          answerBox: serperData.answerBox || null,
+          knowledgeGraph: serperData.knowledgeGraph || null,
           results: shoppingList.length > 0 ? shoppingList : organicList,
         }),
         {

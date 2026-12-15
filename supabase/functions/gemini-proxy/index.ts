@@ -101,8 +101,8 @@ function sanitizarPayloadParaModelo(
       genCfgAtual.temperature = 0.1;
       const maxAtual = Number(genCfgAtual.maxOutputTokens);
       genCfgAtual.maxOutputTokens = Number.isFinite(maxAtual) && maxAtual > 0
-        ? Math.min(maxAtual, 256)
-        : 256;
+        ? Math.min(maxAtual, 512)
+        : 512;
     } else {
       if (genCfgAtual.temperature === undefined) {
         genCfgAtual.temperature = 0.2;
@@ -465,7 +465,35 @@ serve(async (req: Request) => {
         }
       }
 
-      // 2. Fallback para segredo da plataforma nos Secrets do Supabase
+      // 2. Fallback opcional em configuracoes_plataforma e depois segredo da plataforma nos Secrets do Supabase
+      if (!resolvedApiKey) {
+        try {
+          const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+          const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+          if (supabaseUrl && serviceKey) {
+            const supabaseAdminPlat = createClient(supabaseUrl, serviceKey);
+            const { data: cfgs } = await supabaseAdminPlat
+              .from("configuracoes_plataforma")
+              .select("*")
+              .limit(10);
+            if (Array.isArray(cfgs)) {
+              for (const row of cfgs as Array<Record<string, unknown>>) {
+                if (typeof row.gemini_api_key === "string" && row.gemini_api_key.trim()) {
+                  resolvedApiKey = row.gemini_api_key.trim();
+                  break;
+                }
+                if (row.chave === "gemini_api_key" && typeof row.valor === "string" && row.valor.trim()) {
+                  resolvedApiKey = row.valor.trim();
+                  break;
+                }
+              }
+            }
+          }
+        } catch {
+          // Tabela ou coluna opcional ausente; segue para fallback de Secret
+        }
+      }
+
       if (!resolvedApiKey) {
         resolvedApiKey = (
           Deno.env.get("GEMINI_API_KEY") ||

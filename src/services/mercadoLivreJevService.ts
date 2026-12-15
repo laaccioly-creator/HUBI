@@ -1173,9 +1173,8 @@ export const mercadoLivreJevService = {
       (gtinAtual || '').replace(/\D/g, '').trim() ||
       (fichaProduto.codigoBarras || '').replace(/\D/g, '').trim();
     const gtinExistenteValido = validarGtinGs1(gtinExistenteDigitos);
-    const precisaGtin = !gtinExistenteValido;
 
-    if (!lojaId || (atributosPendentes.length === 0 && !precisaMarca && !precisaModelo && !precisaGtin)) {
+    if (!lojaId || (atributosPendentes.length === 0 && !precisaMarca && !precisaModelo)) {
       return { atributos: {} };
     }
 
@@ -1185,7 +1184,7 @@ export const mercadoLivreJevService = {
       atributos: {},
     };
 
-    const chaveCache = `${fichaProduto.produtoId}::${fichaProduto.variacaoId || 'base'}::${categoryId}::${normalizarTextoComparacao(fichaProduto.nome).slice(0, 60)}::${precisaMarca ? 'M' : '0'}${precisaModelo ? 'D' : '0'}${precisaGtin ? 'G' : '0'}`;
+    const chaveCache = `${fichaProduto.produtoId}::${fichaProduto.variacaoId || 'base'}::${categoryId}::${normalizarTextoComparacao(fichaProduto.nome).slice(0, 60)}::${precisaMarca ? 'M' : '0'}${precisaModelo ? 'D' : '0'}`;
     const emCache = obterCacheTtl(cacheGeminiTextoLivre, chaveCache);
     if (emCache) return emCache;
 
@@ -1240,13 +1239,6 @@ export const mercadoLivreJevService = {
       proximoPasso++;
     }
 
-    if (precisaGtin) {
-      instrucoesCampos.push(
-        `${proximoPasso}. Inclua "gtin": informe o código de barras EAN-13 / GTIN oficial do produto comercial identificado pelo título/marca/modelo (somente 8 a 14 dígitos numéricos com dígito verificador GS1 válido). Se for produto artesanal/genérico ou não houver certeza absoluta do EAN oficial exato, retorne "".`
-      );
-      proximoPasso++;
-    }
-
     if (camposSolicitados.length > 0) {
       instrucoesCampos.push(
         `${proximoPasso}. Para cada item em "Atributos solicitados", inclua "ATTR_ID": "valor curto" | null (se não houver evidência clara na ficha, retorne null).`,
@@ -1269,7 +1261,7 @@ export const mercadoLivreJevService = {
     try {
       const requisicao = supabase.functions.invoke('gemini-proxy', {
         body: {
-          model: 'gemini-3.8-flash',
+          model: 'gemini-2.5-flash',
           action: 'generateContent',
           loja_id: lojaId,
           requestBody: {
@@ -1306,9 +1298,6 @@ export const mercadoLivreJevService = {
         : undefined;
       const modeloExtraido = precisaModelo
         ? normalizarModeloIa(parsed.modelo ?? parsed.model ?? parsed.MODEL, fichaProduto.codigoInterno)
-        : undefined;
-      const gtinExtraido = precisaGtin
-        ? normalizarGtinIa(parsed.gtin ?? parsed.GTIN ?? parsed.ean ?? parsed.EAN)
         : undefined;
 
       const atributos: Record<string, ValorAtributoPreenchidoMl> = {};
@@ -1398,7 +1387,7 @@ export const mercadoLivreJevService = {
       const resultado: ResultadoGeminiFichaMl = {
         marca: marcaExtraida,
         modelo: modeloExtraido,
-        gtin: gtinExtraido,
+        gtin: '',
         atributos,
       };
 

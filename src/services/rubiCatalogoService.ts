@@ -1,4 +1,5 @@
-import { getGeminiApiKey, executarRequisicaoGemini } from './geminiService';
+import { executarRequisicaoGemini } from './geminiService';
+import { buscarEspecificacoesProdutoSerper } from './serpApiService';
 import { rubiCatalogoJevService } from './rubiCatalogoJevService';
 import { agendamentoService } from './agendamentoService';
 import { Loja, Produto, Categoria, FormaEntrega, RegrasPrecificacaoLoja, Cliente } from '../types';
@@ -1386,9 +1387,8 @@ export const responderPerguntaClienteCatalogo = async (
   // 7. BUSCA PRELIMINAR DE PRODUTOS RECOMENDADOS (Fallback local)
   const produtosSugeridosPre = buscarProdutosPorIntencao(perguntaCorrigida, produtos, 3, produtosJaSugeridosIds, segmento);
 
-  // 8. CONSULTA À IA GENERATIVA GEMINI (VIA CHAVE LOCAL OU EDGE FUNCTION ZERO-TRUST)
-  const apiKey = getGeminiApiKey(loja);
-  if (apiKey || loja?.id) {
+  // 8. CONSULTA À IA GENERATIVA GEMINI (100% ZERO-TRUST VIA EDGE FUNCTION gemini-proxy)
+  if (loja?.id) {
     try {
       const prodsRelevantes = buscarProdutosPorIntencao(perguntaCorrigida, produtos, 30, [], segmento);
       const catalogoMap = new Map<string, Produto>();
@@ -1502,6 +1502,21 @@ INSTRUÇÃO CRÍTICA PARA RESPOSTA SOBRE ESTE SERVIÇO:
             .map((f) => f.nome)
             .filter(Boolean);
 
+          const pediuDetalhesTecnicos =
+            /(?:detalhe|especifica|ficha|t[eé]cnic|mais\s+informa|caracter[ií]stica|compatib|dimens|voltagem|pot[eê]ncia|capacidade)/i.test(
+              perguntaCorrigida
+            );
+          let blocoSpecsWebCatalogo = '';
+          if (pediuDetalhesTecnicos && descricaoIntegralAlvo.length < 160) {
+            const specsWeb = await buscarEspecificacoesProdutoSerper(produtoAlvo.nome, loja).catch(() => []);
+            if (specsWeb.length > 0) {
+              blocoSpecsWebCatalogo = `\n- Especificações Técnicas Coletadas na Web (Serper.dev):\n${specsWeb
+                .slice(0, 3)
+                .map((s) => `  • [${s.fonte}] ${s.titulo}: ${s.snippet.slice(0, 220)}`)
+                .join('\n')}`;
+            }
+          }
+
           infoProdutoAlvo = `
 PRODUTO ESPECÍFICO EM CONSULTA / DÚVIDA DO CLIENTE:
 - ID: "${produtoAlvo.id}"
@@ -1513,7 +1528,7 @@ ${produtoAlvo.codigo_barras ? `- Código de Barras (EAN): "${produtoAlvo.codigo_
 ${produtoAlvo.promocao_ativa && produtoAlvo.preco_promocional ? `- Preço Promocional Atual: R$ ${Number(produtoAlvo.preco_promocional).toFixed(2)} (OFERTA ESPECIAL ATIVA)` : ''}
 ${Number(produtoAlvo.preco_venda_atacado || 0) > 0 ? `- Preço Atacado (${produtoAlvo.qtd_minima_atacado || 1}+ ${unidadeAlvo}): R$ ${Number(produtoAlvo.preco_venda_atacado).toFixed(2)}` : ''}
 - Disponibilidade / Estoque Real na Loja: ${estoqueAlvoTexto}
-- Descrição Cadastrada na Loja: ${descricaoIntegralAlvo ? `"${descricaoIntegralAlvo}"` : '(Descrição curta/não detalhada no cadastro)'}
+- Descrição Cadastrada na Loja: ${descricaoIntegralAlvo ? `"${descricaoIntegralAlvo}"` : '(Descrição curta/não detalhada no cadastro)'}${blocoSpecsWebCatalogo}
 - Condições Reais da Loja: Entrega/Retirada (${formasEntregaNomes.length > 0 ? formasEntregaNomes.join(', ') : 'combinar ao finalizar pedido'}) | Pagamentos (${pagamentosLoja})
 
 INSTRUÇÃO CRÍTICA PARA RESPOSTA SOBRE ESTE PRODUTO:
@@ -1568,7 +1583,7 @@ PERGUNTA ATUAL DO CLIENTE:
         }
       };
 
-      const resData = await executarRequisicaoGemini(apiKey || '', requestBody, loja.id);
+      const resData = await executarRequisicaoGemini('', requestBody, loja.id);
       const respostaIA = (resData?.candidates?.[0]?.content?.parts || [])
         .filter((p: any) => !p?.thought && typeof p?.text === 'string')
         .map((p: any) => p.text)

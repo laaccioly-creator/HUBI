@@ -11,6 +11,7 @@ import {
   limparTermoParaBuscaGoogle,
   extrairRamoCurtoLoja,
   montarQueryHierarquicaFotos,
+  sanitizarQuerySerperFree,
   extrairPrecoNumericoBr,
   normalizarNomeLojaBr,
   desembrulharUrlGoogle,
@@ -24,6 +25,11 @@ import {
 } from './serpApiService';
 import {
   catalogJevService,
+  extrairDimensoesEPesoTexto,
+  ehOfertaAcessorioIncompativel,
+  possuiCapacidadeDigitalIncompativel,
+  ehOfertaKitOuLote,
+  type DimensoesEPesoExtraidos,
   type EntradaCacheSessao,
   criarChaveCacheEscopada,
   lerCacheHibridoSessao,
@@ -33,8 +39,6 @@ import {
   getAvailableGeminiModels,
   getAvailableGeminiModel,
   invalidarCacheGemini,
-  isModeloIndisponivel,
-  registrarModeloIndisponivel,
   testarChaveGemini
 } from './geminiClient';
 import {
@@ -56,12 +60,13 @@ import { normalizarSiglaUnidade } from './produtoService';
 export {
   SerpApiQuotaError,
   SerpApiAuthError,
+  extrairDimensoesEPesoTexto,
   getAvailableGeminiModels,
   getAvailableGeminiModel,
   invalidarCacheGemini,
   testarChaveGemini
 };
-export type { FotoResultadoSerpApi };
+export type { FotoResultadoSerpApi, DimensoesEPesoExtraidos };
 
 export interface ProdutoSugeridoIA {
   nome: string;
@@ -83,78 +88,6 @@ export interface ProdutoSugeridoIA {
   comprimento_cm?: number;
   foto_url?: string;
 }
-
-export interface DimensoesEPesoExtraidos {
-  peso_kg?: number;
-  altura_cm?: number;
-  largura_cm?: number;
-  comprimento_cm?: number;
-}
-
-/**
- * Extrai instantaneamente peso e medidas a partir de termos no título ou descrição (ex: 500g, 5kg, 350ml, 20x15x10cm)
- */
-export const extrairDimensoesEPesoTexto = (texto: string): DimensoesEPesoExtraidos => {
-  if (!texto) return {};
-  const t = texto.toLowerCase();
-  const res: DimensoesEPesoExtraidos = {};
-
-  // 1. Detecção de peso explícito em kg (ex: "5kg", "5,5 kg", "0.5kg")
-  const matchKg = t.match(/(\d+(?:[.,]\d+)?)\s*(?:kg|quilos?)\b/);
-  if (matchKg) {
-    const val = parseFloat(matchKg[1].replace(',', '.'));
-    if (!isNaN(val) && val > 0) res.peso_kg = Number(val.toFixed(3));
-  }
-
-  // 2. Detecção de peso em gramas (ex: "500g", "500 gramas", "250 g")
-  if (!res.peso_kg) {
-    const matchG = t.match(/(\d+(?:[.,]\d+)?)\s*(?:g|gr|gramas?)\b/);
-    if (matchG) {
-      const val = parseFloat(matchG[1].replace(',', '.'));
-      if (!isNaN(val) && val > 0) res.peso_kg = Number((val / 1000).toFixed(3));
-    }
-  }
-
-  // 3. Detecção de líquidos em litros ou ml (calculando peso do líquido + tara da embalagem de despacho)
-  if (!res.peso_kg) {
-    const matchL = t.match(/(\d+(?:[.,]\d+)?)\s*(?:l|litros?)\b/);
-    if (matchL) {
-      const val = parseFloat(matchL[1].replace(',', '.'));
-      if (!isNaN(val) && val > 0) {
-        const ehVidro = t.includes('vidro') || t.includes('vinho') || t.includes('cerveja') || t.includes('azeite');
-        const tara = ehVidro ? 0.45 : 0.15;
-        res.peso_kg = Number((val + tara).toFixed(3));
-      }
-    } else {
-      const matchMl = t.match(/(\d+(?:[.,]\d+)?)\s*(?:ml)\b/);
-      if (matchMl) {
-        const val = parseFloat(matchMl[1].replace(',', '.'));
-        if (!isNaN(val) && val > 0) {
-          const litros = val / 1000;
-          const ehVidro = t.includes('vidro') || t.includes('vinho') || t.includes('cerveja') || t.includes('azeite') || t.includes('perfume');
-          const tara = ehVidro ? 0.25 : 0.08;
-          res.peso_kg = Number((litros + tara).toFixed(3));
-        }
-      }
-    }
-  }
-
-  // 4. Detecção de dimensões (ex: "20x15x10cm" ou "20 x 15 x 10 cm")
-  const matchDim = t.match(/(\d+(?:[.,]\d+)?)\s*[xX*]\s*(\d+(?:[.,]\d+)?)\s*[xX*]\s*(\d+(?:[.,]\d+)?)\s*(?:cm)?\b/);
-  if (matchDim) {
-    const d1 = parseFloat(matchDim[1].replace(',', '.'));
-    const d2 = parseFloat(matchDim[2].replace(',', '.'));
-    const d3 = parseFloat(matchDim[3].replace(',', '.'));
-    if (!isNaN(d1) && !isNaN(d2) && !isNaN(d3)) {
-      const sorted = [d1, d2, d3].sort((a, b) => b - a);
-      res.comprimento_cm = sorted[0];
-      res.largura_cm = sorted[1];
-      res.altura_cm = sorted[2];
-    }
-  }
-
-  return res;
-};
 
 
 const STORAGE_KEY_GOOGLE_SEARCH_KEY = 'hubi_google_search_api_key';
@@ -958,161 +891,18 @@ export const executarRequisicaoGemini = async (
   };
 
   const modeloDesejado = modelInBody || 'gemini-2.5-flash';
+  const apiKeyContingenciaSemLoja = !lojaId ? (apiKey || '').trim() : '';
 
-  // 1. Resolver chave local/loja para chamada direta de baixa latência (1 salto direto à Google API)
-  let chaveParaContingencia = (apiKey || '').trim() || getGeminiApiKey();
-  if (!chaveParaContingencia && lojaId) {
-    try {
-      chaveParaContingencia = await obterOuBuscarGeminiApiKey({ id: lojaId });
-    } catch {}
-  }
-
-  // 2. Se NÃO houver chave disponível no cliente, recorrer à Supabase Edge Function (gemini-proxy)
-  if (!chaveParaContingencia) {
-    return await invocarGeminiProxyDireto({
+  return await invocarGeminiProxyDireto(
+    {
       model: modeloDesejado,
       action: 'generateContent',
       requestBody: payloadCompleto,
-      loja_id: lojaId,
-      lojaId
-    });
-  }
-
-  // 3. Execução direta ultrarrápida com cache inteligente de modelo ativo (evita GET /v1beta/models desnecessário)
-  let modelos: string[] = [];
-  if (!isModeloIndisponivel(modeloDesejado)) {
-    const validosEmCache = await obterModelosValidosGemini(chaveParaContingencia);
-    modelos = Array.from(new Set([modeloDesejado, ...validosEmCache])).filter(m => !isModeloIndisponivel(m));
-  } else {
-    const validos = await obterModelosValidosGemini(chaveParaContingencia);
-    modelos = validos.filter(m => !isModeloIndisponivel(m));
-  }
-
-  if (modelos.length === 0) {
-    modelos = ['gemini-2.5-flash'];
-  }
-
-  let primeiroErro: string | null = null;
-  let contador429 = 0;
-
-  const temImagem = payloadCompleto.contents?.some((c: any) =>
-    c.parts?.some((p: any) => p.inline_data || p.inlineData)
+      ...(lojaId ? { loja_id: lojaId, lojaId } : {}),
+      ...(apiKeyContingenciaSemLoja ? { apiKey: apiKeyContingenciaSemLoja } : {}),
+    },
+    18000
   );
-
-  // Timeouts equilibrados: 20s para geração completa (texto e multimodal)
-  const timeoutMs = 20000;
-
-  let tentativas = 0;
-  for (const modelo of modelos) {
-    tentativas++;
-    if (tentativas > 2) {
-      break;
-    }
-
-    let respostaOk = false;
-    let payloadTentativa = payloadCompleto;
-    for (let subTentativa = 1; subTentativa <= 2; subTentativa++) {
-      try {
-        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${chaveParaContingencia}`;
-        const controller = new AbortController();
-        const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
-
-        const response = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payloadTentativa),
-          signal: controller.signal
-        });
-        clearTimeout(timeoutId);
-
-        if (response.ok) {
-          respostaOk = true;
-          return await response.json();
-        } else {
-          const errJson = await response.json().catch(() => ({}));
-          const msg = errJson?.error?.message || response.statusText;
-          if (!primeiroErro) primeiroErro = msg;
-
-          // Se for 401 ou 403 (chave não autorizada ou inválida), interromper e alertar imediatamente
-          if (response.status === 401 || response.status === 403) {
-            console.error(`[Gemini] Erro de autenticação (${response.status}) no modelo ${modelo}:`, msg);
-            throw new Error('Chave da API do Google Gemini inválida ou não autorizada. Verifique a chave nas configurações.');
-          }
-
-          // Se for 400 por incompatibilidade de thinkingConfig ou responseSchema em modelo secundário, remove e tenta novamente
-          if (response.status === 400) {
-            if (
-              subTentativa === 1 &&
-              (payloadTentativa.generationConfig?.thinkingConfig || payloadTentativa.generationConfig?.responseSchema)
-            ) {
-              const { thinkingConfig: _tc, responseSchema: _rs, ...restGenConfig } = payloadTentativa.generationConfig;
-              payloadTentativa = {
-                ...payloadTentativa,
-                generationConfig: restGenConfig
-              };
-              continue;
-            }
-            console.warn(`[Gemini] Erro 400 no modelo ${modelo}:`, msg);
-            if (temImagem) {
-              throw new Error('A imagem selecionada não pôde ser interpretada pela IA. Por favor, tente com outra foto ou tire uma foto com a câmera.');
-            }
-            throw new Error('Parâmetros inválidos para a consulta de IA.');
-          }
-
-          if (response.status === 429) {
-            const isZeroQuotaModel = msg.includes('limit: 0') || msg.includes('limit:0');
-            if (!isZeroQuotaModel) {
-              contador429++;
-              if (contador429 >= 2) {
-                console.warn('[Gemini] Limite de taxa (429) atingido na chave. Interrompendo cascata.');
-                throw new Error('A cota de requisições da sua chave do Google Gemini atingiu o limite temporário. Por favor, aguarde cerca de 30 segundos antes de tentar novamente.');
-              }
-            } else {
-              registrarModeloIndisponivel(modelo, chaveParaContingencia);
-              console.warn(`[Gemini] Modelo ${modelo} não possui cota gratuita ativa (limit: 0). Pulando para o próximo.`);
-            }
-          }
-
-          // Se for 404 (Not Found / Modelo indisponível), registra em memória para nunca mais repetir tentativa lenta
-          if (response.status === 404) {
-            console.warn(`[Gemini] Modelo ${modelo} retornou 404. Registrando fallback imediato...`);
-            registrarModeloIndisponivel(modelo, chaveParaContingencia);
-            break; // Pula para o próximo modelo imediatamente
-          }
-
-          console.warn(`Tentativa com modelo ${modelo} retornou erro (${response.status}):`, msg);
-          break;
-        }
-      } catch (e: any) {
-        const isAbort = e?.name === 'AbortError' || e?.message?.includes('aborted');
-        if (isAbort) {
-          console.warn(`[Gemini] Timeout (${timeoutMs}ms) excedido para o modelo ${modelo}.`);
-          primeiroErro = temImagem
-            ? 'O processamento da imagem pela IA demorou mais que o esperado. Por favor, tente novamente com boa iluminação ou pelo nome/código de barras.'
-            : 'A consulta de texto pela IA demorou mais que o esperado.';
-          break;
-        }
-
-        console.error(`[Gemini] Erro ao chamar modelo ${modelo}:`, e);
-
-        if (subTentativa < 2 && !e?.message?.includes('cota') && !e?.message?.includes('inválida') && !e?.message?.includes('não pôde ser interpretada')) {
-          await new Promise((r) => setTimeout(r, 400));
-          continue;
-        }
-
-        if (!primeiroErro) primeiroErro = e?.message || String(e);
-        if (e?.message?.includes('cota') || e?.message?.includes('limite temporário') || e?.message?.includes('não pôde ser interpretada') || e?.message?.includes('inválida')) {
-          throw e;
-        } else {
-          break;
-        }
-      }
-    }
-
-    if (respostaOk) break;
-  }
-
-  throw new Error(primeiroErro || 'Não foi possível conectar com os modelos Gemini disponíveis.');
 };
 
 /**
@@ -1122,7 +912,8 @@ export const identificarProdutoPorFoto = async (
   imageBase64OrUrl: string,
   segmentoLoja?: string,
   loja?: any,
-  payloadPronto?: PayloadBase64IA | null
+  payloadPronto?: PayloadBase64IA | null,
+  opcoes?: { tipoItem?: 'produto' | 'servico' }
 ): Promise<ProdutoSugeridoIA> => {
   try {
     const lojaIdObrigatorio = String(loja?.id || '').trim();
@@ -1229,42 +1020,81 @@ export const identificarProdutoPorFoto = async (
         }
 
         const nomeIdentificado = parsed.nome || 'Produto Identificado';
+        const tipoEfetivo: 'produto' | 'servico' = opcoes?.tipoItem === 'servico' ? 'servico' : 'produto';
         let descricaoIdentificada = sanitizarDescricaoPlainText(
           parsed.descricao_curta || parsed.descricao || ''
         );
-        if (nomeIdentificado !== 'Produto Identificado' && descricaoEhGenericaOuCurta(descricaoIdentificada)) {
-          try {
-            const descProf = await gerarDescricaoComercialProfissional({
-              nome: nomeIdentificado,
-              marca: parsed.marca || undefined,
-              categoriaNome: parsed.categoria_sugerida || undefined,
-              descricaoAtual: descricaoIdentificada || undefined,
-              codigoBarras: parsed.codigo_barras || undefined,
-              pesoKg: pesoKgFinal,
-              alturaCm: alturaFinal,
-              larguraCm: larguraFinal,
-              comprimentoCm: compFinal,
-              segmentoLoja,
-              loja,
-              canal: 'cadastro',
-            });
-            if (descProf && descProf.trim().length >= 350) {
-              descricaoIdentificada = descProf;
-            }
-          } catch {
-            // Mantém descrição extraída caso o enriquecimento falhe
-          }
+
+        const precisaDesc = nomeIdentificado !== 'Produto Identificado' && descricaoEhGenericaOuCurta(descricaoIdentificada);
+        const podeConsultarWeb = nomeIdentificado !== 'Produto Identificado' && Boolean(loja?.id);
+
+        const [descProf, itensRadarFoto, eanDescoberto] = await Promise.all([
+          precisaDesc
+            ? gerarDescricaoComercialProfissional({
+                nome: nomeIdentificado,
+                tipo: tipoEfetivo,
+                marca: parsed.marca || undefined,
+                categoriaNome: parsed.categoria_sugerida || undefined,
+                descricaoAtual: descricaoIdentificada || undefined,
+                codigoBarras: parsed.codigo_barras || undefined,
+                pesoKg: pesoKgFinal,
+                alturaCm: alturaFinal,
+                larguraCm: larguraFinal,
+                comprimentoCm: compFinal,
+                segmentoLoja,
+                loja,
+                canal: 'cadastro',
+              }).catch(() => '')
+            : Promise.resolve(''),
+          podeConsultarWeb
+            ? pesquisarPrecosRadarUnificadoProxy({
+                nomeItem: nomeIdentificado,
+                tipoItem: tipoEfetivo,
+                segmento: segmentoLoja,
+                categoriaNome: parsed.categoria_sugerida || undefined,
+                loja
+              }).catch(() => [] as ItemShoppingSerpApi[])
+            : Promise.resolve([] as ItemShoppingSerpApi[]),
+          podeConsultarWeb && tipoEfetivo === 'produto' && !parsed.codigo_barras
+            ? catalogJevService
+                .descobrirEAuditarEanComSerperJev({
+                  nomeProduto: nomeIdentificado,
+                  categoriaNome: parsed.categoria_sugerida || undefined,
+                  loja,
+                })
+                .catch(() => null)
+            : Promise.resolve(null),
+        ]);
+
+        if (descProf && descProf.trim().length >= 350) {
+          descricaoIdentificada = descProf;
         }
+
+        const resumoRadar = calcularResumoPrecosRadar(itensRadarFoto, nomeIdentificado);
+        const precoVendaFinal = resumoRadar.mediana > 0 ? resumoRadar.mediana : semCentavos;
+        const precoCustoFinal =
+          tipoEfetivo === 'servico'
+            ? calcularCustoEstimadoServico(precoVendaFinal)
+            : calcularCustoConservadorPorRadar(
+                precoVendaFinal,
+                resumoRadar.menorPreco > 0 ? resumoRadar.menorPreco : undefined
+              );
+        const codigoBarrasFinal =
+          parsed.codigo_barras ||
+          (tipoEfetivo === 'produto' && eanDescoberto?.ean && validarGtinGs1(eanDescoberto.ean)
+            ? eanDescoberto.ean
+            : '');
 
         return {
           duvida: temDuvida,
           nome: nomeIdentificado,
           categoria_sugerida: parsed.categoria_sugerida || 'Geral',
-          preco_venda_estimado: semCentavos,
-          preco_custo_estimado: Number(parsed.preco_custo_estimado) || 0,
+          preco_venda_estimado: precoVendaFinal,
+          preco_custo_estimado: precoCustoFinal || Number(parsed.preco_custo_estimado) || 0,
           descricao: descricaoIdentificada,
           tipo_unidade: normalizarSiglaUnidade(parsed.unidade || parsed.tipo_unidade, 'lower'),
-          codigo_barras: parsed.codigo_barras || '',
+          codigo_barras: codigoBarrasFinal,
+          itens_radar: resumoRadar.itensValidos.length > 0 ? resumoRadar.itensValidos : undefined,
           diferencial: parsed.diferencial || '',
           peso_kg: pesoKgFinal,
           altura_cm: alturaFinal,
@@ -1293,13 +1123,9 @@ export const identificarProdutoPorTextoOuEan = async (
   loja?: any,
   opcoes?: { volumetria?: string; tipoItem?: 'produto' | 'servico' }
 ): Promise<ProdutoSugeridoIA> => {
-  let apiKey = getGeminiApiKey(loja);
-  if (!apiKey && loja?.id) {
-    apiKey = await obterOuBuscarGeminiApiKey(loja);
-  }
-
-  if (!apiKey) {
-    throw new Error('Chave da API do Google Gemini não configurada. Configure a chave no sistema.');
+  const lojaIdObrigatorio = String(loja?.id || '').trim();
+  if (!lojaIdObrigatorio) {
+    throw new Error('Loja não identificada para consultar a IA (loja_id ausente). Recarregue a página e tente novamente.');
   }
 
   const ehServico = opcoes?.tipoItem === 'servico';
@@ -1370,8 +1196,8 @@ Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 
 `;
 
   const requestBody = {
-    model: 'gemini-2.5-flash',
     contents: [{ parts: [{ text: promptInstrucao }] }],
+    safetySettings: SAFETY_SETTINGS_VAREJO,
     generationConfig: {
       temperature: 0.2,
       maxOutputTokens: 1400,
@@ -1381,7 +1207,7 @@ Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 
   };
 
   const [resData, itensRadar] = await Promise.all([
-    executarRequisicaoGemini(apiKey, requestBody, loja?.id),
+    invocarGeminiPreencherViaEdgeProxy(requestBody, lojaIdObrigatorio),
     radarPromise
   ]);
   const rawText = resData?.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -1864,13 +1690,13 @@ export const pesquisarFotosProdutoNaInternet = async (
     }
   }
 
-  // PASSO 2 (A): Serper.dev (Google Images Engine) exclusivamente via lojas.serper_api_key
+  // PASSO 2 (A): Serper.dev (Google Images Engine) via Edge Function (com fallback hierárquico de chave)
   let serpApiKey = obterSerpApiKey(loja);
   if (!serpApiKey && loja?.id) {
     serpApiKey = await obterOuBuscarSerpApiKey(loja);
   }
 
-  if (!serpApiKey) {
+  if (!serpApiKey && !loja?.id) {
     throw new SerpApiAuthError(
       'Cadastre sua chave gratuita do Serper.dev (2.500 consultas grátis) nas Configurações da Loja para buscar fotos de produtos.'
     );
@@ -1909,7 +1735,7 @@ export const pesquisarFotosProdutoNaInternet = async (
   );
 
   let erroBuscaSerper: Error | null = null;
-  if (serpApiKey && termoBaseBusca) {
+  if ((serpApiKey || loja?.id) && termoBaseBusca) {
     try {
       const resultadosSerpApi = await buscarFotosGoogleImagesSerpApi(
         termoBaseBusca,
@@ -2342,7 +2168,14 @@ const filtrarOfertasRadarLimpas = (
 
   const compativeis = baseNacional.filter((item) => {
     const tituloItem = item?.titulo || '';
-    if (produtoUnitario && ehTituloKitOuCombo(tituloItem)) {
+    const textoOferta = `${tituloItem} ${item?.url || ''}`;
+    if (ehOfertaAcessorioIncompativel(nomeReferencia, textoOferta)) {
+      return false;
+    }
+    if (possuiCapacidadeDigitalIncompativel(nomeReferencia, tituloItem)) {
+      return false;
+    }
+    if (produtoUnitario && (ehTituloKitOuCombo(tituloItem) || ehOfertaKitOuLote(nomeReferencia, tituloItem))) {
       return false;
     }
     if (filtrarPorMedida && possuiMedidaMaiorIncompativel(tituloItem, volAlvo)) {
@@ -2369,10 +2202,21 @@ const filtrarOfertasRadarLimpas = (
   const ordenados = Array.from(mapaLojas.values()).sort((a, b) => a.preco - b.preco);
   if (ordenados.length === 0) return [];
 
-  const menorPrecoValido = ordenados[0].preco;
-  const fatorOutlier = opcoes?.ehModaVestuario ? 3.5 : 2.2; // 🔴 [ALTERAÇÃO] Amplia faixa de maiores preços em Moda/Vestuário
-  const semOutliers = ordenados.filter((o) => o.preco <= menorPrecoValido * fatorOutlier); // 🔴 [ALTERAÇÃO]
-  return semOutliers.length > 0 ? semOutliers : ordenados;
+  if (ordenados.length >= 3) {
+    const mediana = calcularMedianaPrecos(ordenados.map((o) => o.preco));
+    const fatorMin = opcoes?.ehModaVestuario ? 0.35 : 0.45;
+    const fatorMax = opcoes?.ehModaVestuario ? 2.50 : 1.85;
+    const semOutliers = ordenados.filter(
+      (o) => o.preco >= mediana * fatorMin && o.preco <= mediana * fatorMax
+    );
+    return semOutliers.length > 0 ? semOutliers : ordenados;
+  }
+
+  const maiorValido = Math.max(...ordenados.map((o) => o.preco));
+  const semAberrantes = ordenados.filter(
+    (o) => o.preco >= maiorValido * 0.30 && o.preco <= maiorValido * 2.50
+  );
+  return semAberrantes.length > 0 ? semAberrantes : ordenados;
 };
 
 const calcularResumoPrecosRadar = (
@@ -3371,42 +3215,31 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     ? detectarPerfilPublicoServico(nomeItem, trilhaCompleta || categoriaLimpa)
     : 'neutro';
 
-  // 1. Query contextualizada na Serper.dev (~300ms) + busca paralela complementar
+  // 1. Queries limpas compatíveis com Serper Free (sem aspas nem operador -)
   let querySerper = '';
   if (ehServico) {
     const localQuery = [cidade, estado].filter(Boolean).join(' ').trim();
     if (perfilPublico === 'feminino_estetica') {
-      querySerper = `"${nomeItem}" ${taxonomiaParaQuery} preco salao beleza ${localQuery} -barbearia -barber`
-        .replace(/\s+/g, ' ')
-        .trim();
+      querySerper = sanitizarQuerySerperFree(`${nomeItem} ${taxonomiaParaQuery} preco salao beleza ${localQuery}`, 95);
     } else if (perfilPublico === 'masculino') {
-      querySerper = `"${nomeItem}" ${taxonomiaParaQuery} preco barbearia ${localQuery}`
-        .replace(/\s+/g, ' ')
-        .trim();
+      querySerper = sanitizarQuerySerperFree(`${nomeItem} ${taxonomiaParaQuery} preco barbearia ${localQuery}`, 95);
     } else {
-      querySerper = `"${nomeItem}" ${taxonomiaParaQuery} preco ${ramoCurto || 'salao'} ${localQuery} -barbearia -barber`
-        .replace(/\s+/g, ' ')
-        .trim();
+      querySerper = sanitizarQuerySerperFree(`${nomeItem} ${taxonomiaParaQuery} preco ${ramoCurto || 'salao'} ${localQuery}`, 95);
     }
-  } else if (ehModaVestuario) { // 🔴 [INCLUSÃO] Query enxuta e aberta para Moda/Vestuário sem adjetivos longos nem "1 Unidade"
+  } else if (ehModaVestuario) {
     const termoPrincipalModa = termoCompactoModa || termoProdutoParaBusca;
-    querySerper = `${termoPrincipalModa} ${pistaEspecialidadeModa} ${taxonomiaParaQuery} preco -tecido -metro -rolo -insumo -aviamento`
-      .replace(/\s+/g, ' ')
-      .trim();
+    querySerper = sanitizarQuerySerperFree(`${termoPrincipalModa} ${pistaEspecialidadeModa} ${taxonomiaParaQuery} preco`, 95);
   } else {
-    querySerper = `"${termoProdutoParaBusca}" ${taxonomiaParaQuery} ${ramoCurto} preco`
-      .replace(/\s+/g, ' ')
-      .trim();
+    querySerper = sanitizarQuerySerperFree(`${termoProdutoParaBusca} ${taxonomiaParaQuery} ${ramoCurto} preco`, 95);
   }
 
-  const querySecundaria = !ehServico // 🔴 [ALTERAÇÃO] Em Moda/Vestuário amplia lojas/marketplaces; nos demais consulta loja oficial
+  const querySecundaria = !ehServico
     ? ehModaVestuario
-      ? `${termoCompactoModa || termoProdutoParaBusca} ${pistaEspecialidadeModa} comprar loja online brasil -tecido -metro`
-          .replace(/\s+/g, ' ')
-          .trim()
-      : `"${termoProdutoParaBusca}" ${marcaDetectada ? `"${marcaDetectada}"` : ''} loja oficial site oficial preco`
-          .replace(/\s+/g, ' ')
-          .trim()
+      ? sanitizarQuerySerperFree(`${termoCompactoModa || termoProdutoParaBusca} ${pistaEspecialidadeModa} comprar loja online brasil`, 95)
+      : sanitizarQuerySerperFree(
+          `${termoProdutoParaBusca} ${marcaDetectada || ''} loja oficial preco`.trim(),
+          95
+        )
     : '';
 
   const [snippetsPrincipais, snippetsSecundarios] = await Promise.all([
@@ -3416,12 +3249,12 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       loja: params.loja,
       num: 20
     }),
-    querySecundaria
+    querySecundaria && querySecundaria.toLowerCase() !== querySerper.toLowerCase()
       ? buscarSnippetsRadarSerper({
           query: querySecundaria,
-          incluirShopping: ehModaVestuario, // 🔴 [ALTERAÇÃO] Ativa Shopping na busca paralela de Moda para cobrir mais concorrentes
+          incluirShopping: ehModaVestuario,
           loja: params.loja,
-          num: ehModaVestuario ? 12 : 8 // 🔴 [ALTERAÇÃO]
+          num: ehModaVestuario ? 12 : 10
         }).catch(() => [] as SnippetRadarSerper[])
       : Promise.resolve([] as SnippetRadarSerper[])
   ]);
@@ -3437,19 +3270,15 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
   }
 
   // Fallback rápido se a query inicial retornar poucos resultados
-  const minimoSnippetsEsperado = ehModaVestuario ? 8 : 4; // 🔴 [INCLUSÃO]
-  if (snippetsBrutos.length < minimoSnippetsEsperado) { // 🔴 [ALTERAÇÃO]
-    const termoCurtoFallbackModa = extrairTermoCompactoModaVestuario(termoProdutoParaBusca, 3); // 🔴 [INCLUSÃO]
+  const minimoSnippetsEsperado = ehModaVestuario ? 8 : 5;
+  if (snippetsBrutos.length < minimoSnippetsEsperado) {
+    const termoCurtoFallbackModa = extrairTermoCompactoModaVestuario(termoProdutoParaBusca, 3);
     const queryAmpla = ehServico
-      ? `${nomeItem} ${taxonomiaParaQuery} preco ${[cidade, estado].filter(Boolean).join(' ')}`
-          .replace(/\s+/g, ' ')
-          .trim()
+      ? sanitizarQuerySerperFree(`${nomeItem} ${taxonomiaParaQuery} preco ${[cidade, estado].filter(Boolean).join(' ')}`, 95)
       : ehModaVestuario
-        ? `${termoCurtoFallbackModa || termoCompactoModa || termoProdutoParaBusca} ${pistaEspecialidadeModa} preco`
-            .replace(/\s+/g, ' ')
-            .trim() // 🔴 [INCLUSÃO]
-        : `${termoProdutoParaBusca} ${taxonomiaParaQuery} ${ramoCurto} preco`.replace(/\s+/g, ' ').trim();
-    if (queryAmpla.toLowerCase() !== querySerper.toLowerCase()) {
+        ? sanitizarQuerySerperFree(`${termoCurtoFallbackModa || termoCompactoModa || termoProdutoParaBusca} ${pistaEspecialidadeModa} preco`, 95)
+        : sanitizarQuerySerperFree(`${termoProdutoParaBusca} preco`, 95);
+    if (queryAmpla && queryAmpla.toLowerCase() !== querySerper.toLowerCase()) {
       const extras = await buscarSnippetsRadarSerper({
         query: queryAmpla,
         incluirShopping: !ehServico,
@@ -3467,88 +3296,118 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     }
   }
 
-  // Pré-filtragem determinística antes de enviar para o gemini-proxy
-  const ehUnitario = !ehServico && ehProdutoPesquisadoUnitario(termoProdutoParaBusca);
-  const filtrarInsumoModa = // 🔴 [INCLUSÃO]
-    ehModaVestuario && !/\b(tecido|metro|rolo|retalho)\b/i.test(normalizarTextoFiltroRadar(termoProdutoParaBusca));
+  // =========================================================================
+  // FLUXO OFICIAL DE PRODUTOS: Serper.dev (Edge) -> Jev System One -> Mediana
+  // Proibido Gemini inventar preços ou URLs sintéticas para produtos.
+  // =========================================================================
+  if (!ehServico) {
+    const converterSnippetsEmOfertas = (lista: SnippetRadarSerper[]): ItemShoppingSerpApi[] =>
+      lista
+        .filter((s) => typeof s.precoNum === 'number' && s.precoNum > 0 && Boolean(s.url && s.url.startsWith('http')))
+        .map((s) => {
+          const urlLimpa = desembrulharUrlGoogle(s.url);
+          const nomeLoja = normalizarNomeLojaBr(s.fonte || '', urlLimpa) || 'Loja Online';
+          const tipoLoja = ehDominioLojaOficialMarca(urlLimpa, marcaDetectada)
+            ? 'Loja Oficial da Marca'
+            : classificarTipoLojaShopping(nomeLoja);
+          return {
+            titulo: s.titulo || termoProdutoParaBusca,
+            loja: nomeLoja,
+            preco: Number(s.precoNum!.toFixed(2)),
+            precoTexto: `R$ ${s.precoNum!.toFixed(2)}`,
+            url: urlLimpa,
+            tipo: tipoLoja,
+          };
+        });
+
+    let ofertasBrutas = converterSnippetsEmOfertas(snippetsBrutos);
+    if (ofertasBrutas.length === 0) {
+      const queryAmplaProduto = sanitizarQuerySerperFree(`${termoProdutoParaBusca} comprar`, 95);
+      if (queryAmplaProduto) {
+        const snippetsExtras = await buscarSnippetsRadarSerper({
+          query: queryAmplaProduto,
+          incluirShopping: true,
+          loja: params.loja,
+          num: 20
+        }).catch(() => [] as SnippetRadarSerper[]);
+        ofertasBrutas = converterSnippetsEmOfertas(snippetsExtras);
+      }
+    }
+
+    if (ofertasBrutas.length === 0) {
+      return [];
+    }
+
+    const avaliacaoJev = await catalogJevService.pontuarOfertasShoppingComJev(
+      termoProdutoParaBusca,
+      [segmento, especialidade].filter(Boolean).join(' - ') || undefined,
+      ofertasBrutas,
+      'RADAR_PRECOS'
+    );
+
+    const aprovadas = avaliacaoJev.aprovadas.length > 0
+      ? avaliacaoJev.aprovadas.map(({ scoreJev: _s, ...oferta }) => oferta)
+      : ofertasBrutas;
+
+    return filtrarOfertasRadarLimpas(aprovadas, termoProdutoParaBusca, volumetriaEfetiva, { ehModaVestuario }).slice(0, 10);
+  }
+
+  // =========================================================================
+  // FLUXO DE SERVIÇOS LOCAIS: Serper.dev (Edge) -> Pré-filtro -> Extração estrita via Gemini Proxy (proibido inventar preços)
+  // =========================================================================
   const snippetsFiltrados = snippetsBrutos
     .filter((s) => {
       const combinado = `${s.fonte} ${s.titulo} ${s.snippet} ${s.url}`;
-      if (ehServico) {
-        if (REGEX_FONTES_PROIBIDAS_SERVICO.test(combinado)) return false;
-        if (
-          perfilPublico !== 'masculino' &&
-          (REGEX_BARBEARIA.test(s.fonte) || REGEX_BARBEARIA.test(s.titulo) || REGEX_BARBEARIA.test(s.url))
-        ) {
-          return false;
-        }
-        return true;
-      }
-      if (!ehCompraInternacional(nomeItemLimpo) && ehCompraInternacional(combinado)) { // 🔴 [ALTERAÇÃO]
-        return false;
-      }
-      if (ehUnitario && ehTituloKitOuCombo(s.titulo)) {
-        return false;
-      }
-      if (filtrarInsumoModa && REGEX_INSUMO_TECIDO_FORA_NICHO.test(normalizarTextoFiltroRadar(`${s.titulo} ${s.snippet}`))) { // 🔴 [INCLUSÃO]
-        return false;
-      }
-      if (volumetriaEfetiva && possuiMedidaMaiorIncompativel(s.titulo, volumetriaEfetiva)) {
+      if (REGEX_FONTES_PROIBIDAS_SERVICO.test(combinado)) return false;
+      if (
+        perfilPublico !== 'masculino' &&
+        (REGEX_BARBEARIA.test(s.fonte) || REGEX_BARBEARIA.test(s.titulo) || REGEX_BARBEARIA.test(s.url))
+      ) {
         return false;
       }
       return true;
     })
     .slice(0, 24);
 
-  const blocoSnippets = snippetsFiltrados.length > 0
-    ? snippetsFiltrados
-        .map(
-          (s, idx) =>
-            `${idx + 1}. Fonte: "${s.fonte}" | Título: "${s.titulo}"${s.precoTexto ? ` | Preço: ${s.precoTexto}` : ''}${s.snippet ? ` | Trecho: "${s.snippet.slice(0, 140)}"` : ''}${s.url ? ` | URL: ${s.url}` : ''}`
-        )
-        .join('\n')
-    : 'Nenhum snippet direto encontrado.';
+  if (snippetsFiltrados.length === 0) {
+    return [];
+  }
 
-  const regraEspecifica = ehServico
-    ? (perfilPublico === 'feminino_estetica'
-        ? `PÚBLICO FEMININO/ESTÉTICA em ${localidadeTexto}: extraia apenas salões de beleza, institutos de beleza, clínicas de estética, estúdios capilares ou plataformas de agendamento (Booksy, Trinks, Fresha, Singu, Avec). PROIBIDO incluir barbearias ("Barbearia", "Barber"), e-commerces de bens físicos (Mercado Livre, Amazon, Magalu, Shopee, Dafiti, Netshoes, Casas Bahia) ou portais internacionais (Expatistan, Numbeo).`
-        : perfilPublico === 'masculino'
-          ? `PÚBLICO MASCULINO em ${localidadeTexto}: priorize barbearias, salões masculinos/unissex e plataformas de agendamento (AppBarber, Booksy, Trinks). PROIBIDO e-commerces de produtos físicos ou Expatistan/Numbeo.`
-          : `SERVIÇOS LOCAIS em ${localidadeTexto}: extraia estabelecimentos locais do segmento "${segmento || 'serviços'}" e plataformas de agendamento. PROIBIDO e-commerces de produtos físicos, barbearias masculinas (se não for barba/corte masculino) ou Expatistan/Numbeo.`)
-    : ehModaVestuario // 🔴 [INCLUSÃO] Instrução dedicada para Moda / Vestuário / Calçados
-      ? `MODA E VESTUÁRIO NO BRASIL (segmento "${segmento}"${especialidade ? `, especialidade "${especialidade}"` : ''}): extraia de 6 a 10 lojas, marcas de moda e marketplaces brasileiros distintos (ex.: Renner, C&A, Riachuelo, Dafiti, Zattini, Netshoes, Mercado Livre, Shopee Brasil, Shein Nacional, Magalu, boutiques online brasileiras) vendendo a PEÇA PRONTA de vestuário (${termoCompactoModa || termoProdutoParaBusca}) em BRL (R$). DESCARTE IMEDIATAMENTE tecidos vendidos por metro, rolos de malha, aviamentos, insumos industriais e compras internacionais. Cubra tanto opções econômicas quanto marcas intermediárias/premium para formar 3 a 4 menores preços e 3 a 4 maiores preços reais.`
-      : `PRODUTOS NO BRASIL (segmento "${segmento || 'varejo'}"${especialidade ? `, especialidade "${especialidade}"` : ''}): extraia lojas e marketplaces brasileiros distintos com preço à vista em BRL (R$) para "${termoProdutoParaBusca}", desambiguando para o segmento da loja e ignorando compras internacionais ou acessórios/kits diferentes. Além dos marketplaces e varejistas concorrentes, consulte e inclua também a LOJA OFICIAL DA MARCA / FABRICANTE no Brasil (ex.: loja.wella.com.br, kerastase.com.br, redken.com.br, etc.) para essa exata volumetria/embalagem sempre que disponível, classificando esse item com "tipo": "Loja Oficial da Marca".`;
+  const blocoSnippets = snippetsFiltrados
+    .map(
+      (s, idx) =>
+        `${idx + 1}. Fonte: "${s.fonte}" | Título: "${s.titulo}"${s.precoTexto ? ` | Preço: ${s.precoTexto}` : ''}${s.snippet ? ` | Trecho: "${s.snippet.slice(0, 140)}"` : ''}${s.url ? ` | URL: ${s.url}` : ''}`
+    )
+    .join('\n');
 
-  const regraVolumetria =
-    !ehServico && volumetriaEfetiva
-      ? `\n- REGRA CRÍTICA DE VOLUMETRIA / TAMANHO: considere EXCLUSIVAMENTE anúncios desta exata volumetria/embalagem ("${volumetriaEfetiva}"). Descarte imediatamente anúncios de embalagens maiores (ex.: galão 1L quando buscado 250ml), embalagens menores, refis de outro tamanho ou kits/combos com múltiplos itens.`
-      : '';
+  const regraEspecifica = perfilPublico === 'feminino_estetica'
+    ? `PÚBLICO FEMININO/ESTÉTICA em ${localidadeTexto}: extraia apenas salões de beleza, institutos de beleza, clínicas de estética, estúdios capilares ou plataformas de agendamento (Booksy, Trinks, Fresha, Singu, Avec). PROIBIDO incluir barbearias ("Barbearia", "Barber"), e-commerces de bens físicos (Mercado Livre, Amazon, Magalu, Shopee, Dafiti, Netshoes, Casas Bahia) ou portais internacionais (Expatistan, Numbeo).`
+    : perfilPublico === 'masculino'
+      ? `PÚBLICO MASCULINO em ${localidadeTexto}: priorize barbearias, salões masculinos/unissex e plataformas de agendamento (AppBarber, Booksy, Trinks). PROIBIDO e-commerces de produtos físicos ou Expatistan/Numbeo.`
+      : `SERVIÇOS LOCAIS em ${localidadeTexto}: extraia estabelecimentos locais do segmento "${segmento || 'serviços'}" e plataformas de agendamento. PROIBIDO e-commerces de produtos físicos, barbearias masculinas (se não for barba/corte masculino) ou Expatistan/Numbeo.`;
 
-  const prompt = `Você é um analista de precificação do sistema HUBI.
-Analise os resultados reais coletados da web abaixo e extraia/normalize entre 8 e 10 ${ehServico ? 'estabelecimentos locais ou plataformas de agendamento distintos' : 'lojas ou marketplaces distintos'} com seus respectivos preços em BRL (R$) e links reais.
+  const prompt = `Você é um extrator rigoroso de precificação do sistema HUBI.
+Analise os resultados reais coletados da web abaixo e extraia EXCLUSIVAMENTE estabelecimentos locais ou plataformas de agendamento que tenham preço explícito em BRL (R$) e URL real nos snippets.
 
-ITEM PESQUISADO: "${termoProdutoParaBusca}" (${ehServico ? 'Serviço' : 'Produto'})
-${!ehServico && marcaDetectada ? `MARCA / FABRICANTE IDENTIFICADA: "${marcaDetectada}"` : ''}
-${volumetriaEfetiva ? `VOLUMETRIA / TAMANHO EXATO: "${volumetriaEfetiva}"` : ''}
+ITEM PESQUISADO: "${termoProdutoParaBusca}" (Serviço)
 ${categoriaLimpa ? `CATEGORIA: "${categoriaLimpa}"` : ''}
 ${subcategoriaLimpa ? `SUBCATEGORIA: "${subcategoriaLimpa}"` : ''}
 ${grupoLimpo ? `GRUPO / SUB-SUBCATEGORIA: "${grupoLimpo}"` : ''}
 ${trilhaCompleta && trilhaCompleta !== categoriaLimpa ? `HIERARQUIA COMPLETA: "${trilhaCompleta}"` : ''}
 ${segmento ? `SEGMENTO: "${segmento}"` : ''}
 ${especialidade ? `ESPECIALIDADE: "${especialidade}"` : ''}
-${ehServico ? `LOCALIDADE: "${localidadeTexto}"` : ''}
+LOCALIDADE: "${localidadeTexto}"
 
 REGRAS OBRIGATÓRIAS:
-1. ${regraEspecifica}${taxonomiaEspecifica ? ` ATENÇÃO TAXONÔMICA CRÍTICA: este item pertence especificamente a "${trilhaCompleta || taxonomiaEspecifica}". Descarte imediatamente qualquer estabelecimento, clínica, produto ou preço de outro nicho que não corresponda a "${taxonomiaEspecifica}".` : ''}${regraVolumetria}
-2. Retorne no mínimo 8 e no máximo 10 itens com nomes de ${ehServico ? 'estabelecimentos' : 'lojas'} distintos (nunca repita o mesmo nome).
-3. Use os preços e URLs dos snippets abaixo sempre que disponíveis. Caso faltem preços explícitos nos snippets para completar 8 a 10 referências na região, você pode complementar com faixas médias realistas do mercado local brasileiro mantendo preços coerentes e coerência com o segmento.
+1. ${regraEspecifica}${taxonomiaEspecifica ? ` ATENÇÃO TAXONÔMICA CRÍTICA: este item pertence especificamente a "${trilhaCompleta || taxonomiaEspecifica}". Descarte imediatamente qualquer estabelecimento, clínica ou preço de outro nicho.` : ''}
+2. Retorne até 10 estabelecimentos distintos (nunca repita o mesmo nome).
+3. PROIBIÇÃO ABSOLUTA CONTRA ALUCINAÇÃO: utilize APENAS preços e URLs explícitos nos snippets abaixo. Se nenhum snippet contiver preço explícito, retorne {"itens":[]}. Nunca invente valores ou links.
 4. Responda EXCLUSIVAMENTE JSON válido no formato:
-{"itens":[{"nome":"Nome do Estabelecimento ou Loja","titulo":"Nome do item/serviço","preco":85.00,"tipo":"${ehServico ? (perfilPublico === 'feminino_estetica' ? 'Salão de Beleza Local' : 'Estabelecimento Local') : 'E-commerce / Marketplace'}","url":"https://..."}]}
+{"itens":[{"nome":"Nome do Estabelecimento","titulo":"Nome do serviço","preco":85.00,"tipo":"${perfilPublico === 'feminino_estetica' ? 'Salão de Beleza Local' : 'Estabelecimento Local'}","url":"https://..."}]}
 
 RESULTADOS SERPER:
 ${blocoSnippets}`;
 
-  // 2. Única chamada Zero-Trust via Edge Function `gemini-proxy` (gemini-3.5-flash-lite)
   const resData = await invocarGeminiProxyDireto<any>(
     {
       loja_id: lojaId,
@@ -3591,21 +3450,15 @@ ${blocoSnippets}`;
     if (!nomeEstabelecimento || !precoNum || precoNum <= 0) return;
 
     const urlLimpa = urlBruta ? desembrulharUrlGoogle(urlBruta) : '';
-    const textoVerif = `${nomeEstabelecimento} ${tituloItem} ${urlLimpa}`;
+    if (!urlLimpa || !urlLimpa.startsWith('http')) return;
 
-    if (ehServico) {
-      if (REGEX_FONTES_PROIBIDAS_SERVICO.test(textoVerif)) return;
-      if (
-        perfilPublico !== 'masculino' &&
-        (REGEX_BARBEARIA.test(nomeEstabelecimento) || REGEX_BARBEARIA.test(urlLimpa))
-      ) {
-        return;
-      }
-    } else {
-      if (!ehCompraInternacional(nomeItemLimpo) && ehCompraInternacional(textoVerif)) return; // 🔴 [ALTERAÇÃO]
-      if (ehUnitario && ehTituloKitOuCombo(tituloItem)) return;
-      if (filtrarInsumoModa && REGEX_INSUMO_TECIDO_FORA_NICHO.test(normalizarTextoFiltroRadar(textoVerif))) return; // 🔴 [INCLUSÃO]
-      if (volumetriaEfetiva && possuiMedidaMaiorIncompativel(tituloItem, volumetriaEfetiva)) return;
+    const textoVerif = `${nomeEstabelecimento} ${tituloItem} ${urlLimpa}`;
+    if (REGEX_FONTES_PROIBIDAS_SERVICO.test(textoVerif)) return;
+    if (
+      perfilPublico !== 'masculino' &&
+      (REGEX_BARBEARIA.test(nomeEstabelecimento) || REGEX_BARBEARIA.test(urlLimpa))
+    ) {
+      return;
     }
 
     const chaveNome = nomeEstabelecimento.toLowerCase().trim();
@@ -3615,39 +3468,19 @@ ${blocoSnippets}`;
     if (vistos.has(chaveNome)) return;
     vistos.add(chaveNome);
 
-    const urlFinal =
-      urlLimpa && urlLimpa.startsWith('http')
-        ? urlLimpa
-        : ehServico
-          ? `https://www.google.com/search?q=${encodeURIComponent(`${nomeEstabelecimento} ${nomeItem} ${localidadeTexto}`.trim())}`
-          : `https://www.google.com/search?tbm=shop&q=${encodeURIComponent(`${nomeEstabelecimento} ${nomeItem}`.trim())}`;
-
-    const tipoClassificadoProduto = (() => {
-      const rawLimpo = tipoRaw ? tipoRaw.trim() : '';
-      if (
-        /loja oficial|oficial da marca|fabricante/i.test(rawLimpo) ||
-        ehDominioLojaOficialMarca(urlFinal, marcaDetectada)
-      ) {
-        return 'Loja Oficial da Marca';
-      }
-      return rawLimpo || classificarTipoLojaShopping(nomeEstabelecimento);
-    })();
-
     resultados.push({
       titulo: tituloItem || nomeItem,
       loja: nomeEstabelecimento,
       preco: Number(precoNum.toFixed(2)),
       precoTexto: `R$ ${precoNum.toFixed(2)}`,
-      url: urlFinal,
-      tipo: ehServico
-        ? classificarTipoEstabelecimentoServico(
-            nomeEstabelecimento,
-            urlFinal,
-            tipoRaw,
-            `${segmento} ${especialidade}`,
-            perfilPublico
-          )
-        : tipoClassificadoProduto
+      url: urlLimpa,
+      tipo: classificarTipoEstabelecimentoServico(
+        nomeEstabelecimento,
+        urlLimpa,
+        tipoRaw,
+        `${segmento} ${especialidade}`,
+        perfilPublico
+      )
     });
   };
 
@@ -3656,26 +3489,22 @@ ${blocoSnippets}`;
     const titulo = String(item?.titulo || item?.servico || nomeItem).trim();
     const preco = extrairPrecoNumericoBr(item?.preco ?? item?.price);
     const url = String(item?.url || item?.link || '').trim();
-    if (nome && preco && preco > 0) {
+    if (nome && preco && preco > 0 && url) {
       adicionarResultado(nome, titulo, preco, url, item?.tipo);
     }
     if (resultados.length >= 10) break;
   }
 
-  // Completa até 10 itens usando snippets diretos da Serper que já tenham preço válido (caso o JSON tenha retornado < 10)
   if (resultados.length < 10) {
     for (const s of snippetsFiltrados) {
-      if (s.precoNum && s.precoNum > 0) {
+      if (s.precoNum && s.precoNum > 0 && s.url) {
         adicionarResultado(s.fonte || 'Estabelecimento', s.titulo, s.precoNum, s.url);
       }
       if (resultados.length >= 10) break;
     }
   }
 
-  if (ehServico) {
-    return resultados.slice(0, 10);
-  }
-  return filtrarOfertasRadarLimpas(resultados, termoProdutoParaBusca, volumetriaEfetiva, { ehModaVestuario }).slice(0, 10); // 🔴 [ALTERAÇÃO]
+  return resultados.slice(0, 10);
 };
 
 /**

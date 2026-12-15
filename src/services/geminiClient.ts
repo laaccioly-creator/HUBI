@@ -11,16 +11,15 @@ const cacheModeloAtivo = new Map<string, string>();
 const cacheModelosValidos = new Map<string, string[]>();
 // Registro em memória de modelos obsoletos/indisponíveis para nunca repetir tentativa lenta
 const modelosIndisponiveis404 = new Set<string>([
-  'gemini-2.0-flash',
   'gemini-1.5-flash',
-  'gemini-1.5-flash-8b',
-  'gemini-2.5-flash'
+  'gemini-1.5-flash-8b'
 ]);
 
-// Fallback de contingência caso a rede do cliente oscile ou a listagem falhe temporariamente
+// Modelos homologados pelo gemini-proxy (alinhado com MODELOS_RAPIDOS_HOMOLOGADOS na Edge Function)
 export const MODELOS_FALLBACK_CONTINGENCIA = [
-  'gemini-3.8-flash',
-  'gemini-3.8-flash-lite'
+  'gemini-2.5-flash',
+  'gemini-2.5-flash-lite',
+  'gemini-2.0-flash'
 ];
 
 export const isModeloIndisponivel = (modelo: string): boolean => {
@@ -74,23 +73,21 @@ export const calcularScoreModelo = (nome: string): number => {
   // Bloqueio imediato de modelos descontinuados ou obsoletos na Google API
   if (
     limpo.includes('gemini-1.0') ||
-    limpo.includes('gemini-1.5') ||
-    limpo.includes('gemini-2.0')
+    limpo.includes('gemini-1.5')
   ) {
     return -1000;
   }
 
-  // Prioridade absoluta para a família flash
+  // Prioridade absoluta para a família flash homologada
   if (limpo.includes('flash')) {
     score += 1000;
   }
-  // Modelo primário recomendado para visão multimodal, Radar de Preços e Varejo (~2s real)
-  if (limpo === 'gemini-3.8-flash') {
+  if (limpo === 'gemini-2.5-flash') {
     score += 2000;
-  } else if (limpo === 'gemini-3.8-flash-lite') {
-    score += 1600;
-  } else if (limpo === 'gemini-3.5-flash-lite' || limpo === 'gemini-3.5-flash') {
-    score += 1400;
+  } else if (limpo === 'gemini-2.5-flash-lite') {
+    score += 1800;
+  } else if (limpo === 'gemini-2.0-flash') {
+    score += 1500;
   }
   // Penaliza modelos pesados (pro), que costumam ter latência maior para varejo/chat
   if (limpo.includes('pro')) {
@@ -113,91 +110,28 @@ export const calcularScoreModelo = (nome: string): number => {
 };
 
 /**
- * Consulta a Google Generative Language API e retorna a lista de modelos disponíveis
- * compatíveis com "generateContent", ordenados do mais recente/recomendado para o mais antigo.
+ * Retorna a lista de modelos Gemini homologados no proxy (Zero-Trust: sem chamadas diretas do browser à Google API).
  */
 export const getAvailableGeminiModels = async (
   apiKey: string,
   forcarAtualizacao = false
 ): Promise<string[]> => {
   const chaveLimpa = (apiKey || '').trim();
-  if (!chaveLimpa) {
-    return MODELOS_FALLBACK_CONTINGENCIA;
-  }
+  const homologados = MODELOS_FALLBACK_CONTINGENCIA.filter(m => !isModeloIndisponivel(m));
+  const lista = homologados.length > 0 ? homologados : [...MODELOS_FALLBACK_CONTINGENCIA];
 
-  if (!forcarAtualizacao) {
-    const emCache = cacheModelosValidos.get(chaveLimpa);
-    if (emCache && emCache.length > 0) {
-      return emCache;
-    }
-  }
-
-  try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${chaveLimpa}`;
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 8000);
-
-    const res = await fetch(url, {
-      method: 'GET',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal
-    });
-    clearTimeout(timeoutId);
-
-    if (res.ok) {
-      const data = await res.json();
-      const models: any[] = data?.models || [];
-
-      // Filtra modelos suportados para generateContent
-      const candidatos = models
-        .filter((m: any) => {
-          const nome = (m.name || '').replace('models/', '').toLowerCase();
-          const suportaGenerate =
-            Array.isArray(m.supportedGenerationMethods) &&
-            m.supportedGenerationMethods.includes('generateContent');
-
-          if (!suportaGenerate) return false;
-
-          // Ignora modelos especializados não-conversacionais (TTS, embedding, etc.) e obsoletos
-          if (
-            nome.includes('gemini-1.0') ||
-            nome.includes('gemini-1.5') ||
-            nome.includes('gemini-2.0') ||
-            nome.includes('embedding') ||
-            nome.includes('aqa') ||
-            nome.includes('bison') ||
-            nome.includes('tts') ||
-            nome.includes('image') ||
-            nome.includes('live') ||
-            nome.includes('realtime') ||
-            nome.includes('customtools') ||
-            nome.includes('computer-use') ||
-            nome.includes('deep-research') ||
-            nome.includes('antigravity') ||
-            nome.includes('lyria')
-          ) {
-            return false;
-          }
-
-          return true;
-        })
-        .map((m: any) => (m.name || '').replace('models/', ''));
-
-      if (candidatos.length > 0) {
-        // Ordena por score decrescente (mais recente e família flash primeiro)
-        candidatos.sort((a, b) => calcularScoreModelo(b) - calcularScoreModelo(a));
-
-        cacheModelosValidos.set(chaveLimpa, candidatos);
-        cacheModeloAtivo.set(chaveLimpa, candidatos[0]);
-        return candidatos;
+  if (chaveLimpa) {
+    if (!forcarAtualizacao) {
+      const emCache = cacheModelosValidos.get(chaveLimpa);
+      if (emCache && emCache.length > 0) {
+        return emCache;
       }
     }
-  } catch (err) {
-    console.warn('[GeminiClient] Falha ao consultar modelos na Google API:', err);
+    cacheModelosValidos.set(chaveLimpa, lista);
+    cacheModeloAtivo.set(chaveLimpa, lista[0]);
   }
 
-  // Fallback caso a API falhe temporariamente
-  return MODELOS_FALLBACK_CONTINGENCIA;
+  return lista;
 };
 
 /**

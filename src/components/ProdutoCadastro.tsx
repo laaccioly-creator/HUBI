@@ -424,14 +424,8 @@ export const montarChaveCacheRadar = (
   const vol = tipo === 'produto' ? normalizar(contexto?.volumetria) : '';
   const seg = normalizar(contexto?.segmento);
   const esp = normalizar(contexto?.especialidade);
-  const tax = normalizar(
-    contexto?.trilhaCategoria ||
-      [contexto?.categoriaNome, contexto?.subcategoriaNome, contexto?.grupoNome]
-        .filter(Boolean)
-        .join(' > ')
-  );
   const loc = `${normalizar(contexto?.cidade)}_${normalizar(contexto?.estado)}`;
-  return `hubi_radar_precos_cache_radar_v4_${tipo}_${vol}_${seg}_${esp}_${tax}_${loc}_${normalizar(termo)}`;
+  return `hubi_radar_precos_cache_radar_v5_${tipo}_${vol}_${seg}_${esp}_${loc}_${normalizar(termo)}`;
 };
 
 export const obterCacheRadarMercado = (
@@ -574,12 +568,12 @@ export const pesquisarPrecosMercadoIA = async (
     }
   }
 
-  // 2. Validação da chave Serper.dev (usada tanto para produtos quanto para serviços locais)
+  // 2. Validação prévia apenas se não houver loja nem chave local (a Edge Function resolve herança/plataforma/secret)
   let serperKey = obterSerpApiKey(loja);
   if (!serperKey && loja?.id) {
     serperKey = await obterOuBuscarSerpApiKey(loja);
   }
-  if (!serperKey) {
+  if (!serperKey && !loja?.id) {
     throw new Error(
       'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas gratuitas em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
     );
@@ -874,7 +868,7 @@ export const ProdutoCadastro: React.FC = () => {
       }
     }
 
-    if (!chave) {
+    if (!chave && !loja?.id) {
       mostrarAviso(
         'Cadastre a sua chave gratuita do Serper.dev (2.500 consultas gratuitas em https://serper.dev/api-key) nas Configurações da Loja (ou preencha no assistente a seguir) para buscar fotos de produtos.',
         'Chave Serper.dev Necessária'
@@ -3110,7 +3104,9 @@ export const ProdutoCadastro: React.FC = () => {
         const conv = await comprimirImagemParaIA(fotoParaIA);
         payloadIA = { base64Limpo: conv.base64, mimeType: conv.mimeType };
       }
-      const dadosSugeridos = await identificarProdutoPorFoto(fotoParaIA, segmentoLoja, loja, payloadIA);
+      const dadosSugeridos = await identificarProdutoPorFoto(fotoParaIA, segmentoLoja, loja, payloadIA, {
+        tipoItem
+      });
       if (!dadosSugeridos) {
         throw new Error('A IA não conseguiu identificar o produto nesta foto. Tente outra imagem ou informe o nome.');
       }
@@ -3120,6 +3116,30 @@ export const ProdutoCadastro: React.FC = () => {
           setOpcoesDuvidaIA(dadosSugeridos.opcoes_sugeridas);
           setModalDuvidaAberto(true);
         } else {
+          if (Array.isArray(dadosSugeridos.itens_radar) && dadosSugeridos.itens_radar.length > 0) {
+            const nomeRadarFoto = (dadosSugeridos.nome || nome || '').trim();
+            const volumetriaFoto =
+              tipoItem === 'produto' ? extrairVolumetriaDoNome(nomeRadarFoto) || undefined : undefined;
+            const dadosRadarCache = construirDadosMercadoDeItensRadar({
+              nomeItem: nomeRadarFoto,
+              itensRadar: dadosSugeridos.itens_radar,
+              tipoItem,
+              volumetria: volumetriaFoto,
+              categoriaNome: contextoTaxonomia.categoriaNome || dadosSugeridos.categoria_sugerida,
+              subcategoriaNome: contextoTaxonomia.subcategoriaNome,
+              grupoNome: contextoTaxonomia.grupoNome,
+              trilhaCategoria: contextoTaxonomia.trilhaCategoria,
+              segmento: segmentoLoja,
+              especialidade: especialidadeLoja,
+              cidade: localizacaoLoja.cidade,
+              estado: localizacaoLoja.estado
+            });
+            if (dadosRadarCache && dadosRadarCache.totalPesquisados > 0) {
+              setDadosMercado(dadosRadarCache);
+              setVolumetriaAtivaRadar(volumetriaFoto);
+              dadosSugeridos.dados_mercado = dadosRadarCache;
+            }
+          }
           await aplicarDadosSugeridosIA(dadosSugeridos, { preservarNome: false });
           setSucessoIAMsg('✨ Informações e preços de mercado do produto identificados com sucesso a partir da foto!');
 
@@ -3416,7 +3436,7 @@ export const ProdutoCadastro: React.FC = () => {
         setLoja({ ...loja, serper_api_key: serperKey });
       }
     }
-    if (!serperKey) {
+    if (!serperKey && !loja?.id) {
       setErroMercado(
         'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas gratuitas em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
       );
@@ -6727,7 +6747,7 @@ export const ProdutoCadastro: React.FC = () => {
                       Radar de Preços de Mercado
                     </h3>
                     <span className="text-[10px] bg-emerald-50 text-emerald-700 border border-emerald-200 dark:bg-emerald-500/20 dark:text-emerald-300 dark:border-emerald-500/30 px-2 py-0.5 rounded-full font-bold shrink-0">
-                      IA Gemini
+                      Serper + Jev
                     </span>
                   </div>
                   <p className="text-xs text-slate-500 dark:text-slate-400 truncate max-w-md mt-0.5">

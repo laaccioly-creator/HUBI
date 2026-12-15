@@ -1,10 +1,5 @@
 import { typesafeService, PerguntaTypeSafe } from './typesafeService';
 import {
-  extrairDimensoesEPesoTexto,
-  buscarOfertasComplementaresGeminiSearch,
-  DimensoesEPesoExtraidos
-} from './geminiService';
-import {
   buscarPrecosShoppingSerpApi,
   buscarCandidatosEanSerper,
   ehCompraInternacional,
@@ -15,6 +10,74 @@ import {
   type ItemShoppingSerpApi
 } from './serpApiService';
 import { validarGtinGs1 } from '../utils/gdmMercadoLivreMapper';
+
+export interface DimensoesEPesoExtraidos {
+  peso_kg?: number;
+  altura_cm?: number;
+  largura_cm?: number;
+  comprimento_cm?: number;
+}
+
+/**
+ * Extrai instantaneamente peso e medidas a partir de termos no título ou descrição (ex: 500g, 5kg, 350ml, 20x15x10cm)
+ */
+export const extrairDimensoesEPesoTexto = (texto: string): DimensoesEPesoExtraidos => {
+  if (!texto) return {};
+  const t = texto.toLowerCase();
+  const res: DimensoesEPesoExtraidos = {};
+
+  const matchKg = t.match(/(\d+(?:[.,]\d+)?)\s*(?:kg|quilos?)\b/);
+  if (matchKg) {
+    const val = parseFloat(matchKg[1].replace(',', '.'));
+    if (!isNaN(val) && val > 0) res.peso_kg = Number(val.toFixed(3));
+  }
+
+  if (!res.peso_kg) {
+    const matchG = t.match(/(\d+(?:[.,]\d+)?)\s*(?:g|gr|gramas?)\b/);
+    if (matchG) {
+      const val = parseFloat(matchG[1].replace(',', '.'));
+      if (!isNaN(val) && val > 0) res.peso_kg = Number((val / 1000).toFixed(3));
+    }
+  }
+
+  if (!res.peso_kg) {
+    const matchL = t.match(/(\d+(?:[.,]\d+)?)\s*(?:l|litros?)\b/);
+    if (matchL) {
+      const val = parseFloat(matchL[1].replace(',', '.'));
+      if (!isNaN(val) && val > 0) {
+        const ehVidro = t.includes('vidro') || t.includes('vinho') || t.includes('cerveja') || t.includes('azeite');
+        const tara = ehVidro ? 0.45 : 0.15;
+        res.peso_kg = Number((val + tara).toFixed(3));
+      }
+    } else {
+      const matchMl = t.match(/(\d+(?:[.,]\d+)?)\s*(?:ml)\b/);
+      if (matchMl) {
+        const val = parseFloat(matchMl[1].replace(',', '.'));
+        if (!isNaN(val) && val > 0) {
+          const litros = val / 1000;
+          const ehVidro = t.includes('vidro') || t.includes('vinho') || t.includes('cerveja') || t.includes('azeite') || t.includes('perfume');
+          const tara = ehVidro ? 0.25 : 0.08;
+          res.peso_kg = Number((litros + tara).toFixed(3));
+        }
+      }
+    }
+  }
+
+  const matchDim = t.match(/(\d+(?:[.,]\d+)?)\s*[xX*]\s*(\d+(?:[.,]\d+)?)\s*[xX*]\s*(\d+(?:[.,]\d+)?)\s*(?:cm)?\b/);
+  if (matchDim) {
+    const d1 = parseFloat(matchDim[1].replace(',', '.'));
+    const d2 = parseFloat(matchDim[2].replace(',', '.'));
+    const d3 = parseFloat(matchDim[3].replace(',', '.'));
+    if (!isNaN(d1) && !isNaN(d2) && !isNaN(d3)) {
+      const sorted = [d1, d2, d3].sort((a, b) => b - a);
+      res.comprimento_cm = sorted[0];
+      res.largura_cm = sorted[1];
+      res.altura_cm = sorted[2];
+    }
+  }
+
+  return res;
+};
 
 /**
  * Limiar oficial de aprovação de probabilidade do HUBI JEV (50%)
@@ -129,11 +192,94 @@ const SUFIXOS_VARIACAO_DIVERGENTE = [
  */
 const TERMOS_ACESSORIO_OU_PECA = [
   'filamento', 'bico', 'nozzle', 'hotend', 'mesa', 'placa', 'correia', 'extrusora', 'extrusor',
-  'kit peças', 'kit pecas', 'kit peca', 'peça', 'peca', 'peças', 'pecas', 'capa',
+  'kit peças', 'kit pecas', 'kit peca', 'peça', 'peca', 'peças', 'pecas', 'capa', 'case',
+  'pelicula', 'película', 'carregador', 'fonte', 'bateria', 'teclado', 'suporte', 'mochila',
+  'bolsa', 'sleeve', 'cabo', 'adaptador', 'hub', 'mouse', 'fone', 'skin', 'adesivo',
   'mesa magnética', 'mesa magnetica', 'chapa pei', 'placa mãe', 'placa mae', 'termistor',
-  'aquecedor', 'cooler', 'ventoinha', 'resina', 'peça de reposição', 'peca de reposicao',
-  'refil', 'amostra', 'usado', 'recondicionado', 'defeito', 'sucata', 'suporte para'
+  'aquecedor', 'cooler', 'ventoinha', 'tela lcd', 'display', 'dobradica', 'dobradiça',
+  'carcaca', 'carcaça', 'conector', 'resina', 'peça de reposição', 'peca de reposicao',
+  'refil', 'amostra', 'usado', 'recondicionado', 'defeito', 'sucata', 'suporte para',
+  'protetor de teclado', 'protetor teclado', 'película protetora', 'pelicula protetora',
+  'manual', 'controle remoto'
 ];
+
+const normalizarSemAcentosRadar = (texto: string): string =>
+  (texto || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[-_/]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+export function ehOfertaAcessorioIncompativel(
+  nomePesquisado: string,
+  tituloOferta: string
+): boolean {
+  const originalNorm = normalizarSemAcentosRadar(nomePesquisado);
+  const candidatoNorm = normalizarSemAcentosRadar(tituloOferta);
+  if (!candidatoNorm) return false;
+
+  for (const termoAcc of TERMOS_ACESSORIO_OU_PECA) {
+    const termoNorm = normalizarSemAcentosRadar(termoAcc);
+    const regexAcc = new RegExp(`\\b${termoNorm.replace(/\s+/g, '\\s+')}\\b`, 'i');
+    if (!regexAcc.test(originalNorm) && regexAcc.test(candidatoNorm)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+const extrairCapacidadesDigitaisGb = (texto: string): number[] => {
+  const norm = normalizarSemAcentosRadar(texto);
+  const caps: number[] = [];
+  const regex = /\b(\d+(?:[.,]\d+)?)\s*(gb|tb)\b/gi;
+  let match: RegExpExecArray | null;
+  while ((match = regex.exec(norm)) !== null) {
+    const val = parseFloat(match[1].replace(',', '.'));
+    if (!Number.isFinite(val) || val <= 0) continue;
+    const unidade = match[2].toLowerCase();
+    const emGb = unidade === 'tb' ? val * 1024 : val;
+    if (!caps.includes(emGb)) {
+      caps.push(emGb);
+    }
+  }
+  return caps;
+};
+
+export function possuiCapacidadeDigitalIncompativel(
+  nomePesquisado: string,
+  tituloOferta: string
+): boolean {
+  const capsAlvo = extrairCapacidadesDigitaisGb(nomePesquisado);
+  if (capsAlvo.length === 0) return false;
+  const capsOferta = extrairCapacidadesDigitaisGb(tituloOferta);
+  if (capsOferta.length === 0) return false;
+
+  if (!capsAlvo.every((cap) => capsOferta.includes(cap))) {
+    return true;
+  }
+  if (capsAlvo.length === 1 && capsOferta.some((cap) => cap !== capsAlvo[0] && cap >= 4)) {
+    return true;
+  }
+  return false;
+}
+
+export function ehOfertaKitOuLote(
+  nomePesquisado: string,
+  tituloOferta: string
+): boolean {
+  const originalNorm = normalizarSemAcentosRadar(nomePesquisado);
+  const candidatoNorm = normalizarSemAcentosRadar(tituloOferta);
+  if (!candidatoNorm) return false;
+
+  const pesquisadoEhKit = /\b(kit|combo|lote|pack|fardo|caixa|duo|trio|atacado|\d+\s*(?:un|unid|unidades|pcs|pecas))\b/i.test(originalNorm);
+  if (pesquisadoEhKit) return false;
+
+  return /\b(kit|combo|lote|pack|fardo|atacado|duo|trio|2x|3x|4x|5x|10x|c\/\s*\d+|\d+\s*(?:un|unid|unidades|pcs|pecas)|caixa\s+com\s+\d+)\b/i.test(
+    candidatoNorm
+  );
+}
 
 /**
  * Calcula o score de compatibilidade de modelo (0.00 a 1.00) no HUBI JEV:
@@ -180,16 +326,27 @@ export function calcularScoreEstritoModeloJev(
     }
   }
 
-  // 2. Bloqueio rigoroso (score = 0) para peças, insumos e acessórios ausentes no nome digitado
-  for (const termoAcc of TERMOS_ACESSORIO_OU_PECA) {
-    const regexAcc = new RegExp(`\\b${termoAcc}\\b`, 'i');
-    if (!regexAcc.test(originalLower) && regexAcc.test(candidatoComEspacos)) {
-      return {
-        score: 0,
-        penalizado: true,
-        motivo: `peça/insumo/acessório "${termoAcc.toUpperCase()}"`
-      };
-    }
+  // 2. Bloqueio rigoroso (score = 0) para peças, insumos, acessórios, kits/lotes e capacidades incompatíveis
+  if (ehOfertaAcessorioIncompativel(originalLower, candidatoLower)) {
+    return {
+      score: 0,
+      penalizado: true,
+      motivo: 'peça/insumo/acessório incompatível'
+    };
+  }
+  if (ehOfertaKitOuLote(originalLower, candidatoLower)) {
+    return {
+      score: 0,
+      penalizado: true,
+      motivo: 'kit/lote múltiplo incompatível com item unitário'
+    };
+  }
+  if (possuiCapacidadeDigitalIncompativel(originalLower, candidatoLower)) {
+    return {
+      score: 0,
+      penalizado: true,
+      motivo: 'capacidade de armazenamento/memória divergente'
+    };
   }
 
   // 3. Sanitização do título do candidato:
@@ -329,23 +486,6 @@ function gerarCandidatosTermoBusca(termo: string): {
   };
 }
 
-const TERMOS_ACESSORIO_PRE_FILTRO_LOCAL: readonly string[] = [
-  'cabo',
-  'suporte',
-  'capa',
-  'película',
-  'pelicula',
-  'fonte',
-  'carregador',
-  'adaptador',
-  'manual',
-  'peça',
-  'peca',
-  'base',
-  'conector',
-  'controle remoto'
-];
-
 /**
  * Pré-filtro determinístico local (0ms antes de invocar o JEV):
  * 1. Remove acessórios/peças óbvias quando o termo canônico principal não for um acessório;
@@ -357,12 +497,6 @@ export function preFiltrarOfertasSerperLocalmente(
 ): ItemShoppingSerpApi[] {
   if (!ofertas || ofertas.length === 0) return [];
 
-  const termoNorm = (termoPrincipal || '').toLowerCase().replace(/[-_/]/g, ' ');
-  const termosProibidos = TERMOS_ACESSORIO_PRE_FILTRO_LOCAL.filter((termoAcc) => {
-    const regex = new RegExp(`\\b${termoAcc.replace(/\s+/g, '\\s+')}\\b`, 'i');
-    return !regex.test(termoNorm);
-  });
-
   const semAcessorios = ofertas.filter((oferta) => {
     if (typeof oferta.preco !== 'number' || !Number.isFinite(oferta.preco) || oferta.preco <= 0) {
       return false;
@@ -371,12 +505,20 @@ export function preFiltrarOfertasSerperLocalmente(
     if (lojaLower === 'google' || lojaLower === 'google shopping' || lojaLower.includes('google.com')) {
       return false;
     }
-
-    const tituloNorm = (oferta.titulo || '').toLowerCase().replace(/[-_/]/g, ' ');
-    return !termosProibidos.some((termoAcc) => {
-      const regex = new RegExp(`\\b${termoAcc.replace(/\s+/g, '\\s+')}\\b`, 'i');
-      return regex.test(tituloNorm);
-    });
+    const textoOferta = `${oferta.titulo || ''} ${oferta.url || ''}`;
+    if (!ehCompraInternacional(termoPrincipal) && ehCompraInternacional(`${oferta.loja} ${textoOferta}`)) {
+      return false;
+    }
+    if (ehOfertaAcessorioIncompativel(termoPrincipal, textoOferta)) {
+      return false;
+    }
+    if (ehOfertaKitOuLote(termoPrincipal, oferta.titulo || '')) {
+      return false;
+    }
+    if (possuiCapacidadeDigitalIncompativel(termoPrincipal, oferta.titulo || '')) {
+      return false;
+    }
+    return true;
   });
 
   if (semAcessorios.length < 2) {
@@ -1233,12 +1375,7 @@ export const catalogJevService = {
     }
 
     const ehPreencherIa = etapa === 'PREENCHER_IA';
-    const ofertasBase = ehPreencherIa
-      ? preFiltrarOfertasSerperLocalmente(nomeOriginalUsuario, ofertas)
-      : ofertas.filter(oferta => {
-          const lojaLower = (oferta.loja || '').trim().toLowerCase();
-          return lojaLower !== 'google' && lojaLower !== 'google shopping' && !lojaLower.includes('google.com');
-        });
+    const ofertasBase = preFiltrarOfertasSerperLocalmente(nomeOriginalUsuario, ofertas);
 
     const preAvaliadas = ofertasBase
       .map((oferta, idx) => {
@@ -1275,7 +1412,7 @@ export const catalogJevService = {
       candidatasJev.forEach((item) => {
         questions[`o_${item.idx}`] = {
           type: 'noul',
-          instructions: `Anúncio: "${item.oferta.titulo}" (R$ ${item.oferta.preco.toFixed(2)} em ${item.oferta.loja}). Trata-se do modelo "${nomeOriginalUsuario}"? NÃO penalizar códigos SKU numéricos (ex: 1002110107), voltagens (Bivolt/110v/220v) ou especificações técnicas (velocidade/FDM). Penalizar apenas se for versão divergente (Plus, Pro, Combo, CFS) ou peça/acessório avulso.`
+          instructions: `Anúncio: "${item.oferta.titulo}" (R$ ${item.oferta.preco.toFixed(2)} em ${item.oferta.loja}). Trata-se do item exato "${nomeOriginalUsuario}"? Reprovar IMEDIATAMENTE se for acessório/peça avulsa (capa, case, película, carregador, fonte, teclado, mochila, cabo, suporte), kit/lote com múltiplas unidades, versão divergente (Plus, Pro, Combo, Mini, Lite) ou capacidade/volumetria diferente (ex: 64GB quando pedido 32GB). NÃO penalizar códigos SKU numéricos ou voltagens.`
         };
       });
 
@@ -1284,11 +1421,11 @@ export const catalogJevService = {
           {
             produto_pesquisado: nomeOriginalUsuario,
             nicho: segmentoLoja || 'Varejo Geral',
-            diretriz: 'Ignorar números SKU e voltagens. Penalizar apenas versões divergentes ou acessórios/peças.'
+            diretriz: 'Aprovar apenas o produto principal exato. Rejeitar acessórios, peças, kits/lotes, versões divergentes e capacidades/volumetrias diferentes.'
           },
           questions,
           'jev-latest',
-          1100
+          1400
         );
 
         if (resultado?.answers) {
@@ -1362,8 +1499,8 @@ export const catalogJevService = {
       }
     }
 
-    // Filtro estatístico de outliers contra kits/combos disfarçados e importações:
-    // - Com 3+ lojas válidas: mantém toda oferta nacional na faixa de 60% a 125% da mediana
+    // Filtro estatístico de outliers centrado na mediana:
+    // - Com 3+ lojas válidas: mantém ofertas na faixa de 45% a 185% da mediana (preserva menores e maiores preços reais)
     // - Com 2 lojas: descarta apenas preços aberrantes (< 30% ou > 250% do maior valor válido)
     if (listaLojas.length >= 3) {
       const precosOrd = listaLojas.map(l => l.preco).sort((a, b) => a - b);
@@ -1371,7 +1508,7 @@ export const catalogJevService = {
       const mediana = precosOrd.length % 2 === 0
         ? (precosOrd[mid - 1] + precosOrd[mid]) / 2
         : precosOrd[mid];
-      const semOutliers = listaLojas.filter(l => l.preco >= mediana * 0.60 && l.preco <= mediana * 1.25);
+      const semOutliers = listaLojas.filter(l => l.preco >= mediana * 0.45 && l.preco <= mediana * 1.85);
       if (semOutliers.length > 0) {
         listaLojas = semOutliers;
       }
@@ -1523,52 +1660,7 @@ export const catalogJevService = {
       }
     }
 
-    // Pipeline unificado: fora de PREENCHER_IA, complementa com Google Search quando < 6 lojas.
-    // Em PREENCHER_IA, passada única no JEV: se aprovar 1+ lojas válidas na 1ª chamada, aceita imediatamente sem segunda chamada.
-    const deveComplementarComGemini =
-      !ehPreencherIa && params.permitirComplementoGemini !== false && avaliacao.aprovadas.length < 6;
-
-    if (deveComplementarComGemini) {
-      const ofertasComplementares = await buscarOfertasComplementaresGeminiSearch(
-        termoCanonico || nomeOriginal,
-        avaliacao.aprovadas.map(o => o.loja),
-        params.loja,
-        {
-          segmento: params.segmentoLoja,
-          especialidade: params.especialidadeLoja
-        }
-      );
-
-      if (ofertasComplementares.length > 0) {
-        const aprovadasSerper = [...avaliacao.aprovadas];
-        const avaliacaoCombinada = await this.pontuarOfertasShoppingComJev(
-          termoCanonico || nomeOriginal,
-          contextoSegmentoCompleto || params.segmentoLoja,
-          [...ofertasBrutas, ...ofertasComplementares],
-          params.etapa
-        );
-
-        // Garante que nenhuma loja já aprovada na Serper seja perdida na consolidação
-        const porLojaConsolidado = new Map<string, ItemShoppingAprovadoJev>();
-        for (const item of [...aprovadasSerper, ...avaliacaoCombinada.aprovadas]) {
-          const chave = item.loja.trim().toLowerCase();
-          if (!porLojaConsolidado.has(chave)) {
-            porLojaConsolidado.set(chave, item);
-          }
-        }
-        const consolidadas = Array.from(porLojaConsolidado.values())
-          .sort((a, b) => a.preco - b.preco)
-          .slice(0, 10);
-
-        avaliacao = {
-          ...avaliacaoCombinada,
-          aprovadas: consolidadas,
-          confiancaMediaPercentual: consolidadas.length > 0
-            ? Math.round((consolidadas.reduce((acc, cur) => acc + cur.scoreJev, 0) / consolidadas.length) * 100)
-            : avaliacaoCombinada.confiancaMediaPercentual
-        };
-      }
-    }
+    // Pipeline unificado: exclusivamente Serper.dev + HUBI JEV (proibido Gemini inventar preços/fontes).
 
     // Mescla determinística com lojas válidas já localizadas em buscas anteriores da sessão
     // (evita que "Atualizar Pesquisa" oscile ou perca lojas válidas)

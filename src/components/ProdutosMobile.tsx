@@ -471,7 +471,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       }
     }
 
-    if (!chave) {
+    if (!chave && !loja?.id) {
       mostrarAviso(
         'Cadastre a sua chave gratuita do Serper.dev (2.500 consultas gratuitas em https://serper.dev/api-key) nas Configurações da Loja (ou no assistente a seguir) para buscar fotos de produtos.',
         'Chave Serper.dev Necessária'
@@ -1778,7 +1778,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         setLoja({ ...loja, serper_api_key: serperKey });
       }
     }
-    if (!serperKey) {
+    if (!serperKey && !loja?.id) {
       setErroMercado(
         'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas gratuitas em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
       );
@@ -1899,7 +1899,8 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
   const handleAtualizarProdutoExistenteIA = async (opcoesVolumetria?: {
     nomeOverride?: string;
     volumetriaOverride?: string;
-    pularVolumetria?: boolean; // 🔴 [INCLUSÃO]
+    pularVolumetria?: boolean;
+    tipoItemOverride?: 'produto' | 'servico';
   }) => {
     const nomeEfetivo = (opcoesVolumetria?.nomeOverride ?? formData.nome).trim();
     if (!nomeEfetivo && !formData.descricao.trim() && formData.fotos.length === 0) {
@@ -1907,7 +1908,8 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       return;
     }
 
-    const tipoItemAtual: 'produto' | 'servico' = formData.tipoItem === 'servico' ? 'servico' : 'produto';
+    const tipoItemAtual: 'produto' | 'servico' =
+      (opcoesVolumetria?.tipoItemOverride ?? formData.tipoItem) === 'servico' ? 'servico' : 'produto';
     if (
       verificarVolumetriaAntesDeAcaoIA(
         { acao: 'preencher_ia', modoAcao: 'atualizar', tipoItemEfetivo: tipoItemAtual },
@@ -3255,8 +3257,10 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
 
     let dadosRadarSugestao: DadosMercadoIA | null = null;
     const nomeParaCacheRadar = ((sugestao as any).nome_identificado || sugestao.nome || formData.nome || '').trim();
-    const volumetriaSugestao =
+    const volumetriaBrutaSug =
       tipoEfetivoAplicacao === 'produto' ? extrairVolumetriaDoNome(nomeParaCacheRadar) : undefined;
+    const volumetriaSugestao =
+      volumetriaBrutaSug && !ehValorUnidadePadrao(volumetriaBrutaSug) ? volumetriaBrutaSug : undefined;
     if (Array.isArray(sugestao.itens_radar) && sugestao.itens_radar.length > 0 && nomeParaCacheRadar) {
       dadosRadarSugestao = construirDadosMercadoDeItensRadar({
         nomeItem: nomeParaCacheRadar,
@@ -3377,7 +3381,9 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           const conv = await comprimirImagemParaIA(valor);
           payloadEfetivo = { base64Limpo: conv.base64, mimeType: conv.mimeType };
         }
-        sugestao = await identificarProdutoPorFoto(valor, segmentoLoja, loja, payloadEfetivo);
+        sugestao = await identificarProdutoPorFoto(valor, segmentoLoja, loja, payloadEfetivo, {
+          tipoItem: opcoesContexto?.tipoItem || formData.tipoItem
+        });
         if (!sugestao) {
           throw new Error('A IA não conseguiu identificar o produto nesta foto. Tente outra imagem ou informe o nome.');
         }
@@ -3470,15 +3476,17 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     }
 
     if (nomeEfetivo) {
-      const volumetriaBrutaIA = opcoesVolumetria?.volumetriaOverride || extrairVolumetriaDoNome(nomeEfetivo); // 🔴 [INCLUSÃO]
+      const volumetriaBrutaIA = opcoesVolumetria?.volumetriaOverride || extrairVolumetriaDoNome(nomeEfetivo);
       const volumetriaEfetiva =
         tipoEfetivo === 'produto' && volumetriaBrutaIA && !ehValorUnidadePadrao(volumetriaBrutaIA)
           ? volumetriaBrutaIA
-          : undefined; // 🔴 [ALTERAÇÃO]
+          : undefined;
 
-      await processarPreenchimentoIA('texto', nomeEfetivo, undefined, undefined, {
-        tipoItem: tipoEfetivo,
-        volumetria: volumetriaEfetiva
+      await handleAtualizarProdutoExistenteIA({
+        nomeOverride: nomeEfetivo,
+        volumetriaOverride: volumetriaEfetiva,
+        pularVolumetria: true,
+        tipoItemOverride: tipoEfetivo
       });
       return;
     }
@@ -8184,7 +8192,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                     <div className="flex items-center gap-1.5">
                       <h3 className="font-black text-sm sm:text-base text-slate-900 dark:text-white">Radar de Preços</h3>
                       <span className="text-[10px] bg-emerald-50 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800/40 px-1.5 py-0.5 rounded-full font-bold shrink-0">
-                        IA Gemini
+                        Serper + Jev
                       </span>
                     </div>
                     <p className="text-[11px] text-slate-400 truncate max-w-[260px]">

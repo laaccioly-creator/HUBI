@@ -1,4 +1,4 @@
-import { getGeminiApiKey, executarRequisicaoGemini } from './geminiService';
+import { executarRequisicaoGemini } from './geminiService';
 import { Loja, UsuarioLoja } from '../types';
 
 export interface ArtigoTutorial {
@@ -530,7 +530,6 @@ export const responderDuvidaSuporteIA = async (
   usuario?: UsuarioLoja | null,
   loja?: Loja | null
 ): Promise<string> => {
-  const apiKey = getGeminiApiKey(loja);
   const nomeUsuario = primeiroNomeUsuario(usuario?.nome_completo);
   const nomeLoja = loja?.nome_fantasia || 'Rubi PDV';
 
@@ -560,14 +559,14 @@ PERGUNTA DO USUÁRIO:
 "${duvida}"
 `;
 
-  if (apiKey) {
+  if (loja?.id) {
     try {
       const requestBody = {
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: { temperature: 0.25, maxOutputTokens: 850 }
       };
 
-      const resData = await executarRequisicaoGemini(apiKey, requestBody);
+      const resData = await executarRequisicaoGemini('', requestBody, loja.id);
       const resposta = resData?.candidates?.[0]?.content?.parts?.[0]?.text;
       if (resposta && resposta.trim()) {
         return resposta.trim();

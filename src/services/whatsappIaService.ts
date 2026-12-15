@@ -6,8 +6,6 @@ import { obterAnoMesLocalYYYYMM } from '../utils/dateTime';
 
 import {
   testarChaveGemini,
-  getAvailableGeminiModel,
-  getAvailableGeminiModels,
   MODELOS_FALLBACK_CONTINGENCIA
 } from './geminiClient';
 
@@ -137,6 +135,7 @@ export const carregarConfiguracoesWhatsApp = async (lojaId: string): Promise<Wha
         pausar_ao_atingir_limite,
         limite_mensal_alerta,
         gemini_api_key,
+        configuracoes_extras,
         meta_waba_id,
         meta_phone_number_id,
         meta_access_token,
@@ -159,7 +158,11 @@ export const carregarConfiguracoesWhatsApp = async (lojaId: string): Promise<Wha
       whatsapp_ia_receptiva_ativa: Boolean(data.whatsapp_ia_receptiva_ativa),
       pausar_ao_atingir_limite: data.pausar_ao_atingir_limite === true,
       limite_mensal_alerta: data.limite_mensal_alerta || 1000,
-      gemini_api_key: (data.gemini_api_key || '').trim(),
+      gemini_api_key: (
+        data.gemini_api_key ||
+        (data.configuracoes_extras as any)?.ia?.gemini_api_key ||
+        ''
+      ).trim(),
       meta_waba_id: (data.meta_waba_id || '').trim(),
       meta_phone_number_id: (data.meta_phone_number_id || '').trim(),
       meta_access_token: (data.meta_access_token || '').trim(),

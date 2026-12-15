@@ -48,11 +48,28 @@ export const addressParserJevService = {
       };
 
       // Chamada ultrarrápida (1000ms)
-      await typesafeService.avaliar(estadoJev, perguntas, 'jev-latest', 1000);
+      const respostaJev = await typesafeService.avaliar(estadoJev, perguntas, 'jev-latest', 1000);
 
-      // Combina a extração com regex aprimorada guiada pelos julgamentos
+      // Combina a extração com regex aprimorada guiada pelos julgamentos reais do Jev
       const estruturado = this.extrairComRegexLocal(textoLimpo);
-      estruturado.avaliadoPorJev = true;
+      const ansTemNumero = respostaJev?.answers?.tem_numero;
+      if (ansTemNumero?.type === 'noul' && typeof ansTemNumero.noul === 'number' && ansTemNumero.noul < 0.4) {
+        estruturado.numero = 'S/N';
+      }
+
+      const ansTipoLocal = respostaJev?.answers?.tipo_local;
+      if (ansTipoLocal?.type === 'choice' && ansTipoLocal.choice === 'incompleto') {
+        const temSeparador = /[-–—,]/.test(textoLimpo);
+        if (!temSeparador) {
+          estruturado.bairro = '';
+          estruturado.cidade = '';
+        }
+        if (!/\b[A-Z]{2}\b/.test(textoLimpo)) {
+          estruturado.uf = '';
+        }
+      }
+
+      estruturado.avaliadoPorJev = Boolean(respostaJev?.answers);
       return estruturado;
     } catch {
       return this.extrairComRegexLocal(textoLimpo);

@@ -15,13 +15,16 @@ const MENSAGEM_BOAS_VINDAS: MensagemRubi = {
   data: new Date().toISOString()
 };
 
+const resolverChaveHistorico = (lojaId?: string): string =>
+  lojaId && lojaId.trim() ? `${STORAGE_KEY}_${lojaId.trim()}` : STORAGE_KEY;
+
 export const rubiChatService = {
   /**
    * Obtém o histórico unificado de mensagens da Rubi IA compartilhado entre tela reduzida e tela cheia
    */
-  obterHistorico(): MensagemRubi[] {
+  obterHistorico(lojaId?: string): MensagemRubi[] {
     try {
-      const salvo = localStorage.getItem(STORAGE_KEY);
+      const salvo = localStorage.getItem(resolverChaveHistorico(lojaId));
       if (salvo) {
         const parsed = JSON.parse(salvo);
         if (Array.isArray(parsed) && parsed.length > 0) {
@@ -37,9 +40,9 @@ export const rubiChatService = {
   /**
    * Salva o histórico unificado no localStorage
    */
-  salvarHistorico(mensagens: MensagemRubi[]): void {
+  salvarHistorico(mensagens: MensagemRubi[], lojaId?: string): void {
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(mensagens));
+      localStorage.setItem(resolverChaveHistorico(lojaId), JSON.stringify(mensagens));
     } catch (e) {
       console.warn('Erro ao salvar histórico Rubi:', e);
     }
@@ -48,9 +51,9 @@ export const rubiChatService = {
   /**
    * Limpa o histórico restaurando a mensagem inicial
    */
-  limparHistorico(): MensagemRubi[] {
+  limparHistorico(lojaId?: string): MensagemRubi[] {
     const padrao: MensagemRubi[] = [{ ...MENSAGEM_BOAS_VINDAS, data: new Date().toISOString() }];
-    this.salvarHistorico(padrao);
+    this.salvarHistorico(padrao, lojaId);
     return padrao;
   },
 

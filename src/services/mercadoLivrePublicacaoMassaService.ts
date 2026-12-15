@@ -558,7 +558,6 @@ async function processarFilaEmSegundoPlano(params: ParamsIniciarPublicacaoMassaM
       const precisaGemini =
         !marcaFinal ||
         !modeloFinal ||
-        !possuiGtinValidoCadastro ||
         atributosPendentes.length > 0;
 
       if (!possuiGtinValidoCadastro) {
@@ -602,17 +601,12 @@ async function processarFilaEmSegundoPlano(params: ParamsIniciarPublicacaoMassaM
         gtinSerperJev = resEanSerperJev.ean;
       }
 
-      let gtinSugeridoIa: string | undefined;
-
       if (resGemini) {
         if (!marcaFinal && resGemini.marca) {
           marcaFinal = resGemini.marca.trim();
         }
         if (!modeloFinal && resGemini.modelo) {
           modeloFinal = resGemini.modelo.trim();
-        }
-        if (resGemini.gtin && validarGtinGs1(resGemini.gtin)) {
-          gtinSugeridoIa = resGemini.gtin;
         }
         if (resGemini.atributos && Object.keys(resGemini.atributos).length > 0) {
           valoresAtributos = {
@@ -629,13 +623,11 @@ async function processarFilaEmSegundoPlano(params: ParamsIniciarPublicacaoMassaM
 
       if (cancelamentoSolicitado) break;
 
-      // Etapa 2: Validar EAN/GTIN com dígito verificador GS1 (cadastro Rubi -> Serper + JEV -> Gemini -> fallback)
+      // Etapa 2: Validar EAN/GTIN com dígito verificador GS1 (cadastro Rubi -> Serper + JEV -> isento)
       const gtinFinal = possuiGtinValidoCadastro
         ? gtinCadastroDigitos
         : gtinSerperJev && validarGtinGs1(gtinSerperJev)
         ? gtinSerperJev
-        : gtinSugeridoIa && validarGtinGs1(gtinSugeridoIa)
-        ? gtinSugeridoIa
         : '';
 
       gtinOrigemContexto = gtinFinal

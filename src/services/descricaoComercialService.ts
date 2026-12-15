@@ -9,6 +9,7 @@ import {
 } from './catalogJevService';
 import { buscarEspecificacoesProdutoSerper } from './serpApiService';
 import { obterTermoEspecificoTaxonomia } from '../utils/categoriasHierarquia';
+import { typesafeService, type PerguntaTypeSafe } from './typesafeService';
 
 export type CanalDescricaoComercial = 'cadastro' | 'mercado_livre' | 'shopee';
 
@@ -205,6 +206,9 @@ async function invocarGeminiDescricao(
   const { data, error } = await Promise.race([requisicao, timeoutPromise]);
   if (error) {
     throw new Error(error.message || 'Falha ao consultar serviço de IA.');
+  }
+  if (data && (data.ok === false || data.timeout)) {
+    throw new Error(String(data.error || 'Tempo limite excedido ao gerar descrição via IA.'));
   }
 
   return sanitizarDescricaoPlainText(extrairTextoRespostaGeminiProxy(data));
@@ -451,18 +455,59 @@ REGRAS ESTRITAS (PROIBIÇÃO ABSOLUTA — NÃO VIOLE):
     const resultadosWeb = Array.isArray(params.snippetsWebExternos)
       ? params.snippetsWebExternos
       : await buscarEspecificacoesProdutoSerper(termoBusca, params.loja);
-    const filtrados = resultadosWeb
+    const candidatosPreFiltrados = resultadosWeb
       .map((item) => {
         const avaliacao = calcularScoreEstritoModeloJev(nomeLimpo, `${item.titulo} ${item.snippet}`);
         return { item, score: avaliacao.penalizado ? 0 : avaliacao.score };
       })
-      .filter((entry) => entry.score >= 30 || entry.item.fonte === 'Google Knowledge Graph')
+      .filter((entry) => entry.score >= 0.30 || entry.item.fonte === 'Google Knowledge Graph')
       .sort((a, b) => b.score - a.score)
-      .slice(0, 4);
+      .slice(0, 6);
 
-    snippetsValidados = filtrados.map(
-      ({ item }) => `[${item.fonte}] ${item.titulo}: ${item.snippet}`.slice(0, 320)
-    );
+    let filtrados = candidatosPreFiltrados;
+    if (candidatosPreFiltrados.length > 0) {
+      const perguntasJev: Record<string, PerguntaTypeSafe> = {};
+      candidatosPreFiltrados.forEach((entry, idx) => {
+        if (entry.item.fonte !== 'Google Knowledge Graph') {
+          perguntasJev[`s_${idx}`] = typesafeService.criarNoul(
+            `Snippet: "${entry.item.titulo} — ${entry.item.snippet.slice(0, 160)}". Este resultado técnico refere-se ao produto exato "${nomeLimpo}" e NÃO a um acessório, peça avulsa ou versão divergente?`
+          );
+        }
+      });
+
+      if (Object.keys(perguntasJev).length > 0) {
+        try {
+          const respJev = await typesafeService.avaliar(
+            { produto: nomeLimpo, nicho: segmento || 'Varejo Geral' },
+            perguntasJev,
+            'jev-latest',
+            1100
+          );
+          if (respJev?.answers) {
+            filtrados = candidatosPreFiltrados
+              .map((entry, idx) => {
+                const ans = respJev.answers[`s_${idx}`];
+                if (ans?.type === 'noul' && typeof ans.noul === 'number') {
+                  if (ans.noul < 0.45) return null;
+                  return {
+                    item: entry.item,
+                    score: Number((entry.score * 0.5 + ans.noul * 0.5).toFixed(2)),
+                  };
+                }
+                return entry;
+              })
+              .filter((e): e is { item: (typeof candidatosPreFiltrados)[number]['item']; score: number } => Boolean(e))
+              .sort((a, b) => b.score - a.score);
+          }
+        } catch {
+          // Degrada graciosamente para o pré-filtro determinístico
+        }
+      }
+    }
+
+    snippetsValidados = filtrados
+      .slice(0, 4)
+      .map(({ item }) => `[${item.fonte}] ${item.titulo}: ${item.snippet}`.slice(0, 320));
   } catch {
     snippetsValidados = [];
   }

@@ -1115,15 +1115,16 @@ async function processarEventoWhatsApp(payload: any) {
         "\n\nSe quiser voltar para texto, toque no botão abaixo:"
       );
 
+      const geminiApiKeyEfetiva = await resolverChaveGeminiLoja(supabaseAdmin, loja);
       let audioConfirmacaoEnviado = false;
-      if (loja.gemini_api_key) {
+      if (geminiApiKeyEfetiva) {
         try {
           audioConfirmacaoEnviado = await enviarApenasAudioTtsMeta(
             rawPhoneId,
             tokenMetaEfetivo,
             fromCliente,
             msgVozAtivada,
-            loja.gemini_api_key,
+            geminiApiKeyEfetiva,
             { supabaseAdmin, lojaId: loja.id }
           );
         } catch (errTtsAtivar: any) {
@@ -1202,8 +1203,9 @@ async function processarEventoWhatsApp(payload: any) {
     return;
   }
 
-  // 8. Se a loja não possui Gemini API Key ou token Meta efetivo (loja ou plataforma), não prosseguir
-  if (!loja.gemini_api_key || !tokenMetaEfetivo) {
+  // 8. Resolver Gemini API Key efetiva (loja -> configuracoes_extras.ia -> organizacao_id -> env secret) e token Meta
+  const geminiApiKeyEfetiva = await resolverChaveGeminiLoja(supabaseAdmin, loja);
+  if (!geminiApiKeyEfetiva || !tokenMetaEfetivo) {
     return;
   }
 
@@ -1212,7 +1214,7 @@ async function processarEventoWhatsApp(payload: any) {
   if (isAudio && audioId) {
     audioBase64 = await baixarAudioMeta(audioId, tokenMetaEfetivo, audioMimeTypeRaw);
     if (audioBase64 && !textoMensagemEfetivo.trim()) {
-      const transcricao = await transcreverAudioGemini(loja.gemini_api_key, audioBase64);
+      const transcricao = await transcreverAudioGemini(geminiApiKeyEfetiva, audioBase64);
       if (transcricao) {
         textoMensagemEfetivo = transcricao;
         const conteudoTranscrito = `🎤 [Áudio transcrito]: ${transcricao}`;
@@ -1358,9 +1360,9 @@ async function processarEventoWhatsApp(payload: any) {
     preReservaAtiva
   );
 
-  // 13. Invocar a Google Gemini API com suporte a Function Calling (Tools), Áudio, Histórico e BYOK do Lojista
+  // 13. Invocar a Google Gemini API com suporte a Function Calling (Tools), Áudio, Histórico e chave resolvida
   const respostaGeminiBruta = await gerarRespostaGemini(
-    loja.gemini_api_key,
+    geminiApiKeyEfetiva,
     systemInstructionText,
     contents,
     {
@@ -1419,7 +1421,7 @@ async function processarEventoWhatsApp(payload: any) {
       tokenMetaEfetivo,
       fromCliente,
       respostaGemini,
-      loja.gemini_api_key,
+      geminiApiKeyEfetiva,
       respostaVozAtiva,
       { supabaseAdmin, lojaId: loja.id }
     );
@@ -1949,7 +1951,6 @@ async function sintetizarAudioGeminiTts(
 ): Promise<{ bytes: Uint8Array; mimeType: string; filename: string } | null> {
   const modelosTts = [
     "gemini-2.5-flash-preview-tts",
-    "gemini-3.8-flash-tts",
     "gemini-2.5-pro-preview-tts"
   ];
   const textoFalado = (textoLimpo || "").trim();
@@ -2323,20 +2324,83 @@ async function enviarRespostaComTtsMeta(
   return textoEnviado || audioEnviado;
 }
 
+function extrairChaveGeminiRegistroLoja(
+  registro: { gemini_api_key?: unknown; configuracoes_extras?: unknown } | null | undefined
+): string {
+  if (!registro) return "";
+  if (typeof registro.gemini_api_key === "string" && registro.gemini_api_key.trim()) {
+    return registro.gemini_api_key.trim();
+  }
+  let extras = registro.configuracoes_extras;
+  if (typeof extras === "string") {
+    try {
+      extras = JSON.parse(extras);
+    } catch {
+      extras = null;
+    }
+  }
+  if (extras && typeof extras === "object") {
+    const iaObj = (extras as { ia?: { gemini_api_key?: unknown } }).ia;
+    if (typeof iaObj?.gemini_api_key === "string" && iaObj.gemini_api_key.trim()) {
+      return iaObj.gemini_api_key.trim();
+    }
+  }
+  return "";
+}
+
+async function resolverChaveGeminiLoja(
+  supabaseAdmin: any,
+  loja: any
+): Promise<string> {
+  const direta = extrairChaveGeminiRegistroLoja(loja);
+  if (direta) return direta;
+
+  if (loja?.organizacao_id && supabaseAdmin) {
+    try {
+      const { data: lojasIrmas } = await supabaseAdmin
+        .from("lojas")
+        .select("ativo, gemini_api_key, configuracoes_extras")
+        .eq("organizacao_id", loja.organizacao_id)
+        .neq("id", loja.id)
+        .limit(20);
+      if (Array.isArray(lojasIrmas)) {
+        const ordenadas = [
+          ...lojasIrmas.filter((item: any) => item.ativo !== false),
+          ...lojasIrmas.filter((item: any) => item.ativo === false),
+        ];
+        for (const irma of ordenadas) {
+          const chaveIrma = extrairChaveGeminiRegistroLoja(irma);
+          if (chaveIrma) return chaveIrma;
+        }
+      }
+    } catch {
+      // Ignora erro na herança de organização
+    }
+  }
+
+  return (
+    Deno.env.get("GEMINI_API_KEY") ||
+    Deno.env.get("GOOGLE_AI_STUDIO_API_KEY") ||
+    ""
+  ).trim();
+}
+
 // Cache em memória dos modelos Gemini por API Key no ciclo de vida da Edge Function
 const cacheModelosValidosEdge = new Map<string, string[]>();
-const MODELOS_EDGE_CONTINGENCIA = ["gemini-3.8-flash", "gemini-3.5-flash-lite", "gemini-1.5-flash-8b"];
+const MODELOS_EDGE_CONTINGENCIA = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
 
 /**
- * Extrai pontuação de prioridade para modelos Gemini:
- * Prioriza a família Flash e as versões mais recentes (3.8 > 3.5 > 2.0 > 1.5).
+ * Extrai pontuação de prioridade para modelos Gemini homologados:
+ * Prioriza gemini-2.5-flash > gemini-2.5-flash-lite > gemini-2.0-flash.
  */
 function calcularScoreModeloEdge(nome: string): number {
   const limpo = nome.toLowerCase().replace("models/", "");
-  if (limpo.includes("gemini-2.5-flash-lite")) return -1000;
+  if (limpo.includes("gemini-1.0") || limpo.includes("gemini-1.5")) return -1000;
   let score = 0;
   if (limpo.includes("flash")) score += 1000;
-  if (limpo === "gemini-3.5-flash-lite" || limpo === "gemini-3.5-flash") score += 600;
+  if (limpo === "gemini-2.5-flash") score += 2000;
+  else if (limpo === "gemini-2.5-flash-lite") score += 1800;
+  else if (limpo === "gemini-2.0-flash") score += 1500;
   if (limpo.includes("pro")) score -= 200;
 
   const match = limpo.match(/(\d+(?:\.\d+)?)/);
@@ -2384,7 +2448,8 @@ async function getAvailableGeminiModelsEdge(
 
           // Ignora modelos não textuais ou pesados e descontinuados
           if (
-            nome.includes("gemini-2.5-flash-lite") ||
+            nome.includes("gemini-1.0") ||
+            nome.includes("gemini-1.5") ||
             nome.includes("embedding") ||
             nome.includes("aqa") ||
             nome.includes("bison") ||
@@ -2428,7 +2493,7 @@ async function transcreverAudioGemini(
   if (!chave || !audioBase64?.data) return null;
 
   const modelos = await getAvailableGeminiModelsEdge(chave);
-  const modelo = modelos[0] || "gemini-3.8-flash";
+  const modelo = modelos[0] || "gemini-2.5-flash";
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 8000);
   try {

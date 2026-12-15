@@ -76,19 +76,38 @@ serve(async (req: Request) => {
       );
     }
 
-    // Chamada oficial à API do TypeSafe (System One / Jev)
-    const typesafeResponse = await fetch("https://api.typesafe.ai/v1/systemone", {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${apiKey}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        model,
-        state,
-        questions,
-      }),
-    });
+    // Chamada oficial à API do TypeSafe (System One / Jev) com timeout server-side
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), 8000);
+    let typesafeResponse: Response;
+    try {
+      typesafeResponse = await fetch("https://api.typesafe.ai/v1/systemone", {
+        method: "POST",
+        headers: {
+          "Authorization": `Bearer ${apiKey}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          model,
+          state,
+          questions,
+        }),
+        signal: controller.signal,
+      });
+    } catch (fetchErr) {
+      if (fetchErr instanceof Error && fetchErr.name === "AbortError") {
+        return new Response(
+          JSON.stringify({ erro: "Tempo limite excedido ao consultar o motor de decisão Jev." }),
+          {
+            status: 504,
+            headers: { ...corsHeaders, "Content-Type": "application/json" },
+          }
+        );
+      }
+      throw fetchErr;
+    } finally {
+      clearTimeout(timeoutId);
+    }
 
     if (!typesafeResponse.ok) {
       const status = typesafeResponse.status;

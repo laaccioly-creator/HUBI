@@ -450,6 +450,28 @@ async function processarFilaShopeeEmSegundoPlano(
         });
       }
 
+      const calibracaoJevShopee = await mercadoLivreJevService.preencherAtributosCalibradosComJev({
+        categoryId: categoryId || 'shopee',
+        atributosObrigatorios,
+        fichaProduto,
+      });
+
+      const marcaJev = (calibracaoJevShopee.marca || '').trim();
+      const modeloJev = (calibracaoJevShopee.modelo || '').trim();
+      let valoresAtributosShopee = { ...calibracaoJevShopee.atributosPreenchidos };
+
+      const atributosPendentesShopee = atributosObrigatorios.filter((attr) => {
+        if (attr.id === 'BRAND' || attr.id === 'MODEL' || attr.id === 'ITEM_CONDITION' || attr.id === 'GTIN') {
+          return false;
+        }
+        return !valoresAtributosShopee[attr.id]?.value_name?.trim();
+      });
+
+      const precisaGeminiShopee =
+        !marcaJev ||
+        !modeloJev ||
+        atributosPendentesShopee.length > 0;
+
       const [resEanSerperJev, resGemini] = await Promise.all([
         possuiGtinCadastro
           ? Promise.resolve(null)
@@ -461,21 +483,33 @@ async function processarFilaShopeeEmSegundoPlano(
                 loja: { id: lojaId },
               })
               .catch(() => null),
-        mercadoLivreJevService
-          .preencherAtributosTextoLivreViaGemini({
-            lojaId,
-            categoryId: categoryId || 'shopee',
-            fichaProduto,
-            gtinAtual: possuiGtinCadastro ? gtinCadastro : undefined,
-            atributosPendentes: atributosObrigatorios,
-          })
-          .catch(() => null),
+        precisaGeminiShopee
+          ? mercadoLivreJevService
+              .preencherAtributosTextoLivreViaGemini({
+                lojaId,
+                categoryId: categoryId || 'shopee',
+                fichaProduto,
+                marcaAtual: marcaJev || undefined,
+                modeloAtual: modeloJev || undefined,
+                gtinAtual: possuiGtinCadastro ? gtinCadastro : undefined,
+                atributosPendentes: atributosPendentesShopee,
+              })
+              .catch(() => null)
+          : Promise.resolve(null),
       ]);
 
       if (cancelamentoSolicitado) break;
 
-      const marcaFinal = (resGemini?.marca || '').trim() || 'Genérico';
+      if (resGemini?.atributos && Object.keys(resGemini.atributos).length > 0) {
+        valoresAtributosShopee = {
+          ...valoresAtributosShopee,
+          ...resGemini.atributos,
+        };
+      }
+
+      const marcaFinal = marcaJev || (resGemini?.marca || '').trim() || 'Genérico';
       const modeloFinal =
+        modeloJev ||
         (resGemini?.modelo || '').trim() ||
         produto.codigo_interno?.trim().slice(0, 50) ||
         'Padrão';
@@ -484,8 +518,6 @@ async function processarFilaShopeeEmSegundoPlano(
         ? gtinCadastro
         : resEanSerperJev?.ean && validarGtinGs1(resEanSerperJev.ean)
         ? resEanSerperJev.ean
-        : resGemini?.gtin && validarGtinGs1(resGemini.gtin)
-        ? resGemini.gtin
         : '';
 
       gtinOrigemContexto = gtinFinal
@@ -540,19 +572,12 @@ async function processarFilaShopeeEmSegundoPlano(
 
       const atributosExtras = atributosObrigatorios
         .map((attr) => {
-          const valorIa = resGemini?.atributos?.[attr.id];
+          const valorIa = valoresAtributosShopee[attr.id];
           if (valorIa?.value_name?.trim()) {
             return {
               id: attr.id,
               ...(valorIa.value_id ? { value_id: valorIa.value_id } : {}),
               value_name: valorIa.value_name.trim(),
-            };
-          }
-          if (attr.values && attr.values.length > 0) {
-            return {
-              id: attr.id,
-              value_id: attr.values[0].id,
-              value_name: attr.values[0].name,
             };
           }
           return null;

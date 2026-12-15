@@ -669,7 +669,121 @@ export const formatarResultadosSerpApi = (
  * Obtém a chave do Serper.dev configurada exclusivamente na loja (lojas.serper_api_key)
  */
 export const obterSerpApiKey = (loja?: Loja | null): string => {
-  return (loja?.serper_api_key || '').trim();
+  const direta = (loja?.serper_api_key || '').trim();
+  if (direta) return direta;
+  const iaObj = (loja?.configuracoes_extras as any)?.ia;
+  return String(iaObj?.serper_api_key || iaObj?.serpapi_key || '').trim();
+};
+
+const invocarSerperViaEdge = async (params: {
+  q: string;
+  engine: 'google_images' | 'google_shopping' | 'google';
+  num?: number;
+  lojaId?: string;
+  apiKey?: string;
+  termoPrincipal?: string;
+  grupo?: string;
+  subcategoria?: string;
+  categoria?: string;
+  especialidade?: string;
+  tipoItem?: 'produto' | 'servico';
+  ramoAtividade?: string;
+  safe?: 'off' | 'active';
+  ancorarAspas?: boolean;
+  timeoutMs?: number;
+}): Promise<any> => {
+  const timeoutMs = params.timeoutMs ?? 12000;
+  const invocacao = supabase.functions.invoke('buscar-fotos-serpapi', {
+    body: {
+      q: params.q,
+      engine: params.engine,
+      num: params.num ?? 20,
+      ...(params.lojaId ? { loja_id: params.lojaId } : {}),
+      ...(params.apiKey ? { serpApiKey: params.apiKey, api_key: params.apiKey } : {}),
+      ...(params.termoPrincipal ? { termo_principal: params.termoPrincipal } : {}),
+      ...(params.grupo ? { grupo: params.grupo } : {}),
+      ...(params.subcategoria ? { subcategoria: params.subcategoria } : {}),
+      ...(params.categoria ? { categoria: params.categoria } : {}),
+      ...(params.especialidade ? { especialidade: params.especialidade } : {}),
+      ...(params.tipoItem ? { tipo_item: params.tipoItem } : {}),
+      ...(params.ramoAtividade ? { ramo_atividade: params.ramoAtividade } : {}),
+      ...(params.safe ? { safe: params.safe } : {}),
+      ...(params.ancorarAspas !== undefined ? { ancorar_aspas: params.ancorarAspas } : {}),
+    },
+  });
+
+  let timerId: number | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timerId = window.setTimeout(
+      () => reject(new Error('Tempo limite de consulta na web esgotado.')),
+      timeoutMs
+    );
+  });
+
+  let edgeData: any;
+  let edgeError: any;
+  try {
+    const res = await Promise.race([invocacao, timeoutPromise]);
+    edgeData = res?.data;
+    edgeError = res?.error;
+  } finally {
+    if (timerId !== undefined) {
+      window.clearTimeout(timerId);
+    }
+  }
+
+  if (edgeError) {
+    let errorMsg = (edgeError as any)?.message ? String((edgeError as any).message).trim() : '';
+    let isAuth = false;
+    let isQuota = false;
+    try {
+      if ((edgeError as any)?.context?.json) {
+        const bodyJson = await (edgeError as any).context.json();
+        if (bodyJson?.error) errorMsg = String(bodyJson.error);
+        else if (bodyJson?.message) errorMsg = String(bodyJson.message);
+        if (bodyJson?.error_type === 'auth') isAuth = true;
+        if (bodyJson?.error_type === 'quota') isQuota = true;
+      } else if ((edgeError as any)?.context?.text) {
+        const txtErr = await (edgeError as any).context.text();
+        if (txtErr && !txtErr.trim().startsWith('<')) {
+          errorMsg = txtErr.trim().slice(0, 220);
+        }
+      }
+    } catch {
+      // contexto já consumido
+    }
+
+    errorMsg = errorMsg
+      ? traduzirErroSerperPtBr(errorMsg)
+      : 'Não foi possível consultar o serviço de busca na web. Tente novamente.';
+
+    const status = (edgeError as any)?.context?.status;
+    if (status === 401 || status === 403 || isAuth || errorMsg.toLowerCase().includes('chave')) {
+      throw new SerpApiAuthError(errorMsg);
+    }
+    if (status === 429 || isQuota || errorMsg.toLowerCase().includes('cota') || errorMsg.toLowerCase().includes('quota')) {
+      throw new SerpApiQuotaError(errorMsg);
+    }
+    throw new Error(errorMsg);
+  }
+
+  if (edgeData) {
+    if (edgeData.error_type === 'quota' || edgeData.status === 429) {
+      throw new SerpApiQuotaError(edgeData.error || 'Limite de cota de pesquisas gratuitas do Serper.dev atingido.');
+    }
+    if (edgeData.error_type === 'auth' || edgeData.status === 401 || edgeData.status === 403) {
+      throw new SerpApiAuthError(edgeData.error || 'Chave do Serper.dev inválida ou expirada.');
+    }
+    if (edgeData.error) {
+      throw new Error(
+        typeof edgeData.error === 'string'
+          ? traduzirErroSerperPtBr(edgeData.error)
+          : 'Erro ao consultar o serviço de busca na web.'
+      );
+    }
+  }
+
+  return edgeData || {};
 };
 
 /**
@@ -779,9 +893,9 @@ export const testarConexaoSerpApi = async (
     return { sucesso: false, mensagem: 'Informe a sua chave API do Serper.dev para testar.' };
   }
 
-  // MÉTODO 1: Supabase Edge Function (Serper.dev)
+  // Validação exclusiva via Supabase Edge Function (buscar-fotos-serpapi)
   try {
-    logSerp('📡 [Método 1/2] Supabase Edge Function Serper.dev (buscar-fotos-serpapi)...');
+    logSerp('📡 Supabase Edge Function Serper.dev (buscar-fotos-serpapi)...');
     const { data: edgeData, error: edgeError } = await supabase.functions.invoke('buscar-fotos-serpapi', {
       body: { q: 'teste', api_key: chaveLimpa, num: 1 }
     });
@@ -797,57 +911,23 @@ export const testarConexaoSerpApi = async (
     }
     if (edgeError) {
       let msg = 'Chave do Serper.dev inválida ou expirada.';
+      let isQuota = false;
       try {
         const body = await (edgeError as any)?.context?.json?.();
         if (body?.error) msg = body.error;
+        if (body?.error_type === 'quota') isQuota = true;
       } catch {}
       const status = (edgeError as any)?.context?.status;
+      if (status === 429 || isQuota) {
+        return { sucesso: false, mensagem: 'Limite de cota gratuita do Serper.dev atingido.' };
+      }
       if (status === 401 || status === 403 || msg.toLowerCase().includes('chave') || msg.toLowerCase().includes('invalid')) {
         return { sucesso: false, mensagem: msg };
       }
+      return { sucesso: false, mensagem: traduzirErroSerperPtBr(msg) };
     }
   } catch (e: any) {
     logSerpAviso('Exceção ao testar Edge Function Serper.dev:', e.message);
-  }
-
-  // MÉTODO 2: Chamada direta ao endpoint oficial do Serper.dev
-  try {
-    logSerp('📡 [Método 2/2] Validando chave diretamente na API do Serper.dev...');
-    const ctrl = new AbortController();
-    const timeoutId = setTimeout(() => ctrl.abort(), 6000);
-    const res = await fetch('https://google.serper.dev/images', {
-      method: 'POST',
-      headers: {
-        'X-API-KEY': chaveLimpa,
-        'Content-Type': 'application/json'
-      },
-      body: JSON.stringify({ q: 'teste', gl: 'br', hl: 'pt-br', num: 1 }),
-      signal: ctrl.signal
-    });
-    clearTimeout(timeoutId);
-
-    if (res.status === 401 || res.status === 403) {
-      return {
-        sucesso: false,
-        mensagem: 'Chave do Serper.dev inválida. Verifique o código copiado em https://serper.dev/api-key.'
-      };
-    }
-    if (res.status === 429) {
-      return {
-        sucesso: false,
-        mensagem: 'Limite de cota gratuita do Serper.dev atingido.'
-      };
-    }
-    if (res.ok) {
-      return {
-        sucesso: true,
-        mensagem: 'Conexão estabelecida com sucesso com o Serper.dev!',
-        plano: 'Plano Gratuito (2.500 buscas)',
-        buscasRestantes: 2500
-      };
-    }
-  } catch (e: any) {
-    logSerpAviso('Validação direta ao Serper.dev falhou:', e.message);
   }
 
   return {
@@ -1015,7 +1095,7 @@ export const buscarFotosGoogleImagesSerpApi = async (
   const chaveCache = `${queryFinal}${safeOff ? '|safe_off' : ''}${prefixoTipoCache}`;
   const num = Math.min(opcoes?.numResultados || 30, 30);
 
-  if (!chaveLimpa) {
+  if (!chaveLimpa && !lojaId) {
     logSerpErro('Chave do Serper.dev não configurada para esta loja (lojas.serper_api_key).');
     throw new SerpApiAuthError(
       'Chave do Serper.dev não configurada. Cadastre sua chave gratuita (2.500 consultas grátis) nas Configurações da Loja.'
@@ -1140,81 +1220,28 @@ export const buscarFotosGoogleImagesSerpApi = async (
     logSerp('📡 [Serper.dev] Consultando Edge Function buscar-fotos-serpapi...');
 
     const promessaEdge = (async (): Promise<FotoResultadoSerpApi[]> => {
-      const { data: edgeData, error: edgeError } = await supabase.functions.invoke('buscar-fotos-serpapi', {
-        body: {
-          q: queryFinal,
-          termo_principal: termoLimpoParaEdge || undefined,
-          grupo: opcoes?.grupoNome || undefined,
-          subcategoria: opcoes?.subcategoriaNome || undefined,
-          categoria: opcoes?.categoriaNome || undefined,
-          especialidade: opcoes?.especialidadeLoja || undefined,
-          ancorar_aspas: false,
-          tipo_item: tipoItem,
-          ramo_atividade: ramoCurto || ramoAtividade || undefined,
-          safe: safeOff ? 'off' : 'active',
-          serpApiKey: chaveLimpa,
-          api_key: chaveLimpa,
-          loja_id: lojaId || undefined,
-          num
-        }
+      const edgeData = await invocarSerperViaEdge({
+        q: queryFinal,
+        engine: 'google_images',
+        termoPrincipal: termoLimpoParaEdge || undefined,
+        grupo: opcoes?.grupoNome || undefined,
+        subcategoria: opcoes?.subcategoriaNome || undefined,
+        categoria: opcoes?.categoriaNome || undefined,
+        especialidade: opcoes?.especialidadeLoja || undefined,
+        ancorarAspas: false,
+        tipoItem,
+        ramoAtividade: ramoCurto || ramoAtividade || undefined,
+        safe: safeOff ? 'off' : 'active',
+        apiKey: chaveLimpa || undefined,
+        lojaId: lojaId || undefined,
+        num,
+        timeoutMs: 28000,
       });
 
-      if (edgeError) {
-        let errorMsg = (edgeError as any)?.message ? String((edgeError as any).message).trim() : '';
-        let isAuth = false;
-        let isQuota = false;
-        try {
-          if ((edgeError as any)?.context?.json) {
-            const bodyJson = await (edgeError as any).context.json();
-            if (bodyJson?.error) errorMsg = String(bodyJson.error);
-            else if (bodyJson?.message) errorMsg = String(bodyJson.message);
-            if (bodyJson?.error_type === 'auth') isAuth = true;
-            if (bodyJson?.error_type === 'quota') isQuota = true;
-          } else if ((edgeError as any)?.context?.text) {
-            const txtErr = await (edgeError as any).context.text();
-            if (txtErr && !txtErr.trim().startsWith('<')) {
-              errorMsg = txtErr.trim().slice(0, 220);
-            }
-          }
-        } catch {
-          // contexto já consumido
-        }
-
-        if (!errorMsg) {
-          errorMsg = 'Não foi possível consultar o serviço de busca de fotos. Tente novamente.';
-        } else {
-          errorMsg = traduzirErroSerperPtBr(errorMsg);
-        }
-
-        const status = (edgeError as any)?.context?.status;
-        if (status === 401 || status === 403 || isAuth || errorMsg.toLowerCase().includes('chave')) {
-          throw new SerpApiAuthError(errorMsg);
-        }
-        if (status === 429 || isQuota || errorMsg.toLowerCase().includes('cota') || errorMsg.toLowerCase().includes('quota')) {
-          throw new SerpApiQuotaError(errorMsg);
-        }
-        throw new Error(errorMsg);
-      }
-
-      if (edgeData) {
-        if (edgeData.error_type === 'quota' || edgeData.status === 429) {
-          throw new SerpApiQuotaError(edgeData.error || 'Limite de cota de pesquisas gratuitas do Serper.dev atingido.');
-        }
-        if (edgeData.error_type === 'auth' || edgeData.status === 401 || edgeData.status === 403) {
-          throw new SerpApiAuthError(edgeData.error || 'Chave do Serper.dev inválida ou expirada.');
-        }
-        if (edgeData.error) {
-          throw new Error(
-            typeof edgeData.error === 'string'
-              ? traduzirErroSerperPtBr(edgeData.error)
-              : 'Erro ao consultar o serviço de busca de fotos.'
-          );
-        }
-        const listaResultados = edgeData.results || edgeData.images || [];
-        if (Array.isArray(listaResultados) && listaResultados.length > 0) {
-          const fotosBrutas = formatarResultadosSerpApi(listaResultados, queryFinal, num);
-          return tipoItem === 'servico' ? ranquearEFiltrarFotosParaServico(fotosBrutas) : fotosBrutas;
-        }
+      const listaResultados = edgeData?.results || edgeData?.images || [];
+      if (Array.isArray(listaResultados) && listaResultados.length > 0) {
+        const fotosBrutas = formatarResultadosSerpApi(listaResultados, queryFinal, num);
+        return tipoItem === 'servico' ? ranquearEFiltrarFotosParaServico(fotosBrutas) : fotosBrutas;
       }
       return [];
     })();
@@ -1684,20 +1711,17 @@ export const buscarPrecosShoppingSerpApi = async (
     } catch {}
   }
 
-  if (!chaveLimpa) {
+  const lojaId = loja?.id;
+  if (!chaveLimpa && !lojaId) {
     throw new SerpApiAuthError(
       'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas grátis em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
     );
   }
 
-  const lojaId = loja?.id;
   const num = Math.min(Math.max(numResultados, 20), 30);
 
   const sanitizarQuerySerperSimples = (texto: string): string =>
-    (texto || '')
-      .replace(/["'`:;\-+=$!?()[\]{}\\/|@#%^&*~<>]/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
+    sanitizarQuerySerperFree(texto, 95);
 
   const querySimples = sanitizarQuerySerperSimples(queryFinal);
   const queryCurtaModelo = extrairQueryCurtaModelo(termo);
@@ -1706,167 +1730,40 @@ export const buscarPrecosShoppingSerpApi = async (
     Boolean(queryCurtaSimples) &&
     queryCurtaSimples.toLowerCase() !== querySimples.toLowerCase();
 
-  const promessasParalelas: Promise<ItemShoppingSerpApi[]>[] = [];
-
-  const executarSerperPost = async (endpoint: 'shopping' | 'search', payload: Record<string, any>): Promise<ItemShoppingSerpApi[]> => {
-    const ctrl = new AbortController();
-    const tId = setTimeout(() => ctrl.abort(), 4000);
-    try {
-      const res = await fetch(`https://google.serper.dev/${endpoint}`, {
-        method: 'POST',
-        headers: {
-          'X-API-KEY': chaveLimpa!,
-          'Content-Type': 'application/json'
-        },
-        body: JSON.stringify({
-          ...payload,
-          q: sanitizarQuerySerperSimples(String(payload.q || querySimples))
-        }),
-        signal: ctrl.signal
-      });
-      clearTimeout(tId);
-      if (res.ok) {
-        const data = await res.json();
-        const brutos = [
-          ...(data.shopping || []),
-          ...(data.shopping_results || []),
-          ...(data.organic || [])
-        ];
-        return formatarItensShoppingBrutos(brutos, queryFinal);
-      } else {
-        const errBody = await res.text().catch(() => '');
-        logSerpErro(`Erro HTTP ${res.status} no Serper /${endpoint}:`, errBody);
-      }
-    } catch {
-      clearTimeout(tId);
-    }
-    return [];
+  const executarSerperEdge = async (
+    engine: 'google_shopping' | 'google',
+    queryTexto: string,
+    limite = num
+  ): Promise<ItemShoppingSerpApi[]> => {
+    const qLimpa = sanitizarQuerySerperSimples(queryTexto || querySimples);
+    if (!qLimpa) return [];
+    const edgeData = await invocarSerperViaEdge({
+      q: qLimpa,
+      engine,
+      lojaId: lojaId || undefined,
+      apiKey: chaveLimpa || undefined,
+      num: limite,
+      timeoutMs: 8000,
+    });
+    const brutos = [
+      ...(Array.isArray(edgeData?.shopping) ? edgeData.shopping : []),
+      ...(Array.isArray(edgeData?.shopping_results) ? edgeData.shopping_results : []),
+      ...(Array.isArray(edgeData?.organic) ? edgeData.organic : []),
+      ...(Array.isArray(edgeData?.results) ? edgeData.results : []),
+    ];
+    return formatarItensShoppingBrutos(brutos, queryFinal);
   };
 
-  // Canal 1 e 2: Chamadas simultâneas ao Serper.dev (/shopping + /search orgânico comercial)
-  // com busca dupla paralela (termo canônico + query curta de modelo)
-  if (chaveLimpa) {
-    promessasParalelas.push(
-      executarSerperPost('shopping', { q: querySimples, gl: 'br', hl: 'pt-br' }),
-      executarSerperPost('search', { q: `${querySimples} comprar preco`, gl: 'br', hl: 'pt-br', num: 20 })
-    );
-    if (usarQueryCurtaParalela) {
-      promessasParalelas.push(
-        executarSerperPost('shopping', { q: queryCurtaSimples, gl: 'br', hl: 'pt-br' }),
-        executarSerperPost('search', { q: `${queryCurtaSimples} comprar preco`, gl: 'br', hl: 'pt-br', num: 20 })
-      );
-    }
-  }
+  const promessasParalelas: Promise<ItemShoppingSerpApi[]>[] = [
+    executarSerperEdge('google_shopping', querySimples, num),
+    executarSerperEdge('google', `${querySimples} comprar preco`, 20),
+  ];
 
-  // Canal 3: Proxy local em DEV (/api/buscar-fotos-serpapi)
-  if (import.meta.env.DEV && chaveLimpa) {
+  if (usarQueryCurtaParalela) {
     promessasParalelas.push(
-      (async () => {
-        const ctrl = new AbortController();
-        const tId = setTimeout(() => ctrl.abort(), 4000);
-        try {
-          const params = new URLSearchParams({
-            engine: 'google_shopping',
-            q: queryFinal,
-            hl: 'pt',
-            gl: 'br',
-            api_key: chaveLimpa,
-            num: String(num)
-          });
-          const res = await fetch(`/api/buscar-fotos-serpapi?${params.toString()}`, { signal: ctrl.signal });
-          clearTimeout(tId);
-          if (res.ok) {
-            const data = await res.json();
-            return formatarItensShoppingBrutos(data.shopping || data.shopping_results || data.results || [], queryFinal);
-          }
-        } catch {
-          clearTimeout(tId);
-        }
-        return [];
-      })()
+      executarSerperEdge('google_shopping', queryCurtaSimples, num),
+      executarSerperEdge('google', `${queryCurtaSimples} comprar preco`, 20)
     );
-    if (usarQueryCurtaParalela) {
-      promessasParalelas.push(
-        (async () => {
-          try {
-            const { data: edgeData, error } = await supabase.functions.invoke('buscar-fotos-serpapi', {
-              body: {
-                q: queryCurtaSimples,
-                engine: 'google_shopping',
-                loja_id: lojaId,
-                num
-              }
-            });
-            if (!error && edgeData) {
-              const brutos = edgeData.shopping || edgeData.shopping_results || edgeData.results || [];
-              return formatarItensShoppingBrutos(brutos, queryFinal);
-            }
-          } catch {}
-          return [];
-        })()
-      );
-    }
-  }
-
-  // Canal 4: Supabase Edge Function (buscar-fotos-serpapi) caso não haja chave no cliente
-  if (!chaveLimpa && lojaId) {
-    promessasParalelas.push(
-      (async () => {
-        try {
-          const { data: edgeData, error } = await supabase.functions.invoke('buscar-fotos-serpapi', {
-            body: {
-              q: queryFinal,
-              engine: 'google_shopping',
-              loja_id: lojaId,
-              num
-            }
-          });
-          if (!error && edgeData) {
-            const brutos = edgeData.shopping || edgeData.shopping_results || edgeData.results || [];
-            return formatarItensShoppingBrutos(brutos, queryFinal);
-          }
-        } catch {}
-        return [];
-      })(),
-      (async () => {
-        try {
-          const { data: edgeData, error } = await supabase.functions.invoke('buscar-fotos-serpapi', {
-            body: {
-              q: `${querySimples} comprar preco`,
-              engine: 'google',
-              loja_id: lojaId,
-              num: 20
-            }
-          });
-          if (!error && edgeData) {
-            const brutos = [...(edgeData.shopping || []), ...(edgeData.organic || []), ...(edgeData.results || [])];
-            return formatarItensShoppingBrutos(brutos, queryFinal);
-          }
-        } catch {}
-        return [];
-      })()
-    );
-    if (usarQueryCurtaParalela) {
-      promessasParalelas.push(
-        (async () => {
-          try {
-            const { data: edgeData, error } = await supabase.functions.invoke('buscar-fotos-serpapi', {
-              body: {
-                q: queryCurtaSimples,
-                engine: 'google_shopping',
-                loja_id: lojaId,
-                num
-              }
-            });
-            if (!error && edgeData) {
-              const brutos = edgeData.shopping || edgeData.shopping_results || edgeData.results || [];
-              return formatarItensShoppingBrutos(brutos, queryFinal);
-            }
-          } catch {}
-          return [];
-        })()
-      );
-    }
   }
 
   if (promessasParalelas.length === 0) return [];
@@ -1886,25 +1783,7 @@ export const buscarPrecosShoppingSerpApi = async (
     // Segunda busca orgânica complementar caso a soma das duas primeiras ainda tenha menos de 6 lojas únicas
     if (lojasDistintasIniciais.size < 6) {
       const queryComplementar = `${querySimples} loja`;
-      let extras: ItemShoppingSerpApi[] = [];
-      if (chaveLimpa) {
-        extras = await executarSerperPost('search', { q: queryComplementar, gl: 'br', hl: 'pt-br', num: 20 });
-      } else if (lojaId) {
-        try {
-          const { data: edgeData, error } = await supabase.functions.invoke('buscar-fotos-serpapi', {
-            body: {
-              q: queryComplementar,
-              engine: 'google',
-              loja_id: lojaId,
-              num: 20
-            }
-          });
-          if (!error && edgeData) {
-            const brutos = [...(edgeData.shopping || []), ...(edgeData.organic || []), ...(edgeData.results || [])];
-            extras = formatarItensShoppingBrutos(brutos, queryFinal);
-          }
-        } catch {}
-      }
+      const extras = await executarSerperEdge('google', queryComplementar, 20).catch(() => []);
       if (extras.length > 0) {
         todosItens.push(...extras);
       }
@@ -1957,6 +1836,9 @@ export const buscarPrecosShoppingSerpApi = async (
       return ofertasFinais;
     }
   } catch (err) {
+    if (err instanceof SerpApiAuthError || err instanceof SerpApiQuotaError) {
+      throw err;
+    }
     logSerpAviso('Aviso ao buscar preços no Google Shopping:', err);
   }
 
@@ -2010,7 +1892,7 @@ export const buscarCandidatosEanSerper = async (
     }
   }
 
-  if (!chaveApi) {
+  if (!chaveApi && !loja?.id) {
     return [];
   }
 
@@ -2030,26 +1912,15 @@ export const buscarCandidatosEanSerper = async (
   ): Promise<
     Array<{ titulo: string; snippet: string; url: string; fonte: string }>
   > => {
-    const ctrl = new AbortController();
-    const timer = window.setTimeout(() => ctrl.abort(), 4500);
     try {
-      const resp = await fetch('https://google.serper.dev/search', {
-        method: 'POST',
-        headers: {
-          'X-API-KEY': chaveApi,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          q: queryStr,
-          gl: 'br',
-          hl: 'pt-br',
-          num: 10,
-        }),
-        signal: ctrl.signal,
+      const data = await invocarSerperViaEdge({
+        q: sanitizarQuerySerperFree(queryStr, 95),
+        engine: 'google',
+        num: 10,
+        lojaId: loja?.id,
+        apiKey: chaveApi || undefined,
+        timeoutMs: 6500,
       });
-
-      if (!resp.ok) return [];
-      const data = await resp.json().catch(() => null);
       if (!data || typeof data !== 'object') return [];
 
       const entradas: Array<{
@@ -2105,8 +1976,6 @@ export const buscarCandidatosEanSerper = async (
       return entradas;
     } catch {
       return [];
-    } finally {
-      window.clearTimeout(timer);
     }
   };
 
@@ -2223,7 +2092,7 @@ export const buscarEspecificacoesProdutoSerper = async (
     }
   }
 
-  if (!chaveApi) {
+  if (!chaveApi && !loja?.id) {
     return [];
   }
 
@@ -2238,32 +2107,17 @@ export const buscarEspecificacoesProdutoSerper = async (
     return fallbackFonte || 'Pesquisa Web';
   };
 
-  const queryLimpa = queryPrincipal
-    .replace(/["'`:;+=!?()[\]{}\\/|@#%^&*~<>]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-
-  const ctrl = new AbortController();
-  const timer = window.setTimeout(() => ctrl.abort(), 4500);
+  const queryLimpa = sanitizarQuerySerperFree(queryPrincipal, 70);
 
   try {
-    const resp = await fetch('https://google.serper.dev/search', {
-      method: 'POST',
-      headers: {
-        'X-API-KEY': chaveApi,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        q: `${queryLimpa} ficha tecnica especificacoes`,
-        gl: 'br',
-        hl: 'pt-br',
-        num: 8,
-      }),
-      signal: ctrl.signal,
+    const data = await invocarSerperViaEdge({
+      q: `${queryLimpa} ficha tecnica especificacoes`.trim(),
+      engine: 'google',
+      num: 8,
+      lojaId: loja?.id,
+      apiKey: chaveApi || undefined,
+      timeoutMs: 6500,
     });
-
-    if (!resp.ok) return [];
-    const data = await resp.json().catch(() => null);
     if (!data || typeof data !== 'object') return [];
 
     const resultados: EspecificacaoWebSerper[] = [];
@@ -2330,8 +2184,6 @@ export const buscarEspecificacoesProdutoSerper = async (
     return resultados;
   } catch {
     return [];
-  } finally {
-    window.clearTimeout(timer);
   }
 };
 
@@ -2354,7 +2206,7 @@ export const buscarSnippetsRadarSerper = async (params: {
   loja?: any;
   num?: number;
 }): Promise<SnippetRadarSerper[]> => {
-  const queryLimpa = (params.query || '').replace(/\s+/g, ' ').trim();
+  const queryLimpa = sanitizarQuerySerperFree(params.query || '', 95);
   if (!queryLimpa) return [];
 
   let chaveLimpa = obterSerpApiKey(params.loja);
@@ -2364,7 +2216,7 @@ export const buscarSnippetsRadarSerper = async (params: {
     } catch {}
   }
 
-  if (!chaveLimpa) {
+  if (!chaveLimpa && !params.loja?.id) {
     throw new SerpApiAuthError(
       'Chave do Serper.dev não configurada para esta loja. Cadastre sua chave gratuita (2.500 consultas grátis em https://serper.dev/api-key) nas Configurações da Loja para usar o Radar de Preços.'
     );
@@ -2372,38 +2224,34 @@ export const buscarSnippetsRadarSerper = async (params: {
 
   const numResultados = Math.min(Math.max(params.num ?? 20, 10), 30);
 
-  const postSerper = async (
-    endpoint: 'search' | 'shopping',
-    bodyPayload: Record<string, any>
+  const postSerperEdge = async (
+    engine: 'google' | 'google_shopping',
+    limite: number
   ): Promise<any> => {
-    const ctrl = new AbortController();
-    const timer = window.setTimeout(() => ctrl.abort(), 4000);
     try {
-      const res = await fetch(`https://google.serper.dev/${endpoint}`, {
-        method: 'POST',
-        headers: {
-          'X-API-KEY': chaveLimpa!,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(bodyPayload),
-        signal: ctrl.signal,
+      return await invocarSerperViaEdge({
+        q: queryLimpa,
+        engine,
+        num: limite,
+        lojaId: params.loja?.id,
+        apiKey: chaveLimpa || undefined,
+        timeoutMs: 8000,
       });
-      if (!res.ok) return null;
-      return await res.json().catch(() => null);
-    } catch {
+    } catch (err) {
+      if (err instanceof SerpApiAuthError || err instanceof SerpApiQuotaError) {
+        throw err;
+      }
       return null;
-    } finally {
-      window.clearTimeout(timer);
     }
   };
 
   const chamadas: Promise<any>[] = [
-    postSerper('search', { q: queryLimpa, gl: 'br', hl: 'pt-br', num: numResultados }),
+    postSerperEdge('google', numResultados),
   ];
 
   if (params.incluirShopping) {
     chamadas.push(
-      postSerper('shopping', { q: queryLimpa, gl: 'br', hl: 'pt-br' })
+      postSerperEdge('google_shopping', numResultados)
     );
   }
 
