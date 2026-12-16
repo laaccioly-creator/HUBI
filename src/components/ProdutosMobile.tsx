@@ -2171,7 +2171,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       codigoBarras: p.codigo_barras || '',
       tipoUnidade: normalizarSiglaUnidade(p.tipo_unidade, 'lower') as TipoUnidade,
       unidadeMedida: (p as any).unidade_medida || p.tipo_unidade || 'un',
-      vendaPorPeso: Boolean(p.venda_por_peso || p.permite_fracionado || ['kg', 'g', 'l', 'ml', 'm'].includes((p.tipo_unidade || '').toLowerCase())),
+      vendaPorPeso: Boolean(p.venda_por_peso === true || p.permite_fracionado === true),
       codigoBalanca: p.codigo_balanca != null ? String(p.codigo_balanca) : '',
       tipoItem: (p.tipo_item as any) || 'produto',
       destaque: Boolean(p.destaque),
@@ -8238,7 +8238,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                           ...prev,
                           unidadeMedida: siglaLower,
                           tipoUnidade: tipoCoerced,
-                          vendaPorPeso: ['kg', 'g', 'l', 'ml', 'm'].includes(siglaLower) ? true : prev.vendaPorPeso
+                          vendaPorPeso: prev.vendaPorPeso
                         }));
                         setModalUnidadeMedidaAberto(false);
                       }}

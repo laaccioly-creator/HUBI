@@ -2147,7 +2147,7 @@ export const ProdutoCadastro: React.FC = () => {
           setFornecedorId(prod.fornecedor_id || '');
           setDescricao(prod.descricao || '');
           setTipoUnidade(prod.tipo_unidade || 'un');
-          setVendaPorPeso(Boolean(prod.venda_por_peso || prod.permite_fracionado || ['kg', 'g', 'l', 'ml', 'm'].includes((prod.tipo_unidade || '').toLowerCase())));
+          setVendaPorPeso(Boolean(prod.venda_por_peso === true || prod.permite_fracionado === true));
           setCodigoBalanca(prod.codigo_balanca != null ? String(prod.codigo_balanca) : '');
           setTipoItem((prod.tipo_item as any) || 'produto');
           setTipoItemDefinidoPeloUsuario(true);
@@ -2432,11 +2432,7 @@ export const ProdutoCadastro: React.FC = () => {
         setDescricao(prod.descricao || '');
         setTipoUnidade(prod.tipo_unidade || 'un');
         setVendaPorPeso(
-          Boolean(
-            prod.venda_por_peso ||
-              prod.permite_fracionado ||
-              ['kg', 'g', 'l', 'ml', 'm'].includes((prod.tipo_unidade || '').toLowerCase())
-          )
+          Boolean(prod.venda_por_peso === true || prod.permite_fracionado === true)
         );
         setTipoItem((prod.tipo_item as any) || 'produto');
         setTipoItemDefinidoPeloUsuario(true);
@@ -4836,9 +4832,6 @@ export const ProdutoCadastro: React.FC = () => {
                     onChange={(e) => {
                       const novaUn = e.target.value;
                       setTipoUnidade(novaUn);
-                      if (['kg', 'g', 'l', 'ml', 'm'].includes(novaUn.toLowerCase())) {
-                        setVendaPorPeso(true);
-                      }
                     }}
                     className="w-full bg-white dark:bg-[#000000] border border-slate-200 dark:border-slate-800 text-slate-900 dark:text-white rounded-xl px-3.5 py-2 text-xs focus:outline-none focus:border-emerald-600 dark:focus:border-emerald-500"
                   >

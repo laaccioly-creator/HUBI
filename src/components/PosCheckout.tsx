@@ -67,7 +67,7 @@ import { ShippingOrchestrator } from '../services/shippingOrchestrator';
 import { ShippingSelectionResult, LojaShippingConfig } from '../types/shipping';
 import { extrairObservacaoLimpa, formatarMoeda, formatarValorBRL, ehProdutoFracionado, obterSiglaUnidade, formatarLinhaCalculoItem } from '../utils/formatters';
 import { ModalInputPesoFracionado } from './ui/ModalInputPesoFracionado';
-import { decodificarEtiquetaBalancaEan13 } from '../lib/validations/pesagemSchema';
+import { resolverEtiquetaBalancaNoCatalogo } from '../lib/validations/pesagemSchema';
 import { ModalSelecionarAgendamentoPdv } from './agendamento/ModalSelecionarAgendamentoPdv';
 import { agendamentoService, formatarDataPtBr, validarConflitosAgendaLoteLocal } from '../services/agendamentoService';
 import type { ItemAgendamentoInfo } from '../types/agendamento';
@@ -1119,28 +1119,19 @@ export const PosCheckout: React.FC = () => {
       return;
     }
 
-    // 1. Etiqueta de Balança EAN-13 (ex: 2CCCCPPPPPD)
-    const decodificadoPre = decodificarEtiquetaBalancaEan13(barcode);
-    if (decodificadoPre?.valido && decodificadoPre.codigoProduto) {
-      const codSemZeros = decodificadoPre.codigoProduto.replace(/^0+/, '');
-      const prodBalanca = produtos.find(p =>
-        p.exclusivo_combo !== true &&
-        ((p.codigo_balanca !== null && p.codigo_balanca !== undefined && String(p.codigo_balanca).replace(/^0+/, '') === codSemZeros) ||
-        (p.codigo_interno && p.codigo_interno.trim().replace(/^0+/, '') === codSemZeros) ||
-        (p.codigo_barras && p.codigo_barras.trim().replace(/^0+/, '') === codSemZeros))
-      );
-
-      if (prodBalanca) {
-        const precoKg = Number(prodBalanca.preco_venda_varejo || 0);
-        const decodificado = decodificarEtiquetaBalancaEan13(barcode, precoKg > 0 ? precoKg : undefined);
-        const pesoFinal = Number((decodificado?.pesoKg || 0).toFixed(3));
-        if (pesoFinal > 0) {
-          adicionarItem(prodBalanca, null, pesoFinal);
-          setBuscaCodigoBarras('');
-          audioService.playBeep();
-          return;
-        }
-      }
+    // 1. Etiqueta de Balança EAN-13 iniciada por '2' (PLU de 4, 5 ou 6 dígitos + peso em gramas ou valor em centavos)
+    const modoBalancaLoja = (loja?.configuracoes_extras as any)?.balanca?.modo_etiqueta as
+      | 'peso'
+      | 'valor'
+      | 'auto'
+      | undefined;
+    const matchBalanca = resolverEtiquetaBalancaNoCatalogo(barcode, produtos, modoBalancaLoja || 'auto');
+    if (matchBalanca && matchBalanca.decodificado.valido && (matchBalanca.decodificado.pesoKg || 0) > 0) {
+      const pesoFinal = Number(matchBalanca.decodificado.pesoKg!.toFixed(3));
+      adicionarItem(matchBalanca.produto, null, pesoFinal);
+      setBuscaCodigoBarras('');
+      audioService.playBeep();
+      return;
     }
 
     let produtoEncontrado: Produto | null = null;
@@ -2877,6 +2868,16 @@ export const PosCheckout: React.FC = () => {
                 placeholder="Buscar produto por nome, cód..."
                 value={buscaProduto}
                 onChange={(e) => setBuscaProduto(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    const digitos = buscaProduto.replace(/\D/g, '');
+                    if (/^2\d{12}$/.test(digitos)) {
+                      e.preventDefault();
+                      adicionarProdutoPorCodigo(digitos);
+                      setBuscaProduto('');
+                    }
+                  }
+                }}
                 className={`w-full ${isDark ? 'bg-[#000000] border border-slate-700 text-slate-100 placeholder:text-slate-500' : 'bg-white border-2 border-slate-300 text-slate-900 placeholder:text-slate-400'} focus:border-emerald-500 rounded-xl pl-10 pr-8 py-2 text-xs focus:outline-none transition`}
               />
               {buscaProduto && (

@@ -208,7 +208,8 @@ export const extrairObservacaoLimpa = (obs?: string | null): string => {
 };
 
 /**
- * Identifica se um produto ou item opera sob regime de peso ou fração (KG, G, L, etc.)
+ * Identifica se um produto opera explicitamente sob regime de peso ou venda fracionada.
+ * Produtos comuns embalados (ex.: 50g, 200ml, 1L) permanecem com venda_fracionada desligada por padrão.
  */
 export const ehProdutoFracionado = (produto?: {
   tipo_unidade?: string | null;
@@ -217,13 +218,7 @@ export const ehProdutoFracionado = (produto?: {
   venda_por_peso?: boolean | null;
 } | null): boolean => {
   if (!produto) return false;
-  if (produto.venda_por_peso === true || produto.permite_fracionado === true) {
-    return true;
-  }
-  const unidadesFracionadas = ['kg', 'g', 'l', 'ml', 'm', 'cm', 'quilo', 'quilos', 'grama', 'gramas'];
-  const tipoUn = (produto.tipo_unidade || '').trim().toLowerCase();
-  const unMedida = (produto.unidade_medida || '').trim().toLowerCase();
-  return unidadesFracionadas.includes(tipoUn) || unidadesFracionadas.includes(unMedida);
+  return Boolean(produto.venda_por_peso === true || produto.permite_fracionado === true);
 };
 
 /**

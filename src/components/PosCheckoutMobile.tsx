@@ -68,7 +68,7 @@ import {
   normalizarTelefoneComDDI
 } from '../utils/formatters';
 import { ModalInputPesoFracionado } from './ui/ModalInputPesoFracionado';
-import { decodificarEtiquetaBalancaEan13 } from '../lib/validations/pesagemSchema';
+import { resolverEtiquetaBalancaNoCatalogo } from '../lib/validations/pesagemSchema';
 import { formatarDataPtBr } from '../services/agendamentoService';
 import type { ItemAgendamentoInfo } from '../types/agendamento';
 import { SeletorCategoriasHibrido } from './ui/SeletorCategoriasHibrido';
@@ -537,27 +537,25 @@ export const PosCheckoutMobile: React.FC<PosCheckoutMobileProps> = ({
     const codigoLimpo = codigo.trim();
     const codigoLower = codigoLimpo.toLowerCase();
 
-    // 1. Etiqueta de Balança EAN-13 (ex: 2CCCCPPPPPD)
-    const decodificadoPre = decodificarEtiquetaBalancaEan13(codigoLimpo);
-    if (decodificadoPre?.valido && decodificadoPre.codigoProduto) {
-      const codSemZeros = decodificadoPre.codigoProduto.replace(/^0+/, '');
-      const prodBalanca = produtos.find(p =>
-        p.exclusivo_combo !== true &&
-        ((p.codigo_balanca !== null && p.codigo_balanca !== undefined && String(p.codigo_balanca).replace(/^0+/, '') === codSemZeros) ||
-        (p.codigo_interno && p.codigo_interno.trim().replace(/^0+/, '') === codSemZeros) ||
-        (p.codigo_barras && p.codigo_barras.trim().replace(/^0+/, '') === codSemZeros))
+    // 1. Etiqueta de Balança EAN-13 iniciada por '2' (PLU de 4, 5 ou 6 dígitos + peso em gramas ou valor em centavos)
+    const modoBalancaLoja = (loja?.configuracoes_extras as any)?.balanca?.modo_etiqueta as
+      | 'peso'
+      | 'valor'
+      | 'auto'
+      | undefined;
+    const matchBalanca = resolverEtiquetaBalancaNoCatalogo(codigoLimpo, produtos, modoBalancaLoja || 'auto');
+    if (matchBalanca && matchBalanca.decodificado.valido && (matchBalanca.decodificado.pesoKg || 0) > 0) {
+      const pesoFinal = Number(matchBalanca.decodificado.pesoKg!.toFixed(3));
+      adicionarItem(matchBalanca.produto, null, pesoFinal);
+      const detalheValor =
+        matchBalanca.decodificado.tipoDado === 'valor' && matchBalanca.decodificado.valorTotal
+          ? ` • R$ ${matchBalanca.decodificado.valorTotal.toFixed(2).replace('.', ',')}`
+          : '';
+      mostrarToast(
+        `${matchBalanca.produto.nome} (${pesoFinal.toFixed(3)} ${obterSiglaUnidade(matchBalanca.produto)}${detalheValor}) adicionado!`,
+        'sucesso'
       );
-
-      if (prodBalanca) {
-        const precoKg = Number(prodBalanca.preco_venda_varejo || 0);
-        const decodificado = decodificarEtiquetaBalancaEan13(codigoLimpo, precoKg > 0 ? precoKg : undefined);
-        const pesoFinal = Number((decodificado?.pesoKg || 0).toFixed(3));
-        if (pesoFinal > 0) {
-          adicionarItem(prodBalanca, null, pesoFinal);
-          mostrarToast(`${prodBalanca.nome} (${pesoFinal.toFixed(3)} ${obterSiglaUnidade(prodBalanca)}) adicionado!`, 'sucesso');
-          return;
-        }
-      }
+      return;
     }
 
     // 2. Busca por produto principal ou variação (EAN / SKU)
@@ -2129,6 +2127,17 @@ export const PosCheckoutMobile: React.FC<PosCheckoutMobileProps> = ({
               placeholder="Item ou código"
               value={termoBusca}
               onChange={(e) => setTermoBusca(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  const limpo = termoBusca.trim();
+                  const digitos = limpo.replace(/\D/g, '');
+                  if (/^2\d{12}$/.test(digitos) || /^\d{8,14}$/.test(limpo)) {
+                    e.preventDefault();
+                    handleCodigoBarrasDetectado(digitos || limpo);
+                    setTermoBusca('');
+                  }
+                }
+              }}
               className={`w-full rounded-xl pl-3 pr-8 py-2 text-xs focus:outline-none focus:border-emerald-500 ${
                 isDark
                   ? 'bg-[#000000] border border-slate-700 text-white placeholder:text-slate-500'
