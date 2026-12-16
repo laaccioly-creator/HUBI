@@ -1498,8 +1498,12 @@ async function processarEventoWhatsApp(payload: any) {
       }
     );
 
+    const urlCatalogoLoja = obterLinkCatalogoLoja(loja, configPlat?.url_publica_sistema);
     const respostaGemini = respostaGeminiBruta
-      ? sanitizarVocabularioCliente(normalizarDatasIsoNoTexto(respostaGeminiBruta))
+      ? garantirLinkCatalogoNaResposta(
+          sanitizarVocabularioCliente(normalizarDatasIsoNoTexto(respostaGeminiBruta)),
+          urlCatalogoLoja
+        )
       : null;
 
     if (!respostaGemini) {
@@ -1925,6 +1929,46 @@ function sanitizarVocabularioCliente(texto: string): string {
     .replace(/\bcolaborador\b/gi, (m) => (m[0] === m[0].toUpperCase() ? "Profissional" : "profissional"));
 }
 
+/**
+ * Garante deterministicamente a URL oficial do catálogo online quando a resposta citar
+ * vitrine de destaques/catálogo ou for truncada antes de inserir o link final.
+ */
+function garantirLinkCatalogoNaResposta(texto: string, urlCatalogoLoja: string): string {
+  const bruto = (texto || "").trim();
+  const url = (urlCatalogoLoja || "").trim();
+  if (!bruto || !url) return bruto;
+  if (/https?:\/\/\S+/i.test(bruto)) return bruto;
+
+  const mencionaVitrineOuCatalogo =
+    /\b(?:destaques?|mais vendidos?|v[aá]rias op[çc][õo]es|outras op[çc][õo]es|todas as op[çc][õo]es|cat[aá]logo(?:\s+online|\s+completo)?)\b/i.test(
+      bruto
+    );
+
+  const linhas = bruto.split(/\r?\n/);
+  const ultimaLinha = (linhas[linhas.length - 1] || "").trim();
+  const terminaSemPontuacao = Boolean(ultimaLinha) && !/[.!?…]$/.test(ultimaLinha);
+  const ultimaLinhaPedeLink =
+    /\b(?:conferir|confira|ver|veja|acesse|acessar|link|cat[aá]logo|todas as op[çc][õo]es|op[çc][õo]es|vitrine|abaixo)\b/i.test(
+      ultimaLinha
+    );
+
+  if (!mencionaVitrineOuCatalogo && !(terminaSemPontuacao && ultimaLinhaPedeLink)) {
+    return bruto;
+  }
+
+  if (terminaSemPontuacao && ultimaLinhaPedeLink) {
+    if (ultimaLinha.endsWith(":")) {
+      return `${bruto}\n${url}`;
+    }
+    if (linhas.length > 1) {
+      const prefixoSemLinhaTruncada = linhas.slice(0, -1).join("\n").trimEnd();
+      return `${prefixoSemLinhaTruncada}\n\n🛒 Confira todas as opções no catálogo online:\n${url}`;
+    }
+  }
+
+  return `${bruto}\n\n🛒 Confira todas as opções no catálogo online:\n${url}`;
+}
+
 function rotuloProfissionalComEspecialidade(prof: {
   nome?: string | null;
   nome_completo?: string | null;
@@ -2028,6 +2072,26 @@ function gerarResumoFaladoCurtoTts(textoOriginal: string, maxChars = 220): strin
   const temLista = qtdOpcoes >= 2;
 
   const ehFluxoAgendamento = /\b(?:agendar|hor[aá]rio|profissional|cabeleireira|manicure|pedicure|agenda)\b/i.test(bruto);
+  const ehVitrineDestaquesOuCatalogo =
+    temLista &&
+    (temLink ||
+      /\b(?:destaques?|mais vendidos?|v[aá]rias op[çc][õo]es|outras op[çc][õo]es|todas as op[çc][õo]es|cat[aá]logo(?:\s+online|\s+completo)?|qual marca|alguma marca|objetivo espec[íi]fico)\b/i.test(
+        bruto
+      ));
+
+  if (ehVitrineDestaquesOuCatalogo) {
+    if (ehFluxoAgendamento) {
+      return "Temos várias opções disponíveis! Deixei os destaques numerados e o link completo logo aqui em cima. Se preferir, pode falar o número da opção e o dia que você procura.".slice(
+        0,
+        maxChars
+      );
+    }
+    const qtdFalada = qtdOpcoes === 3 ? "os três destaques" : "os destaques";
+    return `Temos várias opções disponíveis! Deixei ${qtdFalada} numerados e o link do catálogo completo logo aqui em cima. Se quiser um deles, é só falar ou digitar o número, ou me dizer qual marca ou objetivo você procura.`.slice(
+      0,
+      maxChars
+    );
+  }
 
   const linhasAbertura: string[] = [];
   for (const linha of linhas) {
@@ -2047,7 +2111,7 @@ function gerarResumoFaladoCurtoTts(textoOriginal: string, maxChars = 220): strin
       ? "Enviei o resumo numerado no texto acima. Pode falar ou digitar o número e o dia que você prefere."
       : "Enviei a lista numerada no texto acima. Pode falar ou digitar o número que eu já coloco no carrinho.";
 
-    if (!temLink && qtdOpcoes <= 4) {
+    if (!ehVitrineDestaquesOuCatalogo && !temLink && temLista && qtdOpcoes <= 4) {
       const nomesCurto = linhasLista
         .map((linha) => {
           const semIndice = linha.replace(/^\s*(?:\d{1,2}\s*[\.\)\-:]|[•*-])\s+/, "").trim();
@@ -5775,7 +5839,7 @@ async function gerarRespostaGemini(
       const generationConfigBase = sanitizarGenerationConfigParaModelo(
         {
           temperature: 0.3,
-          maxOutputTokens: 1200
+          maxOutputTokens: 2048
         },
         modelo
       );
@@ -5887,10 +5951,13 @@ async function gerarRespostaGemini(
                   },
                   ...contents.slice(1)
                 ],
-                generationConfig: {
-                  temperature: 0.3,
-                  maxOutputTokens: 1200
-                }
+                generationConfig: sanitizarGenerationConfigParaModelo(
+                  {
+                    temperature: 0.3,
+                    maxOutputTokens: 2048
+                  },
+                  modelo
+                )
               };
 
               const respFallback = await fetch(url, {
