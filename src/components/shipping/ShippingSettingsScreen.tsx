@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import {
   Truck,
   MapPin,
@@ -38,6 +38,7 @@ import { ModalTutorialUberDirect } from './ModalTutorialUberDirect';
 import { ModalTutorialMelhorEnvio } from './ModalTutorialMelhorEnvio';
 import { ModalConfirmacaoExclusao } from '../ModalConfirmacaoExclusao';
 import { notificarConfiguracaoSalvaParaOnboarding } from '../../services/onboardingSetupService';
+import { coordenadasValidas, obterCoordenadasPorCepOuEndereco } from '../../utils/geoUtils';
 
 export const ShippingSettingsScreen: React.FC = () => {
   const { loja } = useAuth();
@@ -97,6 +98,7 @@ export const ShippingSettingsScreen: React.FC = () => {
   const [origemLatitude, setOrigemLatitude] = useState<string>('');
   const [origemLongitude, setOrigemLongitude] = useState<string>('');
   const [buscandoCep, setBuscandoCep] = useState<boolean>(false);
+  const origemEnderecoSalvoRef = useRef<string>('');
 
   // 2. Uber Direct
   const [uberAtivo, setUberAtivo] = useState<boolean>(false);
@@ -164,6 +166,14 @@ export const ShippingSettingsScreen: React.FC = () => {
           setOrigemUf(config.origem_uf || '');
           setOrigemLatitude(config.origem_latitude != null ? String(config.origem_latitude) : '');
           setOrigemLongitude(config.origem_longitude != null ? String(config.origem_longitude) : '');
+          origemEnderecoSalvoRef.current = [
+            (config.origem_cep || '').replace(/\D/g, ''),
+            (config.origem_logradouro || '').trim(),
+            (config.origem_numero || '').trim(),
+            (config.origem_bairro || '').trim(),
+            (config.origem_cidade || '').trim(),
+            (config.origem_uf || '').trim().toUpperCase()
+          ].join('|');
 
           setUberAtivo(Boolean(config.uber_ativo));
           setUberCustomerId(config.uber_customer_id || '');
@@ -407,16 +417,55 @@ export const ShippingSettingsScreen: React.FC = () => {
     }
 
     try {
+      const cepOrigemLimpo = origemCep.replace(/\D/g, '');
+      const assinaturaAtual = [
+        cepOrigemLimpo,
+        origemLogradouro.trim(),
+        origemNumero.trim(),
+        origemBairro.trim(),
+        origemCidade.trim(),
+        origemUf.trim().toUpperCase()
+      ].join('|');
+
+      let latFinal = coordenadasValidas(origemLatitude, origemLongitude) ? parseFloat(origemLatitude) : null;
+      let lngFinal = coordenadasValidas(origemLatitude, origemLongitude) ? parseFloat(origemLongitude) : null;
+
+      if (latFinal === null || lngFinal === null || assinaturaAtual !== origemEnderecoSalvoRef.current) {
+        const linhaOrigem = [
+          origemLogradouro.trim(),
+          origemNumero.trim(),
+          origemBairro.trim(),
+          origemCidade.trim(),
+          origemUf.trim().toUpperCase(),
+          cepOrigemLimpo
+        ]
+          .filter(Boolean)
+          .join(', ');
+        const coordsResolvidas = await obterCoordenadasPorCepOuEndereco(cepOrigemLimpo, linhaOrigem, {
+          logradouro: origemLogradouro.trim(),
+          numero: origemNumero.trim(),
+          bairro: origemBairro.trim(),
+          cidade: origemCidade.trim(),
+          uf: origemUf.trim().toUpperCase()
+        });
+        if (coordsResolvidas) {
+          latFinal = coordsResolvidas.latitude;
+          lngFinal = coordsResolvidas.longitude;
+          setOrigemLatitude(String(coordsResolvidas.latitude));
+          setOrigemLongitude(String(coordsResolvidas.longitude));
+        }
+      }
+
       const payload: Partial<LojaShippingConfig> = {
-        origem_cep: origemCep.replace(/\D/g, ''),
+        origem_cep: cepOrigemLimpo,
         origem_logradouro: origemLogradouro.trim(),
         origem_numero: origemNumero.trim(),
         origem_complemento: origemComplemento.trim() || null,
         origem_bairro: origemBairro.trim(),
         origem_cidade: origemCidade.trim(),
         origem_uf: origemUf.trim().toUpperCase(),
-        origem_latitude: origemLatitude.trim() ? parseFloat(origemLatitude) : null,
-        origem_longitude: origemLongitude.trim() ? parseFloat(origemLongitude) : null,
+        origem_latitude: latFinal,
+        origem_longitude: lngFinal,
 
         uber_ativo: uberAtivo,
         uber_sandbox_mode: false,
@@ -447,6 +496,7 @@ export const ShippingSettingsScreen: React.FC = () => {
       };
 
       await ShippingOrchestrator.salvarConfigLoja(loja.id, payload);
+      origemEnderecoSalvoRef.current = assinaturaAtual;
 
       await supabase
         .from('lojas')

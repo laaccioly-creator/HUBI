@@ -162,14 +162,14 @@ export const ModalDefinirEnvio: React.FC<ModalDefinirEnvioProps> = ({
     <div className="fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center p-3 sm:p-4 z-[9999] animate-in fade-in">
       <div className={`${
         isDark ? 'bg-[#08131A] border-2 border-slate-400 text-white' : 'bg-slate-100 border-2 border-slate-300 text-black'
-      } rounded-3xl w-full max-w-xl p-5 sm:p-6 space-y-4 shadow-2xl animate-in zoom-in-95 duration-150 max-h-[92vh] flex flex-col`}>
+      } rounded-3xl w-full max-w-xl p-5 sm:p-6 space-y-4 shadow-2xl animate-in zoom-in-95 duration-150 max-h-[92vh] flex flex-col overflow-x-hidden`}>
         {/* Header do Modal */}
-        <div className={`flex items-center justify-between border-b ${isDark ? 'border-slate-800' : 'border-slate-300'} pb-3 shrink-0`}>
-          <div className="flex items-center gap-2.5">
+        <div className={`flex items-center justify-between gap-2 border-b ${isDark ? 'border-slate-800' : 'border-slate-300'} pb-3 shrink-0 min-w-0`}>
+          <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-9 h-9 rounded-2xl bg-amber-500/10 text-amber-500 flex items-center justify-center border border-amber-500/20 shrink-0">
               <Truck className="w-5 h-5" />
             </div>
-            <div>
+            <div className="min-w-0">
               <h3 className={`font-bold text-base ${isDark ? 'text-white' : 'text-black'}`}>
                 Definir Envio • Pedido #{pedido.numero_pedido}
               </h3>
@@ -196,7 +196,7 @@ export const ModalDefinirEnvio: React.FC<ModalDefinirEnvioProps> = ({
         </div>
 
         {/* Corpo com o Seletor de Fulfillment */}
-        <div className="flex-1 overflow-y-auto pr-1">
+        <div className="flex-1 overflow-y-auto overflow-x-hidden min-w-0 [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
           <ShippingFulfillmentSelector
             key={`fulfillment-${pedido.id}-${versaoFulfillment}`}
             lojaId={loja.id}
@@ -238,8 +238,8 @@ export const ModalDefinirEnvio: React.FC<ModalDefinirEnvioProps> = ({
         </div>
 
         {/* Rodapé com Ação Explícita de Confirmação */}
-        <div className={`pt-3 border-t ${isDark ? 'border-slate-800' : 'border-slate-300'} flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0`}>
-          <div className={`text-xs ${isDark ? 'text-slate-300' : 'text-black font-semibold'} w-full sm:w-auto`}>
+        <div className={`pt-3 border-t ${isDark ? 'border-slate-800' : 'border-slate-300'} flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0 min-w-0`}>
+          <div className={`text-xs ${isDark ? 'text-slate-300' : 'text-black font-semibold'} w-full sm:w-auto min-w-0`}>
             {selecaoPendente ? (
               <span>
                 Opção selecionada:{' '}

@@ -35,7 +35,13 @@ import {
 import { FormaEntrega } from '../../types';
 import { ShippingOrchestrator } from '../../services/shippingOrchestrator';
 import { isUuidValido } from '../../services/syncService';
-import { verificarMesmaRegiaoMetropolitana, gerarLinkWhatsAppLocalizacaoLoja, normalizarTexto, calcularDistanciaKm } from '../../utils/geoUtils';
+import {
+  verificarMesmaRegiaoMetropolitana,
+  gerarLinkWhatsAppLocalizacaoLoja,
+  normalizarTexto,
+  calcularDistanciaEstimadaUrbanaKm,
+  coordenadasValidas
+} from '../../utils/geoUtils';
 import { validarRastreioCorreios } from '../../utils/correiosValidator';
 import { ModalEscolherOutroEndereco } from './ModalEscolherOutroEndereco';
 import { ModalVerNoMapaLoja } from './ModalVerNoMapaLoja';
@@ -596,62 +602,8 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
   const temMetodoOficialAtivo = Boolean(permiteRetirada || temFreteProprio || temUber || temMelhorEnvio || transportadorasCadastradas.length > 0);
 
   const opcoesCotacaoExibidas = useMemo<OpcaoFreteCotada[]>(() => {
-    let lista = [...cotacoes];
-
-    if (temFreteProprio && configLoja) {
-      const ufOrigem = (configLoja.origem_uf || '').toUpperCase().trim();
-      const ufDestino = (enderecoSelecionado?.uf || '').toUpperCase().trim();
-      const outroEstado = Boolean(ufOrigem && ufDestino && ufOrigem !== ufDestino);
-
-      const raioMaximo = Number((configLoja as { frete_proprio_raio_maximo_km?: number | null })?.frete_proprio_raio_maximo_km) || 5.0;
-      let foraDoRaio = false;
-      const origLat = Number(configLoja.origem_latitude);
-      const origLng = Number(configLoja.origem_longitude);
-      const destLat = Number(enderecoSelecionado?.latitude);
-      const destLng = Number(enderecoSelecionado?.longitude);
-      if (!isNaN(origLat) && !isNaN(origLng) && origLat !== 0 && origLng !== 0 && !isNaN(destLat) && !isNaN(destLng) && destLat !== 0 && destLng !== 0) {
-        const distKm = calcularDistanciaKm(origLat, origLng, destLat, destLng);
-        if (distKm > raioMaximo) {
-          foraDoRaio = true;
-        }
-      }
-
-      if (!outroEstado && !foraDoRaio) {
-        const tipoCobranca = configLoja.frete_proprio_tipo_cobranca || 'fixo';
-        const ehManual = tipoCobranca === 'manual';
-        const valorBase = (tipoCobranca === 'gratis' || ehManual) ? 0 : Number(configLoja.frete_proprio_valor_padrao || 0);
-        const freteGratisPorMinimo = Boolean(configLoja.frete_gratis_ativo && Number(configLoja.frete_gratis_valor_minimo) > 0 && subtotal >= Number(configLoja.frete_gratis_valor_minimo));
-        const isGratis = tipoCobranca === 'gratis' || valorBase === 0 || freteGratisPorMinimo;
-        const valorFinal = isGratis ? 0 : valorBase;
-
-        const jaTemProprio = lista.some(op => op.provedor === 'frete_proprio');
-        if (!jaTemProprio) {
-          const configProprio = configLoja as { frete_proprio_nome?: string | null; frete_proprio_prazo_estimado?: string | null };
-          const opcaoPropria: OpcaoFreteCotada = {
-            id: 'opcao_frete_proprio',
-            provedor: 'frete_proprio',
-            transportadora_nome: configProprio.frete_proprio_nome || 'Entrega Própria da Loja',
-            servico_codigo: tipoCobranca,
-            servico_nome: isGratis ? 'Frete Grátis' : (ehManual ? 'Valor Manual' : 'Taxa Fixa'),
-            valor_frete: valorFinal,
-            valor_original: valorBase,
-            valor_subsidio: freteGratisPorMinimo ? valorBase : 0,
-            is_frete_gratis: isGratis,
-            prazo_estimado_texto: configProprio.frete_proprio_prazo_estimado || 'Mesmo dia',
-            icone_tipo: 'loja',
-            permite_edicao_valor: ehManual,
-            tipo_cobranca: (tipoCobranca === 'bairro' ? 'fixo' : tipoCobranca) as 'fixo' | 'manual' | 'gratis'
-          };
-          lista = [opcaoPropria, ...lista];
-        }
-      }
-    }
-    if (ehCatalogo) {
-      lista = lista.filter(op => !op.desabilitada);
-    }
-
-    return lista;
-  }, [cotacoes, temFreteProprio, configLoja, subtotal, enderecoSelecionado, ehCatalogo]);
+    return cotacoes.filter(op => !op.desabilitada && !op.erro && op.id !== 'uber-blocked');
+  }, [cotacoes]);
 
   const formasManuaisExibidas = useMemo<FormaEntrega[]>(() => {
     const base = formasEntrega.filter(
@@ -804,6 +756,9 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
           frete_gratis_ativo: false,
           frete_gratis_valor_minimo: 0
         }),
+        origem_logradouro: configLoja?.origem_logradouro || loja?.endereco_logradouro || '',
+        origem_numero: configLoja?.origem_numero || loja?.endereco_numero || '',
+        origem_bairro: configLoja?.origem_bairro || loja?.endereco_bairro || '',
         origem_cidade: configLoja?.origem_cidade || cidadeOrigemBase,
         origem_uf: configLoja?.origem_uf || ufOrigemBase,
         origem_cep: configLoja?.origem_cep || cepOrigemBase,
@@ -813,9 +768,12 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
       };
 
       const cepOrigemFinal = runtimeConfig.origem_cep || cepOrigemBase;
-      const promessaCotacao = cepOrigemFinal
+      const temOrigemMinima = Boolean(
+        cepOrigemFinal || runtimeConfig.origem_logradouro || runtimeConfig.origem_cidade
+      );
+      const promessaCotacao = temOrigemMinima
         ? ShippingOrchestrator.cotarOpcoesFrete({
-            origem_cep: cepOrigemFinal,
+            origem_cep: cepOrigemFinal || '',
             destino_cep: endAlvo.cep,
             destino_logradouro: endAlvo.logradouro,
             destino_numero: endAlvo.numero,
@@ -897,8 +855,10 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
         subtotal
       );
 
-      // Descartar opções com erro para não poluir a interface do usuário
-      const opcoesSemErro = opcoesComSubsidio.filter(o => !o.erro && o.id !== 'uber-blocked');
+      // Descartar opções com erro, bloqueadas ou indisponíveis/fora de cobertura
+      const opcoesSemErro = opcoesComSubsidio.filter(
+        o => !o.erro && !o.desabilitada && o.id !== 'uber-blocked'
+      );
 
       setCotacoes(opcoesSemErro);
 
@@ -925,7 +885,7 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
     } finally {
       setCotando(false);
     }
-  }, [configLoja, lojaId, modalidade, viaEntrega, subtotal, itensSig, itens, temUber, temMelhorEnvio, opcaoSelecionadaId, obterPacoteAtual, excedeLimiteSemNfe]);
+  }, [configLoja, loja, lojaId, modalidade, viaEntrega, subtotal, itensSig, itens, temUber, temMelhorEnvio, temFreteProprio, opcaoSelecionadaId, obterPacoteAtual, excedeLimiteSemNfe]);
 
   // Emissão de cotação automática padronizada
   const emitirSelecao = useCallback((opcao: OpcaoFreteCotada, endAlvo: ClienteEndereco | null) => {
@@ -1267,12 +1227,12 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
     emitirSelecaoManual(forma, preco, enderecoSelecionado || enderecoEntregaAtual);
   };
 
-  // Dispara cotação automática quando o endereço for definido e houver integrações ativas (e dentro do limite sem NF-e)
+  // Dispara cotação automática quando o endereço for definido e houver integrações/frete próprio ativos (e dentro do limite sem NF-e)
   useEffect(() => {
-    if (enderecoSelecionado && configLoja && (temUber || temMelhorEnvio) && !excedeLimiteSemNfe) {
+    if (enderecoSelecionado && configLoja && (temUber || temMelhorEnvio || temFreteProprio) && !excedeLimiteSemNfe) {
       executarCotacao(enderecoSelecionado);
     }
-  }, [enderecoSelecionado, configLoja, temUber, temMelhorEnvio, excedeLimiteSemNfe, executarCotacao]);
+  }, [enderecoSelecionado, configLoja, temUber, temMelhorEnvio, temFreteProprio, excedeLimiteSemNfe, executarCotacao]);
 
   // Selecionar Modalidade de Retirada (Balcão Físico - Grátis)
   const handleSelecionarRetirada = () => {
@@ -1435,7 +1395,7 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
   );
 
   return (
-    <div className={`space-y-4 ${className}`}>
+    <div className={`space-y-4 overflow-x-hidden min-w-0 ${className}`}>
       {/* 1. CARD DE ENDEREÇO DE ENTREGA (Exibido apenas quando há endereço válido ou durante carregamento) */}
       {carregandoEnderecos && !enderecoSelecionado ? (
         <div className={`p-4 rounded-2xl flex items-center justify-center gap-2 text-xs border ${ehDark ? 'bg-slate-800/80 border-slate-700 text-slate-300' : 'bg-slate-50 border-slate-200 text-slate-500'}`}>
@@ -1454,10 +1414,10 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
               ? 'bg-[#000000] border-slate-700 text-white'
               : 'bg-white border-2 border-slate-300 text-slate-900'
           }`}>
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-start gap-2.5">
+            <div className="flex items-start justify-between gap-2 min-w-0">
+              <div className="flex items-start gap-2.5 min-w-0">
                 <MapPin className={`w-4 h-4 shrink-0 mt-0.5 ${ehDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
-                <div>
+                <div className="min-w-0">
                   <div className="flex items-center gap-2">
                     <span className={`text-xs font-bold ${ehDark ? 'text-white' : 'text-slate-900'}`}>
                       {enderecoSelecionado.identificador || 'Endereço Principal'}
@@ -2425,6 +2385,7 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
                         </div>
                       )}
                       {opcoesCotacaoExibidas.map((opcao) => {
+                        if (opcao.desabilitada || opcao.erro) return null;
                         const selecionada = modalidade === 'entrega' && (ehCatalogo || viaEntrega === 'cotar') && (
                           cotacaoEscolhida?.id === opcao.id ||
                           (!cotacaoEscolhida && (
@@ -2432,28 +2393,23 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
                             (opcao.provedor === 'frete_proprio' && (opcaoSelecionadaId === 'frete_proprio' || opcaoSelecionadaId === 'entrega_shipping'))
                           ))
                         );
-                        const desabilitada = Boolean(opcao.desabilitada);
 
                         return (
                           <div
                             key={opcao.id}
-                            onClick={() => !desabilitada && handleEscolherCotacao(opcao)}
-                            className={`p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 ${
-                              desabilitada
+                            onClick={() => handleEscolherCotacao(opcao)}
+                            className={`p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 overflow-hidden min-w-0 ${
+                              selecionada
                                 ? ehDark
-                                  ? 'bg-black/40 border-slate-800/80 opacity-60 cursor-not-allowed select-none'
-                                  : 'bg-slate-100 border-slate-200 opacity-60 cursor-not-allowed select-none'
-                                : selecionada
-                                  ? ehDark
-                                    ? 'bg-emerald-950/40 border-2 border-emerald-500 text-white shadow-md shadow-emerald-950/40 cursor-pointer'
-                                    : 'bg-emerald-50/90 border-2 border-emerald-600 text-slate-900 shadow-sm cursor-pointer'
-                                  : ehDark
-                                    ? 'bg-black hover:bg-slate-950 border border-slate-800 text-white cursor-pointer'
-                                    : 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-900 cursor-pointer shadow-xs'
+                                  ? 'bg-emerald-950/40 border-2 border-emerald-500 text-white shadow-md shadow-emerald-950/40 cursor-pointer'
+                                  : 'bg-emerald-50/90 border-2 border-emerald-600 text-slate-900 shadow-sm cursor-pointer'
+                                : ehDark
+                                  ? 'bg-black hover:bg-slate-950 border border-slate-800 text-white cursor-pointer'
+                                  : 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-900 cursor-pointer shadow-xs'
                             }`}
 
                           >
-                            <div className="flex items-center gap-3 min-w-0">
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
                               <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
                                 opcao.provedor === 'uber'
                                   ? 'bg-black text-white font-black text-[11px] border-slate-700'
@@ -2468,34 +2424,25 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
                                 )}
                               </div>
 
-                              <div className="min-w-0">
-                                <div className="flex items-center gap-2 flex-wrap">
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-2 flex-wrap min-w-0">
                                   <span className={`text-xs font-bold truncate ${
-                                    desabilitada
-                                      ? 'text-slate-400'
-                                      : selecionada
-                                        ? ehDark ? 'text-white' : 'text-slate-950'
-                                        : ehDark ? 'text-slate-100' : 'text-slate-900'
+                                    selecionada
+                                      ? ehDark ? 'text-white' : 'text-slate-950'
+                                      : ehDark ? 'text-slate-100' : 'text-slate-900'
                                   }`}>
                                     {opcao.transportadora_nome}
                                   </span>
                                   {opcao.servico_nome && opcao.servico_nome !== opcao.transportadora_nome && (
                                     <span className={`text-[11px] font-semibold truncate ${
-                                      desabilitada
-                                        ? 'text-slate-500'
-                                        : selecionada
-                                          ? ehDark ? 'text-emerald-300' : 'text-emerald-800'
-                                          : ehDark ? 'text-slate-400' : 'text-slate-800'
+                                      selecionada
+                                        ? ehDark ? 'text-emerald-300' : 'text-emerald-800'
+                                        : ehDark ? 'text-slate-400' : 'text-slate-800'
                                     }`}>
                                       ({opcao.servico_nome})
                                     </span>
                                   )}
-                                  {desabilitada ? (
-                                    <span className="text-[10px] font-bold uppercase px-2 py-0.5 rounded-md bg-amber-500/10 text-amber-400 border border-amber-500/30 flex items-center gap-1 shrink-0">
-                                      <AlertCircle className="w-3 h-3" />
-                                      {opcao.motivo_desabilitada || 'Fora do raio de atendimento'}
-                                    </span>
-                                  ) : opcao.is_frete_gratis ? (
+                                  {opcao.is_frete_gratis ? (
                                     <span className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded border ${
                                       ehDark
                                         ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
@@ -2506,13 +2453,11 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
                                   ) : null}
                                 </div>
                                 {opcao.prazo_estimado_texto && (
-                                  <div className="flex items-center gap-1.5 text-xs font-medium mt-1">
+                                  <div className="flex items-center gap-1.5 text-xs font-medium mt-1 min-w-0">
                                     <Clock className={`w-3.5 h-3.5 shrink-0 ${
-                                      desabilitada
-                                        ? 'text-slate-500'
-                                        : ehDark ? 'text-emerald-400' : 'text-emerald-700'
+                                      ehDark ? 'text-emerald-400' : 'text-emerald-700'
                                     }`} />
-                                    <span className={desabilitada ? 'text-slate-500' : ehDark ? 'text-slate-300' : 'text-slate-800 font-medium'}>
+                                    <span className={`truncate ${ehDark ? 'text-slate-300' : 'text-slate-800 font-medium'}`}>
                                       {opcao.prazo_estimado_texto}
                                     </span>
                                   </div>
@@ -2522,11 +2467,7 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
 
                             <div className="flex items-center gap-3 shrink-0">
                               <div className="text-right">
-                                {desabilitada ? (
-                                  <span className="text-xs font-bold text-slate-500">
-                                    Indisponível
-                                  </span>
-                                ) : opcao.is_frete_gratis ? (
+                                {opcao.is_frete_gratis ? (
                                   <div className="flex flex-col items-end leading-tight">
                                     {opcao.valor_original != null && opcao.valor_original > 0 && (
                                       <span className="text-xs line-through text-slate-400 font-bold">
@@ -2546,15 +2487,13 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
                                 )}
                               </div>
                               <div className={`w-5 h-5 rounded-full flex items-center justify-center transition-all ${
-                                desabilitada
-                                  ? 'border border-slate-700 bg-slate-900/50 text-slate-600'
-                                  : selecionada
-                                    ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                                    : ehDark
-                                      ? 'border-2 border-slate-600'
-                                      : 'border-2 border-slate-300'
+                                selecionada
+                                  ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                                  : ehDark
+                                    ? 'border-2 border-slate-600'
+                                    : 'border-2 border-slate-300'
                               }`}>
-                                {selecionada && !desabilitada && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                                {selecionada && <Check className="w-3.5 h-3.5 stroke-[3]" />}
                               </div>
                             </div>
                           </div>
@@ -2592,30 +2531,40 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
                           if (ufOrigem && ufDestino && ufOrigem !== ufDestino) {
                             bloqueadaPorRaio = true;
                           } else {
-                            const raioMaximo = Number((configLoja as any)?.frete_proprio_raio_maximo_km) || 5.0;
-                            const origLat = Number(configLoja.origem_latitude);
-                            const origLng = Number(configLoja.origem_longitude);
-                            const destLat = Number(enderecoSelecionado?.latitude);
-                            const destLng = Number(enderecoSelecionado?.longitude);
-                            if (!isNaN(origLat) && !isNaN(origLng) && origLat !== 0 && origLng !== 0 && !isNaN(destLat) && !isNaN(destLng) && destLat !== 0 && destLng !== 0) {
-                              const distKm = calcularDistanciaKm(origLat, origLng, destLat, destLng);
-                              if (distKm > raioMaximo) {
+                            const raioMaximoRaw = (configLoja as { frete_proprio_raio_maximo_km?: number | string | null })?.frete_proprio_raio_maximo_km;
+                            const raioMaximo = raioMaximoRaw != null && raioMaximoRaw !== '' ? Number(raioMaximoRaw) : 0;
+                            if (raioMaximo > 0) {
+                              const origLat = Number(configLoja.origem_latitude);
+                              const origLng = Number(configLoja.origem_longitude);
+                              const destLat = Number(enderecoSelecionado?.latitude);
+                              const destLng = Number(enderecoSelecionado?.longitude);
+                              if (coordenadasValidas(origLat, origLng) && coordenadasValidas(destLat, destLng)) {
+                                const distKm = calcularDistanciaEstimadaUrbanaKm(origLat, origLng, destLat, destLng);
+                                if (distKm > raioMaximo) {
+                                  bloqueadaPorRaio = true;
+                                }
+                              } else if (
+                                temFreteProprio &&
+                                !cotando &&
+                                ultimaCotacaoParamRef.current !== '' &&
+                                !cotacoes.some(c => c.provedor === 'frete_proprio')
+                              ) {
                                 bloqueadaPorRaio = true;
                               }
                             }
                           }
                         }
 
+                        if (bloqueadaPorRaio) {
+                          return null;
+                        }
+
                         return (
                           <div
                             key={forma.id}
-                            onClick={() => !bloqueadaPorRaio && handleSelecionarFormaManual(forma)}
-                            className={`p-3.5 rounded-2xl border transition ${
-                              bloqueadaPorRaio
-                                ? 'opacity-50 cursor-not-allowed bg-slate-900/40 border-slate-800'
-                                : 'cursor-pointer'
-                            } ${
-                              selecionada && !bloqueadaPorRaio
+                            onClick={() => handleSelecionarFormaManual(forma)}
+                            className={`p-3.5 rounded-2xl border transition cursor-pointer overflow-hidden min-w-0 ${
+                              selecionada
                                 ? ehDark
                                   ? 'bg-slate-800/90 border-2 border-emerald-500 text-white shadow-md shadow-emerald-950/50'
                                   : 'bg-emerald-50/80 border-2 border-emerald-500 text-slate-900 shadow-sm'
@@ -2625,10 +2574,10 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
                             }`}
 
                           >
-                            <div className="flex items-center justify-between gap-3">
-                              <div className="flex items-center gap-3 min-w-0">
+                            <div className="flex items-center justify-between gap-3 min-w-0">
+                              <div className="flex items-center gap-3 min-w-0 flex-1">
                                 <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
-                                  selecionada && !bloqueadaPorRaio
+                                  selecionada
                                     ? 'bg-emerald-600 text-white border-emerald-600'
                                     : ehDark
                                       ? 'bg-slate-800 text-emerald-400 border-slate-700'
@@ -2645,16 +2594,11 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
                                   )}
                                 </div>
 
-                                <div className="min-w-0">
-                                  <div className="flex items-center gap-2 flex-wrap">
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-2 flex-wrap min-w-0">
                                     <span className={`text-xs font-bold truncate ${ehDark ? 'text-white' : 'text-slate-900'}`}>
                                       {forma.nome}
                                     </span>
-                                    {bloqueadaPorRaio && (
-                                      <span className="text-[10px] font-bold text-amber-500 bg-amber-500/10 px-2 py-0.5 rounded border border-amber-500/20">
-                                        Fora do raio de atendimento da loja
-                                      </span>
-                                    )}
                                   </div>
                                   {forma.tempo_estimado && (
                                     <div className="flex items-center gap-1.5 text-xs font-medium mt-1">
@@ -2680,7 +2624,6 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
                                     type="number"
                                     step="0.01"
                                     min="0"
-                                    disabled={bloqueadaPorRaio}
                                     placeholder="0,00"
                                     value={valorForma}
                                     onClick={(e) => e.stopPropagation()}

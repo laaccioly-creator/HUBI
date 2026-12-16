@@ -145,6 +145,23 @@ export function normalizarTexto(texto?: string | null): string {
     .trim();
 }
 
+export const FATOR_TRAJETO_URBANO = 1.25;
+
+/**
+ * Verifica se latitude e longitude são numéricas finitas e não zeradas.
+ */
+export function coordenadasValidas(
+  lat?: number | string | null,
+  lon?: number | string | null
+): boolean {
+  if (lat === null || lat === undefined || lon === null || lon === undefined) return false;
+  if (typeof lat === 'string' && lat.trim() === '') return false;
+  if (typeof lon === 'string' && lon.trim() === '') return false;
+  const latNum = Number(lat);
+  const lonNum = Number(lon);
+  return Number.isFinite(latNum) && Number.isFinite(lonNum) && latNum !== 0 && lonNum !== 0;
+}
+
 /**
  * Calcula distância geodésica em linha reta (fórmula de Haversine) em quilômetros
  */
@@ -165,6 +182,18 @@ export function calcularDistanciaKm(
       Math.sin(dLon / 2);
   const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
   return R * c;
+}
+
+/**
+ * Calcula distância estimada de trajeto urbano em km (Haversine * 1.25).
+ */
+export function calcularDistanciaEstimadaUrbanaKm(
+  lat1: number,
+  lon1: number,
+  lat2: number,
+  lon2: number
+): number {
+  return calcularDistanciaKm(lat1, lon1, lat2, lon2) * FATOR_TRAJETO_URBANO;
 }
 
 /**
@@ -339,20 +368,45 @@ export function gerarLinkWhatsAppLocalizacaoLoja(
 
 const cacheCoordenadasCep = new Map<string, CoordenadasGeo>();
 
+export interface DadosEnderecoGeocodificacao {
+  logradouro?: string | null;
+  numero?: string | null;
+  bairro?: string | null;
+  cidade?: string | null;
+  uf?: string | null;
+}
+
 /**
- * Obtém coordenadas de latitude/longitude a partir de CEP ou endereço com cache
+ * Obtém coordenadas de latitude/longitude a partir de endereço completo ou CEP com cache e fallback
  */
 export async function obterCoordenadasPorCepOuEndereco(
   cep?: string | null,
-  enderecoCompleto?: string | null
+  enderecoCompleto?: string | null,
+  dadosEndereco?: DadosEnderecoGeocodificacao
 ): Promise<CoordenadasGeo | null> {
   const cepLimpo = (cep || '').replace(/\D/g, '');
   const endLimpo = (enderecoCompleto || '').trim();
-  const chaveCache = cepLimpo.length === 8 ? cepLimpo : endLimpo.toLowerCase();
+  const logr = (dadosEndereco?.logradouro || '').trim();
+  const num = (dadosEndereco?.numero || '').trim();
+  const bairro = (dadosEndereco?.bairro || '').trim();
+  const cidade = (dadosEndereco?.cidade || '').trim();
+  const uf = (dadosEndereco?.uf || '').trim().toUpperCase();
+
+  const assinaturaEnd = [logr, num, bairro, cidade, uf, endLimpo].filter(Boolean).join('|').toLowerCase();
+  const chaveCache = cepLimpo.length === 8
+    ? (assinaturaEnd ? `${cepLimpo}:${assinaturaEnd}` : cepLimpo)
+    : assinaturaEnd;
 
   if (chaveCache && cacheCoordenadasCep.has(chaveCache)) {
     return cacheCoordenadasCep.get(chaveCache)!;
   }
+
+  const salvarNoCache = (coords: CoordenadasGeo) => {
+    if (chaveCache) cacheCoordenadasCep.set(chaveCache, coords);
+    if (cepLimpo.length === 8 && !cacheCoordenadasCep.has(cepLimpo)) {
+      cacheCoordenadasCep.set(cepLimpo, coords);
+    }
+  };
 
   // 1. BrasilAPI v2 (retorna coordenadas de CEPs brasileiros)
   if (cepLimpo && cepLimpo.length === 8) {
@@ -360,12 +414,14 @@ export async function obterCoordenadasPorCepOuEndereco(
       const resp = await fetch(`https://brasilapi.com.br/api/cep/v2/${cepLimpo}`);
       if (resp.ok) {
         const dados = await resp.json();
-        if (dados?.location?.coordinates?.latitude && dados?.location?.coordinates?.longitude) {
+        const lat = dados?.location?.coordinates?.latitude;
+        const lon = dados?.location?.coordinates?.longitude;
+        if (coordenadasValidas(lat, lon)) {
           const coords: CoordenadasGeo = {
-            latitude: Number(dados.location.coordinates.latitude),
-            longitude: Number(dados.location.coordinates.longitude)
+            latitude: Number(lat),
+            longitude: Number(lon)
           };
-          cacheCoordenadasCep.set(cepLimpo, coords);
+          salvarNoCache(coords);
           return coords;
         }
       }
@@ -375,22 +431,14 @@ export async function obterCoordenadasPorCepOuEndereco(
   }
 
   // 2. Fallback ViaCEP + OpenStreetMap / Nominatim
-  let enderecoResolvido = endLimpo;
-  if (!enderecoResolvido && cepLimpo && cepLimpo.length === 8) {
+  let viaCepInfo: { logradouro?: string; bairro?: string; localidade?: string; uf?: string } | null = null;
+  if (cepLimpo && cepLimpo.length === 8 && (!logr || !bairro || !cidade || !uf)) {
     try {
       const viaRes = await fetch(`https://viacep.com.br/ws/${cepLimpo}/json/`);
       if (viaRes.ok) {
         const viaData = await viaRes.json();
         if (viaData && !viaData.erro) {
-          enderecoResolvido = [
-            viaData.logradouro,
-            viaData.bairro,
-            viaData.localidade,
-            viaData.uf,
-            'Brasil'
-          ]
-            .filter(Boolean)
-            .join(', ');
+          viaCepInfo = viaData;
         }
       }
     } catch {
@@ -398,31 +446,54 @@ export async function obterCoordenadasPorCepOuEndereco(
     }
   }
 
-  const queries: string[] = [];
-  if (enderecoResolvido) {
-    queries.push(enderecoResolvido.toLowerCase().includes('brasil') ? enderecoResolvido : `${enderecoResolvido}, Brasil`);
+  const queriesSet = new Set<string>();
+  const adicionarQuery = (partes: Array<string | null | undefined>) => {
+    const texto = partes.map((p) => (p || '').trim()).filter(Boolean).join(', ');
+    if (!texto) return;
+    queriesSet.add(texto.toLowerCase().includes('brasil') ? texto : `${texto}, Brasil`);
+  };
+
+  const logrEfetivo = logr || viaCepInfo?.logradouro || '';
+  const bairroEfetivo = bairro || viaCepInfo?.bairro || '';
+  const cidadeEfetiva = cidade || viaCepInfo?.localidade || '';
+  const ufEfetiva = uf || (viaCepInfo?.uf || '').toUpperCase();
+  const numEfetivo = num && num.toUpperCase() !== 'S/N' ? num : '';
+
+  if (logrEfetivo || cidadeEfetiva) {
+    adicionarQuery([logrEfetivo, numEfetivo, bairroEfetivo, cidadeEfetiva, ufEfetiva, cepLimpo.length === 8 ? cepLimpo : '']);
+    if (numEfetivo) {
+      adicionarQuery([logrEfetivo, bairroEfetivo, cidadeEfetiva, ufEfetiva]);
+    }
+  }
+  if (endLimpo) {
+    adicionarQuery([endLimpo]);
+  }
+  if (bairroEfetivo && cidadeEfetiva) {
+    adicionarQuery([bairroEfetivo, cidadeEfetiva, ufEfetiva]);
+  }
+  if (viaCepInfo) {
+    adicionarQuery([viaCepInfo.logradouro, viaCepInfo.bairro, viaCepInfo.localidade, viaCepInfo.uf]);
   }
   if (cepLimpo && cepLimpo.length === 8) {
-    queries.push(`${cepLimpo}, Brasil`);
+    adicionarQuery([cepLimpo]);
+  }
+  if (cidadeEfetiva && ufEfetiva) {
+    adicionarQuery([cidadeEfetiva, ufEfetiva]);
   }
 
-  for (const query of queries) {
+  for (const query of queriesSet) {
     try {
       const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=br&q=${encodeURIComponent(query)}`;
       const res = await fetch(url, { headers: { 'Accept-Language': 'pt-BR,pt;q=0.9' } });
       if (res.ok) {
         const items = await res.json();
-        if (Array.isArray(items) && items.length > 0 && items[0].lat && items[0].lon) {
-          const latNum = Number(items[0].lat);
-          const lonNum = Number(items[0].lon);
-          if (!Number.isNaN(latNum) && !Number.isNaN(lonNum) && latNum !== 0 && lonNum !== 0) {
-            const coords: CoordenadasGeo = {
-              latitude: latNum,
-              longitude: lonNum
-            };
-            if (chaveCache) cacheCoordenadasCep.set(chaveCache, coords);
-            return coords;
-          }
+        if (Array.isArray(items) && items.length > 0 && coordenadasValidas(items[0].lat, items[0].lon)) {
+          const coords: CoordenadasGeo = {
+            latitude: Number(items[0].lat),
+            longitude: Number(items[0].lon)
+          };
+          salvarNoCache(coords);
+          return coords;
         }
       }
     } catch {

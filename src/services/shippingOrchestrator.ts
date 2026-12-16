@@ -14,7 +14,12 @@ import { Loja, Pedido, FormaEntrega } from '../types';
 import { UberDirectService } from './uberDirectService';
 import { MelhorEnvioService } from './melhorEnvioService';
 import { isUuidValido } from './syncService';
-import { normalizarTexto, calcularDistanciaKm, obterCoordenadasPorCepOuEndereco } from '../utils/geoUtils';
+import {
+  normalizarTexto,
+  calcularDistanciaEstimadaUrbanaKm,
+  coordenadasValidas,
+  obterCoordenadasPorCepOuEndereco
+} from '../utils/geoUtils';
 import { EstoquePedidoService, STATUS_QUE_BAIXAM_ESTOQUE } from './estoquePedidoService';
 
 export class ShippingOrchestrator {
@@ -139,8 +144,48 @@ export class ShippingOrchestrator {
   ): Promise<LojaShippingConfig> {
     const retiradaAtiva = config.retirada_loja_ativa ?? config.retirada_balcao_ativa ?? config.permite_retirada_loja;
 
+    let origemLatResolvida = coordenadasValidas(config.origem_latitude, config.origem_longitude)
+      ? Number(config.origem_latitude)
+      : null;
+    let origemLngResolvida = coordenadasValidas(config.origem_latitude, config.origem_longitude)
+      ? Number(config.origem_longitude)
+      : null;
+
+    if (
+      (origemLatResolvida === null || origemLngResolvida === null) &&
+      (config.origem_cep || config.origem_logradouro || config.origem_cidade)
+    ) {
+      const linhaOrigem = [
+        config.origem_logradouro,
+        config.origem_numero,
+        config.origem_bairro,
+        config.origem_cidade,
+        config.origem_uf,
+        config.origem_cep
+      ]
+        .filter(Boolean)
+        .join(', ');
+      const coords = await obterCoordenadasPorCepOuEndereco(config.origem_cep, linhaOrigem, {
+        logradouro: config.origem_logradouro,
+        numero: config.origem_numero,
+        bairro: config.origem_bairro,
+        cidade: config.origem_cidade,
+        uf: config.origem_uf
+      });
+      if (coords) {
+        origemLatResolvida = coords.latitude;
+        origemLngResolvida = coords.longitude;
+      }
+    }
+
     const payload: Record<string, unknown> = {
       ...config,
+      ...(origemLatResolvida !== null && origemLngResolvida !== null
+        ? {
+            origem_latitude: origemLatResolvida,
+            origem_longitude: origemLngResolvida
+          }
+        : {}),
       ...(retiradaAtiva !== undefined ? {
         retirada_loja_ativa: retiradaAtiva,
         retirada_balcao_ativa: retiradaAtiva,
@@ -364,6 +409,33 @@ export class ShippingOrchestrator {
     const logrLimpo = input.logradouro.trim();
     const compLimpo = (input.complemento || '').trim();
 
+    let latResolvida = coordenadasValidas(input.latitude, input.longitude) ? Number(input.latitude) : null;
+    let lngResolvida = coordenadasValidas(input.latitude, input.longitude) ? Number(input.longitude) : null;
+
+    if (latResolvida === null || lngResolvida === null) {
+      const linhaEnd = [
+        logrLimpo,
+        numLimpo,
+        input.bairro?.trim(),
+        input.cidade?.trim(),
+        input.uf?.trim().toUpperCase(),
+        cepLimpo
+      ]
+        .filter(Boolean)
+        .join(', ');
+      const coords = await obterCoordenadasPorCepOuEndereco(cepLimpo, linhaEnd, {
+        logradouro: logrLimpo,
+        numero: numLimpo,
+        bairro: input.bairro,
+        cidade: input.cidade,
+        uf: input.uf
+      });
+      if (coords) {
+        latResolvida = coords.latitude;
+        lngResolvida = coords.longitude;
+      }
+    }
+
     // 1. Se estiver editando um endereço existente com UUID real no banco, faz o update
     if (enderecoIdAtual && !enderecoIdAtual.startsWith('cli-') && !enderecoIdAtual.startsWith('end-')) {
       if (input.is_principal) {
@@ -384,8 +456,8 @@ export class ShippingOrchestrator {
           cidade: input.cidade.trim(),
           uf: input.uf.trim().toUpperCase(),
           complemento: compLimpo || null,
-          latitude: input.latitude || null,
-          longitude: input.longitude || null,
+          latitude: latResolvida,
+          longitude: lngResolvida,
           is_principal: Boolean(input.is_principal),
           atualizado_em: new Date().toISOString()
         })
@@ -420,21 +492,35 @@ export class ShippingOrchestrator {
       return false;
     });
 
-    // Se já existe um registro físico em cliente_enderecos correspondente, reutiliza e atualiza principal
+    // Se já existe um registro físico em cliente_enderecos correspondente, reutiliza e atualiza principal / coordenadas
     if (enderecoExistente && enderecoExistente.id && !enderecoExistente.id.startsWith('cli-') && !enderecoExistente.id.startsWith('end-')) {
-      if (input.is_principal) {
-        await supabase
-          .from('cliente_enderecos')
-          .update({ is_principal: false })
-          .eq('cliente_id', clienteId);
+      const faltaCoordExistente = !coordenadasValidas(enderecoExistente.latitude, enderecoExistente.longitude);
+      const latFinalExistente = faltaCoordExistente ? latResolvida : enderecoExistente.latitude;
+      const lngFinalExistente = faltaCoordExistente ? lngResolvida : enderecoExistente.longitude;
+
+      if (input.is_principal || (faltaCoordExistente && latResolvida !== null && lngResolvida !== null)) {
+        if (input.is_principal) {
+          await supabase
+            .from('cliente_enderecos')
+            .update({ is_principal: false })
+            .eq('cliente_id', clienteId);
+        }
 
         await supabase
           .from('cliente_enderecos')
-          .update({ is_principal: true, atualizado_em: new Date().toISOString() })
+          .update({
+            ...(input.is_principal ? { is_principal: true } : {}),
+            ...(faltaCoordExistente && latResolvida !== null && lngResolvida !== null
+              ? { latitude: latResolvida, longitude: lngResolvida }
+              : {}),
+            atualizado_em: new Date().toISOString()
+          })
           .eq('id', enderecoExistente.id);
       }
       return {
         ...enderecoExistente,
+        latitude: latFinalExistente ?? null,
+        longitude: lngFinalExistente ?? null,
         is_principal: Boolean(input.is_principal || enderecoExistente.is_principal)
       };
     }
@@ -460,8 +546,8 @@ export class ShippingOrchestrator {
         cidade: input.cidade.trim(),
         uf: input.uf.trim().toUpperCase(),
         complemento: compLimpo || null,
-        latitude: input.latitude || null,
-        longitude: input.longitude || null,
+        latitude: latResolvida,
+        longitude: lngResolvida,
         is_principal: Boolean(input.is_principal),
         criado_em: new Date().toISOString()
       })
@@ -521,13 +607,29 @@ export class ShippingOrchestrator {
     let destLat = Number(req.destino_latitude ?? (req as any).destino_lat);
     let destLng = Number(req.destino_longitude ?? (req as any).destino_lng);
 
-    const precisaGeoOrigem = Number.isNaN(origLat) || Number.isNaN(origLng) || origLat === 0 || origLng === 0;
-    const precisaGeoDestino = Number.isNaN(destLat) || Number.isNaN(destLng) || destLat === 0 || destLng === 0;
+    const precisaGeoOrigem = !coordenadasValidas(origLat, origLng);
+    const precisaGeoDestino = !coordenadasValidas(destLat, destLng);
 
     if ((config?.uber_ativo === true || config?.frete_proprio_ativo === true) && (precisaGeoOrigem || precisaGeoDestino)) {
       const [coordsOrigem, coordsDestino] = await Promise.all([
-        precisaGeoOrigem ? obterCoordenadasPorCepOuEndereco(cepOrigemLimpo, enderecoOrigemLinha) : Promise.resolve(null),
-        precisaGeoDestino ? obterCoordenadasPorCepOuEndereco(cepDestinoLimpo, enderecoDestinoLinha) : Promise.resolve(null)
+        precisaGeoOrigem
+          ? obterCoordenadasPorCepOuEndereco(cepOrigemLimpo, enderecoOrigemLinha, {
+              logradouro: config?.origem_logradouro,
+              numero: config?.origem_numero,
+              bairro: config?.origem_bairro,
+              cidade: config?.origem_cidade,
+              uf: config?.origem_uf
+            })
+          : Promise.resolve(null),
+        precisaGeoDestino
+          ? obterCoordenadasPorCepOuEndereco(cepDestinoLimpo, enderecoDestinoLinha, {
+              logradouro: destino_logradouro,
+              numero: destino_numero,
+              bairro: destino_bairro,
+              cidade: destino_cidade,
+              uf: destino_uf
+            })
+          : Promise.resolve(null)
       ]);
       if (coordsOrigem) {
         origLat = coordsOrigem.latitude;
@@ -539,10 +641,10 @@ export class ShippingOrchestrator {
       }
     }
 
-    const origLatResolvida = !Number.isNaN(origLat) && origLat !== 0 ? origLat : null;
-    const origLngResolvida = !Number.isNaN(origLng) && origLng !== 0 ? origLng : null;
-    const destLatResolvida = !Number.isNaN(destLat) && destLat !== 0 ? destLat : null;
-    const destLngResolvida = !Number.isNaN(destLng) && destLng !== 0 ? destLng : null;
+    const origLatResolvida = coordenadasValidas(origLat, origLng) ? origLat : null;
+    const origLngResolvida = coordenadasValidas(origLat, origLng) ? origLng : null;
+    const destLatResolvida = coordenadasValidas(destLat, destLng) ? destLat : null;
+    const destLngResolvida = coordenadasValidas(destLat, destLng) ? destLng : null;
 
     const configComCoordenadas: LojaShippingConfig = {
       ...config,
@@ -602,29 +704,43 @@ export class ShippingOrchestrator {
           if (res.value.provedor === 'uber' && res.value.valor) {
             const opcaoUber: OpcaoFreteCotada = { ...res.value.valor };
 
-            // Se for bloqueio fiscal/cadastral permanente, descarta; se for retorno de cobertura (ativo ou desabilitado), inclui
-            if (opcaoUber.id !== 'uber-blocked' && (!opcaoUber.erro || opcaoUber.desabilitada)) {
+            // Omitir opções bloqueadas, com erro ou indisponíveis/fora de cobertura
+            if (opcaoUber.id !== 'uber-blocked' && !opcaoUber.erro && !opcaoUber.desabilitada) {
               opcoesTotais.push(opcaoUber);
             }
           } else if (res.value.provedor === 'melhor_envio' && Array.isArray(res.value.valor)) {
-            opcoesTotais.push(...res.value.valor);
+            const opcoesValidasMelhorEnvio = res.value.valor.filter(
+              (op: OpcaoFreteCotada) => !op.erro && !op.desabilitada
+            );
+            opcoesTotais.push(...opcoesValidasMelhorEnvio);
           }
         }
       }
     }
 
-    // 3. Frete Próprio da Loja - sempre incluído quando ativado explicitamente (PDV, Pedidos e Catálogo), dentro do raio / mesmo estado
+    // 3. Frete Próprio da Loja - validação estrita de raio máximo com trajeto urbano (1.25x)
     if (configComCoordenadas?.frete_proprio_ativo === true) {
       const ufOrigem = (configComCoordenadas?.origem_uf || '').toUpperCase().trim();
       const ufDestino = (destino_uf || '').toUpperCase().trim();
       const outroEstado = Boolean(ufOrigem && ufDestino && ufOrigem !== ufDestino);
 
-      const raioMaximo = Number((configComCoordenadas as any)?.frete_proprio_raio_maximo_km) || 5.0;
+      const raioMaximoRaw = (configComCoordenadas as { frete_proprio_raio_maximo_km?: number | string | null })?.frete_proprio_raio_maximo_km;
+      const raioMaximo = raioMaximoRaw != null && raioMaximoRaw !== '' ? Number(raioMaximoRaw) : 0;
       let foraDoRaio = false;
 
-      if (origLatResolvida && origLngResolvida && destLatResolvida && destLngResolvida) {
-        const distKm = calcularDistanciaKm(origLatResolvida, origLngResolvida, destLatResolvida, destLngResolvida);
-        if (distKm > raioMaximo) {
+      if (raioMaximo > 0) {
+        if (origLatResolvida && origLngResolvida && destLatResolvida && destLngResolvida) {
+          const distanciaEstimadaKm = calcularDistanciaEstimadaUrbanaKm(
+            origLatResolvida,
+            origLngResolvida,
+            destLatResolvida,
+            destLngResolvida
+          );
+          if (distanciaEstimadaKm > raioMaximo) {
+            foraDoRaio = true;
+          }
+        } else {
+          // Raio máximo ativo (> 0), mas sem confirmação geográfica de origem e destino -> indisponível
           foraDoRaio = true;
         }
       }
@@ -656,25 +772,17 @@ export class ShippingOrchestrator {
       }
     }
 
-    // 4. Filtro Inteligente de Modalidades por Município (Origem vs Destino)
+    // 4. Filtro Inteligente de Modalidades por Município (Origem vs Destino) e remoção de indisponíveis
     const cidadeOrigemNorm = normalizarTexto(config?.origem_cidade);
     const cidadeDestinoNorm = normalizarTexto(destino_cidade);
 
     let opcoesFiltradas = opcoesTotais;
     if (cidadeOrigemNorm && cidadeDestinoNorm) {
       const ehMesmaCidade = cidadeOrigemNorm === cidadeDestinoNorm;
-      opcoesFiltradas = opcoesTotais.map(op => {
+      opcoesFiltradas = opcoesTotais.filter(op => {
         if (!ehMesmaCidade && op.provedor === 'uber') {
-          // Se for outra cidade, Uber é desabilitada por fora do raio de atendimento
-          return {
-            ...op,
-            desabilitada: true,
-            motivo_desabilitada: 'Fora do raio de atendimento (Intermunicipal)',
-            prazo_estimado_texto: 'Fora do raio de atendimento'
-          };
+          return false;
         }
-        return op;
-      }).filter(op => {
         if (ehMesmaCidade && op.provedor === 'melhor_envio') {
           const texto = `${op.transportadora_nome || ''} ${op.servico_nome || ''}`.toLowerCase();
           const ehRodoviariaInterestadual = ['jadlog', 'azul', 'buslog', 'latam', 'pac'].some(t => texto.includes(t));
@@ -684,6 +792,10 @@ export class ShippingOrchestrator {
         return true;
       });
     }
+
+    opcoesFiltradas = opcoesFiltradas.filter(
+      op => !op.desabilitada && !op.erro && op.id !== 'uber-blocked'
+    );
 
     return this.aplicarSubsidioFreteGratis(opcoesFiltradas, config, subtotal);
   }

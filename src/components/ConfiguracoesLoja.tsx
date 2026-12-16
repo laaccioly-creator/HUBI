@@ -77,6 +77,7 @@ import {
 } from '../utils/cadernetaCiclo';
 import { PrintService } from '../services/printService';
 import { feedExportService } from '../services/feedExportService';
+import { obterCoordenadasPorCepOuEndereco } from '../utils/geoUtils';
 import { paymentGatewayService } from '../services/paymentGatewayService';
 import { obterDataLocalYYYYMMDD, obterInicioDiaISO, obterFimDiaISO } from '../utils/dateTime';
 import { configuracoesPlataformaService } from '../services/configuracoesPlataformaService';
@@ -2014,13 +2015,48 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
         ? freteGratisValorMinimo
         : (parseFloat(String(freteGratisValorMinimo).replace(',', '.')) || 0.00);
 
+      const cepOrigemLimpo = (enderecoCep || '').replace(/\D/g, '');
+      let coordsOrigemResolvidas: { latitude: number; longitude: number } | null = null;
+      if (cepOrigemLimpo.length === 8 || enderecoLogradouro.trim() || enderecoCidade.trim()) {
+        const linhaEndOrigem = [
+          enderecoLogradouro.trim(),
+          enderecoNumero.trim(),
+          enderecoBairro.trim(),
+          enderecoCidade.trim(),
+          enderecoEstado.trim().toUpperCase(),
+          cepOrigemLimpo
+        ]
+          .filter(Boolean)
+          .join(', ');
+        coordsOrigemResolvidas = await obterCoordenadasPorCepOuEndereco(cepOrigemLimpo, linhaEndOrigem, {
+          logradouro: enderecoLogradouro.trim(),
+          numero: enderecoNumero.trim(),
+          bairro: enderecoBairro.trim(),
+          cidade: enderecoCidade.trim(),
+          uf: enderecoEstado.trim().toUpperCase()
+        });
+      }
+
       // Inclusão obrigatória no Payload do UPDATE para loja_shipping_configs
-      const payloadShipping = {
+      const payloadShipping: Record<string, unknown> = {
         retirada_balcao_ativa: Boolean(trabalhoComRetirada),
         retirada_loja_ativa: Boolean(trabalhoComRetirada),
         permite_retirada_loja: Boolean(trabalhoComRetirada),
         frete_gratis_ativo: Boolean(freteGratisAtivo),
         frete_gratis_valor_minimo: Number(valorMinimoNum) || 0.00,
+        ...(cepOrigemLimpo ? { origem_cep: cepOrigemLimpo } : {}),
+        ...(enderecoLogradouro.trim() ? { origem_logradouro: enderecoLogradouro.trim() } : {}),
+        ...(enderecoNumero.trim() ? { origem_numero: enderecoNumero.trim() } : {}),
+        origem_complemento: enderecoComplemento.trim() || null,
+        ...(enderecoBairro.trim() ? { origem_bairro: enderecoBairro.trim() } : {}),
+        ...(enderecoCidade.trim() ? { origem_cidade: enderecoCidade.trim() } : {}),
+        ...(enderecoEstado.trim() ? { origem_uf: enderecoEstado.trim().toUpperCase() } : {}),
+        ...(coordsOrigemResolvidas
+          ? {
+              origem_latitude: coordsOrigemResolvidas.latitude,
+              origem_longitude: coordsOrigemResolvidas.longitude
+            }
+          : {}),
         atualizado_em: new Date().toISOString(),
       };
 

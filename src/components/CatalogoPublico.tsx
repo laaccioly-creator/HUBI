@@ -56,7 +56,7 @@ import { BarraNavegacaoApresentacao } from './catalogo/BarraNavegacaoApresentaca
 import { agendamentoService, formatarDataPtBr, validarConflitosAgendaLoteLocal } from '../services/agendamentoService';
 import { whatsappWalletService } from '../services/whatsappWalletService';
 import type { ItemAgendamentoInfo } from '../types/agendamento';
-import { calcularDistanciaKm } from '../utils/geoUtils';
+import { calcularDistanciaEstimadaUrbanaKm } from '../utils/geoUtils';
 import { gerarPayloadPixEmv } from '../utils/pixUtils';
 import { CadernetaService } from '../services/cadernetaService';
 import { ClienteCatalogoService } from '../services/clienteCatalogoService';
@@ -2059,7 +2059,7 @@ export const CatalogoPublico: React.FC = () => {
 
         if (!isNaN(origLat) && !isNaN(origLng) && origLat !== 0 && origLng !== 0 &&
             !isNaN(destLat) && !isNaN(destLng) && destLat !== 0 && destLng !== 0) {
-          const distKm = calcularDistanciaKm(origLat, origLng, destLat, destLng);
+          const distKm = calcularDistanciaEstimadaUrbanaKm(origLat, origLng, destLat, destLng);
           if (distKm > raioMaximoKm) {
             presencialPermitido = false;
             motivoBloqueioPresencial = `Fora do raio de entrega local (${distKm.toFixed(1)} km > ${raioMaximoKm} km). Use Pix ou Mercado Pago.`;
@@ -5689,13 +5689,13 @@ Fico no aguardo da confirmação! ✨`;
             modalEnderecoAberto ? 'opacity-0 pointer-events-none' : 'opacity-100'
           }`}
         >
-          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-xl p-5 sm:p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto text-slate-900 dark:text-white">
-            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20">
+          <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-xl p-5 sm:p-6 space-y-4 shadow-2xl max-h-[90vh] overflow-y-auto overflow-x-hidden [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none] text-slate-900 dark:text-white">
+            <div className="flex items-center justify-between border-b border-slate-100 dark:border-slate-800 pb-3 min-w-0">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="p-2 rounded-xl bg-emerald-50 dark:bg-emerald-950/60 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-500/20 shrink-0">
                   <MapPin className="w-5 h-5" />
                 </div>
-                <div>
+                <div className="min-w-0">
                   <h3 className="font-bold text-base text-slate-900 dark:text-white">
                     Escolha Como Deseja Receber
                   </h3>

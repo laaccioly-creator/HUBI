@@ -23,6 +23,7 @@ import { usePermissions } from '../hooks/usePermissions';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import { Cliente, CicloCaderneta, TabelaPreco } from '../types';
+import { ShippingOrchestrator } from '../services/shippingOrchestrator';
 import { formatarMoeda, formatarValorBRL, normalizarTelefoneComDDI } from '../utils/formatters';
 import {
   DIAS_SEMANA_CADERNETA,
@@ -246,6 +247,8 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
   const [bairro, setBairro] = useState('');
   const [cidade, setCidade] = useState('');
   const [estado, setEstado] = useState('');
+  const [geoLat, setGeoLat] = useState<number | null>(null);
+  const [geoLng, setGeoLng] = useState<number | null>(null);
 
   // Estados de Controle de UI
   const [carregandoCep, setCarregandoCep] = useState(false);
@@ -403,6 +406,8 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
         setBairro('');
         setCidade('');
         setEstado('');
+        setGeoLat(null);
+        setGeoLng(null);
 
         snapObj = {
           ativo: true,
@@ -544,6 +549,8 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
       if (data.bairro) setBairro(data.bairro);
       if (data.localidade) setCidade(data.localidade);
       if (data.uf) setEstado(data.uf.toUpperCase());
+      setGeoLat(null);
+      setGeoLng(null);
     } catch (err) {
       console.error('Erro ao consultar CEP:', err);
       setErroMsg('Não foi possível consultar o CEP automaticamente.');
@@ -567,6 +574,8 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
         try {
           const lat = pos.coords.latitude;
           const lon = pos.coords.longitude;
+          setGeoLat(lat);
+          setGeoLng(lon);
 
           const res = await fetch(
             `https://nominatim.openstreetmap.org/reverse?format=json&lat=${lat}&lon=${lon}&addressdetails=1`,
@@ -872,6 +881,26 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
       if (error) throw error;
 
       if (data) {
+        const cepLimpoCli = cep.replace(/\D/g, '');
+        if (cepLimpoCli.length === 8 || rua.trim() || cidade.trim()) {
+          try {
+            await ShippingOrchestrator.salvarNovoEnderecoCliente(data.id, {
+              identificador: 'Principal',
+              cep: cepLimpoCli,
+              logradouro: rua.trim() || 'Endereço Principal',
+              numero: numero.trim() || 'S/N',
+              complemento: complemento.trim() || undefined,
+              bairro: bairro.trim() || 'Centro',
+              cidade: cidade.trim() || (loja as any)?.endereco_cidade || '',
+              uf: (estado.trim() || (loja as any)?.endereco_estado || 'CE').toUpperCase(),
+              latitude: geoLat,
+              longitude: geoLng,
+              is_principal: true
+            });
+          } catch (geoErr) {
+            console.warn('Aviso ao sincronizar coordenadas do endereço do cliente:', geoErr);
+          }
+        }
         setSnapshotInicial(snapshotAtual);
         onClienteCadastrado(data as Cliente);
         onClose();
@@ -1554,6 +1583,8 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
                     onChange={(e) => {
                       const formatado = formatarCep(e.target.value);
                       setCep(formatado);
+                      setGeoLat(null);
+                      setGeoLng(null);
                       if (formatado.replace(/\D/g, '').length === 8) {
                         buscarCep(formatado);
                       }
@@ -1575,7 +1606,11 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
                 <label className={`text-xs font-black block ${isDark ? 'text-white' : 'text-black'}`}>Estado (UF)</label>
                 <select
                   value={estado}
-                  onChange={(e) => setEstado(e.target.value)}
+                  onChange={(e) => {
+                    setEstado(e.target.value);
+                    setGeoLat(null);
+                    setGeoLng(null);
+                  }}
                   className={`w-full rounded-xl px-3 py-2.5 text-xs font-medium focus:outline-none transition cursor-pointer ${
                     isDark
                       ? 'bg-[#000000] border border-slate-700 text-white focus:border-emerald-500'
@@ -1598,7 +1633,11 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
                   type="text"
                   placeholder="Ex: Av. Santos Dumont, Rua das Flores"
                   value={rua}
-                  onChange={(e) => setRua(e.target.value)}
+                  onChange={(e) => {
+                    setRua(e.target.value);
+                    setGeoLat(null);
+                    setGeoLng(null);
+                  }}
                   className={`w-full rounded-xl px-3.5 py-2.5 text-xs font-medium focus:outline-none transition ${
                     isDark
                       ? 'bg-[#000000] border border-slate-700 text-white placeholder:text-slate-500 focus:border-emerald-500'
@@ -1614,7 +1653,11 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
                   type="text"
                   placeholder="Ex: 123, S/N"
                   value={numero}
-                  onChange={(e) => setNumero(e.target.value)}
+                  onChange={(e) => {
+                    setNumero(e.target.value);
+                    setGeoLat(null);
+                    setGeoLng(null);
+                  }}
                   className={`w-full rounded-xl px-3.5 py-2.5 text-xs font-medium focus:outline-none transition ${
                     isDark
                       ? 'bg-[#000000] border border-slate-700 text-white placeholder:text-slate-500 focus:border-emerald-500'
@@ -1630,7 +1673,11 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
                   type="text"
                   placeholder="Ex: Aldeota, Centro"
                   value={bairro}
-                  onChange={(e) => setBairro(e.target.value)}
+                  onChange={(e) => {
+                    setBairro(e.target.value);
+                    setGeoLat(null);
+                    setGeoLng(null);
+                  }}
                   className={`w-full rounded-xl px-3.5 py-2.5 text-xs font-medium focus:outline-none transition ${
                     isDark
                       ? 'bg-[#000000] border border-slate-700 text-white placeholder:text-slate-500 focus:border-emerald-500'
@@ -1646,7 +1693,11 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
                   type="text"
                   placeholder="Ex: Fortaleza, São Paulo"
                   value={cidade}
-                  onChange={(e) => setCidade(e.target.value)}
+                  onChange={(e) => {
+                    setCidade(e.target.value);
+                    setGeoLat(null);
+                    setGeoLng(null);
+                  }}
                   className={`w-full rounded-xl px-3.5 py-2.5 text-xs font-medium focus:outline-none transition ${
                     isDark
                       ? 'bg-[#000000] border border-slate-700 text-white placeholder:text-slate-500 focus:border-emerald-500'
