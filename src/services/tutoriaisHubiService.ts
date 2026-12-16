@@ -566,10 +566,15 @@ PERGUNTA DO USUÁRIO:
         generationConfig: { temperature: 0.25, maxOutputTokens: 850 }
       };
 
-      const resData = await executarRequisicaoGemini('', requestBody, loja.id);
-      const resposta = resData?.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (resposta && resposta.trim()) {
-        return resposta.trim();
+      const resData = await executarRequisicaoGemini('', requestBody, loja.id, 'economico');
+      const parts = resData?.candidates?.[0]?.content?.parts || [];
+      const resposta = parts
+        .filter((p: any) => !p?.thought && typeof p?.text === 'string')
+        .map((p: any) => p.text)
+        .join('')
+        .trim();
+      if (resposta) {
+        return resposta;
       }
     } catch (e) {
       console.warn('Erro ao consultar Gemini para suporte:', e);

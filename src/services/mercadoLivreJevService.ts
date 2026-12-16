@@ -1261,7 +1261,7 @@ export const mercadoLivreJevService = {
     try {
       const requisicao = supabase.functions.invoke('gemini-proxy', {
         body: {
-          model: 'gemini-2.5-flash',
+          perfil: 'principal',
           action: 'generateContent',
           loja_id: lojaId,
           requestBody: {
@@ -1270,7 +1270,6 @@ export const mercadoLivreJevService = {
               temperature: 0.1,
               maxOutputTokens: 512,
               responseMimeType: 'application/json',
-              thinkingConfig: { thinkingBudget: 0 },
             },
           },
         },

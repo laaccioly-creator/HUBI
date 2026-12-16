@@ -3,18 +3,22 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import {
+  PerfilModeloGemini,
+  obterModelosGeminiPorPerfil,
+  obterModelosGeminiTts,
+  invalidarCacheModelosGemini,
+  sanitizarGenerationConfigParaModelo,
+  resolverChavesGeminiCandidatas,
+  ehErroChaveGeminiInvalida,
+  ehModeloTtsCompativel,
+} from "../_shared/geminiModelSelector.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-
-const MODELOS_RAPIDOS_HOMOLOGADOS = [
-  "gemini-2.5-flash",
-  "gemini-2.5-flash-lite",
-  "gemini-2.0-flash",
-] as const;
 
 const CONTENTS_TESTE_MINIMO = [
   { role: "user", parts: [{ text: "Responda apenas OK" }] },
@@ -23,7 +27,7 @@ const CONTENTS_TESTE_MINIMO = [
 const TIMEOUT_CHAMADA_GOOGLE_MS = 7000;
 const TIMEOUT_HANDLER_GLOBAL_MS = 13500;
 const TTL_CACHE_CHAVE_LOJA_MS = 300_000;
-const cacheChaveLoja = new Map<string, { chave: string; expiraEm: number }>();
+const cacheChavesLoja = new Map<string, { chaves: string[]; expiraEm: number }>();
 
 interface ResultadoChamadaGoogle {
   ok: boolean;
@@ -40,30 +44,6 @@ function jsonResponse(payload: Record<string, unknown>, status: number): Respons
       "Content-Type": "application/json",
     },
   });
-}
-
-function extrairChaveGeminiDaLoja(
-  registro: { gemini_api_key?: unknown; configuracoes_extras?: unknown } | null | undefined
-): string {
-  if (!registro) return "";
-  if (typeof registro.gemini_api_key === "string" && registro.gemini_api_key.trim()) {
-    return registro.gemini_api_key.trim();
-  }
-  let extras = registro.configuracoes_extras;
-  if (typeof extras === "string") {
-    try {
-      extras = JSON.parse(extras);
-    } catch {
-      extras = null;
-    }
-  }
-  if (extras && typeof extras === "object") {
-    const iaObj = (extras as { ia?: { gemini_api_key?: unknown } }).ia;
-    if (typeof iaObj?.gemini_api_key === "string" && iaObj.gemini_api_key.trim()) {
-      return iaObj.gemini_api_key.trim();
-    }
-  }
-  return "";
 }
 
 function sanitizarPayloadParaModelo(
@@ -84,17 +64,12 @@ function sanitizarPayloadParaModelo(
     );
   });
 
-  const genCfgAtual =
+  const genCfgBase =
     clone.generationConfig && typeof clone.generationConfig === "object"
       ? ({ ...(clone.generationConfig as Record<string, unknown>) })
       : {};
 
-  // Preserva thinkingConfig no gemini-2.5-flash (ex: thinkingBudget: 0 para resposta em 3-5s); remove nos demais modelos
-  if (!modelo.toLowerCase().includes("gemini-2.5-flash")) {
-    delete genCfgAtual.thinkingConfig;
-  } else if (!ehTts && genCfgAtual.thinkingConfig === undefined) {
-    genCfgAtual.thinkingConfig = { thinkingBudget: 0 };
-  }
+  const genCfgAtual = sanitizarGenerationConfigParaModelo(genCfgBase, modelo);
 
   if (!ehTts) {
     if (ehMultimodal) {
@@ -144,7 +119,7 @@ async function chamarGoogleGemini(
   apiKey: string,
   payloadBase: Record<string, unknown>
 ): Promise<ResultadoChamadaGoogle> {
-  const googleUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:${action}?key=${apiKey}`;
+  const googleUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:${action}?key=${encodeURIComponent(apiKey)}`;
   let payloadAtual = sanitizarPayloadParaModelo(payloadBase, modelo);
   const temTools = Array.isArray(payloadAtual.tools) && payloadAtual.tools.length > 0;
   const maxOut = Number((payloadAtual.generationConfig as Record<string, unknown> | undefined)?.maxOutputTokens || 0);
@@ -274,6 +249,7 @@ serve(async (req: Request) => {
         systemInstruction,
         tools,
         model,
+        perfil,
         acao,
         action = "generateContent",
         api_key,
@@ -281,11 +257,22 @@ serve(async (req: Request) => {
         loja_id,
         lojaId,
         requestBody,
+        forcarAtualizacao,
       } = body;
 
       const lojaIdResolvido = String(lojaId || loja_id || "").trim();
       const apiKeyPayload = String(apiKey || api_key || "").trim();
-      const ehTesteChave = String(acao || action || "").trim().toLowerCase() === "testar_chave";
+      const acaoNormalizada = String(acao || action || "").trim().toLowerCase();
+      const ehTesteChave = acaoNormalizada === "testar_chave";
+      const ehListarModelos = acaoNormalizada === "listar_modelos";
+
+      const requestedModel = String(model || "").replace(/^models\//i, "").trim();
+      const perfilResolvido: PerfilModeloGemini =
+        perfil === "economico" || perfil === "principal"
+          ? perfil
+          : requestedModel.toLowerCase().includes("lite")
+            ? "economico"
+            : "principal";
 
       if (ehTesteChave) {
         if (!apiKeyPayload) {
@@ -306,9 +293,10 @@ serve(async (req: Request) => {
           generationConfig: { maxOutputTokens: 8, temperature: 0 },
         };
 
+        const modelosTeste = await obterModelosGeminiPorPerfil(apiKeyPayload, "principal", true);
         let ultimoResTeste: ResultadoChamadaGoogle | null = null;
-        for (let idx = 0; idx < MODELOS_RAPIDOS_HOMOLOGADOS.length; idx++) {
-          const modeloAtual = MODELOS_RAPIDOS_HOMOLOGADOS[idx];
+        for (let idx = 0; idx < modelosTeste.length; idx++) {
+          const modeloAtual = modelosTeste[idx];
           const res = await chamarGoogleGemini(
             modeloAtual,
             "generateContent",
@@ -330,10 +318,14 @@ serve(async (req: Request) => {
           }
 
           ultimoResTeste = res;
+          if (res.status === 404) {
+            invalidarCacheModelosGemini(apiKeyPayload);
+          }
           const podeTentarProximoModelo =
             res.status === 404 ||
             res.status === 503 ||
             res.status === 500 ||
+            res.status === 429 ||
             res.timeout;
 
           if (podeTentarProximoModelo) {
@@ -393,71 +385,56 @@ serve(async (req: Request) => {
         );
       }
 
-      let resolvedApiKey = apiKeyPayload;
+      let chavesCandidatas: string[] = apiKeyPayload ? [apiKeyPayload] : [];
 
-      // 1. Consulta rápida da chave BYOK (cache em memória TTL 5 min, própria ou herdada da mesma organizacao_id)
+      // 1. Consulta rápida das chaves candidatas (cache em memória TTL 5 min: loja -> irmã -> plataforma -> env)
       etapaAtual = "buscando_chave_db";
-      if (!resolvedApiKey && lojaIdResolvido) {
-        const entradaCache = cacheChaveLoja.get(lojaIdResolvido);
-        if (entradaCache && entradaCache.expiraEm > Date.now()) {
-          resolvedApiKey = entradaCache.chave;
+      if (chavesCandidatas.length === 0 && lojaIdResolvido) {
+        const entradaCache = cacheChavesLoja.get(lojaIdResolvido);
+        if (entradaCache && entradaCache.expiraEm > Date.now() && entradaCache.chaves.length > 0) {
+          chavesCandidatas = entradaCache.chaves;
         }
       }
-      if (!resolvedApiKey && lojaIdResolvido) {
+      if (chavesCandidatas.length === 0) {
         try {
           const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
           const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
           if (supabaseUrl && serviceKey) {
             const supabaseAdmin = createClient(supabaseUrl, serviceKey);
-            const { data: loja, error: lojaError } = await supabaseAdmin
-              .from("lojas")
-              .select("id, ativo, organizacao_id, gemini_api_key, configuracoes_extras")
-              .eq("id", lojaIdResolvido)
-              .maybeSingle();
+            let lojaRegistro: {
+              id?: string | null;
+              ativo?: boolean | null;
+              organizacao_id?: string | null;
+              gemini_api_key?: unknown;
+              configuracoes_extras?: unknown;
+            } | null = null;
 
-            if (!lojaError && loja && loja.ativo === false) {
-              return jsonResponse(
-                {
-                  ok: false,
-                  error: "Loja não encontrada ou inativa para uso da IA.",
-                  detalhe: "loja_invalida",
-                },
-                403
-              );
+            if (lojaIdResolvido) {
+              const { data: loja, error: lojaError } = await supabaseAdmin
+                .from("lojas")
+                .select("id, ativo, organizacao_id, gemini_api_key, configuracoes_extras")
+                .eq("id", lojaIdResolvido)
+                .maybeSingle();
+
+              if (!lojaError && loja && loja.ativo === false) {
+                return jsonResponse(
+                  {
+                    ok: false,
+                    error: "Loja não encontrada ou inativa para uso da IA.",
+                    detalhe: "loja_invalida",
+                  },
+                  403
+                );
+              }
+              lojaRegistro = loja;
             }
 
-            if (loja) {
-              resolvedApiKey = extrairChaveGeminiDaLoja(loja);
-
-              if (!resolvedApiKey && loja.organizacao_id) {
-                const { data: lojasIrmas } = await supabaseAdmin
-                  .from("lojas")
-                  .select("ativo, gemini_api_key, configuracoes_extras")
-                  .eq("organizacao_id", loja.organizacao_id)
-                  .neq("id", loja.id)
-                  .limit(20);
-
-                if (Array.isArray(lojasIrmas)) {
-                  const irmasOrdenadas = [
-                    ...lojasIrmas.filter((item) => item.ativo !== false),
-                    ...lojasIrmas.filter((item) => item.ativo === false),
-                  ];
-                  for (const irma of irmasOrdenadas) {
-                    const chaveIrma = extrairChaveGeminiDaLoja(irma);
-                    if (chaveIrma) {
-                      resolvedApiKey = chaveIrma;
-                      break;
-                    }
-                  }
-                }
-              }
-
-              if (resolvedApiKey) {
-                cacheChaveLoja.set(lojaIdResolvido, {
-                  chave: resolvedApiKey,
-                  expiraEm: Date.now() + TTL_CACHE_CHAVE_LOJA_MS,
-                });
-              }
+            chavesCandidatas = await resolverChavesGeminiCandidatas(supabaseAdmin, lojaRegistro);
+            if (lojaIdResolvido && chavesCandidatas.length > 0) {
+              cacheChavesLoja.set(lojaIdResolvido, {
+                chaves: chavesCandidatas,
+                expiraEm: Date.now() + TTL_CACHE_CHAVE_LOJA_MS,
+              });
             }
           }
         } catch (err) {
@@ -465,44 +442,39 @@ serve(async (req: Request) => {
         }
       }
 
-      // 2. Fallback opcional em configuracoes_plataforma e depois segredo da plataforma nos Secrets do Supabase
-      if (!resolvedApiKey) {
-        try {
-          const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-          const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-          if (supabaseUrl && serviceKey) {
-            const supabaseAdminPlat = createClient(supabaseUrl, serviceKey);
-            const { data: cfgs } = await supabaseAdminPlat
-              .from("configuracoes_plataforma")
-              .select("*")
-              .limit(10);
-            if (Array.isArray(cfgs)) {
-              for (const row of cfgs as Array<Record<string, unknown>>) {
-                if (typeof row.gemini_api_key === "string" && row.gemini_api_key.trim()) {
-                  resolvedApiKey = row.gemini_api_key.trim();
-                  break;
-                }
-                if (row.chave === "gemini_api_key" && typeof row.valor === "string" && row.valor.trim()) {
-                  resolvedApiKey = row.valor.trim();
-                  break;
-                }
-              }
-            }
-          }
-        } catch {
-          // Tabela ou coluna opcional ausente; segue para fallback de Secret
-        }
-      }
-
-      if (!resolvedApiKey) {
-        resolvedApiKey = (
+      if (chavesCandidatas.length === 0) {
+        const envFallback = (
           Deno.env.get("GEMINI_API_KEY") ||
           Deno.env.get("GOOGLE_AI_STUDIO_API_KEY") ||
           ""
         ).trim();
+        if (envFallback) {
+          chavesCandidatas = [envFallback];
+        }
       }
 
-      if (!resolvedApiKey) {
+      if (ehListarModelos) {
+        const chaveDescoberta = chavesCandidatas[0] || "";
+        const modelosLista = ehModeloTtsCompativel(requestedModel)
+          ? await obterModelosGeminiTts(chaveDescoberta, Boolean(forcarAtualizacao))
+          : await obterModelosGeminiPorPerfil(
+              chaveDescoberta,
+              perfilResolvido,
+              Boolean(forcarAtualizacao)
+            );
+
+        return jsonResponse(
+          {
+            ok: true,
+            perfil: perfilResolvido,
+            modelos: modelosLista,
+            modeloPrincipal: modelosLista[0] || "",
+          },
+          200
+        );
+      }
+
+      if (chavesCandidatas.length === 0) {
         return jsonResponse(
           {
             ok: false,
@@ -519,6 +491,7 @@ serve(async (req: Request) => {
       if (requestBody && typeof requestBody === "object") {
         Object.assign(googlePayload, requestBody as Record<string, unknown>);
         delete googlePayload.model;
+        delete googlePayload.perfil;
       } else {
         if (contents) googlePayload.contents = contents;
         if (generationConfig) googlePayload.generationConfig = generationConfig;
@@ -527,14 +500,15 @@ serve(async (req: Request) => {
         if (tools) googlePayload.tools = tools;
       }
 
-      // 4. Iteração com fallback imediato em 503, 429, 500, 404 ou timeout
+      // 4. Iteração dinâmica com fallback imediato entre modelos descobertos e chaves candidatas
       etapaAtual = "chamando_google_gemini";
-      const requestedModel = String(model || "").replace(/^models\//i, "").trim();
-      const filaModelos: string[] = requestedModel.toLowerCase().includes("-tts")
-        ? [requestedModel, ...MODELOS_RAPIDOS_HOMOLOGADOS]
-        : requestedModel && (MODELOS_RAPIDOS_HOMOLOGADOS as readonly string[]).includes(requestedModel)
-          ? [requestedModel, ...MODELOS_RAPIDOS_HOMOLOGADOS.filter((m) => m !== requestedModel)]
-          : [...MODELOS_RAPIDOS_HOMOLOGADOS];
+      const ehRequisicaoTts =
+        ehModeloTtsCompativel(requestedModel) || requestedModel.toLowerCase().includes("-tts");
+      const modelosLegadosFixos = new Set([
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash",
+      ]);
 
       const actionLimpa = String(action || "generateContent").trim() || "generateContent";
       if (
@@ -543,57 +517,99 @@ serve(async (req: Request) => {
       ) {
         googlePayload.contents = CONTENTS_TESTE_MINIMO;
       }
+
       let ultimoResultado: ResultadoChamadaGoogle | null = null;
+      let tentativaGlobal = 0;
 
-      for (let idx = 0; idx < filaModelos.length; idx++) {
-        const modeloAtual = filaModelos[idx];
-        const tentativaNumero = idx + 1;
+      for (let kIdx = 0; kIdx < chavesCandidatas.length; kIdx++) {
+        const chaveAtual = chavesCandidatas[kIdx];
+        let filaModelos: string[];
 
-        const res = await chamarGoogleGemini(
-          modeloAtual,
-          actionLimpa,
-          resolvedApiKey,
-          googlePayload
-        );
+        if (ehRequisicaoTts) {
+          const modelosTts = await obterModelosGeminiTts(chaveAtual);
+          filaModelos = ehModeloTtsCompativel(requestedModel)
+            ? Array.from(new Set([requestedModel, ...modelosTts]))
+            : modelosTts;
+        } else {
+          const modelosDinamicos = await obterModelosGeminiPorPerfil(chaveAtual, perfilResolvido);
+          if (
+            requestedModel &&
+            !modelosLegadosFixos.has(requestedModel.toLowerCase()) &&
+            modelosDinamicos.includes(requestedModel)
+          ) {
+            filaModelos = [requestedModel, ...modelosDinamicos.filter((m) => m !== requestedModel)];
+          } else {
+            filaModelos = modelosDinamicos;
+          }
+        }
 
-        if (res.ok) {
+        let chaveRejeitada = false;
+        for (let idx = 0; idx < filaModelos.length; idx++) {
+          const modeloAtual = filaModelos[idx];
+          tentativaGlobal++;
+
+          const res = await chamarGoogleGemini(
+            modeloAtual,
+            actionLimpa,
+            chaveAtual,
+            googlePayload
+          );
+
+          if (res.ok) {
+            return jsonResponse(
+              {
+                ...res.data,
+                ok: true,
+                modeloUsado: modeloAtual,
+                perfilUsado: ehRequisicaoTts ? "tts" : perfilResolvido,
+                tentativaNumero: tentativaGlobal,
+              },
+              200
+            );
+          }
+
+          ultimoResultado = res;
+          const detalheAtual = extrairDetalheErroGoogle(res.data, res.status);
+
+          if (ehErroChaveGeminiInvalida(res.status, detalheAtual)) {
+            chaveRejeitada = true;
+            break;
+          }
+
+          if (res.status === 404) {
+            invalidarCacheModelosGemini(chaveAtual);
+          }
+
+          const deveTentarProximoModelo =
+            res.status === 503 ||
+            res.status === 429 ||
+            res.status === 500 ||
+            res.status === 502 ||
+            res.status === 404 ||
+            res.timeout;
+
+          if (deveTentarProximoModelo) {
+            console.warn(
+              `[gemini-proxy] Modelo ${modeloAtual} retornou ${res.status} — tentando próximo modelo.`
+            );
+            continue;
+          }
+
+          const traduzido = traduzirErroGooglePtBr(res.status, detalheAtual);
           return jsonResponse(
             {
-              ...res.data,
-              ok: true,
-              modeloUsado: modeloAtual,
-              tentativaNumero,
+              ok: false,
+              error: traduzido.error,
+              detalhe: detalheAtual,
+              statusGoogle: res.status,
             },
-            200
+            traduzido.statusHttp
           );
         }
 
-        ultimoResultado = res;
-        const detalheAtual = extrairDetalheErroGoogle(res.data, res.status);
-        const deveTentarProximoModelo =
-          res.status === 503 ||
-          res.status === 429 ||
-          res.status === 500 ||
-          res.status === 404 ||
-          res.timeout;
-
-        if (deveTentarProximoModelo) {
-          console.warn(
-            `[gemini-proxy] Modelo ${modeloAtual} retornou ${res.status} — tentando próximo modelo.`
-          );
-          continue;
+        if (!chaveRejeitada && ultimoResultado && ultimoResultado.status !== 429 && !ultimoResultado.timeout) {
+          break;
         }
-
-        const traduzido = traduzirErroGooglePtBr(res.status, detalheAtual);
-        return jsonResponse(
-          {
-            ok: false,
-            error: traduzido.error,
-            detalhe: detalheAtual,
-            statusGoogle: res.status,
-          },
-          traduzido.statusHttp
-        );
       }
 
       if (ultimoResultado?.timeout) {

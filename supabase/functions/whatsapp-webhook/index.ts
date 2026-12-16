@@ -6,6 +6,15 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import * as lamejs from "https://esm.sh/@breezystack/lamejs@1.2.7";
 import { resolverTokenMetaReceptivo } from "../_shared/whatsappMetaConfig.ts";
+import {
+  obterModelosGeminiPorPerfil,
+  obterModelosGeminiTts,
+  invalidarCacheModelosGemini,
+  sanitizarGenerationConfigParaModelo,
+  resolverChavesGeminiCandidatas,
+  extrairTextoPartesGemini,
+  ehErroChaveGeminiInvalida,
+} from "../_shared/geminiModelSelector.ts";
 
 // Declaração global para suporte a background tasks no Supabase Deno EdgeRuntime
 declare const EdgeRuntime: {
@@ -1203,271 +1212,299 @@ async function processarEventoWhatsApp(payload: any) {
     return;
   }
 
-  // 8. Resolver Gemini API Key efetiva (loja -> configuracoes_extras.ia -> organizacao_id -> env secret) e token Meta
-  const geminiApiKeyEfetiva = await resolverChaveGeminiLoja(supabaseAdmin, loja);
+  // 8. Resolver Gemini API Key efetiva (loja -> configuracoes_extras.ia -> organizacao_id -> plataforma -> env secret) e token Meta
+  const chavesGeminiCandidatas = await resolverChavesGeminiCandidatas(supabaseAdmin, loja);
+  const geminiApiKeyEfetiva = chavesGeminiCandidatas[0] || "";
   if (!geminiApiKeyEfetiva || !tokenMetaEfetivo) {
-    return;
-  }
-
-  // 9. Download do Áudio Meta (se mensagem for de voz/áudio) + Transcrição fiel para preservar histórico entre turnos
-  let audioBase64: { data: string; mimeType: string } | null = null;
-  if (isAudio && audioId) {
-    audioBase64 = await baixarAudioMeta(audioId, tokenMetaEfetivo, audioMimeTypeRaw);
-    if (audioBase64 && !textoMensagemEfetivo.trim()) {
-      const transcricao = await transcreverAudioGemini(geminiApiKeyEfetiva, audioBase64);
-      if (transcricao) {
-        textoMensagemEfetivo = transcricao;
-        const conteudoTranscrito = `🎤 [Áudio transcrito]: ${transcricao}`;
-        await Promise.all([
-          sessaoMsgInseridaId
-            ? supabaseAdmin
-                .from("whatsapp_mensagens")
-                .update({ conteudo: conteudoTranscrito })
-                .eq("id", sessaoMsgInseridaId)
-                .eq("loja_id", loja.id)
-            : Promise.resolve(),
-          supabaseAdmin
-            .from("mensagens_whatsapp")
-            .update({ conteudo: conteudoTranscrito })
-            .eq("message_id_meta", wamid)
-            .eq("loja_id", loja.id)
-        ]);
-      }
-    }
-  }
-
-  // 10. RAG Dinâmico: Consultar Catálogo Ativo (com cache em memória TTL 5m) e Histórico da Sessão
-  const [catalogoInfo, historicoRes] = await Promise.all([
-    getCatalogoLoja(supabaseAdmin, loja),
-    sessaoId
-      ? supabaseAdmin
-          .from("whatsapp_mensagens")
-          .select("origem, conteudo, criado_em")
-          .eq("sessao_id", sessaoId)
-          .order("criado_em", { ascending: true })
-          .limit(15)
-      : supabaseAdmin
-          .from("mensagens_whatsapp")
-          .select("remetente, conteudo, created_at")
-          .eq("conversa_id", conversa.id)
-          .order("created_at", { ascending: true })
-          .limit(8)
-  ]);
-
-  const dadosExpediente = obterStatusExpediente(loja);
-
-  // 11. Montagem do Histórico Multi-turn para Gemini (`contents`) + Janela textual de 15 min
-  const msgsHistorico = (historicoRes.data || []) as any[];
-  const limite15MinMs = Date.now() - 15 * 60 * 1000;
-  const trechosRecentes: string[] = [];
-  for (let i = 0; i < msgsHistorico.length; i++) {
-    const m = msgsHistorico[i];
-    const ehUser = m.origem !== "model" && m.remetente !== "ia";
-    const tsStr = m.criado_em || m.created_at;
-    const tsMs = tsStr ? new Date(tsStr).getTime() : Date.now();
-    if (ehUser && Number.isFinite(tsMs) && tsMs >= limite15MinMs) {
-      const isUltima = i === msgsHistorico.length - 1;
-      const txtRecente =
-        isUltima && textoMensagemEfetivo.trim()
-          ? textoMensagemEfetivo.trim()
-          : String(m.conteudo || "").trim();
-      if (txtRecente && txtRecente !== "🎤 [Mensagem de Áudio]") {
-        trechosRecentes.push(txtRecente);
-      }
-    }
-  }
-  if (textoMensagemEfetivo.trim() && !trechosRecentes.includes(textoMensagemEfetivo.trim())) {
-    trechosRecentes.push(textoMensagemEfetivo.trim());
-  }
-  const textoContextoRecente = trechosRecentes.join("\n");
-
-  const contents: Array<{ role: "user" | "model"; parts: any[] }> = [];
-
-  for (let i = 0; i < msgsHistorico.length; i++) {
-    const m = msgsHistorico[i];
-    // Normaliza origem: 'user'/'cliente' -> 'user', 'model'/'ia' -> 'model'
-    const role: "user" | "model" =
-      (m.origem === "model" || m.remetente === "ia") ? "model" : "user";
-    const isUltimaMsg = (i === msgsHistorico.length - 1);
-
-    const parts: any[] = [];
-    if (isUltimaMsg && audioBase64) {
-      parts.push({
-        inlineData: {
-          mimeType: audioBase64.mimeType,
-          data: audioBase64.data
-        }
-      });
-      if (textoMensagemEfetivo && textoMensagemEfetivo.trim()) {
-        parts.push({ text: textoMensagemEfetivo.trim() });
-      } else {
-        parts.push({ text: "O cliente enviou o áudio acima. Por favor, ouça com atenção e responda ao que foi solicitado com base nos produtos da loja." });
-      }
-    } else {
-      parts.push({ text: m.conteudo });
-    }
-
-    // Regra da API Gemini: Mesclar mensagens consecutivas com o mesmo role
-    if (contents.length > 0 && contents[contents.length - 1].role === role) {
-      contents[contents.length - 1].parts.push(...parts);
-    } else {
-      contents.push({ role, parts });
-    }
-  }
-
-  // Garantir que a primeira mensagem do histórico seja 'user'
-  while (contents.length > 0 && contents[0].role !== "user") {
-    contents.shift();
-  }
-
-  // Fallback caso contents esteja vazio
-  if (contents.length === 0) {
-    const fallbackParts: any[] = [];
-    if (audioBase64) {
-      fallbackParts.push({
-        inlineData: {
-          mimeType: audioBase64.mimeType,
-          data: audioBase64.data
-        }
-      });
-    }
-    fallbackParts.push({ text: textoMensagemEfetivo || "Olá!" });
-    contents.push({ role: "user", parts: fallbackParts });
-  }
-
-  // Garantir que a última mensagem seja 'user' para o modelo gerar a resposta
-  if (contents[contents.length - 1].role !== "user") {
-    contents.push({
-      role: "user",
-      parts: [{ text: textoMensagemEfetivo || "Continuando atendimento..." }]
+    await registrarErroSistemaWebhook(supabaseAdmin, {
+      lojaId: loja.id,
+      contexto: "credenciais_ausentes",
+      codigoErro: !geminiApiKeyEfetiva ? "GEMINI_KEY_MISSING" : "META_TOKEN_MISSING",
+      mensagem: !geminiApiKeyEfetiva
+        ? "Chave Gemini não configurada para a loja nem na plataforma."
+        : "Token de acesso da Meta Cloud API ausente para envio de resposta.",
+      telefone: fromCliente
     });
-  }
-
-  // 12. Consultar pré-reserva ativa (TTL 5 min) e construir Prompt Especializado
-  const preReservaAtiva = sessaoId
-    ? await buscarPreReservaAtivaSessao(supabaseAdmin, loja.id, sessaoId)
-    : null;
-
-  const systemInstructionText = montarPromptAtendimento(
-    loja,
-    nomeClienteEfetivo,
-    catalogoInfo.catalogoFormatado,
-    catalogoInfo.dadosOperacionais,
-    dadosExpediente,
-    Boolean(audioBase64),
-    configPlat?.url_publica_sistema,
-    clienteIdentificado,
-    preReservaAtiva
-  );
-
-  // 13. Invocar a Google Gemini API com suporte a Function Calling (Tools), Áudio, Histórico e chave resolvida
-  const respostaGeminiBruta = await gerarRespostaGemini(
-    geminiApiKeyEfetiva,
-    systemInstructionText,
-    contents,
-    {
-      supabaseAdmin,
-      loja,
-      fromCliente,
-      conversa,
-      sessaoId,
-      clienteIdentificado,
-      urlPublicaSistema: configPlat?.url_publica_sistema,
-      textoMensagemAtual: textoMensagemEfetivo,
-      textoContextoRecente,
-      preReservaAtiva
-    }
-  );
-
-  const respostaGemini = respostaGeminiBruta
-    ? sanitizarVocabularioCliente(normalizarDatasIsoNoTexto(respostaGeminiBruta))
-    : null;
-
-  if (!respostaGemini) {
     return;
   }
 
-  // 14. Sincronizar estado de modo_voz diretamente do banco e enviar resposta via Meta Cloud API
   try {
-    const queryVoz = sessaoId
-      ? supabaseAdmin
-          .from("whatsapp_sessoes")
-          .select("resposta_voz_ativa")
-          .eq("id", sessaoId)
-          .eq("loja_id", loja.id)
-          .maybeSingle()
-      : supabaseAdmin
-          .from("whatsapp_sessoes")
-          .select("resposta_voz_ativa")
-          .eq("loja_id", loja.id)
-          .eq("numero_cliente", fromCliente)
-          .eq("status", "ativo")
-          .order("atualizado_em", { ascending: false })
-          .limit(1)
-          .maybeSingle();
-
-    const { data: sessaoVozAtual } = await queryVoz;
-    if (sessaoVozAtual && typeof sessaoVozAtual.resposta_voz_ativa === "boolean") {
-      respostaVozAtiva = sessaoVozAtual.resposta_voz_ativa;
+    // 9. Download do Áudio Meta (se mensagem for de voz/áudio) + Transcrição fiel para preservar histórico entre turnos
+    let audioBase64: { data: string; mimeType: string } | null = null;
+    if (isAudio && audioId) {
+      audioBase64 = await baixarAudioMeta(audioId, tokenMetaEfetivo, audioMimeTypeRaw);
+      if (audioBase64 && !textoMensagemEfetivo.trim()) {
+        const transcricao = await transcreverAudioGemini(geminiApiKeyEfetiva, audioBase64);
+        if (transcricao) {
+          textoMensagemEfetivo = transcricao;
+          const conteudoTranscrito = `🎤 [Áudio transcrito]: ${transcricao}`;
+          await Promise.all([
+            sessaoMsgInseridaId
+              ? supabaseAdmin
+                  .from("whatsapp_mensagens")
+                  .update({ conteudo: conteudoTranscrito })
+                  .eq("id", sessaoMsgInseridaId)
+                  .eq("loja_id", loja.id)
+              : Promise.resolve(),
+            supabaseAdmin
+              .from("mensagens_whatsapp")
+              .update({ conteudo: conteudoTranscrito })
+              .eq("message_id_meta", wamid)
+              .eq("loja_id", loja.id)
+          ]);
+        }
+      }
     }
-  } catch (_) {}
 
-  const usarVoz = respostaVozAtiva || pediuAudioNaMensagem;
-  let envioSucesso = false;
+    // 10. RAG Dinâmico: Consultar Catálogo Ativo (com cache em memória TTL 5m) e Histórico da Sessão
+    const [catalogoInfo, historicoRes] = await Promise.all([
+      getCatalogoLoja(supabaseAdmin, loja),
+      sessaoId
+        ? supabaseAdmin
+            .from("whatsapp_mensagens")
+            .select("origem, conteudo, criado_em")
+            .eq("sessao_id", sessaoId)
+            .order("criado_em", { ascending: true })
+            .limit(15)
+        : supabaseAdmin
+            .from("mensagens_whatsapp")
+            .select("remetente, conteudo, created_at")
+            .eq("conversa_id", conversa.id)
+            .order("created_at", { ascending: true })
+            .limit(8)
+    ]);
 
-  if (usarVoz) {
-    envioSucesso = await enviarRespostaComTtsMeta(
-      rawPhoneId,
-      tokenMetaEfetivo,
-      fromCliente,
-      respostaGemini,
-      geminiApiKeyEfetiva,
-      respostaVozAtiva,
-      { supabaseAdmin, lojaId: loja.id }
-    );
-  } else if (isNovaSessao) {
-    envioSucesso = await enviarMensagemInterativaBotaoMeta(
-      rawPhoneId,
-      tokenMetaEfetivo,
-      fromCliente,
-      respostaGemini,
-      [{ id: "rubi_ativar_voz", title: "🔊 Ativar voz" }],
-      "\n\nSe preferir ouvir minhas respostas em áudio, toque no botão abaixo:"
-    );
-  } else {
-    envioSucesso = await enviarMensagemMeta(
-      rawPhoneId,
-      tokenMetaEfetivo,
-      fromCliente,
-      respostaGemini
-    );
-  }
+    const dadosExpediente = obterStatusExpediente(loja);
 
-  if (envioSucesso) {
-    // 15. Gravar resposta da IA no histórico da sessão (whatsapp_mensagens) e na conversa do painel
-    if (sessaoId) {
-      await supabaseAdmin
-        .from("whatsapp_mensagens")
-        .insert({
-          sessao_id: sessaoId,
-          loja_id: loja.id,
-          origem: "model",
-          conteudo: respostaGemini,
-          metadata: { status_entrega: "enviada" }
+    // 11. Montagem do Histórico Multi-turn para Gemini (`contents`) + Janela textual de 15 min
+    const msgsHistorico = (historicoRes.data || []) as any[];
+    const limite15MinMs = Date.now() - 15 * 60 * 1000;
+    const trechosRecentes: string[] = [];
+    for (let i = 0; i < msgsHistorico.length; i++) {
+      const m = msgsHistorico[i];
+      const ehUser = m.origem !== "model" && m.remetente !== "ia";
+      const tsStr = m.criado_em || m.created_at;
+      const tsMs = tsStr ? new Date(tsStr).getTime() : Date.now();
+      if (ehUser && Number.isFinite(tsMs) && tsMs >= limite15MinMs) {
+        const isUltima = i === msgsHistorico.length - 1;
+        const txtRecente =
+          isUltima && textoMensagemEfetivo.trim()
+            ? textoMensagemEfetivo.trim()
+            : String(m.conteudo || "").trim();
+        if (txtRecente && txtRecente !== "🎤 [Mensagem de Áudio]") {
+          trechosRecentes.push(txtRecente);
+        }
+      }
+    }
+    if (textoMensagemEfetivo.trim() && !trechosRecentes.includes(textoMensagemEfetivo.trim())) {
+      trechosRecentes.push(textoMensagemEfetivo.trim());
+    }
+    const textoContextoRecente = trechosRecentes.join("\n");
+
+    const contents: Array<{ role: "user" | "model"; parts: any[] }> = [];
+
+    for (let i = 0; i < msgsHistorico.length; i++) {
+      const m = msgsHistorico[i];
+      // Normaliza origem: 'user'/'cliente' -> 'user', 'model'/'ia' -> 'model'
+      const role: "user" | "model" =
+        (m.origem === "model" || m.remetente === "ia") ? "model" : "user";
+      const isUltimaMsg = (i === msgsHistorico.length - 1);
+
+      const parts: any[] = [];
+      if (isUltimaMsg && audioBase64) {
+        parts.push({
+          inlineData: {
+            mimeType: audioBase64.mimeType,
+            data: audioBase64.data
+          }
         });
+        if (textoMensagemEfetivo && textoMensagemEfetivo.trim()) {
+          parts.push({ text: textoMensagemEfetivo.trim() });
+        } else {
+          parts.push({ text: "O cliente enviou o áudio acima. Por favor, ouça com atenção e responda ao que foi solicitado com base nos produtos da loja." });
+        }
+      } else {
+        parts.push({ text: m.conteudo });
+      }
 
-      await supabaseAdmin
-        .from("whatsapp_sessoes")
-        .update({ atualizado_em: new Date().toISOString() })
-        .eq("id", sessaoId);
+      // Regra da API Gemini: Mesclar mensagens consecutivas com o mesmo role
+      if (contents.length > 0 && contents[contents.length - 1].role === role) {
+        contents[contents.length - 1].parts.push(...parts);
+      } else {
+        contents.push({ role, parts });
+      }
     }
 
-    await salvarMensagemIa(supabaseAdmin, conversa.id, loja.id, respostaGemini);
+    // Garantir que a primeira mensagem do histórico seja 'user'
+    while (contents.length > 0 && contents[0].role !== "user") {
+      contents.shift();
+    }
 
-    await supabaseAdmin.rpc("incrementar_consumo_whatsapp", {
-      p_loja_id: loja.id,
-      p_mes: mesAtual,
-      p_nova_conversa: isNovaConversa
+    // Fallback caso contents esteja vazio
+    if (contents.length === 0) {
+      const fallbackParts: any[] = [];
+      if (audioBase64) {
+        fallbackParts.push({
+          inlineData: {
+            mimeType: audioBase64.mimeType,
+            data: audioBase64.data
+          }
+        });
+      }
+      fallbackParts.push({ text: textoMensagemEfetivo || "Olá!" });
+      contents.push({ role: "user", parts: fallbackParts });
+    }
+
+    // Garantir que a última mensagem seja 'user' para o modelo gerar a resposta
+    if (contents[contents.length - 1].role !== "user") {
+      contents.push({
+        role: "user",
+        parts: [{ text: textoMensagemEfetivo || "Continuando atendimento..." }]
+      });
+    }
+
+    // 12. Consultar pré-reserva ativa (TTL 5 min) e construir Prompt Especializado
+    const preReservaAtiva = sessaoId
+      ? await buscarPreReservaAtivaSessao(supabaseAdmin, loja.id, sessaoId)
+      : null;
+
+    const systemInstructionText = montarPromptAtendimento(
+      loja,
+      nomeClienteEfetivo,
+      catalogoInfo.catalogoFormatado,
+      catalogoInfo.dadosOperacionais,
+      dadosExpediente,
+      Boolean(audioBase64),
+      configPlat?.url_publica_sistema,
+      clienteIdentificado,
+      preReservaAtiva
+    );
+
+    // 13. Invocar a Google Gemini API com suporte a Function Calling (Tools), Áudio, Histórico e chave resolvida
+    const respostaGeminiBruta = await gerarRespostaGemini(
+      geminiApiKeyEfetiva,
+      systemInstructionText,
+      contents,
+      {
+        supabaseAdmin,
+        loja,
+        fromCliente,
+        conversa,
+        sessaoId,
+        clienteIdentificado,
+        urlPublicaSistema: configPlat?.url_publica_sistema,
+        textoMensagemAtual: textoMensagemEfetivo,
+        textoContextoRecente,
+        preReservaAtiva,
+        chavesCandidatas: chavesGeminiCandidatas
+      }
+    );
+
+    const respostaGemini = respostaGeminiBruta
+      ? sanitizarVocabularioCliente(normalizarDatasIsoNoTexto(respostaGeminiBruta))
+      : null;
+
+    if (!respostaGemini) {
+      return;
+    }
+
+    // 14. Sincronizar estado de modo_voz diretamente do banco e enviar resposta via Meta Cloud API
+    try {
+      const queryVoz = sessaoId
+        ? supabaseAdmin
+            .from("whatsapp_sessoes")
+            .select("resposta_voz_ativa")
+            .eq("id", sessaoId)
+            .eq("loja_id", loja.id)
+            .maybeSingle()
+        : supabaseAdmin
+            .from("whatsapp_sessoes")
+            .select("resposta_voz_ativa")
+            .eq("loja_id", loja.id)
+            .eq("numero_cliente", fromCliente)
+            .eq("status", "ativo")
+            .order("atualizado_em", { ascending: false })
+            .limit(1)
+            .maybeSingle();
+
+      const { data: sessaoVozAtual } = await queryVoz;
+      if (sessaoVozAtual && typeof sessaoVozAtual.resposta_voz_ativa === "boolean") {
+        respostaVozAtiva = sessaoVozAtual.resposta_voz_ativa;
+      }
+    } catch (_) {}
+
+    const usarVoz = respostaVozAtiva || pediuAudioNaMensagem;
+    let envioSucesso = false;
+    const metaLogCtx = {
+      supabaseAdmin,
+      lojaId: loja.id,
+      contexto: "envio_resposta_ia_meta"
+    };
+
+    if (usarVoz) {
+      envioSucesso = await enviarRespostaComTtsMeta(
+        rawPhoneId,
+        tokenMetaEfetivo,
+        fromCliente,
+        respostaGemini,
+        geminiApiKeyEfetiva,
+        respostaVozAtiva,
+        { supabaseAdmin, lojaId: loja.id }
+      );
+    } else if (isNovaSessao) {
+      envioSucesso = await enviarMensagemInterativaBotaoMeta(
+        rawPhoneId,
+        tokenMetaEfetivo,
+        fromCliente,
+        respostaGemini,
+        [{ id: "rubi_ativar_voz", title: "🔊 Ativar voz" }],
+        "\n\nSe preferir ouvir minhas respostas em áudio, toque no botão abaixo:",
+        metaLogCtx
+      );
+    } else {
+      envioSucesso = await enviarMensagemMeta(
+        rawPhoneId,
+        tokenMetaEfetivo,
+        fromCliente,
+        respostaGemini,
+        metaLogCtx
+      );
+    }
+
+    if (envioSucesso) {
+      // 15. Gravar resposta da IA no histórico da sessão (whatsapp_mensagens) e na conversa do painel
+      if (sessaoId) {
+        await supabaseAdmin
+          .from("whatsapp_mensagens")
+          .insert({
+            sessao_id: sessaoId,
+            loja_id: loja.id,
+            origem: "model",
+            conteudo: respostaGemini,
+            metadata: { status_entrega: "enviada" }
+          });
+
+        await supabaseAdmin
+          .from("whatsapp_sessoes")
+          .update({ atualizado_em: new Date().toISOString() })
+          .eq("id", sessaoId);
+      }
+
+      await salvarMensagemIa(supabaseAdmin, conversa.id, loja.id, respostaGemini);
+
+      await supabaseAdmin.rpc("incrementar_consumo_whatsapp", {
+        p_loja_id: loja.id,
+        p_mes: mesAtual,
+        p_nova_conversa: isNovaConversa
+      });
+    }
+  } catch (errFluxo: any) {
+    await registrarErroSistemaWebhook(supabaseAdmin, {
+      lojaId: loja.id,
+      contexto: "processamento_resposta_ia",
+      codigoErro: "UNHANDLED_EXCEPTION",
+      mensagem: errFluxo?.message || String(errFluxo || "Erro inesperado ao processar resposta da IA"),
+      telefone: fromCliente
     });
   }
 }
@@ -1489,6 +1526,50 @@ async function salvarMensagemIa(supabaseAdmin: any, conversaId: string, lojaId: 
   }
 }
 
+interface WebhookLogCtx {
+  supabaseAdmin?: any;
+  lojaId?: string | null;
+  contexto?: string;
+}
+
+function sanitizarTextoLogWebhook(texto: string, telefone?: string): string {
+  let msg = String(texto || "");
+  if (telefone) {
+    msg = msg.split(telefone).join("[telefone]");
+  }
+  msg = msg
+    .replace(/key=[^&\s"']+/gi, "key=[redacted]")
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [redacted]")
+    .replace(/AIza[0-9A-Za-z_-]{20,}/g, "[gemini_key]");
+  return msg.slice(0, 900);
+}
+
+async function registrarErroSistemaWebhook(
+  supabaseAdmin: any | undefined,
+  params: {
+    lojaId?: string | null;
+    nivel?: "ERROR" | "WARN";
+    contexto: string;
+    codigoErro?: string | null;
+    mensagem: string;
+    telefone?: string;
+  }
+): Promise<void> {
+  if (!supabaseAdmin) return;
+  try {
+    await supabaseAdmin.from("sistema_logs").insert({
+      loja_id: params.lojaId || null,
+      nivel: params.nivel || "ERROR",
+      origem: "whatsapp-webhook",
+      contexto: params.contexto.slice(0, 120),
+      codigo_erro: params.codigoErro ? String(params.codigoErro).slice(0, 50) : null,
+      mensagem: sanitizarTextoLogWebhook(params.mensagem, params.telefone)
+    });
+  } catch {
+    // Nunca interrompe o webhook por erro de log
+  }
+}
+
 /**
  * Despacha mensagem via Meta Graph API v21.0
  */
@@ -1496,7 +1577,8 @@ async function enviarMensagemMeta(
   metaPhoneNumberId: string,
   metaAccessToken: string,
   destinatario: string,
-  texto: string
+  texto: string,
+  logCtx?: WebhookLogCtx
 ): Promise<boolean> {
   try {
     const textoLimpo = (texto || "").trim();
@@ -1525,12 +1607,29 @@ async function enviarMensagemMeta(
     if (!response.ok) {
       const errData = await response.json().catch(() => ({}));
       console.error("[WhatsAppWebhook] Erro ao enviar mensagem Meta:", JSON.stringify(errData));
+      const errCode = errData?.error?.code != null ? String(errData.error.code) : `HTTP_${response.status}`;
+      const errSubcode = errData?.error?.error_subcode != null ? ` (subcode=${errData.error.error_subcode})` : "";
+      const errMsg = errData?.error?.error_user_msg || errData?.error?.message || response.statusText || "Falha ao enviar Meta";
+      await registrarErroSistemaWebhook(logCtx?.supabaseAdmin, {
+        lojaId: logCtx?.lojaId,
+        contexto: logCtx?.contexto || "envio_meta_api",
+        codigoErro: errCode,
+        mensagem: `Meta Graph API HTTP ${response.status}${errSubcode}: ${String(errMsg)}`,
+        telefone: destinatario
+      });
       return false;
     }
 
     return true;
   } catch (err: any) {
     console.error("[WhatsAppWebhook] Falha de rede ao enviar Meta:", err?.message);
+    await registrarErroSistemaWebhook(logCtx?.supabaseAdmin, {
+      lojaId: logCtx?.lojaId,
+      contexto: logCtx?.contexto || "envio_meta_api",
+      codigoErro: "META_NETWORK_ERROR",
+      mensagem: err?.message || "Falha de rede ao enviar mensagem para Meta Graph API",
+      telefone: destinatario
+    });
     return false;
   }
 }
@@ -1545,7 +1644,8 @@ async function enviarMensagemInterativaBotaoMeta(
   destinatario: string,
   textoCorpo: string,
   botoes: Array<{ id: string; title: string }>,
-  sufixoTexto = "\n\nSe preferir ouvir minhas respostas em áudio, toque no botão abaixo:"
+  sufixoTexto = "\n\nSe preferir ouvir minhas respostas em áudio, toque no botão abaixo:",
+  logCtx?: WebhookLogCtx
 ): Promise<boolean> {
   try {
     const corpoBase = (textoCorpo || "").trim();
@@ -1553,7 +1653,7 @@ async function enviarMensagemInterativaBotaoMeta(
 
     const corpoComConvite = sufixoTexto ? `${corpoBase}${sufixoTexto}` : corpoBase;
     if (corpoComConvite.length > 1024 || botoes.length === 0) {
-      return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, corpoBase);
+      return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, corpoBase, logCtx);
     }
 
     const url = `https://graph.facebook.com/v21.0/${metaPhoneNumberId}/messages`;
@@ -1587,13 +1687,13 @@ async function enviarMensagemInterativaBotaoMeta(
     if (!response.ok) {
       const errData = await response.json().catch(() => ({}));
       console.warn("[WhatsAppWebhook] Falha ao enviar botão interativo Meta, usando texto:", JSON.stringify(errData));
-      return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, corpoBase);
+      return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, corpoBase, logCtx);
     }
 
     return true;
   } catch (err: any) {
     console.warn("[WhatsAppWebhook] Erro em enviarMensagemInterativaBotaoMeta, usando texto:", err?.message);
-    return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, textoCorpo);
+    return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, textoCorpo, logCtx);
   }
 }
 
@@ -1949,13 +2049,10 @@ async function sintetizarAudioGeminiTts(
   textoLimpo: string,
   onErro?: TtsErroCallback
 ): Promise<{ bytes: Uint8Array; mimeType: string; filename: string } | null> {
-  const modelosTts = [
-    "gemini-2.5-flash-preview-tts",
-    "gemini-2.5-pro-preview-tts"
-  ];
   const textoFalado = (textoLimpo || "").trim();
   if (!textoFalado) return null;
 
+  const modelosTts = await obterModelosGeminiTts(apiKey);
   const errosTentativas: string[] = [];
 
   for (const modelo of modelosTts) {
@@ -1988,6 +2085,9 @@ async function sintetizarAudioGeminiTts(
           const msgErro = `HTTP ${resp.status} (${modelo}#${tentativa}): ${errBody.slice(0, 180)}`;
           errosTentativas.push(msgErro);
           console.error("[RUBI TTS ERROR]", msgErro);
+          if (resp.status === 404) {
+            invalidarCacheModelosGemini(apiKey);
+          }
           if ([429, 500, 502, 503, 504].includes(resp.status) && tentativa < 2) {
             await new Promise((r) => setTimeout(r, 400));
             continue;
@@ -2324,162 +2424,12 @@ async function enviarRespostaComTtsMeta(
   return textoEnviado || audioEnviado;
 }
 
-function extrairChaveGeminiRegistroLoja(
-  registro: { gemini_api_key?: unknown; configuracoes_extras?: unknown } | null | undefined
-): string {
-  if (!registro) return "";
-  if (typeof registro.gemini_api_key === "string" && registro.gemini_api_key.trim()) {
-    return registro.gemini_api_key.trim();
-  }
-  let extras = registro.configuracoes_extras;
-  if (typeof extras === "string") {
-    try {
-      extras = JSON.parse(extras);
-    } catch {
-      extras = null;
-    }
-  }
-  if (extras && typeof extras === "object") {
-    const iaObj = (extras as { ia?: { gemini_api_key?: unknown } }).ia;
-    if (typeof iaObj?.gemini_api_key === "string" && iaObj.gemini_api_key.trim()) {
-      return iaObj.gemini_api_key.trim();
-    }
-  }
-  return "";
-}
-
 async function resolverChaveGeminiLoja(
   supabaseAdmin: any,
   loja: any
 ): Promise<string> {
-  const direta = extrairChaveGeminiRegistroLoja(loja);
-  if (direta) return direta;
-
-  if (loja?.organizacao_id && supabaseAdmin) {
-    try {
-      const { data: lojasIrmas } = await supabaseAdmin
-        .from("lojas")
-        .select("ativo, gemini_api_key, configuracoes_extras")
-        .eq("organizacao_id", loja.organizacao_id)
-        .neq("id", loja.id)
-        .limit(20);
-      if (Array.isArray(lojasIrmas)) {
-        const ordenadas = [
-          ...lojasIrmas.filter((item: any) => item.ativo !== false),
-          ...lojasIrmas.filter((item: any) => item.ativo === false),
-        ];
-        for (const irma of ordenadas) {
-          const chaveIrma = extrairChaveGeminiRegistroLoja(irma);
-          if (chaveIrma) return chaveIrma;
-        }
-      }
-    } catch {
-      // Ignora erro na herança de organização
-    }
-  }
-
-  return (
-    Deno.env.get("GEMINI_API_KEY") ||
-    Deno.env.get("GOOGLE_AI_STUDIO_API_KEY") ||
-    ""
-  ).trim();
-}
-
-// Cache em memória dos modelos Gemini por API Key no ciclo de vida da Edge Function
-const cacheModelosValidosEdge = new Map<string, string[]>();
-const MODELOS_EDGE_CONTINGENCIA = ["gemini-2.5-flash", "gemini-2.5-flash-lite", "gemini-2.0-flash"];
-
-/**
- * Extrai pontuação de prioridade para modelos Gemini homologados:
- * Prioriza gemini-2.5-flash > gemini-2.5-flash-lite > gemini-2.0-flash.
- */
-function calcularScoreModeloEdge(nome: string): number {
-  const limpo = nome.toLowerCase().replace("models/", "");
-  if (limpo.includes("gemini-1.0") || limpo.includes("gemini-1.5")) return -1000;
-  let score = 0;
-  if (limpo.includes("flash")) score += 1000;
-  if (limpo === "gemini-2.5-flash") score += 2000;
-  else if (limpo === "gemini-2.5-flash-lite") score += 1800;
-  else if (limpo === "gemini-2.0-flash") score += 1500;
-  if (limpo.includes("pro")) score -= 200;
-
-  const match = limpo.match(/(\d+(?:\.\d+)?)/);
-  if (match) {
-    score += parseFloat(match[1]) * 100;
-  }
-  if (limpo.includes("lite")) score += 50;
-  return score;
-}
-
-/**
- * Descoberta Dinâmica de Modelos Gemini disponíveis na conta do lojista (BYOK).
- */
-async function getAvailableGeminiModelsEdge(
-  apiKey: string,
-  forcarAtualizacao = false
-): Promise<string[]> {
-  const chave = apiKey.trim();
-  if (!chave) return MODELOS_EDGE_CONTINGENCIA;
-
-  if (!forcarAtualizacao) {
-    const emCache = cacheModelosValidosEdge.get(chave);
-    if (emCache && emCache.length > 0) return emCache;
-  }
-
-  try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(chave)}`;
-    const res = await fetch(url, {
-      method: "GET",
-      headers: { "Content-Type": "application/json" }
-    });
-
-    if (res.ok) {
-      const data = await res.json();
-      const models: any[] = data?.models || [];
-
-      const candidatos = models
-        .filter((m: any) => {
-          const nome = (m.name || "").replace("models/", "").toLowerCase();
-          const suportaGenerate =
-            Array.isArray(m.supportedGenerationMethods) &&
-            m.supportedGenerationMethods.includes("generateContent");
-
-          if (!suportaGenerate) return false;
-
-          // Ignora modelos não textuais ou pesados e descontinuados
-          if (
-            nome.includes("gemini-1.0") ||
-            nome.includes("gemini-1.5") ||
-            nome.includes("embedding") ||
-            nome.includes("aqa") ||
-            nome.includes("bison") ||
-            nome.includes("tts") ||
-            nome.includes("image") ||
-            nome.includes("live") ||
-            nome.includes("realtime") ||
-            nome.includes("customtools") ||
-            nome.includes("computer-use") ||
-            nome.includes("deep-research") ||
-            nome.includes("antigravity") ||
-            nome.includes("lyria")
-          ) {
-            return false;
-          }
-          return true;
-        })
-        .map((m: any) => (m.name || "").replace("models/", ""));
-
-      if (candidatos.length > 0) {
-        candidatos.sort((a, b) => calcularScoreModeloEdge(b) - calcularScoreModeloEdge(a));
-        cacheModelosValidosEdge.set(chave, candidatos);
-        return candidatos;
-      }
-    }
-  } catch (err: any) {
-    console.warn("[WhatsAppWebhook] Falha ao consultar modelos dinâmicos na Google API:", err?.message || err);
-  }
-
-  return MODELOS_EDGE_CONTINGENCIA;
+  const candidatas = await resolverChavesGeminiCandidatas(supabaseAdmin, loja);
+  return candidatas[0] || "";
 }
 
 /**
@@ -2492,43 +2442,56 @@ async function transcreverAudioGemini(
   const chave = (apiKey || "").trim();
   if (!chave || !audioBase64?.data) return null;
 
-  const modelos = await getAvailableGeminiModelsEdge(chave);
-  const modelo = modelos[0] || "gemini-2.5-flash";
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 8000);
-  try {
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(chave)}`;
-    const resp = await fetch(url, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: controller.signal,
-      body: JSON.stringify({
-        contents: [
-          {
-            role: "user",
-            parts: [
-              { inlineData: { mimeType: audioBase64.mimeType, data: audioBase64.data } },
-              {
-                text: "Transcreva literalmente em português do Brasil tudo que o cliente disse neste áudio, mantendo exatamente nomes de serviços, dias e horários. Retorne apenas a transcrição, sem comentários."
-              }
-            ]
-          }
-        ],
-        generationConfig: {
+  const modelos = await obterModelosGeminiPorPerfil(chave, "economico");
+
+  for (const modelo of modelos) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    try {
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(chave)}`;
+      const generationConfig = sanitizarGenerationConfigParaModelo(
+        {
           temperature: 0,
           maxOutputTokens: 300
+        },
+        modelo
+      );
+      const resp = await fetch(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
+        body: JSON.stringify({
+          contents: [
+            {
+              role: "user",
+              parts: [
+                { inlineData: { mimeType: audioBase64.mimeType, data: audioBase64.data } },
+                {
+                  text: "Transcreva literalmente em português do Brasil tudo que o cliente disse neste áudio, mantendo exatamente nomes de serviços, dias e horários. Retorne apenas a transcrição, sem comentários."
+                }
+              ]
+            }
+          ],
+          generationConfig
+        })
+      });
+      if (!resp.ok) {
+        if (resp.status === 404) {
+          invalidarCacheModelosGemini(chave);
         }
-      })
-    });
-    if (!resp.ok) return null;
-    const data = await resp.json();
-    const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    return typeof txt === "string" && txt.trim() ? txt.trim() : null;
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
+        continue;
+      }
+      const data = await resp.json();
+      const txt = extrairTextoPartesGemini(data?.candidates?.[0]?.content?.parts || []);
+      if (txt) return txt;
+    } catch {
+      // Tenta próximo modelo econômico disponível
+    } finally {
+      clearTimeout(timer);
+    }
   }
+
+  return null;
 }
 
 /**
@@ -5506,116 +5469,189 @@ async function gerarRespostaGemini(
     textoMensagemAtual?: string | null;
     textoContextoRecente?: string | null;
     preReservaAtiva?: { pedido: any; itens: any[]; agendamentos: any[] } | null;
+    chavesCandidatas?: string[];
   }
 ): Promise<string | null> {
-  const chaveLimpa = (apiKey || "").trim();
-  if (!chaveLimpa) {
+  const chavesLista = Array.from(
+    new Set(
+      [
+        ...(Array.isArray(contextoTool?.chavesCandidatas) ? contextoTool.chavesCandidatas : []),
+        apiKey
+      ]
+        .map((k) => String(k || "").trim())
+        .filter(Boolean)
+    )
+  );
+
+  if (chavesLista.length === 0) {
     console.error("[WhatsAppWebhook] Chave de API do Gemini ausente ou vazia.");
+    await registrarErroSistemaWebhook(contextoTool?.supabaseAdmin, {
+      lojaId: contextoTool?.loja?.id,
+      contexto: "gemini_geracao_resposta",
+      codigoErro: "GEMINI_KEY_MISSING",
+      mensagem: "Nenhuma chave Gemini disponível para gerar resposta.",
+      telefone: contextoTool?.fromCliente
+    });
     return null;
   }
 
-  const modelos = await getAvailableGeminiModelsEdge(chaveLimpa);
+  let ultimoErro: {
+    modelo: string;
+    status: number | null;
+    codigoErro: string;
+    detalhe: string;
+  } | null = null;
 
-  const payload: any = {
-    systemInstruction: {
-      parts: [{ text: systemInstructionText }]
-    },
-    contents,
-    generationConfig: {
-      temperature: 0.3,
-      maxOutputTokens: 1200
-    }
-  };
+  for (let kIdx = 0; kIdx < chavesLista.length; kIdx++) {
+    const chaveLimpa = chavesLista[kIdx];
+    const modelos = await obterModelosGeminiPorPerfil(chaveLimpa, "principal");
 
-  if (contextoTool) {
-    payload.tools = GEMINI_TOOLS_DECLARATIONS;
-  }
-
-  for (let i = 0; i < modelos.length; i++) {
-    const modelo = modelos[i];
-    try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(chaveLimpa)}`;
-
-      const response = await fetch(url, {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
+    for (let i = 0; i < modelos.length; i++) {
+      const modelo = modelos[i];
+      const generationConfigBase = sanitizarGenerationConfigParaModelo(
+        {
+          temperature: 0.3,
+          maxOutputTokens: 1200
         },
-        body: JSON.stringify(payload)
-      });
+        modelo
+      );
 
-      if (!response.ok) {
-        const errorText = await response.text().catch(() => "");
-        console.error(
-          `[WhatsAppWebhook] Erro Gemini API (${modelo}) HTTP ${response.status}: ${errorText}`
-        );
+      const payload: any = {
+        systemInstruction: {
+          parts: [{ text: systemInstructionText }]
+        },
+        contents,
+        generationConfig: generationConfigBase
+      };
 
-        if (response.status === 404) {
-          console.warn(`[WhatsAppWebhook] Modelo ${modelo} retornou 404. Invalidando cache e auto-recuperando...`);
-          cacheModelosValidosEdge.delete(chaveLimpa);
-          continue;
-        }
-
-        // Se o modelo rejeitar o campo tools (caso de modelo incompatível), tentar sem tools
-        if (response.status === 400 && errorText.includes("tools")) {
-          console.warn(`[WhatsAppWebhook] Modelo ${modelo} não aceitou tools. Tentando sem tools...`);
-          const payloadSemTools = { ...payload };
-          delete payloadSemTools.tools;
-
-          const respSemTools = await fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payloadSemTools)
-          });
-
-          if (respSemTools.ok) {
-            const dataSt = await respSemTools.json();
-            const textoSt = dataSt?.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (textoSt) return textoSt.trim();
-          }
-        }
-
-        // Se o modelo rejeitar o campo systemInstruction (caso legado), fallback embutindo na primeira mensagem
-        if (response.status === 400 && errorText.includes("systemInstruction")) {
-          console.warn(`[WhatsAppWebhook] Modelo ${modelo} não aceitou systemInstruction. Tentando incorporar no primeiro turno...`);
-          const primeiroTurno = contents[0] || { role: "user", parts: [] };
-          const payloadFallback = {
-            contents: [
-              {
-                role: "user",
-                parts: [
-                  { text: `[INSTRUÇÕES DO SISTEMA]:\n${systemInstructionText}\n` },
-                  ...(primeiroTurno.parts || [])
-                ]
-              },
-              ...contents.slice(1)
-            ],
-            generationConfig: {
-              temperature: 0.3,
-              maxOutputTokens: 1200
-            }
-          };
-
-          const respFallback = await fetch(url, {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(payloadFallback)
-          });
-
-          if (respFallback.ok) {
-            const dataFb = await respFallback.json();
-            const textoFb = dataFb?.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (textoFb) return textoFb.trim();
-          }
-        }
-
-        return null;
+      if (contextoTool) {
+        payload.tools = GEMINI_TOOLS_DECLARATIONS;
       }
 
-      const data = await response.json();
-      const candidate = data?.candidates?.[0];
-      const parts = candidate?.content?.parts || [];
-      const functionCallParts = parts.filter((p: any) => p?.functionCall);
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 12000);
+
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(chaveLimpa)}`;
+
+        let response = await fetch(url, {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          signal: controller.signal,
+          body: JSON.stringify(payload)
+        });
+
+        if (!response.ok) {
+          let errorText = await response.text().catch(() => "");
+
+          if (
+            response.status === 400 &&
+            payload.generationConfig?.thinkingConfig &&
+            errorText.toLowerCase().includes("thinking")
+          ) {
+            const { thinkingConfig: _tc, ...cleanGenCfg } = payload.generationConfig;
+            payload.generationConfig = cleanGenCfg;
+            response = await fetch(url, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              signal: controller.signal,
+              body: JSON.stringify(payload)
+            });
+            if (!response.ok) {
+              errorText = await response.text().catch(() => "");
+            }
+          }
+
+          if (!response.ok) {
+            console.error(
+              `[WhatsAppWebhook] Erro Gemini API (${modelo}) HTTP ${response.status}: ${errorText}`
+            );
+
+            ultimoErro = {
+              modelo,
+              status: response.status,
+              codigoErro: `GEMINI_HTTP_${response.status}`,
+              detalhe: `Modelo ${modelo} HTTP ${response.status}: ${errorText.slice(0, 260)}`
+            };
+
+            const chaveInvalida = ehErroChaveGeminiInvalida(response.status, errorText);
+
+            if (chaveInvalida) {
+              break;
+            }
+
+            if (response.status === 404) {
+              console.warn(`[WhatsAppWebhook] Modelo ${modelo} retornou 404. Invalidando cache e auto-recuperando...`);
+              invalidarCacheModelosGemini(chaveLimpa);
+              continue;
+            }
+
+            // Se o modelo rejeitar o campo tools (caso de modelo incompatível), tentar sem tools
+            if (response.status === 400 && errorText.includes("tools")) {
+              console.warn(`[WhatsAppWebhook] Modelo ${modelo} não aceitou tools. Tentando sem tools...`);
+              const payloadSemTools = { ...payload };
+              delete payloadSemTools.tools;
+
+              const respSemTools = await fetch(url, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                signal: controller.signal,
+                body: JSON.stringify(payloadSemTools)
+              });
+
+              if (respSemTools.ok) {
+                const dataSt = await respSemTools.json();
+                const textoSt = extrairTextoPartesGemini(dataSt?.candidates?.[0]?.content?.parts || []);
+                if (textoSt) return textoSt;
+              }
+            }
+
+            // Se o modelo rejeitar o campo systemInstruction (caso legado), fallback embutindo na primeira mensagem
+            if (response.status === 400 && errorText.includes("systemInstruction")) {
+              console.warn(`[WhatsAppWebhook] Modelo ${modelo} não aceitou systemInstruction. Tentando incorporar no primeiro turno...`);
+              const primeiroTurno = contents[0] || { role: "user", parts: [] };
+              const payloadFallback = {
+                contents: [
+                  {
+                    role: "user",
+                    parts: [
+                      { text: `[INSTRUÇÕES DO SISTEMA]:\n${systemInstructionText}\n` },
+                      ...(primeiroTurno.parts || [])
+                    ]
+                  },
+                  ...contents.slice(1)
+                ],
+                generationConfig: {
+                  temperature: 0.3,
+                  maxOutputTokens: 1200
+                }
+              };
+
+              const respFallback = await fetch(url, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                signal: controller.signal,
+                body: JSON.stringify(payloadFallback)
+              });
+
+              if (respFallback.ok) {
+                const dataFb = await respFallback.json();
+                const textoFb = extrairTextoPartesGemini(dataFb?.candidates?.[0]?.content?.parts || []);
+                if (textoFb) return textoFb;
+              }
+            }
+
+            // Qualquer outro erro (429, 500, 502, 503, 504, 400) tenta o próximo modelo estável
+            continue;
+          }
+        }
+
+        const data = await response.json();
+        const candidate = data?.candidates?.[0];
+        const parts = candidate?.content?.parts || [];
+        const functionCallParts = parts.filter((p: any) => p?.functionCall);
 
       // Tratamento de Function Calling (Tools) — suporta múltiplas chamadas paralelas na mesma rodada
       if (functionCallParts.length > 0 && contextoTool) {
@@ -5815,9 +5851,9 @@ async function gerarRespostaGemini(
 
           if (respTurno2.ok) {
             const data2 = await respTurno2.json();
-            const textoFinal = data2?.candidates?.[0]?.content?.parts?.[0]?.text;
-            if (textoFinal && textoFinal.trim()) {
-              let respostaFinal = sanitizarVocabularioCliente(normalizarDatasIsoNoTexto(textoFinal.trim()));
+            const textoFinal = extrairTextoPartesGemini(data2?.candidates?.[0]?.content?.parts || []);
+            if (textoFinal) {
+              let respostaFinal = sanitizarVocabularioCliente(normalizarDatasIsoNoTexto(textoFinal));
               const linksConfirmacao: string[] = [];
 
               for (let i = 0; i < calls.length; i++) {
@@ -5937,7 +5973,7 @@ async function gerarRespostaGemini(
       }
 
       // Resposta textual direta (com guardiões anti-loop e confirmação direta quando o modelo omitir Function Calling)
-      const textoGerado = parts[0]?.text;
+      const textoGerado = extrairTextoPartesGemini(parts);
       if (contextoTool) {
         if (
           contextoTool.preReservaAtiva &&
@@ -5986,12 +6022,38 @@ async function gerarRespostaGemini(
       }
 
       if (textoGerado) {
-        return textoGerado.trim();
+        return textoGerado;
       }
+
+      const finishReason = candidate?.finishReason ? String(candidate.finishReason) : "EMPTY";
+      ultimoErro = {
+        modelo,
+        status: response.status,
+        codigoErro: `GEMINI_${finishReason}`,
+        detalhe: `Modelo ${modelo} retornou resposta vazia (finishReason=${finishReason})`
+      };
     } catch (err: any) {
+      const ehTimeout = err?.name === "AbortError";
       console.error(`[WhatsAppWebhook] Exceção ao consultar Gemini (${modelo}):`, err?.message || err);
+      ultimoErro = {
+        modelo,
+        status: ehTimeout ? 504 : null,
+        codigoErro: ehTimeout ? "GEMINI_TIMEOUT" : "GEMINI_NETWORK_ERROR",
+        detalhe: `Modelo ${modelo}: ${ehTimeout ? "Timeout de 12s ao consultar Gemini" : String(err?.message || err)}`
+      };
+    } finally {
+      clearTimeout(timer);
+    }
     }
   }
+
+  await registrarErroSistemaWebhook(contextoTool?.supabaseAdmin, {
+    lojaId: contextoTool?.loja?.id,
+    contexto: "gemini_geracao_resposta",
+    codigoErro: ultimoErro?.codigoErro || "GEMINI_ALL_MODELS_FAILED",
+    mensagem: ultimoErro?.detalhe || "Falha ao gerar resposta em todos os modelos/chaves Gemini.",
+    telefone: contextoTool?.fromCliente
+  });
 
   return null;
 }

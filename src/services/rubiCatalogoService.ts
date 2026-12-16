@@ -1574,16 +1574,14 @@ PERGUNTA ATUAL DO CLIENTE:
 `;
 
       const requestBody = {
-        model: 'gemini-2.5-flash',
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
           temperature: 0.3,
-          maxOutputTokens: 1024,
-          thinkingConfig: { thinkingBudget: 0 }
+          maxOutputTokens: 1024
         }
       };
 
-      const resData = await executarRequisicaoGemini('', requestBody, loja.id);
+      const resData = await executarRequisicaoGemini('', requestBody, loja.id, 'principal');
       const respostaIA = (resData?.candidates?.[0]?.content?.parts || [])
         .filter((p: any) => !p?.thought && typeof p?.text === 'string')
         .map((p: any) => p.text)

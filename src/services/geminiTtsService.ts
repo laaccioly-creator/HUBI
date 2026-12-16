@@ -1,12 +1,12 @@
 /**
  * HUBI Gemini Studio Voice Engine
- * Serviço centralizado de síntese de voz (TTS) utilizando o modelo Gemini 3.8 Flash TTS
- * com entonação humana ultra-realista em Português do Brasil.
+ * Serviço centralizado de síntese de voz (TTS) isolado exclusivamente com modelos compatíveis com saída AUDIO
+ * em Português do Brasil.
  *
  * Características:
- * - Modelo primário: gemini-3.8-flash-tts (Google AI Studio)
+ * - Modelos isolados compatíveis com AUDIO: gemini-2.5-flash-preview-tts, gemini-2.5-pro-preview-tts
  * - Vozes prebuilt naturais: Aoede (melodiosa/acolhedora), Puck, Charon
- * - Fallback resiliente automático: gemini-3.8-flash -> Web Speech API
+ * - Fallback resiliente: Web Speech API
  * - Cache em memória (Map texto -> blob URL) para confirmações rápidas e economia de cota
  * - Suporte a conversão nativa de PCM/WAV/MP3 em navegadores desktop e mobile
  * - Blindagem contra vazamento de credenciais (PII/BYOK)
@@ -25,9 +25,11 @@ export interface GeminiTtsConfig {
   forcarWebSpeech?: boolean;
 }
 
-// Modelos prioritários para TTS no Google AI Studio
-const MODELO_PRIMARIO = 'gemini-3.8-flash-tts';
-const MODELOS_FALLBACK = ['gemini-3.8-flash'];
+// Modelos isolados exclusivos para saída AUDIO (nunca misturar com modelos de texto)
+export const MODELOS_GEMINI_TTS_ISOLADOS = [
+  'gemini-2.5-flash-preview-tts',
+  'gemini-2.5-pro-preview-tts'
+] as const;
 
 // Cache em memória: chave (voice + texto sanitizado) -> Blob URL
 const cacheAudioUrls = new Map<string, string>();

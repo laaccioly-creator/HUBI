@@ -49,7 +49,8 @@ import {
   getAvailableGeminiModels,
   getAvailableGeminiModel,
   invalidarCacheGemini,
-  testarChaveGemini
+  testarChaveGemini,
+  type PerfilModeloGemini
 } from './geminiClient';
 import {
   comprimirFotoProduto,
@@ -76,7 +77,7 @@ export {
   invalidarCacheGemini,
   testarChaveGemini
 };
-export type { FotoResultadoSerpApi, DimensoesEPesoExtraidos };
+export type { FotoResultadoSerpApi, DimensoesEPesoExtraidos, PerfilModeloGemini };
 
 export interface ProdutoSugeridoIA {
   nome: string;
@@ -895,20 +896,27 @@ async function invocarGeminiProxyDireto<T = any>(
 export const executarRequisicaoGemini = async (
   apiKey: string,
   requestBody: any,
-  lojaId?: string
+  lojaId?: string,
+  perfil?: PerfilModeloGemini
 ): Promise<any> => {
-  const { model: modelInBody, ...restRequestBody } = requestBody || {};
+  const { model: modelInBody, perfil: perfilInBody, ...restRequestBody } = requestBody || {};
   const payloadCompleto = {
     ...restRequestBody,
     safetySettings: restRequestBody.safetySettings || SAFETY_SETTINGS_VAREJO
   };
 
-  const modeloDesejado = modelInBody || 'gemini-2.5-flash';
+  const perfilResolvido: PerfilModeloGemini =
+    perfil ||
+    (perfilInBody === 'economico' || perfilInBody === 'principal'
+      ? perfilInBody
+      : String(modelInBody || '').toLowerCase().includes('lite')
+        ? 'economico'
+        : 'principal');
   const apiKeyContingenciaSemLoja = !lojaId ? (apiKey || '').trim() : '';
 
   return await invocarGeminiProxyDireto(
     {
-      model: modeloDesejado,
+      perfil: perfilResolvido,
       action: 'generateContent',
       requestBody: payloadCompleto,
       ...(lojaId ? { loja_id: lojaId, lojaId } : {}),
@@ -1631,8 +1639,12 @@ Regras obrigatórias:
   };
 
   try {
-    const resData = await invocarGeminiPreencherViaEdgeProxy(requestBody, params.loja?.id);
-    const textoBruto = resData?.candidates?.[0]?.content?.parts?.[0]?.text;
+    const resData = await invocarGeminiPreencherViaEdgeProxy(requestBody, params.loja?.id, 'economico');
+    const parts = resData?.candidates?.[0]?.content?.parts || [];
+    const textoBruto = parts
+      .filter((p: any) => !p?.thought && typeof p?.text === 'string')
+      .map((p: any) => p.text)
+      .join('');
     if (textoBruto && textoBruto.trim()) {
       let textoFinal = textoBruto.trim();
       if (
@@ -2102,10 +2114,11 @@ interface GeminiProxyResponse {
  */
 async function invocarGeminiPreencherViaEdgeProxy(
   requestBody: Record<string, unknown>,
-  lojaId?: string
+  lojaId?: string,
+  perfil: PerfilModeloGemini = 'principal'
 ): Promise<GeminiProxyResponse> {
   return await invocarGeminiProxyDireto<GeminiProxyResponse>({
-    model: 'gemini-2.5-flash',
+    perfil,
     action: 'generateContent',
     requestBody,
     loja_id: lojaId,
@@ -3005,8 +3018,11 @@ Mínimos Correios: altura_cm >= 4, largura_cm >= 10, comprimento_cm >= 15.`;
         }
       };
 
-      const resData = await invocarGeminiPreencherViaEdgeProxy(requestBody, loja?.id);
-      const rawText = resData?.candidates?.[0]?.content?.parts?.[0]?.text;
+      const resData = await invocarGeminiPreencherViaEdgeProxy(requestBody, loja?.id, 'economico');
+      const rawText = (resData?.candidates?.[0]?.content?.parts || [])
+        .filter((p: any) => !p?.thought && typeof p?.text === 'string')
+        .map((p: any) => p.text)
+        .join('');
       if (rawText) {
         const parsed = extrairJsonDoTexto(rawText) as Partial<DimensoesEPesoExtraidos> | null;
         if (parsed && Number(parsed.peso_kg) > 0) {
@@ -3143,7 +3159,7 @@ Responda EXCLUSIVAMENTE em JSON válido no formato:
 {"ofertas":[{"loja":"Nome da Loja","titulo":"Título exato do anúncio","preco":149.90,"url":"https://..."}]}`;
 
   const requestBody: any = {
-    model: 'gemini-2.5-flash-lite',
+    perfil: 'economico',
     tools: [{ google_search: {} }],
     contents: [{ parts: [{ text: prompt }] }],
     generationConfig: {
@@ -3157,7 +3173,7 @@ Responda EXCLUSIVAMENTE em JSON válido no formato:
       ? await invocarGeminiProxyDireto<any>(
           {
             loja_id: loja.id,
-            model: 'gemini-2.5-flash-lite',
+            perfil: 'economico',
             tools: requestBody.tools,
             contents: requestBody.contents,
             generationConfig: requestBody.generationConfig,
@@ -3165,9 +3181,13 @@ Responda EXCLUSIVAMENTE em JSON válido no formato:
           },
           12000
         )
-      : await executarRequisicaoGemini(apiKey, requestBody, loja?.id);
+      : await executarRequisicaoGemini(apiKey, requestBody, loja?.id, 'economico');
     const parts = resData?.candidates?.[0]?.content?.parts || [];
-    const rawText = parts.map((p: any) => p?.text || '').join('\n').trim();
+    const rawText = parts
+      .filter((p: any) => !p?.thought && typeof p?.text === 'string')
+      .map((p: any) => p?.text || '')
+      .join('\n')
+      .trim();
     if (!rawText) return [];
 
     const parsed = extrairJsonDoTexto(rawText);
@@ -3767,13 +3787,12 @@ ${blocoSnippets}`;
   const resData = await invocarGeminiProxyDireto<any>(
     {
       loja_id: lojaId,
-      model: 'gemini-2.5-flash-lite',
+      perfil: 'economico',
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
         temperature: 0.1,
         maxOutputTokens: 1024,
-        responseMimeType: 'application/json',
-        thinkingConfig: { thinkingBudget: 0 }
+        responseMimeType: 'application/json'
       },
       safetySettings: SAFETY_SETTINGS_VAREJO
     },
@@ -3781,7 +3800,11 @@ ${blocoSnippets}`;
   );
 
   const parts = resData?.candidates?.[0]?.content?.parts || [];
-  const rawText = parts.map((p: any) => p?.text || '').join('\n').trim();
+  const rawText = parts
+    .filter((p: any) => !p?.thought && typeof p?.text === 'string')
+    .map((p: any) => p?.text || '')
+    .join('\n')
+    .trim();
   const parsed = rawText ? extrairJsonDoTexto(rawText) : null;
   const listaBruta = Array.isArray(parsed?.itens)
     ? parsed.itens
@@ -3943,13 +3966,12 @@ Responda EXCLUSIVAMENTE em JSON válido no formato:
   const data = await invocarGeminiProxyDireto<any>(
     {
       loja_id: params.lojaId,
-      model: 'gemini-2.5-flash',
+      perfil: 'principal',
       contents: [{ parts: [{ text: prompt }] }],
       generationConfig: {
         temperature: 0.55,
         maxOutputTokens: 1200,
-        responseMimeType: 'application/json',
-        thinkingConfig: { thinkingBudget: 0 }
+        responseMimeType: 'application/json'
       },
       safetySettings: SAFETY_SETTINGS_VAREJO
     },
@@ -3957,7 +3979,11 @@ Responda EXCLUSIVAMENTE em JSON válido no formato:
   );
 
   const parts = data?.candidates?.[0]?.content?.parts || [];
-  const rawText = parts.map((p: any) => p?.text || '').join('\n').trim();
+  const rawText = parts
+    .filter((p: any) => !p?.thought && typeof p?.text === 'string')
+    .map((p: any) => p?.text || '')
+    .join('\n')
+    .trim();
   if (!rawText) {
     throw new Error('A Rubi IA não retornou sugestões de texto. Tente novamente em instantes.');
   }

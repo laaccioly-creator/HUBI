@@ -186,13 +186,12 @@ async function invocarGeminiDescricao(
     generationConfig: {
       temperature: 0.35,
       maxOutputTokens: 1600,
-      thinkingConfig: { thinkingBudget: 0 },
     },
   };
 
   const requisicao = supabase.functions.invoke('gemini-proxy', {
     body: {
-      model: 'gemini-2.5-flash',
+      perfil: 'economico',
       action: 'generateContent',
       ...(lojaId ? { loja_id: lojaId } : {}),
       requestBody,
