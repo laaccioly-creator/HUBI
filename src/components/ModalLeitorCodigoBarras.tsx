@@ -37,10 +37,14 @@ export const ModalLeitorCodigoBarras: React.FC<ModalLeitorCodigoBarrasProps> = (
   const detectorRef = useRef<any>(null);
   const isScanningLockedRef = useRef<boolean>(false);
   const ativoRef = useRef<boolean>(false);
+  const inputFotoFallbackRef = useRef<HTMLInputElement | null>(null);
+  const inputManualRef = useRef<HTMLInputElement | null>(null);
+  const fallbackAutoDisparadoRef = useRef<boolean>(false);
 
   const [erroCamera, setErroCamera] = useState<string | null>(null);
   const [codigoManual, setCodigoManual] = useState<string>('');
   const [iniciando, setIniciando] = useState<boolean>(true);
+  const [lendoFoto, setLendoFoto] = useState<boolean>(false);
   const [lidoSucesso, setLidoSucesso] = useState<string | null>(null);
 
   const liberarTracksCamera = () => {
@@ -69,7 +73,9 @@ export const ModalLeitorCodigoBarras: React.FC<ModalLeitorCodigoBarrasProps> = (
   const encerrarCamera = () => {
     ativoRef.current = false;
     isScanningLockedRef.current = false;
+    fallbackAutoDisparadoRef.current = false;
     liberarTracksCamera();
+    setLendoFoto(false);
     setLidoSucesso(null);
     setCodigoManual('');
   };
@@ -176,14 +182,134 @@ export const ModalLeitorCodigoBarras: React.FC<ModalLeitorCodigoBarrasProps> = (
     zxingControlsRef.current = controls;
   };
 
+  const decodificarCodigoDeArquivoImagem = async (file: File): Promise<string | null> => {
+    // 1. Tentativa nativa via BarcodeDetector
+    if ('BarcodeDetector' in window && typeof createImageBitmap === 'function') {
+      let bitmap: ImageBitmap | null = null;
+      try {
+        bitmap = await createImageBitmap(file);
+        const detector = new (window as any).BarcodeDetector({
+          formats: ['ean_13', 'ean_8', 'upc_a', 'upc_e', 'code_128']
+        });
+        const detected = await detector.detect(bitmap);
+        if (Array.isArray(detected) && detected.length > 0) {
+          const valor = String(detected[0]?.rawValue || '').trim();
+          if (valor) return valor;
+        }
+      } catch {
+        // Segue para decodificação via ZXing
+      } finally {
+        bitmap?.close();
+      }
+    }
+
+    // 2. Fallback via ZXing (imagem direta + canvas em alto contraste)
+    const hints = new Map<DecodeHintType, unknown>();
+    hints.set(DecodeHintType.POSSIBLE_FORMATS, FORMATOS_ZXING);
+    const reader = new BrowserMultiFormatReader(hints);
+    const objectUrl = URL.createObjectURL(file);
+
+    try {
+      try {
+        const resDireto = await reader.decodeFromImageUrl(objectUrl);
+        const txtDireto = resDireto?.getText()?.trim();
+        if (txtDireto) return txtDireto;
+      } catch {
+        // Tenta com redimensionamento e contraste em canvas offscreen
+      }
+
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const elemento = new Image();
+        elemento.onload = () => resolve(elemento);
+        elemento.onerror = () => reject(new Error('Falha ao carregar imagem para leitura.'));
+        elemento.src = objectUrl;
+      });
+
+      const maiorLado = Math.max(img.naturalWidth || img.width, img.naturalHeight || img.height, 1);
+      const escala = maiorLado > 1600 ? 1600 / maiorLado : 1;
+      const largura = Math.max(1, Math.round((img.naturalWidth || img.width) * escala));
+      const altura = Math.max(1, Math.round((img.naturalHeight || img.height) * escala));
+
+      const canvas = document.createElement('canvas');
+      canvas.width = largura;
+      canvas.height = altura;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.filter = 'grayscale(1) contrast(1.4)';
+        ctx.drawImage(img, 0, 0, largura, altura);
+        try {
+          const resCanvas = reader.decodeFromCanvas(canvas);
+          const txtCanvas = resCanvas?.getText()?.trim();
+          if (txtCanvas) return txtCanvas;
+        } catch {
+          // Nenhum código legível encontrado na imagem
+        }
+      }
+    } catch {
+      // Fallback para digitação manual
+    } finally {
+      URL.revokeObjectURL(objectUrl);
+    }
+
+    return null;
+  };
+
+  const handleFotoFallbackSelecionada = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    try {
+      setLendoFoto(true);
+      setErroCamera(null);
+      const codigo = await decodificarCodigoDeArquivoImagem(file);
+      if (codigo) {
+        processarCodigoLido(codigo);
+        return;
+      }
+      setErroCamera(
+        'Não foi possível ler o código de barras nessa foto. Aproxime mais da etiqueta, tente outra foto ou digite os dígitos do EAN abaixo.'
+      );
+      setTimeout(() => {
+        inputManualRef.current?.focus();
+      }, 60);
+    } finally {
+      if (ativoRef.current) {
+        setLendoFoto(false);
+      }
+    }
+  };
+
+  const ativarFallbackFoto = (mensagem: string, autoDisparar = true) => {
+    setIniciando(false);
+    setErroCamera(mensagem);
+    if (autoDisparar && !fallbackAutoDisparadoRef.current) {
+      fallbackAutoDisparadoRef.current = true;
+      setTimeout(() => {
+        if (!ativoRef.current) return;
+        try {
+          inputFotoFallbackRef.current?.click();
+        } catch {
+          inputManualRef.current?.focus();
+        }
+      }, 80);
+    }
+  };
+
   const iniciarCamera = async () => {
     liberarTracksCamera();
     isScanningLockedRef.current = false;
     setLidoSucesso(null);
 
-    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      setIniciando(false);
-      setErroCamera('Seu navegador não suporta acesso à câmera neste ambiente. Digite o código manualmente abaixo.');
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices ||
+      typeof navigator.mediaDevices.getUserMedia !== 'function'
+    ) {
+      ativarFallbackFoto(
+        'Câmera ao vivo indisponível neste navegador ou conexão HTTP sem HTTPS. Tire uma foto da etiqueta do código de barras ou digite o EAN abaixo.',
+        true
+      );
       return;
     }
 
@@ -234,12 +360,26 @@ export const ModalLeitorCodigoBarras: React.FC<ModalLeitorCodigoBarrasProps> = (
     } catch (err: any) {
       console.warn('Erro ao acessar câmera para código de barras:', err);
       const nomeErro = String(err?.name || '');
-      if (nomeErro === 'NotAllowedError' || nomeErro === 'PermissionDeniedError') {
-        setErroCamera('Permissão de acesso à câmera negada. Habilite a câmera nas configurações do navegador ou digite o código abaixo.');
+      if (nomeErro === 'SecurityError') {
+        ativarFallbackFoto(
+          'Acesso à câmera ao vivo bloqueado sem HTTPS. Tire uma foto da etiqueta do código de barras ou digite o EAN abaixo.',
+          true
+        );
+      } else if (nomeErro === 'NotAllowedError' || nomeErro === 'PermissionDeniedError') {
+        ativarFallbackFoto(
+          'Permissão de câmera ao vivo bloqueada. Você pode tirar uma foto da etiqueta do código de barras ou digitar o EAN abaixo.',
+          true
+        );
       } else if (nomeErro === 'NotFoundError' || nomeErro === 'DevicesNotFoundError') {
-        setErroCamera('Nenhuma câmera foi encontrada neste dispositivo. Você pode usar leitor USB/Bluetooth ou digitar o código abaixo.');
+        ativarFallbackFoto(
+          'Nenhuma câmera ao vivo foi detectada neste ambiente. Tire uma foto da etiqueta ou digite o EAN abaixo.',
+          true
+        );
       } else {
-        setErroCamera('Não foi possível iniciar a câmera do dispositivo. Verifique se outro aplicativo está usando a câmera.');
+        ativarFallbackFoto(
+          'Não foi possível iniciar a câmera ao vivo. Tire uma foto da etiqueta do código de barras ou digite o EAN abaixo.',
+          true
+        );
       }
     } finally {
       if (ativoRef.current) {
@@ -260,9 +400,19 @@ export const ModalLeitorCodigoBarras: React.FC<ModalLeitorCodigoBarrasProps> = (
 
   return (
     <div
-      className="fixed inset-0 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 z-[95] animate-in fade-in"
+      className="fixed inset-0 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 z-[9999] animate-in fade-in"
       onClick={onClose}
     >
+      <input
+        ref={inputFotoFallbackRef}
+        type="file"
+        accept="image/*"
+        capture="environment"
+        className="hidden"
+        onChange={(e) => {
+          void handleFotoFallbackSelecionada(e);
+        }}
+      />
       <div
         className={`border-2 rounded-3xl w-full max-w-md overflow-hidden shadow-2xl space-y-4 ${
           isDark ? 'bg-[#08131A] border-slate-500 text-slate-100' : 'bg-white border-slate-300 text-black'
@@ -309,24 +459,42 @@ export const ModalLeitorCodigoBarras: React.FC<ModalLeitorCodigoBarrasProps> = (
         {/* Viewport da Câmera */}
         <div className="px-4">
           <div className="relative aspect-video sm:aspect-square w-full bg-black rounded-2xl overflow-hidden border border-slate-800 flex items-center justify-center">
-            {iniciando && (
+            {(iniciando || lendoFoto) && (
               <div className="flex flex-col items-center gap-2 text-slate-300 text-xs">
                 <RefreshCw className="w-6 h-6 animate-spin text-emerald-400" />
-                <span>Iniciando câmera traseira...</span>
+                <span>{lendoFoto ? 'Lendo código de barras da foto...' : 'Iniciando câmera traseira...'}</span>
               </div>
             )}
 
-            {erroCamera && !iniciando && (
+            {erroCamera && !iniciando && !lendoFoto && (
               <div className="p-4 text-center space-y-3 max-w-xs">
                 <AlertCircle className="w-8 h-8 text-amber-400 mx-auto" />
                 <p className="text-xs text-slate-200 font-medium leading-relaxed">{erroCamera}</p>
-                <button
-                  type="button"
-                  onClick={() => { void iniciarCamera(); }}
-                  className="px-3.5 py-2 bg-slate-200 hover:bg-slate-300 text-black text-xs font-bold rounded-xl transition cursor-pointer"
-                >
-                  Tentar Novamente
-                </button>
+                <div className="flex flex-col sm:flex-row items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        inputFotoFallbackRef.current?.click();
+                      } catch {
+                        inputManualRef.current?.focus();
+                      }
+                    }}
+                    className="w-full sm:w-auto px-3.5 py-2 bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-bold rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Tirar Foto do EAN</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void iniciarCamera();
+                    }}
+                    className="w-full sm:w-auto px-3.5 py-2 bg-slate-200 hover:bg-slate-300 text-black text-xs font-bold rounded-xl transition cursor-pointer"
+                  >
+                    Tentar Câmera
+                  </button>
+                </div>
               </div>
             )}
 
@@ -335,11 +503,11 @@ export const ModalLeitorCodigoBarras: React.FC<ModalLeitorCodigoBarrasProps> = (
               playsInline
               muted
               autoPlay
-              className={`w-full h-full object-cover ${iniciando || erroCamera ? 'hidden' : 'block'}`}
+              className={`w-full h-full object-cover ${iniciando || lendoFoto || erroCamera ? 'hidden' : 'block'}`}
             />
 
             {/* Mira de Escaneamento */}
-            {!iniciando && !erroCamera && !lidoSucesso && (
+            {!iniciando && !lendoFoto && !erroCamera && !lidoSucesso && (
               <div className="absolute inset-0 pointer-events-none flex items-center justify-center p-6">
                 <div className="w-4/5 h-1/2 border-2 border-emerald-400/80 rounded-2xl relative shadow-[0_0_0_9999px_rgba(0,0,0,0.45)]">
                   <div className="absolute top-1/2 left-2 right-2 h-0.5 bg-rose-500/90 animate-pulse" />
@@ -365,6 +533,7 @@ export const ModalLeitorCodigoBarras: React.FC<ModalLeitorCodigoBarrasProps> = (
         <div className="p-4 pt-0">
           <form onSubmit={handleManualSubmit} className="flex gap-2">
             <input
+              ref={inputManualRef}
               type="text"
               placeholder="Ou digite/bipe o código aqui..."
               value={codigoManual}

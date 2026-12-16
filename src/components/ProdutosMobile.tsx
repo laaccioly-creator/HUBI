@@ -5537,6 +5537,26 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     );
   }
 
+  const renderModalLeitorCodigoBarras = () => (
+    <ModalLeitorCodigoBarras
+      isOpen={Boolean(scannerAlvoMobile)}
+      onClose={() => setScannerAlvoMobile(null)}
+      tituloContexto={scannerAlvoMobile?.tipo === 'variacao' ? scannerAlvoMobile.rotulo : 'Produto Principal'}
+      onBarcodeDetected={(codigoLido) => {
+        const limpo = codigoLido.trim();
+        if (!limpo || !scannerAlvoMobile) return;
+        if (scannerAlvoMobile.tipo === 'produto') {
+          setFormData((prev) => ({ ...prev, codigoBarras: limpo }));
+          setMensagemFeedback({ texto: `Código de barras ${limpo} lido com sucesso!`, tipo: 'sucesso' });
+        } else {
+          handleConfirmarEanVariacaoMobile(scannerAlvoMobile.idx, limpo, false);
+          setMensagemFeedback({ texto: `EAN ${limpo} aplicado na variação!`, tipo: 'sucesso' });
+        }
+        setScannerAlvoMobile(null);
+      }}
+    />
+  );
+
   // -------------------------------------------------------------------------
   // TELA 004 / 007 / 008 / 008A: NOVO / EDIÇÃO / DETALHES DO PRODUTO
   // -------------------------------------------------------------------------
@@ -9073,6 +9093,8 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
             }
           }}
         />
+
+        {renderModalLeitorCodigoBarras()}
       </div>
     );
   }
@@ -10065,21 +10087,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       />
 
       {/* MODAL LEITOR DE CÓDIGO DE BARRAS VIA CÂMERA (ZXing + BarcodeDetector) */}
-      <ModalLeitorCodigoBarras
-        isOpen={Boolean(scannerAlvoMobile)}
-        onClose={() => setScannerAlvoMobile(null)}
-        tituloContexto={scannerAlvoMobile?.tipo === 'variacao' ? scannerAlvoMobile.rotulo : 'Produto Principal'}
-        onBarcodeDetected={(codigoLido) => {
-          const limpo = codigoLido.trim();
-          if (!limpo || !scannerAlvoMobile) return;
-          if (scannerAlvoMobile.tipo === 'produto') {
-            setFormData((prev) => ({ ...prev, codigoBarras: limpo }));
-          } else {
-            handleConfirmarEanVariacaoMobile(scannerAlvoMobile.idx, limpo, false);
-          }
-          setScannerAlvoMobile(null);
-        }}
-      />
+      {renderModalLeitorCodigoBarras()}
     </div>
   );
 };
