@@ -264,17 +264,68 @@ function corresponderEscolhaUnidade(texto: string, lojasVinculadas: any[]): any 
   return null;
 }
 
+const B64_ENC = new TextEncoder().encode(
+  "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+);
+
+const B64_DEC = (() => {
+  const table = new Int8Array(128).fill(-1);
+  for (let i = 0; i < B64_ENC.length; i++) {
+    table[B64_ENC[i]] = i;
+  }
+  return table;
+})();
+
+const TEXT_ENCODER_SHARED = new TextEncoder();
+const TEXT_DECODER_SHARED = new TextDecoder();
+
 /**
- * Converte Uint8Array para Base64 em chunks para evitar estouro de call stack
+ * Converte Uint8Array para Base64 de forma vetorizada sem concatenação iterativa de strings.
  */
 function uint8ArrayToBase64(bytes: Uint8Array): string {
-  let binary = "";
-  const chunkSize = 8192;
-  for (let i = 0; i < bytes.length; i += chunkSize) {
-    const chunk = bytes.subarray(i, i + chunkSize);
-    binary += String.fromCharCode.apply(null, chunk as unknown as number[]);
+  const len = bytes.length;
+  if (len === 0) return "";
+  const out = new Uint8Array(Math.ceil(len / 3) * 4);
+  let j = 0;
+  for (let i = 0; i < len; i += 3) {
+    const b0 = bytes[i];
+    const b1 = i + 1 < len ? bytes[i + 1] : 0;
+    const b2 = i + 2 < len ? bytes[i + 2] : 0;
+    const triplet = (b0 << 16) | (b1 << 8) | b2;
+    out[j++] = B64_ENC[(triplet >>> 18) & 63];
+    out[j++] = B64_ENC[(triplet >>> 12) & 63];
+    out[j++] = i + 1 < len ? B64_ENC[(triplet >>> 6) & 63] : 61;
+    out[j++] = i + 2 < len ? B64_ENC[triplet & 63] : 61;
   }
-  return btoa(binary);
+  return TEXT_DECODER_SHARED.decode(out);
+}
+
+/**
+ * Decodifica Base64 diretamente para Uint8Array sem atob() nem loops charCodeAt().
+ */
+function base64ToUint8Array(base64: string): Uint8Array {
+  if (!base64) return new Uint8Array(0);
+  const ascii = TEXT_ENCODER_SHARED.encode(base64);
+  const out = new Uint8Array(Math.ceil((ascii.length * 3) / 4));
+  let outIdx = 0;
+  let acc = 0;
+  let bits = 0;
+
+  for (let i = 0; i < ascii.length; i++) {
+    const code = ascii[i];
+    if (code === 61) break;
+    if (code > 127) continue;
+    const val = B64_DEC[code];
+    if (val < 0) continue;
+    acc = (acc << 6) | val;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      out[outIdx++] = (acc >>> bits) & 0xff;
+    }
+  }
+
+  return out.subarray(0, outIdx);
 }
 
 /**
@@ -489,6 +540,11 @@ serve(async (req: Request) => {
   return new Response("Method not allowed", { status: 405, headers: corsHeaders });
 });
 
+function ehErroJwtFuturo(err: any): boolean {
+  const txt = String(err?.message || err || "");
+  return /jwt\s+issued\s+at\s+future/i.test(txt);
+}
+
 /**
  * Função executada em segundo plano para roteamento, IA e despacho
  */
@@ -533,21 +589,38 @@ async function processarEventoWhatsApp(payload: any) {
   const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
   const supabaseAdmin = createClient(supabaseUrl, supabaseKey);
 
-  // 1. Buscar TODAS as lojas vinculadas ao phone_number_id com atendimento receptivo ativo
-  const [lojasRes, configPlatRes] = await Promise.all([
+  // 1. Buscar TODAS as lojas vinculadas ao phone_number_id com retry contra "JWT issued at future"
+  const buscarLojasReceptivas = () =>
     supabaseAdmin
       .from("lojas")
       .select("*")
       .eq("meta_phone_number_id", rawPhoneId)
       .eq("whatsapp_ia_receptiva_ativa", true)
       .order("nome_fantasia", { ascending: true })
-      .order("id", { ascending: true }),
+      .order("id", { ascending: true });
+
+  const buscarConfigPlataforma = () =>
     supabaseAdmin
       .from("configuracoes_plataforma")
       .select("meta_phone_number_id, meta_access_token, meta_verify_token, url_publica_sistema")
       .eq("id", 1)
-      .maybeSingle(),
+      .maybeSingle();
+
+  let [lojasRes, configPlatRes] = await Promise.all([
+    buscarLojasReceptivas(),
+    buscarConfigPlataforma(),
   ]);
+
+  for (let tentativa = 0; tentativa < 2 && ehErroJwtFuturo(lojasRes.error); tentativa++) {
+    console.warn(`[WhatsAppWebhook] Erro momentâneo JWT issued at future na busca de lojas (tentativa ${tentativa + 1}/2). Aguardando 300ms...`);
+    await new Promise((r) => setTimeout(r, 300));
+    lojasRes = await buscarLojasReceptivas();
+  }
+
+  if (ehErroJwtFuturo(configPlatRes.error)) {
+    await new Promise((r) => setTimeout(r, 300));
+    configPlatRes = await buscarConfigPlataforma();
+  }
 
   const { data: lojasVinculadas, error: erroLojas } = lojasRes;
   let configPlat: any = configPlatRes.data;
@@ -560,10 +633,25 @@ async function processarEventoWhatsApp(payload: any) {
     configPlat = fallbackPlat.data;
   }
 
-  if (erroLojas || !lojasVinculadas || lojasVinculadas.length === 0) {
-    console.info("[WhatsAppWebhook] Nenhuma loja com atendimento receptivo ativo vinculada ao phone_number_id:", {
+  if (erroLojas) {
+    console.error("[WhatsAppWebhook] Falha ao consultar lojas por phone_number_id:", {
       procurado: rawPhoneId,
-      erro: erroLojas?.message || null
+      erro: erroLojas.message || null
+    });
+    await registrarErroSistemaWebhook(supabaseAdmin, {
+      lojaId: null,
+      nivel: "ERROR",
+      contexto: "busca_lojas_phone_number_id",
+      codigoErro: ehErroJwtFuturo(erroLojas) ? "JWT_ISSUED_AT_FUTURE" : (erroLojas.code || "DB_QUERY_ERROR"),
+      mensagem: `Falha ao buscar lojas para phone_number_id ${rawPhoneId}: ${erroLojas.message || "Erro desconhecido"}`,
+      telefone: fromCliente
+    });
+    return;
+  }
+
+  if (!lojasVinculadas || lojasVinculadas.length === 0) {
+    console.info("[WhatsAppWebhook] Nenhuma loja com atendimento receptivo ativo vinculada ao phone_number_id:", {
+      procurado: rawPhoneId
     });
     return;
   }
@@ -1445,48 +1533,17 @@ async function processarEventoWhatsApp(payload: any) {
 
     const usarVoz = respostaVozAtiva || pediuAudioNaMensagem;
     let envioSucesso = false;
+    let historicoRespostaPersistido = false;
     const metaLogCtx = {
       supabaseAdmin,
       lojaId: loja.id,
       contexto: "envio_resposta_ia_meta"
     };
 
-    if (usarVoz) {
-      envioSucesso = await enviarRespostaComTtsMeta(
-        rawPhoneId,
-        tokenMetaEfetivo,
-        fromCliente,
-        respostaGemini,
-        geminiApiKeyEfetiva,
-        respostaVozAtiva,
-        {
-          supabaseAdmin,
-          lojaId: loja.id,
-          chavesCandidatas: chavesGeminiCandidatas
-        }
-      );
-    } else if (isNovaSessao) {
-      envioSucesso = await enviarMensagemInterativaBotaoMeta(
-        rawPhoneId,
-        tokenMetaEfetivo,
-        fromCliente,
-        respostaGemini,
-        [{ id: "rubi_ativar_voz", title: "🔊 Ativar voz" }],
-        "\n\nSe preferir ouvir minhas respostas em áudio, toque no botão abaixo:",
-        metaLogCtx
-      );
-    } else {
-      envioSucesso = await enviarMensagemMeta(
-        rawPhoneId,
-        tokenMetaEfetivo,
-        fromCliente,
-        respostaGemini,
-        metaLogCtx
-      );
-    }
+    const persistirHistoricoRespostaIa = async () => {
+      if (historicoRespostaPersistido) return;
+      historicoRespostaPersistido = true;
 
-    if (envioSucesso) {
-      // 15. Gravar resposta da IA no histórico da sessão (whatsapp_mensagens) e na conversa do painel
       if (sessaoId) {
         await supabaseAdmin
           .from("whatsapp_mensagens")
@@ -1511,6 +1568,46 @@ async function processarEventoWhatsApp(payload: any) {
         p_mes: mesAtual,
         p_nova_conversa: isNovaConversa
       });
+    };
+
+    if (usarVoz) {
+      envioSucesso = await enviarRespostaComTtsMeta(
+        rawPhoneId,
+        tokenMetaEfetivo,
+        fromCliente,
+        respostaGemini,
+        geminiApiKeyEfetiva,
+        respostaVozAtiva,
+        {
+          supabaseAdmin,
+          lojaId: loja.id,
+          chavesCandidatas: chavesGeminiCandidatas,
+          onTextoEnviado: persistirHistoricoRespostaIa
+        }
+      );
+    } else if (isNovaSessao) {
+      envioSucesso = await enviarMensagemInterativaBotaoMeta(
+        rawPhoneId,
+        tokenMetaEfetivo,
+        fromCliente,
+        respostaGemini,
+        [{ id: "rubi_ativar_voz", title: "🔊 Ativar voz" }],
+        "\n\nSe preferir ouvir minhas respostas em áudio, toque no botão abaixo:",
+        metaLogCtx
+      );
+    } else {
+      envioSucesso = await enviarMensagemMeta(
+        rawPhoneId,
+        tokenMetaEfetivo,
+        fromCliente,
+        respostaGemini,
+        metaLogCtx
+      );
+    }
+
+    if (envioSucesso && !historicoRespostaPersistido) {
+      // 15. Gravar resposta da IA no histórico da sessão (whatsapp_mensagens) e na conversa do painel
+      await persistirHistoricoRespostaIa();
     }
   } catch (errFluxo: any) {
     await registrarErroSistemaWebhook(supabaseAdmin, {
@@ -2073,20 +2170,24 @@ function extrairPcmDeWavOuBruto(
 
 /**
  * Remove eventual ruído residual de vocoder no final, aplica fade-out linear nos últimos 50 ms
- * (1200 samples em 24 kHz) e anexa 200 ms de silêncio absoluto (0x00) antes da codificação MP3.
+ * e anexa silêncio absoluto (0x00) alinhado a múltiplos de 1152 samples para encode MP3 rápido.
  */
 function prepararPcm16ComFadeESilencio(
   pcmBytes: Uint8Array,
   sampleRate: number
 ): Int16Array | null {
   const evenByteLen = pcmBytes.byteLength - (pcmBytes.byteLength % 2);
-  const numSamplesBruto = evenByteLen / 2;
+  const maxSamplesPermitidos = Math.max(1, sampleRate * 20);
+  const numSamplesBruto = Math.min(evenByteLen / 2, maxSamplesPermitidos);
   if (numSamplesBruto <= 0) return null;
 
-  const view = new DataView(pcmBytes.buffer, pcmBytes.byteOffset, evenByteLen);
-  const rawSamples = new Int16Array(numSamplesBruto);
-  for (let i = 0; i < numSamplesBruto; i++) {
-    rawSamples[i] = view.getInt16(i * 2, true);
+  let rawSamples: Int16Array;
+  if ((pcmBytes.byteOffset & 1) === 0) {
+    rawSamples = new Int16Array(pcmBytes.buffer, pcmBytes.byteOffset, numSamplesBruto);
+  } else {
+    const aligned = new Uint8Array(numSamplesBruto * 2);
+    aligned.set(pcmBytes.subarray(0, numSamplesBruto * 2));
+    rawSamples = new Int16Array(aligned.buffer);
   }
 
   // Preservar até o último ponto audível (> 350) + 80 ms de folga natural para remover ruído residual no fim
@@ -2104,11 +2205,14 @@ function prepararPcm16ComFadeESilencio(
       ? Math.min(numSamplesBruto, ultimoIndiceAudivel + 1 + margemFimSamples)
       : numSamplesBruto;
 
-  const fadeTargetSamples = Math.max(1, Math.round((sampleRate * 50) / 1000)); // 1200 samples (50 ms em 24 kHz)
+  const fadeTargetSamples = Math.max(1, Math.round((sampleRate * 50) / 1000));
   const fadeSamples = Math.min(numSamples, fadeTargetSamples);
-  const silenceSamples = Math.max(1, Math.round((sampleRate * 200) / 1000)); // 4800 samples (200 ms em 24 kHz)
+  const silenceMinSamples = Math.max(1, Math.round((sampleRate * 200) / 1000));
+  const totalBase = numSamples + silenceMinSamples;
+  const restoBloco = totalBase % 1152;
+  const totalAlinhado = restoBloco === 0 ? totalBase : totalBase + (1152 - restoBloco);
 
-  const samplesComSilencio = new Int16Array(numSamples + silenceSamples); // cauda inicializada em 0x00
+  const samplesComSilencio = new Int16Array(totalAlinhado); // cauda inicializada em 0x00
   samplesComSilencio.set(rawSamples.subarray(0, numSamples), 0);
 
   for (let k = 0; k < fadeSamples; k++) {
@@ -2118,27 +2222,6 @@ function prepararPcm16ComFadeESilencio(
   }
 
   return samplesComSilencio;
-}
-
-/**
- * Converte PCM 24 kHz (MPEG-2) para 48 kHz (MPEG-1 Layer III padrão) por interpolação linear 2x
- * para eliminar distorções e estalos de fim de stream no @breezystack/lamejs.
- */
-function upsamplePcm16Para48kHz(
-  samples: Int16Array,
-  sampleRate: number
-): { samples: Int16Array; sampleRate: number } {
-  if (sampleRate !== 24000) {
-    return { samples, sampleRate };
-  }
-  const out = new Int16Array(samples.length * 2);
-  for (let i = 0; i < samples.length; i++) {
-    const atual = samples[i];
-    const prox = i + 1 < samples.length ? samples[i + 1] : 0;
-    out[i * 2] = atual;
-    out[i * 2 + 1] = Math.round((atual + prox) / 2);
-  }
-  return { samples: out, sampleRate: 48000 };
 }
 
 async function registrarErroTtsLog(
@@ -2247,11 +2330,7 @@ async function sintetizarAudioGeminiTts(
             break;
           }
 
-          const binary = atob(String(inlineData.data).replace(/\s+/g, ""));
-          const rawBytes = new Uint8Array(binary.length);
-          for (let i = 0; i < binary.length; i++) {
-            rawBytes[i] = binary.charCodeAt(i);
-          }
+          const rawBytes = base64ToUint8Array(String(inlineData.data));
 
           const mimeRaw = String(inlineData.mimeType || "audio/L16;rate=24000");
           const mimeLower = mimeRaw.toLowerCase();
@@ -2293,21 +2372,13 @@ async function sintetizarAudioGeminiTts(
                 break;
               }
 
-              const { samples, sampleRate } = upsamplePcm16Para48kHz(samplesPreparados, sampleRateEntrada);
-              const mp3enc = new Mp3Encoder(1, sampleRate, 128);
-              const blockSize = 1152;
+              const mp3enc = new Mp3Encoder(1, sampleRateEntrada, 64);
+              const blockSize = 1152 * 8;
               const mp3Chunks: Uint8Array[] = [];
-              const paddedBlock = new Int16Array(blockSize);
 
-              for (let i = 0; i < samples.length; i += blockSize) {
-                const slice = samples.subarray(i, i + blockSize);
-                let frameInput: Int16Array = slice;
-                if (slice.length < blockSize) {
-                  paddedBlock.fill(0);
-                  paddedBlock.set(slice, 0);
-                  frameInput = paddedBlock;
-                }
-                const buf = mp3enc.encodeBuffer(frameInput);
+              for (let i = 0; i < samplesPreparados.length; i += blockSize) {
+                const slice = samplesPreparados.subarray(i, i + blockSize);
+                const buf = mp3enc.encodeBuffer(slice);
                 if (buf && buf.length > 0) {
                   const chunk = ArrayBuffer.isView(buf)
                     ? new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
@@ -2530,7 +2601,12 @@ async function enviarRespostaComTtsMeta(
   textoOriginal: string,
   geminiApiKey: string,
   incluirBotaoDesativarVoz = false,
-  opcoes?: { supabaseAdmin?: any; lojaId?: string; chavesCandidatas?: string[] }
+  opcoes?: {
+    supabaseAdmin?: any;
+    lojaId?: string;
+    chavesCandidatas?: string[];
+    onTextoEnviado?: () => Promise<void> | void;
+  }
 ): Promise<boolean> {
   let textoEnviado = false;
   const textoTrimado = (textoOriginal || "").trim();
@@ -2564,6 +2640,12 @@ async function enviarRespostaComTtsMeta(
         );
   } catch (errTxt: any) {
     console.warn("[WhatsAppWebhook] Erro ao enviar texto em enviarRespostaComTtsMeta:", errTxt?.message);
+  }
+
+  if (textoEnviado && opcoes?.onTextoEnviado) {
+    try {
+      await opcoes.onTextoEnviado();
+    } catch (_) {}
   }
 
   let audioEnviado = false;
@@ -6015,14 +6097,11 @@ async function gerarRespostaGemini(
               ...contents,
               candidate.content,
               {
-                role: "function",
+                role: "user",
                 parts: functionResponseParts
               }
             ],
-            generationConfig: {
-              temperature: 0.3,
-              maxOutputTokens: 1200
-            }
+            generationConfig: generationConfigBase
           };
 
           const respTurno2 = await fetch(url, {
