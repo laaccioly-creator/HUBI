@@ -1464,6 +1464,12 @@ async function processarEventoWhatsApp(payload: any) {
       textoMensagemEfetivo
     );
 
+    const vitrineDetectada = analisarConsultaCatalogoVitrine(
+      textoMensagemEfetivo,
+      catalogoInfo.itensIndexados,
+      modoVozAtivoAtual
+    );
+
     const systemInstructionText = montarPromptAtendimento(
       loja,
       nomeClienteEfetivo,
@@ -1475,7 +1481,8 @@ async function processarEventoWhatsApp(payload: any) {
       clienteIdentificado,
       preReservaAtiva,
       blocoSelecaoNumerica,
-      modoVozAtivoAtual
+      modoVozAtivoAtual,
+      vitrineDetectada
     );
 
     // 13. Invocar a Google Gemini API com suporte a Function Calling (Tools), Áudio, Histórico e chave resolvida
@@ -1499,10 +1506,12 @@ async function processarEventoWhatsApp(payload: any) {
     );
 
     const urlCatalogoLoja = obterLinkCatalogoLoja(loja, configPlat?.url_publica_sistema);
+    const ehVitrineAmplaDetectada = Boolean(vitrineDetectada?.ultrapassouLimite);
     const respostaGemini = respostaGeminiBruta
       ? garantirLinkCatalogoNaResposta(
           sanitizarVocabularioCliente(normalizarDatasIsoNoTexto(respostaGeminiBruta)),
-          urlCatalogoLoja
+          urlCatalogoLoja,
+          ehVitrineAmplaDetectada
         )
       : null;
 
@@ -1586,7 +1595,8 @@ async function processarEventoWhatsApp(payload: any) {
           supabaseAdmin,
           lojaId: loja.id,
           chavesCandidatas: chavesGeminiCandidatas,
-          onTextoEnviado: persistirHistoricoRespostaIa
+          onTextoEnviado: persistirHistoricoRespostaIa,
+          ehVitrineAmpla: ehVitrineAmplaDetectada
         }
       );
     } else if (isNovaSessao) {
@@ -1933,16 +1943,21 @@ function sanitizarVocabularioCliente(texto: string): string {
  * Garante deterministicamente a URL oficial do catálogo online quando a resposta citar
  * vitrine de destaques/catálogo ou for truncada antes de inserir o link final.
  */
-function garantirLinkCatalogoNaResposta(texto: string, urlCatalogoLoja: string): string {
+function garantirLinkCatalogoNaResposta(
+  texto: string,
+  urlCatalogoLoja: string,
+  forcarLinkVitrine = false
+): string {
   const bruto = (texto || "").trim();
   const url = (urlCatalogoLoja || "").trim();
   if (!bruto || !url) return bruto;
   if (/https?:\/\/\S+/i.test(bruto)) return bruto;
 
   const mencionaVitrineOuCatalogo =
-    /\b(?:destaques?|mais vendidos?|v[aá]rias op[çc][õo]es|outras op[çc][õo]es|todas as op[çc][õo]es|cat[aá]logo(?:\s+online|\s+completo)?)\b/i.test(
+    /\b(?:destaques?|mais vendidos?|sele[çc][ãa]o|v[aá]rias op[çc][õo]es|outras op[çc][õo]es|todas as op[çc][õo]es|cat[aá]logo(?:\s+online|\s+completo)?|temos\s+\d+\s+op[çc][õo]es)\b/i.test(
       bruto
     );
+  const contemLista = /^\s*(?:\d{1,2}\s*[\.\)\-:]|[•*-])\s+/m.test(bruto);
 
   const linhas = bruto.split(/\r?\n/);
   const ultimaLinha = (linhas[linhas.length - 1] || "").trim();
@@ -1952,7 +1967,11 @@ function garantirLinkCatalogoNaResposta(texto: string, urlCatalogoLoja: string):
       ultimaLinha
     );
 
-  if (!mencionaVitrineOuCatalogo && !(terminaSemPontuacao && ultimaLinhaPedeLink)) {
+  if (
+    !mencionaVitrineOuCatalogo &&
+    !(forcarLinkVitrine && contemLista) &&
+    !(terminaSemPontuacao && ultimaLinhaPedeLink)
+  ) {
     return bruto;
   }
 
@@ -2057,7 +2076,11 @@ function respostaContemListaOuLink(texto: string): boolean {
  * Gera um resumo falado curto e natural (<= maxChars) sem URLs ou símbolos quando a resposta
  * contiver lista numerada/marcada ou link de catálogo, mantendo o áudio objetivo no WhatsApp.
  */
-function gerarResumoFaladoCurtoTts(textoOriginal: string, maxChars = 220): string {
+function gerarResumoFaladoCurtoTts(
+  textoOriginal: string,
+  maxChars = 220,
+  ehVitrineAmpla = false
+): string {
   const bruto = (textoOriginal || "").trim();
   if (!bruto) return "";
 
@@ -2073,11 +2096,12 @@ function gerarResumoFaladoCurtoTts(textoOriginal: string, maxChars = 220): strin
 
   const ehFluxoAgendamento = /\b(?:agendar|hor[aá]rio|profissional|cabeleireira|manicure|pedicure|agenda)\b/i.test(bruto);
   const ehVitrineDestaquesOuCatalogo =
-    temLista &&
-    (temLink ||
-      /\b(?:destaques?|mais vendidos?|v[aá]rias op[çc][õo]es|outras op[çc][õo]es|todas as op[çc][õo]es|cat[aá]logo(?:\s+online|\s+completo)?|qual marca|alguma marca|objetivo espec[íi]fico)\b/i.test(
-        bruto
-      ));
+    (Boolean(ehVitrineAmpla) && (temLista || temLink)) ||
+    (temLista &&
+      (temLink ||
+        /\b(?:destaques?|mais vendidos?|sele[çc][ãa]o|v[aá]rias op[çc][õo]es|outras op[çc][õo]es|todas as op[çc][õo]es|cat[aá]logo(?:\s+online|\s+completo)?|qual marca|alguma marca|tratamento|objetivo espec[íi]fico|temos\s+\d+\s+op[çc][õo]es)\b/i.test(
+          bruto
+        )));
 
   if (ehVitrineDestaquesOuCatalogo) {
     if (ehFluxoAgendamento) {
@@ -2086,8 +2110,8 @@ function gerarResumoFaladoCurtoTts(textoOriginal: string, maxChars = 220): strin
         maxChars
       );
     }
-    const qtdFalada = qtdOpcoes === 3 ? "os três destaques" : "os destaques";
-    return `Temos várias opções disponíveis! Deixei ${qtdFalada} numerados e o link do catálogo completo logo aqui em cima. Se quiser um deles, é só falar ou digitar o número, ou me dizer qual marca ou objetivo você procura.`.slice(
+    const qtdFalada = qtdOpcoes === 3 ? "três destaques" : "os destaques";
+    return `Temos várias opções disponíveis! Deixei ${qtdFalada} numerados e o link do catálogo completo logo aqui em cima. Se quiser um deles, é só falar ou digitar o número, ou me dizer qual tratamento ou marca você procura.`.slice(
       0,
       maxChars
     );
@@ -2608,6 +2632,7 @@ async function enviarApenasAudioTtsMeta(
     textoJaPreparado?: boolean;
     chavesCandidatas?: string[];
     maxCharsAudio?: number;
+    ehVitrineAmpla?: boolean;
   }
 ): Promise<boolean> {
   const onErro: TtsErroCallback = (etapa, detalhe) =>
@@ -2616,7 +2641,11 @@ async function enviarApenasAudioTtsMeta(
   try {
     const textoCurto = opcoes?.textoJaPreparado
       ? (textoParaLer || "").trim()
-      : gerarResumoFaladoCurtoTts(textoParaLer, opcoes?.maxCharsAudio ?? 220);
+      : gerarResumoFaladoCurtoTts(
+          textoParaLer,
+          opcoes?.maxCharsAudio ?? 220,
+          Boolean(opcoes?.ehVitrineAmpla)
+        );
     const temChaves = Boolean(geminiApiKey || (opcoes?.chavesCandidatas && opcoes.chavesCandidatas.length > 0));
     if (!textoCurto || !temChaves) return false;
 
@@ -2670,6 +2699,7 @@ async function enviarRespostaComTtsMeta(
     lojaId?: string;
     chavesCandidatas?: string[];
     onTextoEnviado?: () => Promise<void> | void;
+    ehVitrineAmpla?: boolean;
   }
 ): Promise<boolean> {
   let textoEnviado = false;
@@ -2725,7 +2755,8 @@ async function enviarRespostaComTtsMeta(
           supabaseAdmin: opcoes?.supabaseAdmin,
           lojaId: opcoes?.lojaId,
           chavesCandidatas: opcoes?.chavesCandidatas,
-          maxCharsAudio: 220
+          maxCharsAudio: 220,
+          ehVitrineAmpla: opcoes?.ehVitrineAmpla
         }
       );
     }
@@ -6389,10 +6420,26 @@ async function gerarRespostaGemini(
 /**
  * Interface do item em cache do catálogo dinâmico
  */
+interface CatalogoItemIndexado {
+  nome: string;
+  categoria: string;
+  disponivel: boolean;
+  ehServico: boolean;
+  destaque: boolean;
+}
+
+interface VitrineConsultaInfo {
+  termoBusca: string;
+  totalEncontrados: number;
+  limiteModo: number;
+  ultrapassouLimite: boolean;
+}
+
 interface CatalogoCacheItem {
   timestamp: number;
   catalogoFormatado: string;
   totalProdutos: number;
+  itensIndexados: CatalogoItemIndexado[];
   dadosOperacionais: {
     origemEndereco: string;
     retiradaTexto: string;
@@ -6530,10 +6577,15 @@ async function getCatalogoLoja(
       produtosPorCategoria.get(catNome)!.push(prod);
     }
 
-    // Montar texto enxuto do Cardápio / Catálogo (RAG Dinâmico)
+    // Montar texto enxuto do Cardápio / Catálogo (RAG Dinâmico) e indexar contagem real
     const linhasCatalogo: string[] = [];
+    const itensIndexados: CatalogoItemIndexado[] = [];
     for (const [categoriaNome, listaProds] of produtosPorCategoria.entries()) {
-      linhasCatalogo.push(`\n[Categoria: ${categoriaNome}]`);
+      const disponiveisNaCategoria = listaProds.filter((p) => {
+        const ehSv = p.tipo_item === "servico" || p.requer_agendamento === true;
+        return ehSv || p.quantidade_estoque === null || p.quantidade_estoque === undefined || Number(p.quantidade_estoque) > 0;
+      }).length;
+      linhasCatalogo.push(`\n[Categoria: ${categoriaNome} (${disponiveisNaCategoria} disponíveis)]`);
       for (const p of listaProds) {
         const precoVenda = Number(p.preco_venda_varejo || 0);
         const precoPromo = Number(p.preco_promocional || 0);
@@ -6542,6 +6594,17 @@ async function getCatalogoLoja(
 
         // Diferenciação estrita: serviços (tipo_item === 'servico' ou requer_agendamento === true) NÃO possuem controle de estoque
         const ehServico = p.tipo_item === "servico" || p.requer_agendamento === true;
+        const esgotado = !ehServico && (p.quantidade_estoque !== null && p.quantidade_estoque !== undefined && Number(p.quantidade_estoque) <= 0);
+        const disponivelItem = ehServico || !esgotado;
+
+        itensIndexados.push({
+          nome: String(p.nome || ""),
+          categoria: categoriaNome,
+          disponivel: disponivelItem,
+          ehServico,
+          destaque: Boolean(p.destaque)
+        });
+
         let statusDisp = "";
         let infoServico = "";
         if (ehServico) {
@@ -6554,9 +6617,9 @@ async function getCatalogoLoja(
           statusDisp = " [SERVIÇO | Agendável]";
           infoServico = ` | Duração estimada: ${duracaoMin} min | Profissionais: ${profsTxt}`;
         } else {
-          const esgotado = (p.quantidade_estoque !== null && p.quantidade_estoque !== undefined && Number(p.quantidade_estoque) <= 0);
           statusDisp = esgotado ? " [ESGOTADO NO MOMENTO]" : " [PRODUTO | Disponível]";
         }
+        const tagDestaque = p.destaque ? " [DESTAQUE]" : "";
 
         const precoFormatado = emPromocao
           ? `R$ ${precoEfetivo.toFixed(2)} (PROMOÇÃO, era R$ ${precoVenda.toFixed(2)})`
@@ -6581,7 +6644,7 @@ async function getCatalogoLoja(
           }
         }
 
-        linhasCatalogo.push(`• ${p.nome} (ID: ${p.id}) — ${precoFormatado}${statusDisp}${infoServico}${descCurta}${variacoesTxt}`);
+        linhasCatalogo.push(`• ${p.nome} (ID: ${p.id}) — ${precoFormatado}${statusDisp}${tagDestaque}${infoServico}${descCurta}${variacoesTxt}`);
       }
     }
 
@@ -6641,6 +6704,7 @@ async function getCatalogoLoja(
       timestamp: agora,
       catalogoFormatado,
       totalProdutos: produtosRaw.length,
+      itensIndexados,
       dadosOperacionais: {
         origemEndereco,
         retiradaTexto,
@@ -6661,6 +6725,7 @@ async function getCatalogoLoja(
       timestamp: agora,
       catalogoFormatado: "Catálogo temporariamente indisponível para consulta.",
       totalProdutos: 0,
+      itensIndexados: [],
       dadosOperacionais: {
         origemEndereco: "Consulte nosso balcão",
         retiradaTexto: "Consulte balcão",
@@ -6891,6 +6956,76 @@ ${resumoEscolhidos}
 `;
 }
 
+function singularizarTermoBuscaSimples(palavra: string): string {
+  if (palavra.length <= 4) return palavra;
+  if (palavra.endsWith("oes")) return `${palavra.slice(0, -3)}ao`;
+  if (palavra.endsWith("res") || palavra.endsWith("zes")) return palavra.slice(0, -2);
+  if (palavra.endsWith("ns")) return `${palavra.slice(0, -2)}m`;
+  if (palavra.endsWith("s") && !/(?:ss|us|is)$/.test(palavra)) return palavra.slice(0, -1);
+  return palavra;
+}
+
+/**
+ * Conta quantos itens disponíveis no catálogo atendem ao termo buscado na mensagem atual,
+ * permitindo à Rubi citar a quantidade exata quando precisar exibir vitrine reduzida.
+ */
+function analisarConsultaCatalogoVitrine(
+  textoMensagem: string,
+  itensIndexados: CatalogoItemIndexado[],
+  modoVozAtivo: boolean
+): VitrineConsultaInfo | null {
+  if (!textoMensagem || !Array.isArray(itensIndexados) || itensIndexados.length === 0) return null;
+
+  const norm = textoMensagem
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+
+  if (!norm || /^\d{1,2}(?:\s*(?:,|e)\s*\d{1,2})*$/.test(norm)) return null;
+
+  const stopWords = new Set([
+    "oi", "ola", "olá", "bom", "boa", "dia", "tarde", "noite", "tudo", "bem",
+    "quero", "queria", "gostaria", "preciso", "procurando", "procuro", "busco",
+    "voces", "voce", "tem", "possui", "possuem", "vende", "vendem", "trabalha",
+    "trabalham", "quais", "qual", "quanto", "quantos", "custa", "valor", "preco",
+    "precos", "algum", "alguma", "alguns", "algumas", "opcao", "opcoes", "item",
+    "itens", "produto", "produtos", "servico", "servicos", "marca", "marcas",
+    "melhor", "melhores", "mais", "vendido", "vendidos", "destaque", "destaques",
+    "mostra", "mostrar", "ver", "passa", "manda", "lista", "listar", "para", "pra",
+    "com", "sem", "que", "uns", "umas", "um", "uma", "os", "as", "o", "a", "de",
+    "do", "da", "dos", "das", "em", "no", "na", "por", "favor", "pfv", "ai", "aqui",
+    "hoje", "amanha", "agendar", "marcar", "fazer", "comprar", "levar", "audio", "texto"
+  ]);
+
+  const tokensBrutos = norm
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 3 && !/^\d+$/.test(t) && !stopWords.has(t));
+
+  if (tokensBrutos.length === 0 || tokensBrutos.length > 4) return null;
+
+  const tokensBusca = Array.from(new Set(tokensBrutos.map(singularizarTermoBuscaSimples)));
+  const correspondentes = itensIndexados.filter((it) => {
+    if (!it.disponivel) return false;
+    const alvoNorm = `${it.nome} ${it.categoria}`
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase();
+    return tokensBusca.every((tok) => alvoNorm.includes(tok));
+  });
+
+  if (correspondentes.length === 0) return null;
+
+  const limiteModo = modoVozAtivo ? 4 : 6;
+  return {
+    termoBusca: tokensBrutos.join(" "),
+    totalEncontrados: correspondentes.length,
+    limiteModo,
+    ultrapassouLimite: correspondentes.length > limiteModo
+  };
+}
+
 /**
  * Constrói o contexto dinâmico do agente de IA alinhado à Rubi (System Instruction com RAG estruturado)
  */
@@ -6905,7 +7040,8 @@ function montarPromptAtendimento(
   clienteIdentificado?: ClienteIdentificadoContexto | null,
   preReservaAtiva?: { pedido: any; itens: any[]; agendamentos: any[] } | null,
   blocoSelecaoNumerica = "",
-  modoVozAtivo = false
+  modoVozAtivo = false,
+  vitrineDetectada: VitrineConsultaInfo | null = null
 ): string {
   // Identificar Persona do Nicho
   const configExtras = loja.configuracoes_extras || {};
@@ -6976,18 +7112,30 @@ ${preReservaAtiva.itens.filter((it: any) => it.tipo_item !== "servico").length >
 `
     : "";
 
+  const alertaVitrineAmpla = vitrineDetectada?.ultrapassouLimite
+    ? `\n- **ALERTA DE VITRINE AMPLA DETECTADA AGORA:** Para "${vitrineDetectada.termoBusca}", constam **${vitrineDetectada.totalEncontrados} opções disponíveis** no catálogo (acima do limite de ${vitrineDetectada.limiteModo}). Comece citando exatamente que temos **${vitrineDetectada.totalEncontrados} opções** disponíveis (deixando claro que os itens abaixo são apenas uma seleção de destaques), faça a pergunta de filtro (marca ou objetivo/tratamento) e encerre com o link completo ${catalogoLink}!`
+    : "";
+
   const blocoModoVitrineInteligente = modoVozAtivo
     ? `
 🔊 MODO DE ATENDIMENTO ATUAL: MODO VOZ ATIVO (LIMITE DE VITRINE = 4 ITENS)
 - **Se encontrar ATÉ 4 itens compatíveis:** Envie no texto a lista numerada completa (\`1.\` a \`4.\`) com nome, variação/volume (ou duração) e preço exato, encerrando com uma chamada curta convidando o cliente a falar ou digitar o número (ex.: *"Se quiser algum deles, pode falar ou digitar o número que eu já coloco no seu carrinho!"*).
-- **Se encontrar MAIS DE 4 itens compatíveis:** **NÃO** liste todos os produtos! Avise que há várias opções disponíveis, apresente **apenas os 3 mais vendidos/destaques** numerados (\`1.\`, \`2.\`, \`3.\`) com nome, variação/volume e preço exato, pergunte se busca alguma marca ou objetivo específico e direcione para o link oficial do catálogo online abaixo caso queira ver todas as opções detalhadamente:
-  ${catalogoLink}
+- **Se encontrar MAIS DE 4 itens compatíveis:** **NÃO** liste todos!
+  1) Cite explicitamente a quantidade total encontrada (ex.: *"Temos 11 opções de shampoos disponíveis!"*), deixando claro que os **3 itens** abaixo são apenas uma seleção de destaques/mais vendidos (nunca dê a impressão de que só existem esses 3).
+  2) Apresente **apenas os 3 mais vendidos/destaques** numerados (\`1.\`, \`2.\`, \`3.\`) com nome, variação/volume e preço exato.
+  3) Pergunte qual **marca ou objetivo/tratamento específico** o cliente procura para filtrar melhor.
+  4) Inclua obrigatoriamente no final da mensagem o link completo do catálogo online abaixo para visualizar todas as opções com foto:
+     ${catalogoLink}${alertaVitrineAmpla}
 `
     : `
 💬 MODO DE ATENDIMENTO ATUAL: MODO TEXTO ATIVO (LIMITE DE VITRINE = 6 ITENS)
 - **Se encontrar ATÉ 6 itens compatíveis:** Liste todos numerados (\`1.\`, \`2.\`, \`3.\`...) com nome, variação/volume (ou duração) e preço exato, encerrando com: *"Se quiser algum deles, pode digitar o número que eu já coloco no seu carrinho!"* (ou convite equivalente para escolher o número e dia no caso de serviços).
-- **Se encontrar MAIS DE 6 itens compatíveis:** Informe que há várias opções disponíveis, apresente uma vitrine numerada curta de **3 a 5 destaques/mais vendidos** (\`1.\`, \`2.\`, \`3.\`...) com nome, variação/volume e preço exato, faça uma pergunta objetiva de filtro (marca ou necessidade) e envie o link oficial do catálogo online da loja para visualizar todas as opções com foto:
-  ${catalogoLink}
+- **Se encontrar MAIS DE 6 itens compatíveis:**
+  1) Cite explicitamente a quantidade total encontrada (ex.: *"Temos 11 opções disponíveis!"*), deixando claro que os **3 a 5 itens** abaixo são apenas uma seleção de destaques/mais vendidos.
+  2) Apresente uma vitrine numerada curta de **3 a 5 destaques/mais vendidos** (\`1.\`, \`2.\`, \`3.\`...) com nome, variação/volume e preço exato.
+  3) Pergunte qual **marca ou objetivo/tratamento específico** o cliente procura para filtrar melhor.
+  4) Inclua obrigatoriamente no final da mensagem o link completo do catálogo online da loja para visualizar todas as opções com foto:
+     ${catalogoLink}${alertaVitrineAmpla}
 `;
 
   return `
