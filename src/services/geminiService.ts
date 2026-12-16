@@ -37,6 +37,8 @@ import {
   salvarCacheHibridoSessao,
   limparTermoBuscaComercial,
   sanitizarNomeComercialProduto,
+  tituloContemMarcaObrigatoria,
+  possuiFinalidadeOuLinhaIncompativel,
   possuiFatorOuGraduacaoContraditoria,
   ehAmostraOuMiniaturaIncompativel,
   gerarQueriesAmpliacaoComercial,
@@ -78,6 +80,7 @@ export type { FotoResultadoSerpApi, DimensoesEPesoExtraidos };
 
 export interface ProdutoSugeridoIA {
   nome: string;
+  marca?: string;
   categoria_sugerida?: string;
   subcategoria_sugerida?: string;
   preco_venda_estimado?: number;
@@ -1003,6 +1006,7 @@ REGRAS OBRIGATÓRIAS:
               .replace(/\s+/g, ' ')
               .trim();
 
+          const marcaIdentificada = String(parsed.marca || '').trim();
           let termoNucleo = String(parsed.termo_nucleo || parsed.nome || '').trim();
           let nomeIdentificado = sanitizarNomeComercialProduto(
             String(parsed.nome || termoNucleo || 'Produto Identificado').trim()
@@ -1017,6 +1021,10 @@ REGRAS OBRIGATÓRIAS:
             nomeIdentificado = anexarVolumetriaNoTermo(nomeIdentificado, volumetriaDetectada);
           }
 
+          if (marcaIdentificada && !tituloContemMarcaObrigatoria(termoNucleo, marcaIdentificada)) {
+            termoNucleo = `${marcaIdentificada} ${termoNucleo}`.trim();
+          }
+
           const termoNucleoLimpo = limparTermoBuscaComercial(termoNucleo, {
             volumetriaExplicita: volumetriaNitida ? volumetriaDetectada : undefined
           });
@@ -1024,6 +1032,9 @@ REGRAS OBRIGATÓRIAS:
             termoNucleo = sanitizarNomeComercialProduto(termoNucleoLimpo);
           } else {
             termoNucleo = sanitizarNomeComercialProduto(termoNucleo);
+          }
+          if (marcaIdentificada && !tituloContemMarcaObrigatoria(termoNucleo, marcaIdentificada)) {
+            termoNucleo = sanitizarNomeComercialProduto(`${marcaIdentificada} ${termoNucleo}`.trim());
           }
           nomeIdentificado = sanitizarNomeComercialProduto(nomeIdentificado);
 
@@ -1060,7 +1071,7 @@ REGRAS OBRIGATÓRIAS:
               const candidatosJev = await catalogJevService.buscarCandidatosReaisPorFoto({
                 termoNucleo,
                 nomeCompleto: nomeIdentificado,
-                marca: parsed.marca ? String(parsed.marca) : undefined,
+                marca: marcaIdentificada || undefined,
                 categoriaSugerida: parsed.categoria_sugerida || 'Geral',
                 segmentoLoja,
                 volumetriaNitida,
@@ -1074,14 +1085,23 @@ REGRAS OBRIGATÓRIAS:
                   ...cand,
                   nome: sanitizarNomeComercialProduto(cand.nome)
                 }))
-                .filter((cand) => nucleoEhKit || !ehOfertaKitOuMultipack(cand.nome))
+                .filter(
+                  (cand) =>
+                    (nucleoEhKit || !ehOfertaKitOuMultipack(cand.nome)) &&
+                    (!marcaIdentificada || tituloContemMarcaObrigatoria(cand.nome, marcaIdentificada)) &&
+                    !possuiFinalidadeOuLinhaIncompativel(nomeIdentificado, cand.nome)
+                )
                 .map((cand) => {
                   const dimsCand = extrairDimensoesEPesoTexto(cand.nome);
-                  const itensRadarUnitarios = nucleoEhKit
-                    ? cand.itensRadar
-                    : cand.itensRadar.filter((it) => !ehOfertaKitOuMultipack(it.titulo, it.loja));
+                  const itensRadarUnitarios = cand.itensRadar.filter(
+                    (it) =>
+                      (nucleoEhKit || !ehOfertaKitOuMultipack(it.titulo, it.loja)) &&
+                      (!marcaIdentificada || tituloContemMarcaObrigatoria(it.titulo, marcaIdentificada)) &&
+                      !possuiFinalidadeOuLinhaIncompativel(nomeIdentificado, it.titulo)
+                  );
                   return {
                     nome: cand.nome,
+                    marca: marcaIdentificada || undefined,
                     categoria_sugerida: cand.categoriaSugerida || parsed.categoria_sugerida || 'Geral',
                     preco_venda_estimado: cand.precoMediana,
                     preco_custo_estimado: calcularCustoConservadorPorRadar(
@@ -1111,6 +1131,7 @@ REGRAS OBRIGATÓRIAS:
             const principal = candidatosMapeados[0];
             return {
               duvida: true,
+              marca: marcaIdentificada || undefined,
               termo_nucleo: termoNucleo,
               volumetria_nitida: volumetriaNitida,
               nome: nomeIdentificado !== 'Produto Identificado' ? nomeIdentificado : principal.nome,
@@ -1191,6 +1212,7 @@ REGRAS OBRIGATÓRIAS:
             podeConsultarWeb
               ? pesquisarPrecosRadarUnificadoProxy({
                   nomeItem: nomeIdentificado,
+                  marca: marcaIdentificada || undefined,
                   tipoItem: tipoEfetivo,
                   volumetria: volumetriaCandidatoUnico,
                   segmento: segmentoLoja,
@@ -1244,6 +1266,7 @@ REGRAS OBRIGATÓRIAS:
 
           return {
             duvida: false,
+            marca: marcaIdentificada || undefined,
             termo_nucleo: termoNucleo,
             volumetria_nitida: volumetriaNitida || Boolean(candidatoUnico?.volumetria_nitida),
             nome: nomeIdentificado,
@@ -2336,7 +2359,7 @@ const filtrarOfertasRadarLimpas = (
   itens: ItemShoppingSerpApi[],
   nomeReferencia: string = '',
   volumetriaAlvo?: string,
-  opcoes?: { ehModaVestuario?: boolean } // 🔴 [INCLUSÃO]
+  opcoes?: { ehModaVestuario?: boolean; marcaObrigatoria?: string } // 🔴 [INCLUSÃO]
 ): ItemShoppingSerpApi[] => {
   const brutos = (Array.isArray(itens) ? itens : []).filter((it) => Number(it?.preco) > 0);
   if (brutos.length === 0) return [];
@@ -2355,6 +2378,12 @@ const filtrarOfertasRadarLimpas = (
   const compativeis = baseNacional.filter((item) => {
     const tituloItem = item?.titulo || '';
     const textoOferta = `${tituloItem} ${item?.url || ''}`;
+    if (opcoes?.marcaObrigatoria && !tituloContemMarcaObrigatoria(tituloItem, opcoes.marcaObrigatoria)) {
+      return false;
+    }
+    if (possuiFinalidadeOuLinhaIncompativel(nomeReferencia, tituloItem)) {
+      return false;
+    }
     if (ehOfertaAcessorioIncompativel(nomeReferencia, textoOferta)) {
       return false;
     }
@@ -3376,6 +3405,7 @@ const ehDominioLojaOficialMarca = (url: string, marca: string): boolean => {
 
 export const pesquisarPrecosRadarUnificadoProxy = async (params: {
   nomeItem: string;
+  marca?: string;
   tipoItem: 'produto' | 'servico';
   volumetria?: string;
   categoriaNome?: string;
@@ -3432,6 +3462,7 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     : '';
   const volumetriaEfetiva =
     volumetriaBruta && !ehVolumetriaUnidadePadrao(volumetriaBruta) ? volumetriaBruta : '';
+  const marcaObrigatoria = (params.marca || '').trim();
   const termoProdutoParaBuscaBruto = !ehServico
     ? anexarVolumetriaNoTermo(nomeItemLimpo, volumetriaEfetiva)
     : nomeItemLimpo;
@@ -3441,9 +3472,17 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       }) || termoProdutoParaBuscaBruto)
     : termoProdutoParaBuscaBruto;
   const queriesAmpliacaoProduto = !ehServico
-    ? gerarQueriesAmpliacaoComercial(termoProdutoParaBusca, volumetriaEfetiva || undefined)
+    ? gerarQueriesAmpliacaoComercial(
+        termoProdutoParaBusca,
+        volumetriaEfetiva || undefined,
+        marcaObrigatoria || undefined
+      )
     : [];
-  const queryComercialPrincipal = queriesAmpliacaoProduto[0] || termoProdutoParaBusca;
+  const queryPrincipalBase = queriesAmpliacaoProduto[0] || termoProdutoParaBusca;
+  const queryComercialPrincipal =
+    !ehServico && marcaObrigatoria && !tituloContemMarcaObrigatoria(queryPrincipalBase, marcaObrigatoria)
+      ? `${marcaObrigatoria} ${queryPrincipalBase}`.trim()
+      : queryPrincipalBase;
   const ehModaVestuario = !ehServico && ehSegmentoModaOuVestuario(segmento, especialidade);
   const termoCompactoModa = ehModaVestuario
     ? extrairTermoCompactoModaVestuario(termoProdutoParaBusca, 5)
@@ -3629,6 +3668,22 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       return [];
     }
 
+    if (marcaObrigatoria) {
+      ofertasBrutas = ofertasBrutas.filter((of) =>
+        tituloContemMarcaObrigatoria(of.titulo, marcaObrigatoria)
+      );
+      if (ofertasBrutas.length === 0) {
+        return [];
+      }
+    }
+
+    const ofertasCompativeisLinha = ofertasBrutas.filter(
+      (of) => !possuiFinalidadeOuLinhaIncompativel(nomeItemLimpo, of.titulo)
+    );
+    if (ofertasCompativeisLinha.length > 0) {
+      ofertasBrutas = ofertasCompativeisLinha;
+    }
+
     ofertasBrutas.sort(
       (a, b) =>
         a.preco - b.preco ||
@@ -3647,7 +3702,10 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       ? avaliacaoJev.aprovadas.map(({ scoreJev: _s, ...oferta }) => oferta)
       : ofertasBrutas;
 
-    return filtrarOfertasRadarLimpas(aprovadas, queryComercialPrincipal, volumetriaEfetiva, { ehModaVestuario }).slice(0, 10);
+    return filtrarOfertasRadarLimpas(aprovadas, queryComercialPrincipal, volumetriaEfetiva, {
+      ehModaVestuario,
+      marcaObrigatoria: marcaObrigatoria || undefined
+    }).slice(0, 10);
   }
 
   // =========================================================================

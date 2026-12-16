@@ -418,6 +418,13 @@ export function calcularScoreEstritoModeloJev(
       motivo: 'amostra/miniatura incompatível com embalagem padrão'
     };
   }
+  if (possuiFinalidadeOuLinhaIncompativel(originalLower, candidatoLower)) {
+    return {
+      score: 0,
+      penalizado: true,
+      motivo: 'finalidade ou linha divergente da embalagem'
+    };
+  }
 
   // 3. Sanitização do título do candidato:
   // Remove SKUs numéricos, voltagem, unidades e especificações técnicas sem penalizar o score
@@ -614,6 +621,9 @@ export function preFiltrarOfertasSerperLocalmente(
       return false;
     }
     if (ehAmostraOuMiniaturaIncompativel(termoPrincipal, oferta.titulo || '')) {
+      return false;
+    }
+    if (possuiFinalidadeOuLinhaIncompativel(termoPrincipal, oferta.titulo || '')) {
       return false;
     }
     return true;
@@ -2054,23 +2064,34 @@ export const catalogJevService = {
     const termoBruto = (params.termoNucleo || '').trim();
     if (!termoBruto) return [];
 
+    const marcaEfetiva = (params.marca || '').trim();
+    const referenciaEmbalagem = sanitizarNomeComercialProduto(
+      (params.nomeCompleto || params.termoNucleo || '').trim()
+    );
     const volExplicita =
       params.volumetriaNitida && params.volumetriaDetectada
         ? extrairVolumetriaCanonicaFoto(params.volumetriaDetectada) || params.volumetriaDetectada
         : undefined;
-    const termoNucleo =
+    let termoNucleo =
       limparTermoBuscaComercial(termoBruto, {
         maxTermos: 5,
         volumetriaExplicita: volExplicita
       }) || termoBruto;
-    const queriesAmpliacao = gerarQueriesAmpliacaoComercial(termoNucleo, volExplicita);
+    if (marcaEfetiva && !tituloContemMarcaObrigatoria(termoNucleo, marcaEfetiva)) {
+      termoNucleo = `${marcaEfetiva} ${termoNucleo}`.trim();
+    }
+    const queriesAmpliacao = gerarQueriesAmpliacaoComercial(
+      termoNucleo,
+      volExplicita,
+      marcaEfetiva || undefined
+    );
     const queryInicialFoto = queriesAmpliacao[0] || termoNucleo;
 
     // 1. Consulta real de mercado no Serper Shopping (com ampliação automática se < 4 ofertas unitárias válidas)
     let ofertasRaw = await buscarPrecosShoppingSerpApi(queryInicialFoto, params.loja, 30);
-    if (contarOfertasUnitariasValidas(ofertasRaw, termoNucleo) < 4) {
+    if (contarOfertasUnitariasValidas(ofertasRaw, termoNucleo, marcaEfetiva || undefined) < 4) {
       for (const queryExtra of queriesAmpliacao.slice(1)) {
-        if (contarOfertasUnitariasValidas(ofertasRaw, termoNucleo) >= 4) break;
+        if (contarOfertasUnitariasValidas(ofertasRaw, termoNucleo, marcaEfetiva || undefined) >= 4) break;
         const extras = await buscarPrecosShoppingSerpApi(queryExtra, params.loja, 30).catch(
           () => [] as ItemShoppingSerpApi[]
         );
@@ -2085,24 +2106,21 @@ export const catalogJevService = {
     const tokensNucleo = nucleoNorm
       .split(/\s+/)
       .filter((t) => t.length >= 3 && !['com', 'para', 'creme', 'spray', 'un', 'ml', 'gr'].includes(t));
-    const marcaNorm = normalizarSemAcentosRadar(params.marca || '');
 
-    // 2. Pré-filtro determinístico estrito (unitários, nacionais, sem kits/multipacks/acessórios)
+    // 2. Pré-filtro determinístico estrito (marca obrigatória, finalidade/linha, unitários, nacionais, sem kits/amostras)
     const candidatasUnitarias = ofertasRaw.filter((oferta) => {
       const preco = Number(oferta.preco) || 0;
       const titulo = (oferta.titulo || '').trim();
       if (preco <= 0 || !titulo) return false;
       if (ehCompraInternacional(`${titulo} ${oferta.loja || ''} ${oferta.url || ''}`)) return false;
+      if (marcaEfetiva && !tituloContemMarcaObrigatoria(titulo, marcaEfetiva)) return false;
       if (ehKitOuMultipackFoto(titulo, termoNucleo, oferta.loja)) return false;
       if (ehOfertaAcessorioIncompativel(termoNucleo, titulo)) return false;
-      if (possuiFatorOuGraduacaoContraditoria(termoNucleo, titulo)) return false;
-      if (ehAmostraOuMiniaturaIncompativel(termoNucleo, titulo)) return false;
+      if (possuiFatorOuGraduacaoContraditoria(referenciaEmbalagem, titulo)) return false;
+      if (ehAmostraOuMiniaturaIncompativel(referenciaEmbalagem, titulo)) return false;
+      if (possuiFinalidadeOuLinhaIncompativel(referenciaEmbalagem, titulo)) return false;
 
       const tituloNorm = normalizarSemAcentosRadar(titulo);
-      if (marcaNorm && marcaNorm.length >= 3 && !tituloNorm.includes(marcaNorm)) {
-        return false;
-      }
-
       if (tokensNucleo.length > 0) {
         const hits = tokensNucleo.filter((tok) => tituloNorm.includes(tok)).length;
         const minimoHits = tokensNucleo.length === 1 ? 1 : Math.min(2, tokensNucleo.length);
@@ -2150,16 +2168,18 @@ export const catalogJevService = {
       selecionadasLote.forEach((entry) => {
         questions[`c_${entry.idx}`] = {
           type: 'noul',
-          instructions: `Anúncio: "${entry.oferta.titulo}" (R$ ${entry.oferta.preco.toFixed(2)}). Trata-se de 1 (UMA) unidade avulsa real da marca/linha "${termoNucleo}"? APROVAR se marca+linha+tipo baterem mesmo com título truncado "..." omitindo fragrância/gramatura (desde que sem medida contraditória como 200ml). REPROVAR IMEDIATAMENTE (<=0.2) se for Kit, Combo, Caixa, 2+/3/4/6 un, Leve, multipack, fardo, lote ou acessório.`
+          instructions: `Anúncio: "${entry.oferta.titulo}" (R$ ${entry.oferta.preco.toFixed(2)}). Trata-se de 1 (UMA) unidade avulsa real da embalagem "${referenciaEmbalagem}"${marcaEfetiva ? ` da marca obrigatória "${marcaEfetiva}"` : ''}? APROVAR SOMENTE se pertencer à marca obrigatória e à mesma linha/finalidade (ex: Mãos e Pés, Facial, Corporal) mesmo com título truncado "...". REPROVAR IMEDIATAMENTE (<=0.2) se for de outra marca concorrente, outra linha da mesma marca (ex: Loção Ação Calmante ou Corporal quando pedido Mãos e Pés), Kit, Combo, Caixa, 2+/3/4/6 un, Leve, multipack, fardo, amostra ou acessório.`
         };
       });
 
       try {
         const resJev = await typesafeService.avaliar(
           {
+            embalagem_completa: referenciaEmbalagem,
             termo_nucleo_embalagem: termoNucleo,
+            marca_obrigatoria: marcaEfetiva || undefined,
             segmento: params.segmentoLoja || 'Varejo Geral',
-            diretriz: 'Aprovar exclusivamente vendas unitárias reais da marca/linha fotografada; bloquear kits, multipacks e acessórios.'
+            diretriz: 'Aprovar exclusivamente vendas unitárias reais da mesma marca e finalidade/linha fotografada; bloquear marcas concorrentes, linhas diferentes da mesma marca, kits, multipacks e acessórios.'
           },
           questions,
           'jev-latest',
@@ -2323,6 +2343,12 @@ export const catalogJevService = {
       if (!ehOfertaKitOuMultipack(termoNucleo) && ehOfertaKitOuMultipack(nomeLimpo)) {
         continue;
       }
+      if (marcaEfetiva && !tituloContemMarcaObrigatoria(nomeLimpo, marcaEfetiva)) {
+        continue;
+      }
+      if (possuiFinalidadeOuLinhaIncompativel(referenciaEmbalagem, nomeLimpo)) {
+        continue;
+      }
 
       const precoMedFmt = precoMediana.toFixed(2).replace('.', ',');
       const rotuloSubtipo = formatarRotuloSubtipoFoto(grupo.subtipo);
@@ -2410,6 +2436,11 @@ function extrairSubtipoComercialFoto(titulo: string): string {
     if (t.includes('spray')) return 'desodorante_spray';
     return 'desodorante';
   }
+  if (/\b(?:maos?|pes?)\b/.test(t) && (t.includes('creme') || t.includes('hidratante') || t.includes('locao'))) {
+    return 'creme_maos_pes';
+  }
+  if (t.includes('locao') && t.includes('hidratante')) return 'locao_hidratante';
+  if (t.includes('creme') && t.includes('hidratante')) return 'creme_hidratante';
   if (t.includes('hidratante')) return 'hidratante';
   if (t.includes('sabonete')) return 'sabonete';
   if (t.includes('shampoo')) return 'shampoo';
@@ -2431,6 +2462,9 @@ function formatarRotuloSubtipoFoto(subtipo: string): string {
     desodorante_aerosol: 'Desodorante Aerosol',
     desodorante_spray: 'Desodorante Spray',
     desodorante: 'Desodorante',
+    creme_maos_pes: 'Mãos e Pés',
+    locao_hidratante: 'Loção Hidratante',
+    creme_hidratante: 'Creme Hidratante',
     hidratante: 'Hidratante',
     sabonete: 'Sabonete',
     shampoo: 'Shampoo',
@@ -2444,6 +2478,106 @@ function formatarRotuloSubtipoFoto(subtipo: string): string {
     creme: 'Creme'
   };
   return mapa[subtipo] || '';
+}
+
+const BRAND_STOPWORDS = new Set([
+  'de', 'da', 'do', 'das', 'dos', 'e', 'the', 'by',
+  'lab', 'laboratorio', 'laboratorios', 'cosmeticos', 'cosmetics',
+  'brasil', 'oficial', 'linha', 'skincare', 'care'
+]);
+
+/**
+ * Exige presença da marca obrigatória no título do anúncio/foto/candidato.
+ * Trata marcas compostas (ex: "La Roche-Posay") ignorando hífens, acentos e stopwords.
+ */
+export function tituloContemMarcaObrigatoria(
+  titulo: string,
+  marca?: string
+): boolean {
+  const marcaLimpa = (marca || '').trim();
+  if (!marcaLimpa || marcaLimpa.length < 2) return true;
+
+  const marcaNorm = normalizarSemAcentosRadar(marcaLimpa)
+    .replace(/[-_/.,]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!marcaNorm) return true;
+
+  const tokensMarca = marcaNorm
+    .split(/\s+/)
+    .filter((t) => t.length >= 2 && !BRAND_STOPWORDS.has(t));
+  if (tokensMarca.length === 0) return true;
+
+  const titNorm = normalizarSemAcentosRadar(titulo)
+    .replace(/[-_/.,]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!titNorm) return false;
+
+  const palavrasTitulo = new Set(titNorm.split(/\s+/).filter(Boolean));
+  return tokensMarca.every((tok) => {
+    if (palavrasTitulo.has(tok)) return true;
+    if (tok.length >= 4 && titNorm.includes(tok)) return true;
+    return false;
+  });
+}
+
+/**
+ * Exige compatibilidade de finalidade/aplicação e sublinha explícita legível da embalagem
+ * (ex: "Mãos e Pés" rejeita "Ação Calmante Corporal", "Facial" rejeita "Corporal", "Creme" rejeita "Loção").
+ */
+export function possuiFinalidadeOuLinhaIncompativel(
+  referenciaEmbalagem: string,
+  tituloCandidato: string
+): boolean {
+  const refNorm = normalizarSemAcentosRadar(referenciaEmbalagem).replace(/[-_/]+/g, ' ');
+  const candNorm = normalizarSemAcentosRadar(tituloCandidato).replace(/[-_/]+/g, ' ');
+  if (!refNorm || !candNorm) return false;
+
+  const refMaosPes = /\b(?:maos?|pes?)\b/.test(refNorm);
+  const candTemOutraArea = /\b(?:facial|rosto|corporal|corpo|labial|labios|olhos|intimo|intima|capilar|cabelo|acao\s+calmante|terapia\s+diaria|anti[\s-]*idade|antissinais|esfoliante|limpeza)\b/.test(candNorm);
+  if (refMaosPes && !/\b(?:maos?|pes?)\b/.test(candNorm)) {
+    return true;
+  }
+
+  const refFacial = /\b(?:facial|rosto)\b/.test(refNorm) && !/\b(?:corporal|corpo)\b/.test(refNorm);
+  const refCorporal = /\b(?:corporal|corpo)\b/.test(refNorm) && !/\b(?:facial|rosto)\b/.test(refNorm);
+  if (refFacial && /\b(?:corporal|corpo)\b/.test(candNorm) && !/\b(?:facial|rosto)\b/.test(candNorm)) {
+    return true;
+  }
+  if (refCorporal && /\b(?:facial|rosto)\b/.test(candNorm) && !/\b(?:corporal|corpo)\b/.test(candNorm)) {
+    return true;
+  }
+
+  const refCreme = /\bcreme\b/.test(refNorm) && !/\blocao\b/.test(refNorm);
+  const refLocao = /\blocao\b/.test(refNorm) && !/\bcreme\b/.test(refNorm);
+  if (refCreme && /\blocao\b/.test(candNorm) && !/\bcreme\b/.test(candNorm)) {
+    return true;
+  }
+  if (refLocao && /\bcreme\b/.test(candNorm) && !/\blocao\b/.test(candNorm)) {
+    return true;
+  }
+
+  const areasEspecificas: Array<[RegExp, RegExp]> = [
+    [/\b(?:labial|labios)\b/, /\b(?:labial|labios)\b/],
+    [/\b(?:olhos|area\s+dos\s+olhos)\b/, /\bolhos\b/],
+    [/\b(?:intimo|intima)\b/, /\b(?:intimo|intima)\b/],
+    [/\b(?:capilar|cabelos?)\b/, /\b(?:capilar|cabelos?|shampoo|condicionador|mascara)\b/]
+  ];
+  for (const [rxRef, rxCand] of areasEspecificas) {
+    if (rxRef.test(refNorm) && candTemOutraArea && !rxCand.test(candNorm)) {
+      return true;
+    }
+  }
+
+  const refTemCalmante = /\b(?:acao\s+calmante|calmante|terapia\s+diaria)\b/.test(refNorm);
+  const refTemFinalidadePropria =
+    refMaosPes || refFacial || /\b(?:labial|labios|olhos|intimo|intima|capilar|desodorante|protetor)\b/.test(refNorm);
+  if (!refTemCalmante && refTemFinalidadePropria && /\b(?:acao\s+calmante|terapia\s+diaria)\b/.test(candNorm)) {
+    return true;
+  }
+
+  return false;
 }
 
 function extrairFatoresProtecaoTexto(texto: string): number[] {
@@ -2795,11 +2929,23 @@ export function limparTermoBuscaComercial(
  * 2) Ampliação 1: Marca + Linha + Volumetria (ou Marca + Linha + Tipo sem adjetivos)
  * 3) Ampliação 2: Marca + Linha + Tipo (sem volumetria) ou Marca + Linha
  */
-export function gerarQueriesAmpliacaoComercial(termo: string, volumetria?: string): string[] {
+export function gerarQueriesAmpliacaoComercial(
+  termo: string,
+  volumetria?: string,
+  marcaObrigatoria?: string
+): string[] {
   const termoPrincipal = limparTermoBuscaComercial(termo, {
     volumetriaExplicita: volumetria
   });
   if (!termoPrincipal) return [];
+
+  const marcaLimpa = (marcaObrigatoria || '').trim();
+  const garantirMarca = (q: string): string => {
+    const base = q.trim();
+    if (!base) return '';
+    if (!marcaLimpa || marcaLimpa.length < 2) return base;
+    return tituloContemMarcaObrigatoria(base, marcaLimpa) ? base : `${marcaLimpa} ${base}`.trim();
+  };
 
   const volCanonica =
     (volumetria ? extrairVolumetriaCanonicaFoto(volumetria) : undefined) ||
@@ -2825,24 +2971,24 @@ export function gerarQueriesAmpliacaoComercial(termo: string, volumetria?: strin
   const baseMarcaLinha = (marcaLinha.length > 0 ? marcaLinha : tokensSemVol).slice(0, 3);
   const tipoPrincipal = tipos[0] || '';
 
-  const candidatas = [termoPrincipal];
+  const candidatas = [garantirMarca(termoPrincipal)];
   if (volCanonica) {
-    // 2ª tentativa: mantém Marca + Linha + Volumetria (ex.: "Herbissimo Care 55g")
+    // 2ª tentativa: mantém Marca + Linha + Volumetria (ex.: "Fisiogel Mãos Pés 50g")
     if (baseMarcaLinha.length >= 2) {
-      candidatas.push(`${baseMarcaLinha.slice(0, 2).join(' ')} ${volCanonica}`.trim());
+      candidatas.push(garantirMarca(`${baseMarcaLinha.slice(0, 2).join(' ')} ${volCanonica}`.trim()));
     }
-    // 3ª tentativa: mantém Marca + Linha + Tipo principal sem volumetria/fragrância (ex.: "Herbissimo Care Desodorante")
+    // 3ª tentativa: mantém Marca + Linha + Tipo principal sem volumetria (ex.: "Fisiogel Mãos Pés Creme")
     if (tipoPrincipal) {
-      candidatas.push(`${baseMarcaLinha.slice(0, 2).join(' ')} ${tipoPrincipal}`.trim());
+      candidatas.push(garantirMarca(`${baseMarcaLinha.slice(0, 2).join(' ')} ${tipoPrincipal}`.trim()));
     } else if (baseMarcaLinha.length >= 2) {
-      candidatas.push(baseMarcaLinha.slice(0, 3).join(' ').trim());
+      candidatas.push(garantirMarca(baseMarcaLinha.slice(0, 3).join(' ').trim()));
     }
   } else {
     if (tipoPrincipal && baseMarcaLinha.length >= 1) {
-      candidatas.push(`${baseMarcaLinha.slice(0, 2).join(' ')} ${tipoPrincipal}`.trim());
+      candidatas.push(garantirMarca(`${baseMarcaLinha.slice(0, 2).join(' ')} ${tipoPrincipal}`.trim()));
     }
     if (baseMarcaLinha.length >= 2) {
-      candidatas.push(baseMarcaLinha.slice(0, 2).join(' ').trim());
+      candidatas.push(garantirMarca(baseMarcaLinha.slice(0, 2).join(' ').trim()));
     }
   }
 
@@ -2874,7 +3020,8 @@ export function mesclarOfertasUnicasSerper(
 
 export function contarOfertasUnitariasValidas(
   ofertas: ItemShoppingSerpApi[],
-  termoRef: string
+  termoRef: string,
+  marcaObrigatoria?: string
 ): number {
   if (!ofertas || ofertas.length === 0) return 0;
   const lojasValidas = new Set<string>();
@@ -2883,8 +3030,10 @@ export function contarOfertasUnitariasValidas(
     const titulo = (ofItem.titulo || '').trim();
     if (preco <= 0 || !titulo) continue;
     if (ehCompraInternacional(`${titulo} ${ofItem.loja || ''} ${ofItem.url || ''}`)) continue;
+    if (marcaObrigatoria && !tituloContemMarcaObrigatoria(titulo, marcaObrigatoria)) continue;
     if (ehKitOuMultipackFoto(titulo, termoRef, ofItem.loja)) continue;
     if (ehOfertaAcessorioIncompativel(termoRef, titulo)) continue;
+    if (possuiFinalidadeOuLinhaIncompativel(termoRef, titulo)) continue;
     lojasValidas.add((ofItem.loja || ofItem.url || titulo).trim().toLowerCase());
   }
   return lojasValidas.size;

@@ -7253,6 +7253,7 @@ export const ProdutoCadastro: React.FC = () => {
                 setAnalisandoIA(true);
                 const resultadoUnificado = await pesquisarPrecosRadarUnificadoProxy({
                   nomeItem: nomeRadarOpcao,
+                  marca: opcaoEscolhida.marca || undefined,
                   tipoItem,
                   volumetria: volumetriaOpcao,
                   categoriaNome: contextoTaxonomia.categoriaNome || opcaoEscolhida.categoria_sugerida,

@@ -8849,6 +8849,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                   setMensagemStatusIA('Consultando preços reais de mercado para a variação selecionada...');
                   const resultadoUnificado = await pesquisarPrecosRadarUnificadoProxy({
                     nomeItem: nomeHigienizado,
+                    marca: opcaoEscolhida.marca || undefined,
                     tipoItem: tipoItemAtual,
                     volumetria: volumetriaOpcao,
                     categoriaNome: contextoTaxonomia.categoriaNome || opcaoEscolhida.categoria_sugerida,

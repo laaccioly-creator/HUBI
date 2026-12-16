@@ -1,7 +1,12 @@
 import React, { useState, useEffect } from 'react';
 import { Sparkles, HelpCircle, Check, X, ArrowRight, Tag, DollarSign, Loader2, Package } from 'lucide-react';
 import { ProdutoSugeridoIA } from '../services/geminiService';
-import { buscarMiniaturaProduto, limparTermoParaBuscaGoogle } from '../services/serpApiService';
+import {
+  buscarFotosGoogleImagesSerpApi,
+  limparTermoParaBuscaGoogle,
+  obterSerpApiKey
+} from '../services/serpApiService';
+import { tituloContemMarcaObrigatoria } from '../services/catalogJevService';
 
 interface ModalDuvidaProdutoIAProps {
   isOpen: boolean;
@@ -37,30 +42,37 @@ export const ModalDuvidaProdutoIA: React.FC<ModalDuvidaProdutoIAProps> = ({
 
     let cancelado = false;
 
-    // Dispara a busca em paralelo de miniaturas oficiais distintas para cada opção/variação
+    // Prioriza a própria foto enviada pelo usuário; se ausente, busca miniatura validando estritamente a marca
     opcoes.forEach(async (opcao, idx) => {
       if (opcao.foto_url) {
         setFotosOpcoes(prev => ({ ...prev, [idx]: opcao.foto_url! }));
         return;
       }
 
+      if (fotoUrl) {
+        setFotosOpcoes(prev => ({ ...prev, [idx]: fotoUrl }));
+        return;
+      }
+
       setCarregandoFotos(prev => ({ ...prev, [idx]: true }));
       try {
-        // Constrói termo de busca específico com o diferencial da opção para trazer a foto exata da variação
-        const palavrasNome = limparTermoParaBuscaGoogle(opcao.nome).split(' ').filter(Boolean);
-        const baseNome = palavrasNome.slice(0, 2).join(' ');
-        let termoBusca = opcao.diferencial
-          ? `${baseNome} ${opcao.diferencial}`
-          : baseNome || opcao.nome;
+        const termoLimpo = limparTermoParaBuscaGoogle(opcao.nome);
+        const chaveSerper = obterSerpApiKey(loja);
+        if (!termoLimpo) return;
 
-        if (loja?.segmento) {
-          const segCurto = loja.segmento.split('/')[0].trim();
-          termoBusca = `${termoBusca} ${segCurto}`;
-        }
+        const resultados = await buscarFotosGoogleImagesSerpApi(termoLimpo, chaveSerper, {
+          lojaId: loja?.id,
+          numResultados: 8
+        });
 
-        const fotoEncontrada = await buscarMiniaturaProduto(termoBusca, loja, 8000);
-        if (!cancelado && fotoEncontrada) {
-          setFotosOpcoes(prev => ({ ...prev, [idx]: fotoEncontrada }));
+        const marcaAlvo = (opcao.marca || '').trim();
+        const fotoCompativel = resultados.find(
+          (f) => !marcaAlvo || tituloContemMarcaObrigatoria(f.titulo, marcaAlvo)
+        );
+        const urlEscolhida = fotoCompativel?.urlThumbnail || fotoCompativel?.urlOriginal;
+
+        if (!cancelado && urlEscolhida) {
+          setFotosOpcoes(prev => ({ ...prev, [idx]: urlEscolhida }));
         }
       } catch (err) {
         console.warn(`Aviso: Miniatura não obtida para opção ${idx}:`, err);
@@ -74,7 +86,7 @@ export const ModalDuvidaProdutoIA: React.FC<ModalDuvidaProdutoIAProps> = ({
     return () => {
       cancelado = true;
     };
-  }, [isOpen, opcoes, loja]);
+  }, [isOpen, opcoes, fotoUrl, loja]);
 
   if (!isOpen || !opcoes || opcoes.length === 0) return null;
 
@@ -119,9 +131,10 @@ export const ModalDuvidaProdutoIA: React.FC<ModalDuvidaProdutoIAProps> = ({
               <div
                 key={idx}
                 onClick={() => {
+                  const thumb = fotosOpcoes[idx];
                   onSelecionarOpcao({
                     ...opcao,
-                    foto_url: fotosOpcoes[idx] || opcao.foto_url
+                    foto_url: opcao.foto_url || (thumb && thumb !== fotoUrl ? thumb : undefined)
                   });
                   onClose();
                 }}
