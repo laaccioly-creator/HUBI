@@ -1124,7 +1124,8 @@ async function processarEventoWhatsApp(payload: any) {
         "\n\nSe quiser voltar para texto, toque no botão abaixo:"
       );
 
-      const geminiApiKeyEfetiva = await resolverChaveGeminiLoja(supabaseAdmin, loja);
+      const chavesTtsAtivar = await resolverChavesGeminiCandidatas(supabaseAdmin, loja);
+      const geminiApiKeyEfetiva = chavesTtsAtivar[0] || "";
       let audioConfirmacaoEnviado = false;
       if (geminiApiKeyEfetiva) {
         try {
@@ -1134,7 +1135,7 @@ async function processarEventoWhatsApp(payload: any) {
             fromCliente,
             msgVozAtivada,
             geminiApiKeyEfetiva,
-            { supabaseAdmin, lojaId: loja.id }
+            { supabaseAdmin, lojaId: loja.id, chavesCandidatas: chavesTtsAtivar }
           );
         } catch (errTtsAtivar: any) {
           console.warn("[WhatsAppWebhook] Falha no áudio ao ativar voz (texto já entregue):", errTtsAtivar?.message);
@@ -1368,6 +1369,13 @@ async function processarEventoWhatsApp(payload: any) {
       ? await buscarPreReservaAtivaSessao(supabaseAdmin, loja.id, sessaoId)
       : null;
 
+    const modoVozAtivoAtual = Boolean(respostaVozAtiva || pediuAudioNaMensagem);
+
+    const blocoSelecaoNumerica = montarBlocoSelecaoNumericaHistorico(
+      msgsHistorico,
+      textoMensagemEfetivo
+    );
+
     const systemInstructionText = montarPromptAtendimento(
       loja,
       nomeClienteEfetivo,
@@ -1377,7 +1385,9 @@ async function processarEventoWhatsApp(payload: any) {
       Boolean(audioBase64),
       configPlat?.url_publica_sistema,
       clienteIdentificado,
-      preReservaAtiva
+      preReservaAtiva,
+      blocoSelecaoNumerica,
+      modoVozAtivoAtual
     );
 
     // 13. Invocar a Google Gemini API com suporte a Function Calling (Tools), Áudio, Histórico e chave resolvida
@@ -1449,7 +1459,11 @@ async function processarEventoWhatsApp(payload: any) {
         respostaGemini,
         geminiApiKeyEfetiva,
         respostaVozAtiva,
-        { supabaseAdmin, lojaId: loja.id }
+        {
+          supabaseAdmin,
+          lojaId: loja.id,
+          chavesCandidatas: chavesGeminiCandidatas
+        }
       );
     } else if (isNovaSessao) {
       envioSucesso = await enviarMensagemInterativaBotaoMeta(
@@ -1828,18 +1842,19 @@ function rotuloProfissionalComEspecialidade(prof: {
 }
 
 /**
- * Função pura (zero tokens de LLM) que higieniza o texto para leitura curta em TTS (máx. 280 chars),
- * convertendo datas, horários e valores monetários para o padrão brasileiro natural falado.
+ * Função pura (zero tokens de LLM) que higieniza o texto para leitura curta em TTS,
+ * removendo URLs/markdown/símbolos e convertendo datas, horários e valores para fala natural.
  */
-function prepararTextoLeituraCurta(texto: string, maxChars = 420): string {
+function prepararTextoLeituraCurta(texto: string, maxChars = 280): string {
   if (!texto) return "";
 
   let limpo = texto
     .replace(/\[PRODUTOS(?:_RECOMENDADOS)?:\s*[^\]]+\]/gi, "")
-    .replace(/(?:🔗\s*)?(?:Consultar,\s*remarcar\s*ou\s*cancelar|Se preferir ver a grade completa|Veja os detalhes|Acesse aqui|Link[^:]*)\s*:\s*https?:\/\/\S+/gi, "")
+    .replace(/(?:🔗\s*)?(?:Consultar,\s*remarcar\s*ou\s*cancelar|Se preferir ver a grade completa|Confira(?: no)? cat[aá]logo|Veja(?: os)? detalhes|Veja(?: no)? cat[aá]logo|Acesse(?: o)? cat[aá]logo|Acesse aqui|Link(?:\s+do\s+cat[aá]logo)?|Cat[aá]logo(?:\s+online)?)\s*:?\s*(?:https?:\/\/|www\.)\S+/gi, "")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/https?:\/\/\S+/gi, "")
     .replace(/\bwww\.\S+/gi, "")
+    .replace(/\/catalogo\/\S+/gi, "")
     .replace(/\b(\d{4}-\d{2}-\d{2})\b/g, (m) => formatarDataBrNatural(m, true))
     .replace(/\b(\d{2}\/\d{2}\/\d{4})\b/g, (m) => formatarDataBrNatural(m, true))
     .replace(/\b(\d{1,2}):(\d{2})\b/g, (m) => formatarHoraBrVoz(m))
@@ -1852,7 +1867,7 @@ function prepararTextoLeituraCurta(texto: string, maxChars = 420): string {
     })
     .replace(/R\$\s*(\d+)/g, "$1 reais")
     .replace(/\s*\|\s*/g, ", ")
-    .replace(/[*_~`#>]/g, "")
+    .replace(/[*_~`#>[\]{}()\\/<>+=@^]/g, " ")
     .replace(/(?:^|\r?\n)\s*[-–—]\s+/g, ", ")
     .replace(/\s+[-–—]\s+/g, ", ")
     .replace(/[•▪◦]/g, ", ")
@@ -1862,7 +1877,7 @@ function prepararTextoLeituraCurta(texto: string, maxChars = 420): string {
     .replace(/,\s*,+/g, ",")
     .replace(/\s*\.\s*\./g, ".")
     .replace(/,\s*\./g, ".")
-    .replace(/^\s*,\s*/, "")
+    .replace(/^\s*[,.:;]+\s*/, "")
     .replace(/\s{2,}/g, " ")
     .trim();
 
@@ -1887,6 +1902,108 @@ function prepararTextoLeituraCurta(texto: string, maxChars = 420): string {
   }
 
   return baseResumida;
+}
+
+function respostaContemListaOuLink(texto: string): boolean {
+  if (!texto) return false;
+  if (/https?:\/\/|www\.|\/catalogo\//i.test(texto)) return true;
+  const qtdNumerados = (texto.match(/^\s*\d{1,2}\s*[\.\)\-:]\s+/gm) || []).length;
+  const qtdBullets = (texto.match(/^\s*[•*-]\s+/gm) || []).length;
+  return qtdNumerados >= 2 || qtdBullets >= 2;
+}
+
+/**
+ * Gera um resumo falado curto e natural (<= maxChars) sem URLs ou símbolos quando a resposta
+ * contiver lista numerada/marcada ou link de catálogo, mantendo o áudio objetivo no WhatsApp.
+ */
+function gerarResumoFaladoCurtoTts(textoOriginal: string, maxChars = 220): string {
+  const bruto = (textoOriginal || "").trim();
+  if (!bruto) return "";
+
+  if (!respostaContemListaOuLink(bruto)) {
+    return prepararTextoLeituraCurta(bruto, Math.min(280, Math.max(maxChars, 220)));
+  }
+
+  const temLink = /https?:\/\/|www\.|\/catalogo\//i.test(bruto);
+  const linhas = bruto.split(/\r?\n/);
+  const linhasLista = linhas.filter((l) => /^\s*(?:\d{1,2}\s*[\.\)\-:]|[•*-])\s+/.test(l));
+  const qtdOpcoes = linhasLista.length;
+  const temLista = qtdOpcoes >= 2;
+
+  const ehFluxoAgendamento = /\b(?:agendar|hor[aá]rio|profissional|cabeleireira|manicure|pedicure|agenda)\b/i.test(bruto);
+
+  const linhasAbertura: string[] = [];
+  for (const linha of linhas) {
+    const trimada = linha.trim();
+    if (!trimada) {
+      if (linhasAbertura.length > 0) break;
+      continue;
+    }
+    if (/^\s*(?:\d{1,2}\s*[\.\)\-:]|[•*-])\s+/.test(trimada)) break;
+    if (/https?:\/\/|www\.|\/catalogo\//i.test(trimada)) continue;
+    linhasAbertura.push(trimada);
+  }
+
+  const aberturaLimpa = prepararTextoLeituraCurta(linhasAbertura.join(" "), 95);
+
+    const complementaAgenda = ehFluxoAgendamento
+      ? "Enviei o resumo numerado no texto acima. Pode falar ou digitar o número e o dia que você prefere."
+      : "Enviei a lista numerada no texto acima. Pode falar ou digitar o número que eu já coloco no carrinho.";
+
+    if (!temLink && qtdOpcoes <= 4) {
+      const nomesCurto = linhasLista
+        .map((linha) => {
+          const semIndice = linha.replace(/^\s*(?:\d{1,2}\s*[\.\)\-:]|[•*-])\s+/, "").trim();
+          const antesPreco = semIndice
+            .replace(/\s*[—–\-|:]\s*R\$.*$/i, "")
+            .replace(/\s*\([^)]*R\$[^)]*\)/gi, "")
+            .replace(/R\$\s*\d+(?:[.,]\d{1,2})?/gi, "")
+            .replace(/[*_~`]/g, "")
+            .replace(/[—–|]+$/g, "")
+            .trim();
+          return prepararTextoLeituraCurta(antesPreco, 42).replace(/\.$/, "");
+        })
+        .filter((n) => n.length >= 2);
+
+      if (nomesCurto.length >= 2) {
+        const listaFalada = formatarListaNomesBr(nomesCurto);
+        const msgComNomes = ehFluxoAgendamento
+          ? `Temos ${listaFalada}. Pode me falar o número da opção e o dia que você prefere!`
+          : `Temos ${listaFalada}. Pode falar ou digitar o número que eu já coloco no seu carrinho!`;
+        if (msgComNomes.length <= maxChars) {
+          return prepararTextoLeituraCurta(msgComNomes, maxChars);
+        }
+      }
+
+      return prepararTextoLeituraCurta(complementaAgenda, maxChars);
+    }
+
+    let complementoNatural = "";
+    if (temLista && temLink) {
+      complementoNatural = ehFluxoAgendamento
+        ? `Temos várias opções! Enviei ${qtdOpcoes} destaques numerados e o link no texto acima. Pode me falar o número e o dia preferido.`
+        : `Temos várias opções disponíveis! Enviei ${qtdOpcoes} destaques numerados e o link do catálogo no texto acima. Se preferir, me diga a marca ou o número da opção!`;
+    } else if (temLista) {
+      complementoNatural = ehFluxoAgendamento
+        ? `Enviei as ${qtdOpcoes} opções numeradas no texto acima. Pode me falar o número da opção e o dia que você prefere.`
+        : `Enviei as ${qtdOpcoes} opções numeradas no texto acima. É só falar ou digitar o número que eu já coloco no seu carrinho.`;
+    } else {
+      complementoNatural = "Enviei todos os detalhes e o link aqui no texto acima.";
+    }
+
+  if (aberturaLimpa && `${aberturaLimpa} ${complementoNatural}`.length <= maxChars) {
+    return prepararTextoLeituraCurta(`${aberturaLimpa} ${complementoNatural}`, maxChars);
+  }
+
+  if (aberturaLimpa && !temLista && temLink) {
+    const semLinkText = prepararTextoLeituraCurta(bruto, maxChars - 36);
+    const combinada = semLinkText
+      ? `${semLinkText} O link está logo acima no texto.`
+      : complementoNatural;
+    return prepararTextoLeituraCurta(combinada, maxChars);
+  }
+
+  return prepararTextoLeituraCurta(complementoNatural, maxChars);
 }
 
 function respostaPrecisaComplementoTexto(textoOriginal: string, textoCurto: string): boolean {
@@ -2047,190 +2164,211 @@ type TtsErroCallback = (etapa: string, detalhe: string) => Promise<void> | void;
 async function sintetizarAudioGeminiTts(
   apiKey: string,
   textoLimpo: string,
-  onErro?: TtsErroCallback
+  onErro?: TtsErroCallback,
+  chavesCandidatas?: string[]
 ): Promise<{ bytes: Uint8Array; mimeType: string; filename: string } | null> {
   const textoFalado = (textoLimpo || "").trim();
   if (!textoFalado) return null;
 
-  const modelosTts = await obterModelosGeminiTts(apiKey);
+  const listaChaves = Array.from(
+    new Set([...(chavesCandidatas || []), apiKey].map((k) => String(k || "").trim()).filter(Boolean))
+  );
+  if (listaChaves.length === 0) return null;
+
   const errosTentativas: string[] = [];
 
-  for (const modelo of modelosTts) {
-    for (let tentativa = 1; tentativa <= 2; tentativa++) {
-      const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
-      try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(apiKey)}`;
-        const resp = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          signal: controller.signal,
-          body: JSON.stringify({
-            contents: [{ role: "user", parts: [{ text: textoFalado }] }],
-            generationConfig: {
-              responseModalities: ["AUDIO"],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: {
-                    voiceName: "Aoede"
+  for (const chaveAtual of listaChaves) {
+    const modelosTts = await obterModelosGeminiTts(chaveAtual);
+    let chaveInvalida = false;
+
+    for (const modelo of modelosTts) {
+      if (chaveInvalida) break;
+
+      for (let tentativa = 1; tentativa <= 2; tentativa++) {
+        const controller = new AbortController();
+        const timer = setTimeout(() => controller.abort(), 20000);
+        try {
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(chaveAtual)}`;
+          const resp = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            signal: controller.signal,
+            body: JSON.stringify({
+              contents: [{ role: "user", parts: [{ text: textoFalado }] }],
+              generationConfig: {
+                responseModalities: ["AUDIO"],
+                speechConfig: {
+                  voiceConfig: {
+                    prebuiltVoiceConfig: {
+                      voiceName: "Aoede"
+                    }
                   }
                 }
               }
+            })
+          });
+
+          if (!resp.ok) {
+            const errBody = await resp.text().catch(() => "");
+            const msgErro = `HTTP ${resp.status} (${modelo}#${tentativa}): ${errBody.slice(0, 180)}`;
+            errosTentativas.push(msgErro);
+            console.error("[RUBI TTS ERROR]", msgErro);
+            if (resp.status === 404) {
+              invalidarCacheModelosGemini(chaveAtual);
             }
-          })
-        });
-
-        if (!resp.ok) {
-          const errBody = await resp.text().catch(() => "");
-          const msgErro = `HTTP ${resp.status} (${modelo}#${tentativa}): ${errBody.slice(0, 180)}`;
-          errosTentativas.push(msgErro);
-          console.error("[RUBI TTS ERROR]", msgErro);
-          if (resp.status === 404) {
-            invalidarCacheModelosGemini(apiKey);
+            if (ehErroChaveGeminiInvalida(resp.status, errBody)) {
+              chaveInvalida = true;
+              break;
+            }
+            if ([429, 500, 502, 503, 504].includes(resp.status) && tentativa < 2) {
+              await new Promise((r) => setTimeout(r, 400));
+              continue;
+            }
+            break;
           }
-          if ([429, 500, 502, 503, 504].includes(resp.status) && tentativa < 2) {
-            await new Promise((r) => setTimeout(r, 400));
-            continue;
-          }
-          break;
-        }
 
-        const data = await resp.json();
-        const parts = data?.candidates?.[0]?.content?.parts || [];
-        const audioPart = parts.find((p: any) => p?.inlineData?.data);
-        const inlineData = audioPart?.inlineData;
-        if (!inlineData?.data) {
-          const msgErro = `Resposta Gemini TTS (${modelo}#${tentativa}) sem inlineData.data.`;
+          const data = await resp.json();
+          const candidate0 = data?.candidates?.[0];
+          const parts = candidate0?.content?.parts || [];
+          const audioPart = parts.find((p: any) => p?.inlineData?.data);
+          const inlineData = audioPart?.inlineData;
+          if (!inlineData?.data) {
+            const motivoAusencia =
+              candidate0?.finishReason ||
+              data?.promptFeedback?.blockReason ||
+              "sem_motivo";
+            const msgErro = `Resposta Gemini TTS (${modelo}#${tentativa}) sem inlineData.data (finishReason=${motivoAusencia}).`;
+            errosTentativas.push(msgErro);
+            console.error("[RUBI TTS ERROR]", msgErro);
+            if (tentativa < 2) {
+              await new Promise((r) => setTimeout(r, 600));
+              continue;
+            }
+            break;
+          }
+
+          const binary = atob(String(inlineData.data).replace(/\s+/g, ""));
+          const rawBytes = new Uint8Array(binary.length);
+          for (let i = 0; i < binary.length; i++) {
+            rawBytes[i] = binary.charCodeAt(i);
+          }
+
+          const mimeRaw = String(inlineData.mimeType || "audio/L16;rate=24000");
+          const mimeLower = mimeRaw.toLowerCase();
+          const mimeLimpo = mimeRaw.split(";")[0].trim().toLowerCase() || "audio/mpeg";
+
+          if (mimeLimpo === "audio/mp3" || mimeLimpo === "audio/mpeg") {
+            if (!validarAssinaturaMp3(rawBytes)) {
+              const headerHex = Array.from(rawBytes.slice(0, 4)).map((b) => b.toString(16).padStart(2, "0")).join(" ");
+              const msgErro = `MP3 direto falhou na validação (${rawBytes.length} bytes, header=${headerHex}).`;
+              errosTentativas.push(msgErro);
+              console.error("[RUBI TTS ERROR]", msgErro);
+              break;
+            }
+            return { bytes: rawBytes, mimeType: "audio/mpeg", filename: "resposta_rubi.mp3" };
+          }
+
+          if (mimeLower.includes("pcm") || mimeLower.includes("l16") || (mimeLower.includes("wav") && rawBytes.length > 44)) {
+            const ehWav = mimeLower.includes("wav") && rawBytes.length > 44;
+            const { pcmBytes, sampleRateWav } = extrairPcmDeWavOuBruto(rawBytes, ehWav);
+            const rateMatch = mimeRaw.match(/rate=(\d+)/i);
+            const sampleRateEntrada =
+              sampleRateWav || (!ehWav && rateMatch?.[1] ? parseInt(rateMatch[1], 10) : 24000);
+
+            let mp3Bytes: Uint8Array;
+            try {
+              const Mp3Encoder = (lamejs as any)?.Mp3Encoder || (lamejs as any)?.default?.Mp3Encoder;
+              if (!Mp3Encoder) {
+                const msgErro = "Mp3Encoder indisponível em @breezystack/lamejs.";
+                errosTentativas.push(msgErro);
+                console.error("[RUBI TTS ERROR]", msgErro);
+                break;
+              }
+
+              const samplesPreparados = prepararPcm16ComFadeESilencio(pcmBytes, sampleRateEntrada);
+              if (!samplesPreparados) {
+                const msgErro = `PCM vazio ou inválido (${pcmBytes.byteLength} bytes).`;
+                errosTentativas.push(msgErro);
+                console.error("[RUBI TTS ERROR]", msgErro);
+                break;
+              }
+
+              const { samples, sampleRate } = upsamplePcm16Para48kHz(samplesPreparados, sampleRateEntrada);
+              const mp3enc = new Mp3Encoder(1, sampleRate, 128);
+              const blockSize = 1152;
+              const mp3Chunks: Uint8Array[] = [];
+              const paddedBlock = new Int16Array(blockSize);
+
+              for (let i = 0; i < samples.length; i += blockSize) {
+                const slice = samples.subarray(i, i + blockSize);
+                let frameInput: Int16Array = slice;
+                if (slice.length < blockSize) {
+                  paddedBlock.fill(0);
+                  paddedBlock.set(slice, 0);
+                  frameInput = paddedBlock;
+                }
+                const buf = mp3enc.encodeBuffer(frameInput);
+                if (buf && buf.length > 0) {
+                  const chunk = ArrayBuffer.isView(buf)
+                    ? new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
+                    : new Uint8Array(buf);
+                  mp3Chunks.push(chunk);
+                }
+              }
+
+              const endBuf = mp3enc.flush();
+              if (endBuf && endBuf.length > 0) {
+                const endChunk = ArrayBuffer.isView(endBuf)
+                  ? new Uint8Array(endBuf.buffer.slice(endBuf.byteOffset, endBuf.byteOffset + endBuf.byteLength))
+                  : new Uint8Array(endBuf);
+                mp3Chunks.push(endChunk);
+              }
+
+              const totalLen = mp3Chunks.reduce((acc, c) => acc + c.length, 0);
+              mp3Bytes = new Uint8Array(totalLen);
+              let offset = 0;
+              for (const chunk of mp3Chunks) {
+                mp3Bytes.set(chunk, offset);
+                offset += chunk.length;
+              }
+            } catch (encodeErr: any) {
+              const msgErro = `Falha no encode MP3: ${encodeErr?.message || encodeErr}`;
+              errosTentativas.push(msgErro);
+              console.error("[RUBI TTS ERROR]", msgErro);
+              break;
+            }
+
+            if (!validarAssinaturaMp3(mp3Bytes)) {
+              const headerHex = Array.from(mp3Bytes.slice(0, 4)).map((b) => b.toString(16).padStart(2, "0")).join(" ");
+              const msgErro = `Validação MP3 falhou (${mp3Bytes.length} bytes, header=${headerHex}).`;
+              errosTentativas.push(msgErro);
+              console.error("[RUBI TTS ERROR]", msgErro);
+              break;
+            }
+
+            return { bytes: mp3Bytes, mimeType: "audio/mpeg", filename: "resposta_rubi.mp3" };
+          }
+
+          if (rawBytes.length <= 1000) {
+            const msgErro = `Áudio gerado curto demais (${rawBytes.length} bytes, mime=${mimeLimpo}).`;
+            errosTentativas.push(msgErro);
+            console.error("[RUBI TTS ERROR]", msgErro);
+            break;
+          }
+
+          const ext = mimeLimpo.includes("ogg") ? "ogg" : mimeLimpo.includes("aac") ? "aac" : mimeLimpo.includes("mp4") ? "m4a" : "mp3";
+          return { bytes: rawBytes, mimeType: mimeLimpo, filename: `rubi-resposta.${ext}` };
+        } catch (err: any) {
+          const msgErro = `Exceção Gemini TTS (${modelo}#${tentativa}): ${err?.message || err}`;
           errosTentativas.push(msgErro);
           console.error("[RUBI TTS ERROR]", msgErro);
           if (tentativa < 2) {
-            await new Promise((r) => setTimeout(r, 600));
+            await new Promise((r) => setTimeout(r, 400));
             continue;
           }
-          break;
+        } finally {
+          clearTimeout(timer);
         }
-
-        const binary = atob(String(inlineData.data).replace(/\s+/g, ""));
-        const rawBytes = new Uint8Array(binary.length);
-        for (let i = 0; i < binary.length; i++) {
-          rawBytes[i] = binary.charCodeAt(i);
-        }
-
-        const mimeRaw = String(inlineData.mimeType || "audio/L16;rate=24000");
-        const mimeLower = mimeRaw.toLowerCase();
-        const mimeLimpo = mimeRaw.split(";")[0].trim().toLowerCase() || "audio/mpeg";
-
-        if (mimeLimpo === "audio/mp3" || mimeLimpo === "audio/mpeg") {
-          if (!validarAssinaturaMp3(rawBytes)) {
-            const headerHex = Array.from(rawBytes.slice(0, 4)).map((b) => b.toString(16).padStart(2, "0")).join(" ");
-            const msgErro = `MP3 direto falhou na validação (${rawBytes.length} bytes, header=${headerHex}).`;
-            errosTentativas.push(msgErro);
-            console.error("[RUBI TTS ERROR]", msgErro);
-            break;
-          }
-          return { bytes: rawBytes, mimeType: "audio/mpeg", filename: "resposta_rubi.mp3" };
-        }
-
-        if (mimeLower.includes("pcm") || mimeLower.includes("l16") || (mimeLower.includes("wav") && rawBytes.length > 44)) {
-          const ehWav = mimeLower.includes("wav") && rawBytes.length > 44;
-          const { pcmBytes, sampleRateWav } = extrairPcmDeWavOuBruto(rawBytes, ehWav);
-          const rateMatch = mimeRaw.match(/rate=(\d+)/i);
-          const sampleRateEntrada =
-            sampleRateWav || (!ehWav && rateMatch?.[1] ? parseInt(rateMatch[1], 10) : 24000);
-
-          let mp3Bytes: Uint8Array;
-          try {
-            const Mp3Encoder = (lamejs as any)?.Mp3Encoder || (lamejs as any)?.default?.Mp3Encoder;
-            if (!Mp3Encoder) {
-              const msgErro = "Mp3Encoder indisponível em @breezystack/lamejs.";
-              errosTentativas.push(msgErro);
-              console.error("[RUBI TTS ERROR]", msgErro);
-              break;
-            }
-
-            const samplesPreparados = prepararPcm16ComFadeESilencio(pcmBytes, sampleRateEntrada);
-            if (!samplesPreparados) {
-              const msgErro = `PCM vazio ou inválido (${pcmBytes.byteLength} bytes).`;
-              errosTentativas.push(msgErro);
-              console.error("[RUBI TTS ERROR]", msgErro);
-              break;
-            }
-
-            const { samples, sampleRate } = upsamplePcm16Para48kHz(samplesPreparados, sampleRateEntrada);
-            const mp3enc = new Mp3Encoder(1, sampleRate, 128);
-            const blockSize = 1152;
-            const mp3Chunks: Uint8Array[] = [];
-            const paddedBlock = new Int16Array(blockSize);
-
-            for (let i = 0; i < samples.length; i += blockSize) {
-              const slice = samples.subarray(i, i + blockSize);
-              let frameInput: Int16Array = slice;
-              if (slice.length < blockSize) {
-                paddedBlock.fill(0);
-                paddedBlock.set(slice, 0);
-                frameInput = paddedBlock;
-              }
-              const buf = mp3enc.encodeBuffer(frameInput);
-              if (buf && buf.length > 0) {
-                const chunk = ArrayBuffer.isView(buf)
-                  ? new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
-                  : new Uint8Array(buf);
-                mp3Chunks.push(chunk);
-              }
-            }
-
-            const endBuf = mp3enc.flush();
-            if (endBuf && endBuf.length > 0) {
-              const endChunk = ArrayBuffer.isView(endBuf)
-                ? new Uint8Array(endBuf.buffer.slice(endBuf.byteOffset, endBuf.byteOffset + endBuf.byteLength))
-                : new Uint8Array(endBuf);
-              mp3Chunks.push(endChunk);
-            }
-
-            const totalLen = mp3Chunks.reduce((acc, c) => acc + c.length, 0);
-            mp3Bytes = new Uint8Array(totalLen);
-            let offset = 0;
-            for (const chunk of mp3Chunks) {
-              mp3Bytes.set(chunk, offset);
-              offset += chunk.length;
-            }
-          } catch (encodeErr: any) {
-            const msgErro = `Falha no encode MP3: ${encodeErr?.message || encodeErr}`;
-            errosTentativas.push(msgErro);
-            console.error("[RUBI TTS ERROR]", msgErro);
-            break;
-          }
-
-          if (!validarAssinaturaMp3(mp3Bytes)) {
-            const headerHex = Array.from(mp3Bytes.slice(0, 4)).map((b) => b.toString(16).padStart(2, "0")).join(" ");
-            const msgErro = `Validação MP3 falhou (${mp3Bytes.length} bytes, header=${headerHex}).`;
-            errosTentativas.push(msgErro);
-            console.error("[RUBI TTS ERROR]", msgErro);
-            break;
-          }
-
-          return { bytes: mp3Bytes, mimeType: "audio/mpeg", filename: "resposta_rubi.mp3" };
-        }
-
-        if (rawBytes.length <= 1000) {
-          const msgErro = `Áudio gerado curto demais (${rawBytes.length} bytes, mime=${mimeLimpo}).`;
-          errosTentativas.push(msgErro);
-          console.error("[RUBI TTS ERROR]", msgErro);
-          break;
-        }
-
-        const ext = mimeLimpo.includes("ogg") ? "ogg" : mimeLimpo.includes("aac") ? "aac" : mimeLimpo.includes("mp4") ? "m4a" : "mp3";
-        return { bytes: rawBytes, mimeType: mimeLimpo, filename: `rubi-resposta.${ext}` };
-      } catch (err: any) {
-        const msgErro = `Exceção Gemini TTS (${modelo}#${tentativa}): ${err?.message || err}`;
-        errosTentativas.push(msgErro);
-        console.error("[RUBI TTS ERROR]", msgErro);
-        if (tentativa < 2) {
-          await new Promise((r) => setTimeout(r, 400));
-          continue;
-        }
-      } finally {
-        clearTimeout(timer);
       }
     }
   }
@@ -2329,7 +2467,13 @@ async function enviarApenasAudioTtsMeta(
   destinatario: string,
   textoParaLer: string,
   geminiApiKey: string,
-  opcoes?: { supabaseAdmin?: any; lojaId?: string; textoJaPreparado?: boolean }
+  opcoes?: {
+    supabaseAdmin?: any;
+    lojaId?: string;
+    textoJaPreparado?: boolean;
+    chavesCandidatas?: string[];
+    maxCharsAudio?: number;
+  }
 ): Promise<boolean> {
   const onErro: TtsErroCallback = (etapa, detalhe) =>
     registrarErroTtsLog(opcoes?.supabaseAdmin, opcoes?.lojaId, etapa, detalhe);
@@ -2337,10 +2481,16 @@ async function enviarApenasAudioTtsMeta(
   try {
     const textoCurto = opcoes?.textoJaPreparado
       ? (textoParaLer || "").trim()
-      : prepararTextoLeituraCurta(textoParaLer, 420);
-    if (!textoCurto || !geminiApiKey) return false;
+      : gerarResumoFaladoCurtoTts(textoParaLer, opcoes?.maxCharsAudio ?? 220);
+    const temChaves = Boolean(geminiApiKey || (opcoes?.chavesCandidatas && opcoes.chavesCandidatas.length > 0));
+    if (!textoCurto || !temChaves) return false;
 
-    const audioGerado = await sintetizarAudioGeminiTts(geminiApiKey, textoCurto, onErro);
+    const audioGerado = await sintetizarAudioGeminiTts(
+      geminiApiKey,
+      textoCurto,
+      onErro,
+      opcoes?.chavesCandidatas
+    );
     if (!audioGerado) return false;
 
     const mediaId = await uploadAudioMeta(
@@ -2370,8 +2520,8 @@ async function enviarApenasAudioTtsMeta(
 }
 
 /**
- * Envia a resposta completa em texto (com botão opcional "Voltar para texto" no modo voz)
- * e, em conjunto, envia o áudio TTS correspondente (sem deixar falha de TTS impedir o texto).
+ * Envia a resposta completa em texto (preservando lista numerada, link e botão "Voltar para texto")
+ * e envia no mesmo turno o resumo falado curto em áudio TTS.
  */
 async function enviarRespostaComTtsMeta(
   metaPhoneNumberId: string,
@@ -2380,24 +2530,37 @@ async function enviarRespostaComTtsMeta(
   textoOriginal: string,
   geminiApiKey: string,
   incluirBotaoDesativarVoz = false,
-  opcoes?: { supabaseAdmin?: any; lojaId?: string }
+  opcoes?: { supabaseAdmin?: any; lojaId?: string; chavesCandidatas?: string[] }
 ): Promise<boolean> {
   let textoEnviado = false;
+  const textoTrimado = (textoOriginal || "").trim();
+  const precisaBotaoSeparado = incluirBotaoDesativarVoz && textoTrimado.length > 1024;
+  const metaLogCtx: WebhookLogCtx | undefined =
+    opcoes?.supabaseAdmin && opcoes?.lojaId
+      ? {
+          supabaseAdmin: opcoes.supabaseAdmin,
+          lojaId: opcoes.lojaId,
+          contexto: "envio_resposta_ia_meta"
+        }
+      : undefined;
+
   try {
-    textoEnviado = incluirBotaoDesativarVoz
+    textoEnviado = incluirBotaoDesativarVoz && !precisaBotaoSeparado
       ? await enviarMensagemInterativaBotaoMeta(
           metaPhoneNumberId,
           metaAccessToken,
           destinatario,
-          textoOriginal,
+          textoTrimado,
           [{ id: "rubi_desativar_voz", title: "🔇 Voltar para texto" }],
-          ""
+          "",
+          metaLogCtx
         )
       : await enviarMensagemMeta(
           metaPhoneNumberId,
           metaAccessToken,
           destinatario,
-          textoOriginal
+          textoTrimado,
+          metaLogCtx
         );
   } catch (errTxt: any) {
     console.warn("[WhatsAppWebhook] Erro ao enviar texto em enviarRespostaComTtsMeta:", errTxt?.message);
@@ -2405,20 +2568,39 @@ async function enviarRespostaComTtsMeta(
 
   let audioEnviado = false;
   try {
-    if (geminiApiKey) {
+    if (geminiApiKey || (opcoes?.chavesCandidatas && opcoes.chavesCandidatas.length > 0)) {
       audioEnviado = await enviarApenasAudioTtsMeta(
         metaPhoneNumberId,
         metaAccessToken,
         destinatario,
-        textoOriginal,
+        textoTrimado,
         geminiApiKey,
-        opcoes
+        {
+          supabaseAdmin: opcoes?.supabaseAdmin,
+          lojaId: opcoes?.lojaId,
+          chavesCandidatas: opcoes?.chavesCandidatas,
+          maxCharsAudio: 220
+        }
       );
     }
   } catch (errTts: any) {
     const detalhe = errTts?.message || String(errTts);
     console.warn("[WhatsAppWebhook] Falha ao gerar/enviar áudio TTS (texto já entregue):", detalhe);
     await registrarErroTtsLog(opcoes?.supabaseAdmin, opcoes?.lojaId, "tts_pipeline", detalhe);
+  }
+
+  if (precisaBotaoSeparado && textoEnviado) {
+    try {
+      await enviarMensagemInterativaBotaoMeta(
+        metaPhoneNumberId,
+        metaAccessToken,
+        destinatario,
+        "Se quiser voltar para texto, toque no botão abaixo:",
+        [{ id: "rubi_desativar_voz", title: "🔇 Voltar para texto" }],
+        "",
+        metaLogCtx
+      );
+    } catch (_) {}
   }
 
   return textoEnviado || audioEnviado;
@@ -2513,7 +2695,7 @@ const GEMINI_TOOLS_DECLARATIONS = [
             tipo_entrega: {
               type: "STRING",
               enum: ["entrega", "retirada"],
-              description: "Método de recebimento escolhido pelo cliente."
+              description: "Método de recebimento escolhido pelo cliente (opcional ao apenas adicionar ao carrinho/pré-reserva; assume retirada até o cliente confirmar entrega)."
             },
             endereco_entrega: {
               type: "OBJECT",
@@ -2529,7 +2711,7 @@ const GEMINI_TOOLS_DECLARATIONS = [
             forma_pagamento: {
               type: "STRING",
               enum: ["pix", "cartao_credito", "cartao_debito", "dinheiro"],
-              description: "Forma de pagamento confirmada pelo cliente."
+              description: "Forma de pagamento confirmada pelo cliente (opcional ao apenas adicionar ao carrinho/pré-reserva; assume pix até o cliente informar outra)."
             },
             troco_para: {
               type: "NUMBER",
@@ -2555,7 +2737,7 @@ const GEMINI_TOOLS_DECLARATIONS = [
               description: "Observações gerais adicionadas pelo cliente."
             }
           },
-          required: ["tipo_entrega", "forma_pagamento", "itens"]
+          required: ["itens"]
         }
       },
       {
@@ -5922,9 +6104,9 @@ async function gerarRespostaGemini(
           }
 
           if (servicosSemData.length > 0 && todosServicosConsulta.length === 0) {
-            const listaSvs = servicosSemData.map((s: any) => {
+            const listaSvs = servicosSemData.map((s: any, idx: number) => {
               const valBr = Number(s.valor || 0).toFixed(2).replace(".", ",");
-              return `• *${s.servico_nome}* (R$ ${valBr}, cerca de ${s.duracao_minutos} min)`;
+              return `${idx + 1}. *${s.servico_nome}* (R$ ${valBr}, cerca de ${s.duracao_minutos} min)`;
             });
             return `Claro! Encontrei aqui os serviços que você pediu:\n\n${listaSvs.join("\n")}\n\nPara qual dia (e turno, se preferir) você gostaria de agendar?`;
           }
@@ -6392,6 +6574,178 @@ function obterStatusExpediente(loja: any) {
 }
 
 /**
+ * Extrai a última lista numerada apresentada pela Rubi no histórico da sessão.
+ */
+function extrairUltimaListaNumeradaHistorico(
+  msgsHistorico: any[]
+): Array<{ numero: number; texto: string }> {
+  if (!Array.isArray(msgsHistorico) || msgsHistorico.length === 0) return [];
+
+  for (let i = msgsHistorico.length - 1; i >= 0; i--) {
+    const msg = msgsHistorico[i];
+    const ehModelo = msg?.origem === "model" || msg?.remetente === "ia";
+    if (!ehModelo) continue;
+
+    const conteudo = String(msg?.conteudo || "");
+    if (!conteudo.trim()) continue;
+
+    const linhas = conteudo.split(/\r?\n/);
+    const itens: Array<{ numero: number; texto: string }> = [];
+    for (const linha of linhas) {
+      const m = linha.match(/^\s*(\d{1,2})\s*[\.\)\-:]\s+(.+)$/);
+      if (!m) continue;
+      const numero = parseInt(m[1], 10);
+      const texto = m[2].trim();
+      if (Number.isFinite(numero) && numero >= 1 && texto.length >= 2) {
+        itens.push({ numero, texto });
+      }
+    }
+
+    if (
+      itens.length >= 2 ||
+      (itens.length === 1 && itens[0].numero === 1 && /r\$\s*\d+/i.test(itens[0].texto))
+    ) {
+      return itens;
+    }
+  }
+
+  return [];
+}
+
+/**
+ * Identifica números escolhidos pelo cliente na mensagem atual para seleção rápida em lista numerada.
+ */
+function extrairNumerosSelecionadosMensagem(
+  textoMensagem: string,
+  maxNumero: number
+): number[] {
+  if (!textoMensagem || maxNumero < 1) return [];
+
+  const norm = textoMensagem
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+
+  if (!norm) return [];
+
+  // Remove padrões numéricos que não representam índice de item (horários, moeda, datas, medidas)
+  const sanitizado = norm
+    .replace(/r\$\s*\d+(?:[.,]\d{1,2})?/g, " ")
+    .replace(/\b\d+\s*reais\b/g, " ")
+    .replace(/\b\d{1,2}\s*(?:h|:)\s*\d{0,2}\b/g, " ")
+    .replace(/\bas\s+\d{1,2}\b/g, " ")
+    .replace(/\b\d{1,2}\s*\/\s*\d{1,2}(?:\/\d{2,4})?\b/g, " ")
+    .replace(/\bdia\s+\d{1,2}\b/g, " ")
+    .replace(/\b\d+\s*(?:ml|l|g|kg|un|unidade|unidades|min|minutos)\b/g, " ")
+    .replace(/\b\d+\s+(?:do|da|dos|das)\s+(?=(?:item\s+|opcao\s+|numero\s+|#)?\d{1,2}\b)/g, " ");
+
+  const encontrados: number[] = [];
+  const adicionar = (n: number) => {
+    if (Number.isFinite(n) && n >= 1 && n <= maxNumero && !encontrados.includes(n)) {
+      encontrados.push(n);
+    }
+  };
+
+  const regexDigitos = /\b(\d{1,2})\b/g;
+  let mDigito: RegExpExecArray | null;
+  while ((mDigito = regexDigitos.exec(sanitizado)) !== null) {
+    adicionar(parseInt(mDigito[1], 10));
+  }
+
+  // Fallback para números/ordinais falados em áudio quando a mensagem for seleção direta
+  const mapaPalavras: Record<string, number> = {
+    um: 1, uma: 1, primeiro: 1, primeira: 1,
+    dois: 2, duas: 2, segundo: 2, segunda: 2,
+    tres: 3, terceiro: 3, terceira: 3,
+    quatro: 4, quarto: 4, quarta: 4,
+    cinco: 5, quinto: 5, quinta: 5,
+    seis: 6, sexto: 6, sexta: 6,
+    sete: 7, setimo: 7, setima: 7,
+    oito: 8, oitavo: 8, oitava: 8,
+    nove: 9, nono: 9, nona: 9,
+    dez: 10, decimo: 10, decima: 10
+  };
+
+  const regexExplicito = /\b(?:numero|opcao|item|o|a)\s+(primeiro|primeira|dois|duas|segundo|segunda|tres|terceiro|terceira|quatro|quarto|quarta|cinco|quinto|quinta|seis|sexto|sexta|sete|setimo|setima|oito|oitavo|oitava|nove|nono|nona|dez|decimo|decima)\b/g;
+  let mExp: RegExpExecArray | null;
+  while ((mExp = regexExplicito.exec(sanitizado)) !== null) {
+    const val = mapaPalavras[mExp[1]];
+    if (val) adicionar(val);
+  }
+
+  if (encontrados.length === 0) {
+    const tokens = sanitizado
+      .replace(/[,.;!?]/g, " ")
+      .split(/\s+/)
+      .filter(Boolean);
+    const stopWords = new Set([
+      "e", "o", "a", "os", "as", "do", "da", "numero", "num", "opcao", "item",
+      "quero", "queria", "coloca", "colocar", "bota", "botar", "manda", "pega",
+      "escolho", "seleciona", "adiciona", "adiciono", "poe", "pode", "ser",
+      "no", "meu", "carrinho", "pedido", "por", "favor", "pfv", "esse", "essa"
+    ]);
+    const tokensUteis = tokens.filter((t) => !stopWords.has(t));
+    if (tokensUteis.length > 0 && tokensUteis.every((t) => Boolean(mapaPalavras[t]))) {
+      for (const t of tokensUteis) {
+        adicionar(mapaPalavras[t]);
+      }
+    }
+  }
+
+  return encontrados;
+}
+
+/**
+ * Monta contexto explícito no prompt com a última lista numerada da sessão e os números selecionados.
+ */
+function montarBlocoSelecaoNumericaHistorico(
+  msgsHistorico: any[],
+  textoMensagemAtual: string
+): string {
+  const itensLista = extrairUltimaListaNumeradaHistorico(msgsHistorico);
+  if (itensLista.length === 0) return "";
+
+  const maxNumero = Math.max(...itensLista.map((it) => it.numero));
+  const selecionados = extrairNumerosSelecionadosMensagem(textoMensagemAtual, maxNumero);
+
+  const ehRespostaCurtaOuSelecao =
+    selecionados.length > 0 || textoMensagemAtual.trim().length <= 45;
+  if (!ehRespostaCurtaOuSelecao && selecionados.length === 0) {
+    return "";
+  }
+
+  const mapaListaTxt = itensLista
+    .map((it) => `  ${it.numero} -> ${it.texto}`)
+    .join("\n");
+
+  const itensSelecionados = selecionados
+    .map((n) => itensLista.find((it) => it.numero === n))
+    .filter((it): it is { numero: number; texto: string } => Boolean(it));
+
+  if (itensSelecionados.length === 0) {
+    return `
+📋 ÚLTIMA LISTA NUMERADA APRESENTADA NA SESSÃO:
+${mapaListaTxt}
+- Se o cliente escolher pelo número da lista acima, resolva diretamente o item correspondente no CATÁLOGO DINÂMICO e execute a ação adequada sem pedir para repetir o nome completo.
+`;
+  }
+
+  const resumoEscolhidos = itensSelecionados
+    .map((it) => `  • Nº ${it.numero}: ${it.texto}`)
+    .join("\n");
+
+  return `
+🎯 SELEÇÃO RÁPIDA POR NÚMERO DETECTADA NA MENSAGEM DO CLIENTE:
+- Mapeamento da última lista numerada apresentada:
+${mapaListaTxt}
+- Número(s) escolhido(s) agora pelo cliente:
+${resumoEscolhidos}
+- AÇÃO OBRIGATÓRIA AGORA: Resolva imediatamente cada número acima no "CATÁLOGO DINÂMICO DA LOJA" (NUNCA peça para o cliente repetir o nome completo!). Se forem produtos físicos disponíveis, acione \`registrar_pedido\` agora mesmo para adicioná-los ao carrinho/pré-reserva e confirme ao cliente os itens adicionados perguntando entrega/retirada, pagamento ou se deseja algo mais. Se forem serviços agendáveis, prossiga imediatamente com \`consultar_horarios_servico\` ou \`criar_agendamento_servico\`.
+`;
+}
+
+/**
  * Constrói o contexto dinâmico do agente de IA alinhado à Rubi (System Instruction com RAG estruturado)
  */
 function montarPromptAtendimento(
@@ -6403,7 +6757,9 @@ function montarPromptAtendimento(
   temAudio: boolean,
   urlPublicaSistema?: string | null,
   clienteIdentificado?: ClienteIdentificadoContexto | null,
-  preReservaAtiva?: { pedido: any; itens: any[]; agendamentos: any[] } | null
+  preReservaAtiva?: { pedido: any; itens: any[]; agendamentos: any[] } | null,
+  blocoSelecaoNumerica = "",
+  modoVozAtivo = false
 ): string {
   // Identificar Persona do Nicho
   const configExtras = loja.configuracoes_extras || {};
@@ -6474,6 +6830,20 @@ ${preReservaAtiva.itens.filter((it: any) => it.tipo_item !== "servico").length >
 `
     : "";
 
+  const blocoModoVitrineInteligente = modoVozAtivo
+    ? `
+🔊 MODO DE ATENDIMENTO ATUAL: MODO VOZ ATIVO (LIMITE DE VITRINE = 4 ITENS)
+- **Se encontrar ATÉ 4 itens compatíveis:** Envie no texto a lista numerada completa (\`1.\` a \`4.\`) com nome, variação/volume (ou duração) e preço exato, encerrando com uma chamada curta convidando o cliente a falar ou digitar o número (ex.: *"Se quiser algum deles, pode falar ou digitar o número que eu já coloco no seu carrinho!"*).
+- **Se encontrar MAIS DE 4 itens compatíveis:** **NÃO** liste todos os produtos! Avise que há várias opções disponíveis, apresente **apenas os 3 mais vendidos/destaques** numerados (\`1.\`, \`2.\`, \`3.\`) com nome, variação/volume e preço exato, pergunte se busca alguma marca ou objetivo específico e direcione para o link oficial do catálogo online abaixo caso queira ver todas as opções detalhadamente:
+  ${catalogoLink}
+`
+    : `
+💬 MODO DE ATENDIMENTO ATUAL: MODO TEXTO ATIVO (LIMITE DE VITRINE = 6 ITENS)
+- **Se encontrar ATÉ 6 itens compatíveis:** Liste todos numerados (\`1.\`, \`2.\`, \`3.\`...) com nome, variação/volume (ou duração) e preço exato, encerrando com: *"Se quiser algum deles, pode digitar o número que eu já coloco no seu carrinho!"* (ou convite equivalente para escolher o número e dia no caso de serviços).
+- **Se encontrar MAIS DE 6 itens compatíveis:** Informe que há várias opções disponíveis, apresente uma vitrine numerada curta de **3 a 5 destaques/mais vendidos** (\`1.\`, \`2.\`, \`3.\`...) com nome, variação/volume e preço exato, faça uma pergunta objetiva de filtro (marca ou necessidade) e envie o link oficial do catálogo online da loja para visualizar todas as opções com foto:
+  ${catalogoLink}
+`;
+
   return `
 Você é a **Rubi**, assistente virtual da loja **${nomeLoja}** no atendimento ao cliente pelo WhatsApp (${personaInfo.papel}).
 SEGMENTO DA LOJA: ${segmento} - ${personaInfo.diretriz}
@@ -6498,6 +6868,10 @@ ${blocoIdentificacaoCliente}
 
 ${blocoPreReservaAtiva}
 
+${blocoModoVitrineInteligente}
+
+${blocoSelecaoNumerica}
+
 CATÁLOGO DINÂMICO DA LOJA (Produtos físicos e Serviços reais cadastrados):
 ${catalogoFormatado}
 
@@ -6509,7 +6883,11 @@ ${catalogoFormatado}
    - Você SÓ PODE oferecer, detalhar ou confirmar produtos, serviços, opções, profissionais e preços que constam LITERALMENTE no "CATÁLOGO DINÂMICO DA LOJA" acima!
    - NUNCA invente itens inexistentes, horários fictícios ou valores ausentes.
    - Use rigorosamente os valores numéricos informados (se custa 16.00, informe exatamente R$ 16,00).
-   - **LISTAGEM COMPLETA SEM OMISSÕES:** Sempre que o cliente perguntar quais serviços ou opções existem em uma categoria, buscar por um termo ou pedir um serviço genérico sem especificar variante (ex.: *"quais cortes vocês têm?"*, *"quero marcar um corte"*, *"quais serviços vocês oferecem?"*), **NUNCA** presuma apenas 1 item (ex.: não assuma só Corte Masculino)! Liste **TODOS** os serviços ativos compatíveis presentes no catálogo (ex.: Corte Feminino, Corte Infantil e Corte Masculino), com seus respectivos preços, durações e profissionais disponíveis para o cliente escolher.
+   - **LISTAGEM COMPLETA DE SERVIÇOS & VITRINE INTELIGENTE DE PRODUTOS:**
+     * Para **serviços** genéricos (ex.: *"quais cortes vocês têm?"*, *"quero marcar um corte"*), **NUNCA** presuma apenas 1 item: liste as opções ativas compatíveis (respeitando o limite do modo ativo quando passar do teto e sempre usando lista numerada).
+     * Para **produtos**, aplique **OBRIGATORIAMENTE a regra de Vitrine Inteligente definida em MODO DE ATENDIMENTO ATUAL** (teto de **6 itens** no Modo Texto e **4 itens** no Modo Voz; acima do limite, mostre vitrine numerada curta com destaques/mais vendidos + pergunta de filtro + link do catálogo ${catalogoLink}).
+   - **LISTAGEM NUMERADA OBRIGATÓRIA PARA OPÇÕES:** Sempre que apresentar opções de produtos ou serviços para escolha (ex.: *"1. Nome do produto (variação/volume) — R$ XX,XX"*), use **OBRIGATORIAMENTE uma lista numerada** (\`1.\`, \`2.\`, \`3.\`...) com nome completo, variação/volume (ou duração) e preço exato. Quando listar produtos dentro do teto do modo ativo, encerre com chamada curta para ação no estilo: *"Se quiser algum deles, pode digitar ou falar o número que eu já coloco no seu carrinho!"* (no Modo Texto, pode usar *"pode digitar o número..."*; no Modo Voz, *"pode falar ou digitar o número..."*).
+   - **SELEÇÃO RÁPIDA POR NÚMERO:** Quando o cliente responder apenas com o(s) número(s) (ex.: *"2"*, *"o 1"*, *"1 e 3"*, *"quero o 2"*), localize imediatamente os itens correspondentes na última lista numerada apresentada no histórico da sessão e adicione-os ao carrinho/pré-reserva via \`registrar_pedido\` (para produtos) ou avance no agendamento (para serviços), **SEM NUNCA** pedir para o cliente digitar ou repetir o nome completo!
 
 3. DIFERENCIAÇÃO ESTRITA ENTRE SERVIÇOS E PRODUTOS:
    - **SERVIÇOS ([SERVIÇO | Agendável]):** Serviços NÃO têm controle de estoque. NUNCA diga que um serviço está "esgotado" ou "sem estoque"!
@@ -6537,10 +6915,10 @@ ${catalogoFormatado}
    - Formate horários de forma natural brasileira (ex: *"9h"*, *"9h30"*, *"14h"*).
    - Na confirmação de agendamento, use frase fluida e humana (ex: *"✅ Tudo certo! Agendei seu *Corte Masculino* com a *Netinha* para *segunda-feira, dia 7 de dezembro, às 9h*."*), seguida do \`link_confirmacao\` e encerramento cordial.
    - Use negrito com moderação para destacar nomes de itens, horários e valores (ex: *Corte Masculino*, *R$ 40,00*).
-   - Evite blocos cansativos de texto ou listas desnecessárias. Mantenha parágrafos objetivos (2 a 3 parágrafos curtos no máximo).
+   - Evite blocos cansativos de texto, mantendo parágrafos objetivos e preservando a lista numerada (\`1.\`, \`2.\`, \`3.\`) sempre que oferecer opções de produtos ou serviços.
 
 5. CONDUÇÃO DO ATENDIMENTO (FLUXO EM 2 ETAPAS COM PRÉ-RESERVA DE 5 MINUTOS):
-   - **Para Produtos (Pré-Venda):** Confirme itens/variações/quantidades -> confirme entrega ou retirada -> confirme forma de pagamento -> acione \`registrar_pedido\` (que pré-reserva o estoque por 5 minutos em \`pre_venda\`). Apresente o resumo claro com itens, quantidades e total e pergunte exatamente: *"Deseja acrescentar mais algum produto ou já posso fechar o seu pedido?"*
+   - **Para Produtos (Pré-Venda / Seleção por Número):** Assim que o cliente escolher um ou mais produtos (seja pelo nome ou pelo número da lista), acione imediatamente \`registrar_pedido\` para adicioná-los ao carrinho/pré-reserva de 5 minutos em \`pre_venda\` (não precisa esperar o endereço ou forma de pagamento para colocar no carrinho). Em seguida, confirme os itens adicionados com subtotal/total e solicite o que faltar (retirada ou entrega com endereço, e forma de pagamento) ou pergunte exatamente: *"Deseja acrescentar mais algum produto ou já posso fechar o seu pedido?"*
    - **Para Serviços (Pré-Marcação):** Entenda TODOS os serviços pedidos -> consulte a disponibilidade em \`consultar_horarios_servico\` -> ao receber o horário (mesmo sem preferência de profissional), acione \`criar_agendamento_servico\` (que cria a pré-reserva de 5 minutos em \`pre_agendado\`). Quando todos os serviços forem na mesma data, cite a data **uma única vez** na frase de abertura (*"Deixei pré-reservado para você por 5 minutos para segunda-feira, dia 7 de dezembro:"*) e omita a data dentro de cada item (*"• CORTE MASCULINO com Martinha — às 9h"*), encerrando com: *"Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?"*
    - **Adição de Novos Itens:** Se o cliente pedir novos itens ou procedimentos, chame novamente \`registrar_pedido\` / \`criar_agendamento_servico\` para somar à mesma pré-reserva (renovando os 5 minutos), apresente o resumo consolidado atualizado (sem repetir a data por linha) e repita a pergunta de encerramento.
    - **Efetivação Definitiva na Confirmação:** SOMENTE quando o cliente confirmar o encerramento (*"não"*, *"só isso"*, *"pode confirmar"*, *"pode marcar"*, *"pode fechar"*, *"confirma"*, *"fechado"*), acione \`confirmar_fechamento_whatsapp\`. Se \`comprovante_automatico_enviado\` for \`true\`, responda em apenas 1–2 frases curtas sem repetir a lista de serviços nem o link (pois o comprovante completo já foi enviado acima). Caso contrário, envie o resumo com a data agrupada uma única vez e o **1 único \`link_confirmacao\`**.
