@@ -10,7 +10,7 @@ import {
   AppEntrega,
   Transportadora
 } from '../types/shipping';
-import { Loja, Pedido, FormaEntrega } from '../types';
+import { Loja, Pedido, FormaEntrega, ConfiguracoesExtrasLoja } from '../types';
 import { UberDirectService } from './uberDirectService';
 import { MelhorEnvioService } from './melhorEnvioService';
 import { isUuidValido } from './syncService';
@@ -18,11 +18,258 @@ import {
   normalizarTexto,
   calcularDistanciaEstimadaUrbanaKm,
   coordenadasValidas,
-  obterCoordenadasPorCepOuEndereco
+  obterCoordenadasPorCepOuEndereco,
+  CoordenadasGeo
 } from '../utils/geoUtils';
 import { EstoquePedidoService, STATUS_QUE_BAIXAM_ESTOQUE } from './estoquePedidoService';
 
+export const RAIO_MAXIMO_PADRAO_FRETE_PROPRIO_KM = 5;
+
+export type ConfiguracoesExtrasShippingCompat =
+  | (ConfiguracoesExtrasLoja & {
+      shipping?: { frete_proprio_raio_maximo_km?: number | string | null };
+    })
+  | Record<string, unknown>;
+
 export class ShippingOrchestrator {
+  public static resolverRaioMaximoFreteProprioKm(
+    config?: { frete_proprio_raio_maximo_km?: number | string | null } | null,
+    configuracoesExtras?: ConfiguracoesExtrasShippingCompat | null
+  ): number {
+    const direto = config?.frete_proprio_raio_maximo_km;
+    if (direto !== null && direto !== undefined && String(direto).trim() !== '') {
+      const num = Number(String(direto).replace(',', '.'));
+      if (Number.isFinite(num) && num >= 0) {
+        return num;
+      }
+    }
+
+    const extraRaio = (
+      configuracoesExtras as { shipping?: { frete_proprio_raio_maximo_km?: number | string | null } } | null | undefined
+    )?.shipping?.frete_proprio_raio_maximo_km;
+    if (extraRaio !== null && extraRaio !== undefined && String(extraRaio).trim() !== '') {
+      const numExtra = Number(String(extraRaio).replace(',', '.'));
+      if (Number.isFinite(numExtra) && numExtra >= 0) {
+        return numExtra;
+      }
+    }
+
+    return RAIO_MAXIMO_PADRAO_FRETE_PROPRIO_KM;
+  }
+
+  public static async sincronizarRaioECoordenadasOrigem(
+    lojaId: string,
+    opcoes?: {
+      raioFallback?: number | null;
+      origemFallback?: {
+        cep?: string | null;
+        logradouro?: string | null;
+        numero?: string | null;
+        bairro?: string | null;
+        cidade?: string | null;
+        uf?: string | null;
+      };
+    }
+  ): Promise<{
+    frete_proprio_raio_maximo_km?: number;
+    origem_latitude?: number;
+    origem_longitude?: number;
+  } | null> {
+    if (!lojaId) return null;
+
+    try {
+      const { data: row } = await supabase
+        .from('loja_shipping_configs')
+        .select('id, frete_proprio_raio_maximo_km, origem_cep, origem_logradouro, origem_numero, origem_bairro, origem_cidade, origem_uf, origem_latitude, origem_longitude')
+        .eq('loja_id', lojaId)
+        .maybeSingle();
+
+      if (!row?.id) return null;
+
+      const updates: {
+        frete_proprio_raio_maximo_km?: number;
+        origem_latitude?: number;
+        origem_longitude?: number;
+      } = {};
+
+      if (row.frete_proprio_raio_maximo_km == null) {
+        const fallback = opcoes?.raioFallback;
+        updates.frete_proprio_raio_maximo_km =
+          fallback != null && Number.isFinite(fallback) && fallback > 0
+            ? fallback
+            : RAIO_MAXIMO_PADRAO_FRETE_PROPRIO_KM;
+      }
+
+      if (!coordenadasValidas(row.origem_latitude, row.origem_longitude)) {
+        const cep = (row.origem_cep || opcoes?.origemFallback?.cep || '').replace(/\D/g, '').slice(0, 8);
+        const logradouro = row.origem_logradouro || opcoes?.origemFallback?.logradouro || '';
+        const numero = row.origem_numero || opcoes?.origemFallback?.numero || '';
+        const bairro = row.origem_bairro || opcoes?.origemFallback?.bairro || '';
+        const cidade = row.origem_cidade || opcoes?.origemFallback?.cidade || '';
+        const uf = (row.origem_uf || opcoes?.origemFallback?.uf || '').toUpperCase().trim();
+
+        if (cep || logradouro || cidade) {
+          const linhaOrigem = [logradouro, numero, bairro, cidade, uf, cep].filter(Boolean).join(', ');
+          const coords = await obterCoordenadasPorCepOuEndereco(cep, linhaOrigem, {
+            logradouro,
+            numero,
+            bairro,
+            cidade,
+            uf
+          });
+          if (coords) {
+            updates.origem_latitude = coords.latitude;
+            updates.origem_longitude = coords.longitude;
+          }
+        }
+      }
+
+      if (Object.keys(updates).length > 0) {
+        await supabase
+          .from('loja_shipping_configs')
+          .update({
+            ...updates,
+            atualizado_em: new Date().toISOString()
+          })
+          .eq('loja_id', lojaId);
+      }
+
+      return updates;
+    } catch {
+      return null;
+    }
+  }
+
+  public static async validarElegibilidadeFreteProprio(params: {
+    config: LojaShippingConfig;
+    destino: {
+      cep?: string | null;
+      logradouro?: string | null;
+      numero?: string | null;
+      bairro?: string | null;
+      cidade?: string | null;
+      uf?: string | null;
+      latitude?: number | null;
+      longitude?: number | null;
+    } | null;
+    configuracoesExtras?: ConfiguracoesExtrasShippingCompat | null;
+  }): Promise<{ elegivel: boolean; distanciaKm: number | null; raioMaximoKm: number }> {
+    const { config, destino } = params;
+    let configuracoesExtras = params.configuracoesExtras;
+
+    if (
+      config.frete_proprio_raio_maximo_km == null &&
+      configuracoesExtras === undefined &&
+      isUuidValido(config.loja_id)
+    ) {
+      try {
+        const { data: lojaRow } = await supabase
+          .from('lojas')
+          .select('configuracoes_extras')
+          .eq('id', config.loja_id)
+          .maybeSingle();
+        configuracoesExtras = (lojaRow?.configuracoes_extras as Record<string, unknown> | null) ?? null;
+      } catch {
+        configuracoesExtras = null;
+      }
+    }
+
+    const raioMaximoKm = this.resolverRaioMaximoFreteProprioKm(config, configuracoesExtras);
+    const ufOrigem = (config.origem_uf || '').toUpperCase().trim();
+    const ufDestino = (destino?.uf || '').toUpperCase().trim();
+    if (ufOrigem && ufDestino && ufOrigem !== ufDestino) {
+      return { elegivel: false, distanciaKm: null, raioMaximoKm };
+    }
+
+    if (raioMaximoKm <= 0) {
+      return { elegivel: true, distanciaKm: null, raioMaximoKm: 0 };
+    }
+
+    if (!destino) {
+      return { elegivel: false, distanciaKm: null, raioMaximoKm };
+    }
+
+    let origLat = Number(config.origem_latitude);
+    let origLng = Number(config.origem_longitude);
+    let destLat = Number(destino.latitude);
+    let destLng = Number(destino.longitude);
+
+    const precisaGeoOrigem = !coordenadasValidas(origLat, origLng);
+    const precisaGeoDestino = !coordenadasValidas(destLat, destLng);
+
+    let coordsOrigem: CoordenadasGeo | null = null;
+    let coordsDestino: CoordenadasGeo | null = null;
+
+    if (precisaGeoOrigem || precisaGeoDestino) {
+      const cepOrigemLimpo = (config.origem_cep || '').replace(/\D/g, '').slice(0, 8);
+      const cepDestinoLimpo = (destino.cep || '').replace(/\D/g, '').slice(0, 8);
+      const enderecoOrigemLinha = [
+        config.origem_logradouro,
+        config.origem_numero,
+        config.origem_bairro,
+        config.origem_cidade,
+        config.origem_uf,
+        cepOrigemLimpo
+      ].filter(Boolean).join(', ');
+      const enderecoDestinoLinha = [
+        destino.logradouro,
+        destino.numero,
+        destino.bairro,
+        destino.cidade,
+        destino.uf,
+        cepDestinoLimpo
+      ].filter(Boolean).join(', ');
+
+      [coordsOrigem, coordsDestino] = await Promise.all([
+        precisaGeoOrigem
+          ? obterCoordenadasPorCepOuEndereco(cepOrigemLimpo, enderecoOrigemLinha, {
+              logradouro: config.origem_logradouro,
+              numero: config.origem_numero,
+              bairro: config.origem_bairro,
+              cidade: config.origem_cidade,
+              uf: config.origem_uf
+            })
+          : Promise.resolve(null),
+        precisaGeoDestino
+          ? obterCoordenadasPorCepOuEndereco(cepDestinoLimpo, enderecoDestinoLinha, {
+              logradouro: destino.logradouro,
+              numero: destino.numero,
+              bairro: destino.bairro,
+              cidade: destino.cidade,
+              uf: destino.uf
+            })
+          : Promise.resolve(null)
+      ]);
+
+      if (coordsOrigem) {
+        origLat = coordsOrigem.latitude;
+        origLng = coordsOrigem.longitude;
+      }
+      if (coordsDestino) {
+        destLat = coordsDestino.latitude;
+        destLng = coordsDestino.longitude;
+      }
+    }
+
+    if (!coordenadasValidas(origLat, origLng) || !coordenadasValidas(destLat, destLng)) {
+      return { elegivel: false, distanciaKm: null, raioMaximoKm };
+    }
+
+    const cidadeOrigemNorm = normalizarTexto(config.origem_cidade);
+    const cidadeDestinoNorm = normalizarTexto(destino.cidade);
+    const mesmaCidade = Boolean(cidadeOrigemNorm && cidadeDestinoNorm && cidadeOrigemNorm === cidadeDestinoNorm);
+    if (mesmaCidade && (coordsOrigem?.precisao === 'cidade' || coordsDestino?.precisao === 'cidade')) {
+      return { elegivel: false, distanciaKm: null, raioMaximoKm };
+    }
+
+    const distanciaKm = calcularDistanciaEstimadaUrbanaKm(origLat, origLng, destLat, destLng);
+    return {
+      elegivel: distanciaKm <= raioMaximoKm,
+      distanciaKm: Number(distanciaKm.toFixed(2)),
+      raioMaximoKm
+    };
+  }
+
   private static async garantirBaixaEstoqueSeNecessario(
     pedidoId: string,
     lojaId?: string | null,
@@ -57,13 +304,29 @@ export class ShippingOrchestrator {
           .maybeSingle(),
         supabase
           .from('lojas')
-          .select('id, retirada_loja_ativa, frete_gratis_ativo, frete_gratis_valor_minimo, endereco_cep, endereco_logradouro, endereco_numero, endereco_bairro, endereco_cidade, endereco_estado')
+          .select('id, retirada_loja_ativa, frete_gratis_ativo, frete_gratis_valor_minimo, endereco_cep, endereco_logradouro, endereco_numero, endereco_bairro, endereco_cidade, endereco_estado, configuracoes_extras')
           .eq('id', lojaId)
           .maybeSingle()
       ]);
 
       const dadosShipping = resShipping.data as LojaShippingConfig | null;
-      const dadosLoja = resLoja.data;
+      const dadosLoja = resLoja.data as (Record<string, unknown> & {
+        retirada_loja_ativa?: boolean | null;
+        frete_gratis_ativo?: boolean | null;
+        frete_gratis_valor_minimo?: number | null;
+        endereco_cep?: string | null;
+        endereco_logradouro?: string | null;
+        endereco_numero?: string | null;
+        endereco_bairro?: string | null;
+        endereco_cidade?: string | null;
+        endereco_estado?: string | null;
+        configuracoes_extras?: Record<string, unknown> | null;
+      }) | null;
+
+      const freteProprioRaioMaximoKm = this.resolverRaioMaximoFreteProprioKm(
+        dadosShipping,
+        dadosLoja?.configuracoes_extras
+      );
 
       // Prioridade absoluta para as configurações especializadas de envio (loja_shipping_configs), com fallback para lojas
       const freteGratisAtivo = dadosShipping?.frete_gratis_ativo !== undefined && dadosShipping?.frete_gratis_ativo !== null
@@ -89,6 +352,13 @@ export class ShippingOrchestrator {
       if (dadosShipping) {
         return {
           ...dadosShipping,
+          origem_cep: dadosShipping.origem_cep || dadosLoja?.endereco_cep || '',
+          origem_logradouro: dadosShipping.origem_logradouro || dadosLoja?.endereco_logradouro || '',
+          origem_numero: dadosShipping.origem_numero || dadosLoja?.endereco_numero || '',
+          origem_bairro: dadosShipping.origem_bairro || dadosLoja?.endereco_bairro || '',
+          origem_cidade: dadosShipping.origem_cidade || dadosLoja?.endereco_cidade || '',
+          origem_uf: dadosShipping.origem_uf || dadosLoja?.endereco_estado || '',
+          frete_proprio_raio_maximo_km: freteProprioRaioMaximoKm,
           retirada_loja_ativa: retiradaAtiva,
           retirada_balcao_ativa: retiradaAtiva,
           permite_retirada_loja: retiradaAtiva,
@@ -124,6 +394,7 @@ export class ShippingOrchestrator {
           retirada_loja_ativa: retiradaAtiva,
           frete_gratis_ativo: freteGratisAtivo,
           frete_gratis_valor_minimo: freteGratisValorMinimo,
+          frete_proprio_raio_maximo_km: freteProprioRaioMaximoKm,
           limite_declaracao_conteudo: 1000.00
         };
       }
@@ -178,8 +449,20 @@ export class ShippingOrchestrator {
       }
     }
 
+    const raioNormalizado = (() => {
+      const raw = config.frete_proprio_raio_maximo_km;
+      if (raw !== undefined && raw !== null && Number.isFinite(Number(raw)) && Number(raw) >= 0) {
+        return Number(raw);
+      }
+      if (config.frete_proprio_ativo === true || raw !== undefined) {
+        return RAIO_MAXIMO_PADRAO_FRETE_PROPRIO_KM;
+      }
+      return undefined;
+    })();
+
     const payload: Record<string, unknown> = {
       ...config,
+      ...(raioNormalizado !== undefined ? { frete_proprio_raio_maximo_km: raioNormalizado } : {}),
       ...(origemLatResolvida !== null && origemLngResolvida !== null
         ? {
             origem_latitude: origemLatResolvida,
@@ -609,6 +892,8 @@ export class ShippingOrchestrator {
 
     const precisaGeoOrigem = !coordenadasValidas(origLat, origLng);
     const precisaGeoDestino = !coordenadasValidas(destLat, destLng);
+    let precisaoOrigem: CoordenadasGeo['precisao'] | undefined;
+    let precisaoDestino: CoordenadasGeo['precisao'] | undefined;
 
     if ((config?.uber_ativo === true || config?.frete_proprio_ativo === true) && (precisaGeoOrigem || precisaGeoDestino)) {
       const [coordsOrigem, coordsDestino] = await Promise.all([
@@ -634,10 +919,12 @@ export class ShippingOrchestrator {
       if (coordsOrigem) {
         origLat = coordsOrigem.latitude;
         origLng = coordsOrigem.longitude;
+        precisaoOrigem = coordsOrigem.precisao;
       }
       if (coordsDestino) {
         destLat = coordsDestino.latitude;
         destLng = coordsDestino.longitude;
+        precisaoDestino = coordsDestino.precisao;
       }
     }
 
@@ -724,13 +1011,36 @@ export class ShippingOrchestrator {
       const ufDestino = (destino_uf || '').toUpperCase().trim();
       const outroEstado = Boolean(ufOrigem && ufDestino && ufOrigem !== ufDestino);
 
-      const raioMaximoRaw = (configComCoordenadas as { frete_proprio_raio_maximo_km?: number | string | null })?.frete_proprio_raio_maximo_km;
-      const raioMaximo = raioMaximoRaw != null && raioMaximoRaw !== '' ? Number(raioMaximoRaw) : 0;
+      let configuracoesExtrasLoja: Record<string, unknown> | null = null;
+      if (
+        configComCoordenadas.frete_proprio_raio_maximo_km == null &&
+        isUuidValido(configComCoordenadas.loja_id)
+      ) {
+        try {
+          const { data: lojaRow } = await supabase
+            .from('lojas')
+            .select('configuracoes_extras')
+            .eq('id', configComCoordenadas.loja_id)
+            .maybeSingle();
+          configuracoesExtrasLoja = (lojaRow?.configuracoes_extras as Record<string, unknown> | null) ?? null;
+        } catch {
+          configuracoesExtrasLoja = null;
+        }
+      }
+
+      const raioMaximo = this.resolverRaioMaximoFreteProprioKm(configComCoordenadas, configuracoesExtrasLoja);
       let foraDoRaio = false;
+      let distanciaEstimadaKm: number | null = null;
 
       if (raioMaximo > 0) {
-        if (origLatResolvida && origLngResolvida && destLatResolvida && destLngResolvida) {
-          const distanciaEstimadaKm = calcularDistanciaEstimadaUrbanaKm(
+        const cidadeOrigemCheck = normalizarTexto(configComCoordenadas?.origem_cidade);
+        const cidadeDestinoCheck = normalizarTexto(destino_cidade);
+        const mesmaCidade = Boolean(cidadeOrigemCheck && cidadeDestinoCheck && cidadeOrigemCheck === cidadeDestinoCheck);
+        const precisaoInsuficiente =
+          mesmaCidade && (precisaoOrigem === 'cidade' || precisaoDestino === 'cidade');
+
+        if (!precisaoInsuficiente && origLatResolvida && origLngResolvida && destLatResolvida && destLngResolvida) {
+          distanciaEstimadaKm = calcularDistanciaEstimadaUrbanaKm(
             origLatResolvida,
             origLngResolvida,
             destLatResolvida,
@@ -740,7 +1050,7 @@ export class ShippingOrchestrator {
             foraDoRaio = true;
           }
         } else {
-          // Raio máximo ativo (> 0), mas sem confirmação geográfica de origem e destino -> indisponível
+          // Raio máximo ativo (> 0), mas sem confirmação geográfica precisa de origem e destino -> indisponível
           foraDoRaio = true;
         }
       }
@@ -767,7 +1077,8 @@ export class ShippingOrchestrator {
           prazo_estimado_texto: prazoFreteProprio,
           icone_tipo: 'loja',
           permite_edicao_valor: ehManual,
-          tipo_cobranca: (tipoCobranca === 'bairro' ? 'fixo' : tipoCobranca) as 'fixo' | 'manual' | 'gratis'
+          tipo_cobranca: (tipoCobranca === 'bairro' ? 'fixo' : tipoCobranca) as 'fixo' | 'manual' | 'gratis',
+          distancia_km: distanciaEstimadaKm != null ? Number(distanciaEstimadaKm.toFixed(2)) : null
         });
       }
     }

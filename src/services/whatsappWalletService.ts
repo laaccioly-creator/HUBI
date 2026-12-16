@@ -403,36 +403,9 @@ export const whatsappWalletService = {
         };
       }
 
-      // Passo 2 (Meta Própria): sem validação de bônus de 7 dias nem exigência de saldo na carteira
-      if (!possuiCredenciaisMetaProprias(params.loja)) {
-        // Passo 3 (Canal Compartilhado Rubi): pré-checagem leve em memória quando saldo zerado fora da janela de 24h
-        const temSaldoEmMemoria = params.loja.whatsapp_saldo !== undefined && params.loja.whatsapp_saldo !== null;
-        const saldoEmMemoria = Number(params.loja.whatsapp_saldo ?? 0);
-
-        if (temSaldoEmMemoria && saldoEmMemoria <= 0) {
-          try {
-            const janela24hAtiva = await verificarJanela24hClienteAtiva({
-              lojaId: params.lojaId,
-              clienteId: params.clienteId,
-              pedidoId: params.pedidoId,
-              telefoneNormalizado: fone,
-            });
-
-            if (!janela24hAtiva) {
-              return {
-                sucesso: true,
-                modoEnvio: 'manual_link',
-                custoAplicado: 0,
-                saldoAtual: saldoEmMemoria,
-                manualUrl: manualUrlPadrao,
-                motivoFallback: 'Saldo insuficiente na carteira pré-paga de WhatsApp.',
-              };
-            }
-          } catch {
-            // Em caso de falha na pré-checagem leve, segue para avaliação segura
-          }
-        }
-      }
+      // Passo 2/3: Não retornar manual_link prematuramente no frontend, pois consultas públicas/parciais
+      // (como SELECT_LOJA_PUBLICO) omitem meta_phone_number_id e meta_access_token por segurança.
+      // A decisão entre Meta Própria, Janela 24h e Carteira Pré-Paga ocorre com autoridade na Edge Function.
     }
 
     try {
@@ -463,8 +436,8 @@ export const whatsappWalletService = {
 
       if (!error && data && data.modoEnvio) {
         const motivoResolvido =
-          data.motivo === 'erro_meta_api' && data.detalheErro
-            ? `erro_meta_api: ${data.detalheErro}`
+          (data.motivo === 'erro_meta_api' || data.motivo === 'erro_meta_propria') && data.detalheErro
+            ? `${data.motivo}: ${data.detalheErro}`
             : data.motivoFallback ?? data.motivo ?? null;
         return {
           ...data,

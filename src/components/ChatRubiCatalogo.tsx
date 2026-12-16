@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import {
   Sparkles,
   Send,
@@ -52,7 +52,12 @@ interface ChatRubiCatalogoProps {
   mensagemExterna?: { id: number; texto: string; produto?: Produto } | null;
   abertoExterno?: boolean;
   onFecharExterno?: () => void;
+  ocultarBotaoFlutuante?: boolean;
 }
+
+const RUBI_FAB_POS_STORAGE_KEY = 'hubi_rubi_fab_pos_v1';
+const RUBI_FAB_MARGEM_PX = 12;
+const RUBI_FAB_DRAG_THRESHOLD_PX = 6;
 
 const formatarNegrito = (texto: string) => {
   const partes = texto.split(/(\*\*[^*]+\*\*)/g);
@@ -124,7 +129,8 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   corTema = '#10b981',
   mensagemExterna,
   abertoExterno,
-  onFecharExterno
+  onFecharExterno,
+  ocultarBotaoFlutuante = false
 }) => {
   const { isDark } = useTheme();
   const [aberto, setAberto] = useState<boolean>(false);
@@ -200,6 +206,136 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   const [toastNotificacao, setToastNotificacao] = useState<string | null>(null);
 
   const endRef = useRef<HTMLDivElement>(null);
+
+  const [posicaoBotao, setPosicaoBotao] = useState<{ x: number; y: number } | null>(() => {
+    try {
+      const salvo = sessionStorage.getItem(RUBI_FAB_POS_STORAGE_KEY);
+      if (!salvo) return null;
+      const parsed = JSON.parse(salvo);
+      if (parsed && Number.isFinite(parsed.x) && Number.isFinite(parsed.y)) {
+        return { x: Number(parsed.x), y: Number(parsed.y) };
+      }
+    } catch {}
+    return null;
+  });
+  const [arrastandoBotao, setArrastandoBotao] = useState<boolean>(false);
+  const botaoFlutuanteRef = useRef<HTMLDivElement | null>(null);
+  const dragBotaoRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    origX: number;
+    origY: number;
+    arrastou: boolean;
+    ultimaPos: { x: number; y: number };
+  } | null>(null);
+  const suprimirCliqueBotaoRef = useRef<boolean>(false);
+
+  const clamparPosicaoBotao = useCallback((x: number, y: number): { x: number; y: number } => {
+    const rect = botaoFlutuanteRef.current?.getBoundingClientRect();
+    const largura = rect?.width && rect.width > 0 ? rect.width : 168;
+    const altura = rect?.height && rect.height > 0 ? rect.height : 44;
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 390;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 844;
+    const maxX = Math.max(RUBI_FAB_MARGEM_PX, vw - largura - RUBI_FAB_MARGEM_PX);
+    const maxY = Math.max(RUBI_FAB_MARGEM_PX, vh - altura - RUBI_FAB_MARGEM_PX);
+    return {
+      x: Math.min(Math.max(RUBI_FAB_MARGEM_PX, x), maxX),
+      y: Math.min(Math.max(RUBI_FAB_MARGEM_PX, y), maxY)
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || ocultarBotaoFlutuante) return;
+
+    const ajustarLimites = () => {
+      setPosicaoBotao((prev) => {
+        if (!prev) return prev;
+        const ajustada = clamparPosicaoBotao(prev.x, prev.y);
+        if (ajustada.x === prev.x && ajustada.y === prev.y) return prev;
+        try {
+          sessionStorage.setItem(RUBI_FAB_POS_STORAGE_KEY, JSON.stringify(ajustada));
+        } catch {}
+        return ajustada;
+      });
+    };
+
+    const rafId = window.requestAnimationFrame(ajustarLimites);
+    window.addEventListener('resize', ajustarLimites);
+    window.addEventListener('orientationchange', ajustarLimites);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', ajustarLimites);
+      window.removeEventListener('orientationchange', ajustarLimites);
+    };
+  }, [ocultarBotaoFlutuante, clamparPosicaoBotao]);
+
+  const handleFabPointerDown = (e: React.PointerEvent<HTMLButtonElement>) => {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    const rect = botaoFlutuanteRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    dragBotaoRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      origX: rect.left,
+      origY: rect.top,
+      arrastou: false,
+      ultimaPos: { x: rect.left, y: rect.top }
+    };
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {}
+  };
+
+  const handleFabPointerMove = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const info = dragBotaoRef.current;
+    if (!info || info.pointerId !== e.pointerId) return;
+    const dx = e.clientX - info.startX;
+    const dy = e.clientY - info.startY;
+    if (!info.arrastou) {
+      if (Math.hypot(dx, dy) < RUBI_FAB_DRAG_THRESHOLD_PX) return;
+      info.arrastou = true;
+      setArrastandoBotao(true);
+    }
+    const pos = clamparPosicaoBotao(info.origX + dx, info.origY + dy);
+    info.ultimaPos = pos;
+    setPosicaoBotao(pos);
+  };
+
+  const handleFabPointerUpOuCancel = (e: React.PointerEvent<HTMLButtonElement>) => {
+    const info = dragBotaoRef.current;
+    if (!info || info.pointerId !== e.pointerId) return;
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {}
+
+    if (info.arrastou) {
+      suprimirCliqueBotaoRef.current = true;
+      window.setTimeout(() => {
+        suprimirCliqueBotaoRef.current = false;
+      }, 0);
+      const posFinal = clamparPosicaoBotao(info.ultimaPos.x, info.ultimaPos.y);
+      setPosicaoBotao(posFinal);
+      try {
+        sessionStorage.setItem(RUBI_FAB_POS_STORAGE_KEY, JSON.stringify(posFinal));
+      } catch {}
+    }
+
+    dragBotaoRef.current = null;
+    setArrastandoBotao(false);
+  };
+
+  const handleFabClick = () => {
+    if (suprimirCliqueBotaoRef.current) {
+      suprimirCliqueBotaoRef.current = false;
+      return;
+    }
+    setAberto(true);
+  };
 
   const nomeLoja = contexto.loja.nome_fantasia || 'nossa loja';
   const perfilNegocio = contexto.loja.configuracoes_extras?.perfil_negocio || {};
@@ -846,29 +982,48 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
 
   return (
     <>
-      {/* BOTÃO FLUTUANTE DA RUBI IA (Despoluído e Otimizado) */}
-      <div className="fixed bottom-20 sm:bottom-6 left-4 z-40 flex items-center">
-        <button
-          type="button"
-          onClick={() => setAberto(true)}
-          className="bg-gradient-to-r from-emerald-500 via-teal-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-white font-bold px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-full shadow-2xl flex items-center gap-2 transition-all duration-300 transform hover:scale-105 group border border-white/20 cursor-pointer active:scale-95"
-          title="Fale com a Rubi IA por Voz ou Chat"
+      {/* BOTÃO FLUTUANTE DA RUBI IA (Despoluído, Otimizado e Arrastável) */}
+      {!ocultarBotaoFlutuante && (
+        <div
+          ref={botaoFlutuanteRef}
+          style={
+            posicaoBotao
+              ? { left: posicaoBotao.x, top: posicaoBotao.y, touchAction: 'none' }
+              : { touchAction: 'none' }
+          }
+          className={`fixed z-40 flex items-center select-none ${
+            posicaoBotao ? '' : 'bottom-20 sm:bottom-6 left-4'
+          }`}
         >
-          <div className="relative">
-            <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 animate-pulse text-amber-200" />
-            <span className="absolute -top-1 -right-1 flex h-2 w-2 sm:h-2.5 sm:w-2.5">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-300 opacity-75"></span>
-              <span className="relative inline-flex rounded-full h-2 w-2 sm:h-2.5 sm:w-2.5 bg-emerald-100"></span>
+          <button
+            type="button"
+            onPointerDown={handleFabPointerDown}
+            onPointerMove={handleFabPointerMove}
+            onPointerUp={handleFabPointerUpOuCancel}
+            onPointerCancel={handleFabPointerUpOuCancel}
+            onClick={handleFabClick}
+            style={{ touchAction: 'none' }}
+            className={`bg-gradient-to-r from-emerald-500 via-teal-500 to-sky-500 hover:from-emerald-400 hover:to-sky-400 text-white font-bold px-3.5 py-2.5 sm:px-4 sm:py-3 rounded-full shadow-2xl flex items-center gap-2 ${
+              arrastandoBotao ? 'transition-none scale-105 cursor-grabbing' : 'transition-all duration-300 transform hover:scale-105 cursor-pointer active:scale-95'
+            } group border border-white/20`}
+            title="Fale com a Rubi IA por Voz ou Chat (arraste para reposicionar)"
+          >
+            <div className="relative">
+              <Sparkles className="w-4 h-4 sm:w-5 sm:h-5 animate-pulse text-amber-200" />
+              <span className="absolute -top-1 -right-1 flex h-2 w-2 sm:h-2.5 sm:w-2.5">
+                <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-300 opacity-75"></span>
+                <span className="relative inline-flex rounded-full h-2 w-2 sm:h-2.5 sm:w-2.5 bg-emerald-100"></span>
+              </span>
+            </div>
+            <span className="text-[11px] sm:text-xs font-black tracking-wide drop-shadow-sm whitespace-nowrap">
+              Fale com a Rubi ✨
             </span>
-          </div>
-          <span className="text-[11px] sm:text-xs font-black tracking-wide drop-shadow-sm whitespace-nowrap">
-            Fale com a Rubi ✨
-          </span>
-          {modoWakeWord && (
-            <span className="w-2 h-2 rounded-full bg-emerald-300 animate-ping ml-0.5" title="Rubi em modo escuta contínua" />
-          )}
-        </button>
-      </div>
+            {modoWakeWord && (
+              <span className="w-2 h-2 rounded-full bg-emerald-300 animate-ping ml-0.5" title="Rubi em modo escuta contínua" />
+            )}
+          </button>
+        </div>
+      )}
 
       {/* MODAL / DRAWER DE CHAT (JANELA OU TELA CHEIA) */}
       {aberto && (

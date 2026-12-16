@@ -32,7 +32,7 @@ import { useNavigate } from 'react-router-dom';
 import { supabase } from '../../lib/supabase';
 import { useAuth } from '../../contexts/AuthContext';
 import { useFeedbackModal } from '../../contexts/FeedbackContext';
-import { ShippingOrchestrator } from '../../services/shippingOrchestrator';
+import { ShippingOrchestrator, RAIO_MAXIMO_PADRAO_FRETE_PROPRIO_KM } from '../../services/shippingOrchestrator';
 import { LojaShippingConfig, AppEntrega, Transportadora } from '../../types/shipping';
 import { ModalTutorialUberDirect } from './ModalTutorialUberDirect';
 import { ModalTutorialMelhorEnvio } from './ModalTutorialMelhorEnvio';
@@ -112,7 +112,7 @@ export const ShippingSettingsScreen: React.FC = () => {
   const [freteProprioTipoCobranca, setFreteProprioTipoCobranca] = useState<'fixo' | 'manual' | 'gratis'>('fixo');
   const [freteProprioValorPadrao, setFreteProprioValorPadrao] = useState<string>('0.00');
   const [freteProprioPrazoEstimado, setFreteProprioPrazoEstimado] = useState<string>('Mesmo dia ou até 24h');
-  const [freteProprioRaioMaximoKm, setFreteProprioRaioMaximoKm] = useState<string>('5.00');
+  const [freteProprioRaioMaximoKm, setFreteProprioRaioMaximoKm] = useState<string>(RAIO_MAXIMO_PADRAO_FRETE_PROPRIO_KM.toFixed(2));
 
   // 3. Melhor Envio
   const [melhorEnvioAtivo, setMelhorEnvioAtivo] = useState<boolean>(false);
@@ -185,7 +185,31 @@ export const ShippingSettingsScreen: React.FC = () => {
           setFreteProprioTipoCobranca((config as any).frete_proprio_tipo_cobranca || 'fixo');
           if ((config as any).frete_proprio_valor_padrao != null) setFreteProprioValorPadrao(String((config as any).frete_proprio_valor_padrao));
           setFreteProprioPrazoEstimado((config as any).frete_proprio_prazo_estimado || 'Mesmo dia ou até 24h');
-          if ((config as any).frete_proprio_raio_maximo_km != null) setFreteProprioRaioMaximoKm(String((config as any).frete_proprio_raio_maximo_km));
+          const raioResolvido = ShippingOrchestrator.resolverRaioMaximoFreteProprioKm(
+            config,
+            loja?.configuracoes_extras ?? null
+          );
+          setFreteProprioRaioMaximoKm(raioResolvido.toFixed(2));
+
+          if (config.id !== 'loja-base') {
+            ShippingOrchestrator.sincronizarRaioECoordenadasOrigem(loja.id, {
+              raioFallback: raioResolvido,
+              origemFallback: {
+                cep: loja.endereco_cep,
+                logradouro: loja.endereco_logradouro,
+                numero: loja.endereco_numero,
+                bairro: loja.endereco_bairro,
+                cidade: loja.endereco_cidade,
+                uf: loja.endereco_estado
+              }
+            }).then((sincronizado) => {
+              if (!ativo || !sincronizado) return;
+              if (sincronizado.origem_latitude != null && sincronizado.origem_longitude != null) {
+                setOrigemLatitude(String(sincronizado.origem_latitude));
+                setOrigemLongitude(String(sincronizado.origem_longitude));
+              }
+            });
+          }
 
           setMelhorEnvioAtivo(Boolean(config.melhor_envio_ativo));
           setMelhorEnvioToken(config.melhor_envio_token || '');
@@ -456,6 +480,9 @@ export const ShippingSettingsScreen: React.FC = () => {
         }
       }
 
+      const raioParsed = parseFloat(freteProprioRaioMaximoKm.replace(',', '.'));
+      const raioFinal = Number.isFinite(raioParsed) && raioParsed > 0 ? raioParsed : RAIO_MAXIMO_PADRAO_FRETE_PROPRIO_KM;
+
       const payload: Partial<LojaShippingConfig> = {
         origem_cep: cepOrigemLimpo,
         origem_logradouro: origemLogradouro.trim(),
@@ -478,7 +505,7 @@ export const ShippingSettingsScreen: React.FC = () => {
         frete_proprio_tipo_cobranca: freteProprioTipoCobranca,
         frete_proprio_valor_padrao: freteProprioTipoCobranca === 'gratis' ? 0 : (freteProprioValorPadrao.trim() ? parseFloat(freteProprioValorPadrao.replace(',', '.')) : 0),
         frete_proprio_prazo_estimado: freteProprioPrazoEstimado.trim() || 'A combinar',
-        frete_proprio_raio_maximo_km: freteProprioRaioMaximoKm.trim() ? parseFloat(freteProprioRaioMaximoKm.replace(',', '.')) : 5.00,
+        frete_proprio_raio_maximo_km: raioFinal,
         melhor_envio_ativo: melhorEnvioAtivo,
         melhor_envio_sandbox_mode: false,
         melhor_envio_token: melhorEnvioToken.trim() || null,

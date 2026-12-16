@@ -160,12 +160,17 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
 
   useEffect(() => {
     if (!isOpen || !produto) return;
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
     setQuantidade(1);
     setAdicionadoSucesso(false);
     setModalDescricaoAberto(false);
     setFotoIdx(0);
-    if (modoPaginaCompleta) {
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (modoPaginaCompleta && typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      document.documentElement.scrollLeft = 0;
+      document.body.scrollLeft = 0;
     }
 
     if (variacoesAtivas.length > 0) {
@@ -357,10 +362,10 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
   };
 
   const conteudoPrincipal = (
-    <div className="space-y-6">
+    <div className="space-y-6 w-full max-w-full min-w-0">
       {/* Barra superior da visão focada: Voltar + Breadcrumb + Favorito + Carrinho */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
-        <div className="flex items-center gap-2.5 min-w-0">
+        <div className="flex items-center gap-2.5 min-w-0 max-w-full">
           <button
             type="button"
             onClick={onClose}
@@ -414,9 +419,9 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
       </div>
 
       {/* Layout Salvatore: 2 colunas largas no Desktop, empilhado no Mobile */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start w-full max-w-full">
         {/* COLUNA ESQUERDA: Galeria (Miniaturas verticais + Foto principal adaptativa sem cortes) */}
-        <div className="lg:col-span-7 flex flex-col md:flex-row gap-3.5 items-start">
+        <div className="lg:col-span-7 flex flex-col md:flex-row gap-3.5 items-start min-w-0 w-full max-w-full">
           {/* Miniaturas Verticais Desktop */}
           {temMaisDeUmaFoto && (
             <div className="hidden md:flex flex-col gap-2.5 w-20 shrink-0 max-h-[540px] self-start overflow-y-auto pr-1 custom-scrollbar">
@@ -491,7 +496,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
 
           {/* Miniaturas Horizontais Mobile */}
           {temMaisDeUmaFoto && (
-            <div className="flex md:hidden gap-2 overflow-x-auto pb-1 no-scrollbar">
+            <div className="flex md:hidden gap-2 overflow-x-auto pb-1 no-scrollbar w-full max-w-full">
               {fotos.map((url, idx) => (
                 <button
                   key={`mob-${url}-${idx}`}
@@ -511,10 +516,10 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
         </div>
 
         {/* COLUNA DIREITA: Informações, Variações Separadas por Eixo e Compra */}
-        <div className="lg:col-span-5 space-y-5 lg:sticky lg:top-24">
+        <div className="lg:col-span-5 space-y-5 lg:sticky lg:top-24 min-w-0 w-full max-w-full">
           <div className="space-y-1.5">
             <div className="flex items-start justify-between gap-2">
-              <h1 className="text-lg sm:text-xl font-black text-slate-950 dark:text-white leading-snug">
+              <h1 className="text-lg sm:text-xl font-black text-slate-950 dark:text-white leading-snug min-w-0 break-words">
                 {produto.nome}
               </h1>
               {produto.eh_combo && (
@@ -831,7 +836,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
             </div>
             <div
               ref={descricaoContainerRef}
-              className="relative max-h-[144px] overflow-hidden"
+              className="relative max-h-[144px] overflow-hidden max-w-full break-words"
             >
               <DescricaoFormatadaProduto descricao={produto.descricao} />
               {descricaoExcedeLimite && (
@@ -856,11 +861,11 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
             onClick={() => onPerguntarRubi(produto)}
             className="w-full p-3.5 rounded-2xl border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/70 dark:bg-indigo-950/20 hover:bg-indigo-100/80 dark:hover:bg-indigo-950/40 text-left flex items-center justify-between gap-3 group transition cursor-pointer shadow-xs"
           >
-            <div className="flex items-center gap-3">
+            <div className="flex items-center gap-3 min-w-0">
               <div className="w-9 h-9 rounded-xl bg-indigo-100 dark:bg-indigo-500/20 text-indigo-600 dark:text-indigo-400 flex items-center justify-center shrink-0 group-hover:scale-105 transition">
                 <Sparkles className="w-5 h-5" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <span className="text-xs font-bold text-indigo-900 dark:text-indigo-200 block">
                   {produto.tipo_item === 'servico'
                     ? 'Dúvida sobre o serviço? Pergunte para a Rubi'
@@ -930,7 +935,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
   if (modoPaginaCompleta) {
     return (
       <>
-        <main className="max-w-6xl mx-auto px-4 py-5 sm:py-8 animate-in fade-in duration-150">
+        <main className="w-full max-w-6xl mx-auto px-4 py-5 sm:py-8 overflow-x-clip animate-in fade-in duration-150">
           {conteudoPrincipal}
         </main>
         {modalDescricaoCompleta}
@@ -941,7 +946,7 @@ export const ModalDetalhesProdutoCatalogo: React.FC<ModalDetalhesProdutoCatalogo
   return (
     <>
       <div className="fixed inset-0 bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-5 z-50 animate-in fade-in">
-        <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-5xl max-h-[92vh] overflow-y-auto p-4 sm:p-6 shadow-2xl custom-scrollbar">
+        <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-3xl w-full max-w-5xl max-h-[92vh] overflow-y-auto overflow-x-hidden p-4 sm:p-6 shadow-2xl custom-scrollbar">
           {conteudoPrincipal}
         </div>
       </div>

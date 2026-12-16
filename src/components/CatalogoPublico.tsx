@@ -174,8 +174,73 @@ export const CatalogoPublico: React.FC = () => {
   // Controle da visão dedicada de detalhes do produto e assistente Rubi IA
   const [produtoDetalhesModal, setProdutoDetalhesModal] = useState<Produto | null>(null);
   const [corInicialDetalhesModal, setCorInicialDetalhesModal] = useState<CorInicialSelecao | null>(null);
+  const pedidosWppConfirmacaoDisparadosRef = useRef<Set<string>>(new Set());
+
+  const dispararConfirmacaoPedidoWhatsApp = (params: {
+    pedidoId?: string | null;
+    numeroPedido?: number | string | null;
+    valorTotal?: number | null;
+    telefoneCliente?: string | null;
+    nomeCliente?: string | null;
+    clienteId?: string | null;
+  }) => {
+    if (!loja?.id || !loja.whatsapp_auto_ativo || loja.wpp_auto_pedido_confirmado === false) {
+      return;
+    }
+
+    const pedidoChave = String(params.pedidoId || params.numeroPedido || '').trim();
+    if (pedidoChave && pedidosWppConfirmacaoDisparadosRef.current.has(pedidoChave)) {
+      return;
+    }
+
+    const telefoneDestino = String(
+      params.telefoneCliente ||
+        whatsappCliente ||
+        clienteSelecionado?.whatsapp ||
+        clienteSelecionado?.telefone ||
+        ''
+    ).trim();
+    if (!telefoneDestino) return;
+
+    if (pedidoChave) {
+      pedidosWppConfirmacaoDisparadosRef.current.add(pedidoChave);
+    }
+
+    const nomeCliBruto = String(
+      params.nomeCliente || nomeCliente || clienteSelecionado?.nome || 'Cliente'
+    ).trim();
+    const primeiroNome = nomeCliBruto.split(' ')[0] || 'Cliente';
+    const nomeLojaFmt = String(loja.nome_fantasia || 'Nossa Loja').trim();
+    const numeroPedFmt = params.numeroPedido != null ? `#${params.numeroPedido}` : 'Confirmado';
+    const valorTotalNum = Number(params.valorTotal || 0);
+    const valorTotalFmt = `R$ ${valorTotalNum.toFixed(2).replace('.', ',')}`;
+
+    const mensagem = `✅ *Pedido Confirmado - ${nomeLojaFmt}*\n\nOlá, *${primeiroNome}*! Recebemos seu pedido *${numeroPedFmt}* no valor de *${valorTotalFmt}*.\n\nEm breve nossa equipe iniciará o preparo e atualização do seu pedido!`;
+
+    whatsappWalletService
+      .dispararNotificacaoHibrida({
+        lojaId: loja.id,
+        loja,
+        telefoneDestino,
+        mensagem,
+        eventoGatilho: 'pedido_confirmado',
+        pedidoId: params.pedidoId || null,
+        clienteId: params.clienteId || clienteSelecionado?.id || null,
+        templateIdioma: 'pt_BR',
+        templateParametros: [primeiroNome, numeroPedFmt, nomeLojaFmt, valorTotalFmt],
+      })
+      .catch(() => null);
+  };
 
   const abrirDetalhesProduto = (prod: Produto, corInicial?: CorInicialSelecao | null) => {
+    if (typeof document !== 'undefined' && document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur();
+    }
+    if (typeof window !== 'undefined') {
+      window.scrollTo({ top: 0, left: 0, behavior: 'auto' });
+      document.documentElement.scrollLeft = 0;
+      document.body.scrollLeft = 0;
+    }
     setCorInicialDetalhesModal(corInicial ?? null);
     setProdutoDetalhesModal(prod);
   };
@@ -3000,8 +3065,20 @@ Fico no aguardo da confirmação! ✨`;
       const phoneFinal = lojaPhone.startsWith('55') ? lojaPhone : `55${lojaPhone}`;
       const urlWhats = `https://api.whatsapp.com/send?phone=${phoneFinal}&text=${encodeURIComponent(msgWhatsApp)}`;
 
-      // Item 2: Remoção do disparo automático para o WhatsApp ao criar pedido
-      // O envio de resumo é 100% manual acionado se o cliente clicar no botão no modal pós-pedido
+      // Disparo automático outbound ao WhatsApp do cliente (respeita chave mestra + wpp_auto_pedido_confirmado)
+      const possuiAgendamentoComComprovante = carrinho.some((c) => Boolean(c.agendamento));
+      if (!possuiEscalonamentoGerencia && (temProdutoFisicoCatalogo || !possuiAgendamentoComComprovante)) {
+        if (!(formaPagamentoEfetiva === 'mercado_pago' && linkPagamentoUrl)) {
+          dispararConfirmacaoPedidoWhatsApp({
+            pedidoId: pedidoCriado.id,
+            numeroPedido: pedidoCriado.numero_pedido,
+            valorTotal: pedidoCriado.valor_total ?? total,
+            telefoneCliente: telefonePedidoDdi,
+            nomeCliente: nomeCliente.trim(),
+            clienteId: clienteFinalId && isUuidValido(clienteFinalId) ? clienteFinalId : null,
+          });
+        }
+      }
 
       setCarrinho([]);
       setDrawerCarrinhoAberto(false);
@@ -3421,7 +3498,7 @@ Fico no aguardo da confirmação! ✨`;
   };
 
   return (
-    <div className="min-h-screen bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col selection:bg-emerald-500 selection:text-white transition-colors duration-200">
+    <div className="min-h-screen max-w-full overflow-x-clip bg-slate-100 dark:bg-slate-950 text-slate-900 dark:text-slate-100 flex flex-col selection:bg-emerald-500 selection:text-white transition-colors duration-200">
       {/* MENU SUPERIOR DA PÁGINA DE APRESENTAÇÃO (OCULTO AO ENTRAR NA VITRINE) */}
       {exibindoPaginaApresentacao && loja && (
         <BarraNavegacaoApresentacao
@@ -5236,6 +5313,19 @@ Fico no aguardo da confirmação! ✨`;
             mostrarToast?.('Pagamento confirmado com sucesso!', 'sucesso');
             audioService.playNewOrderSound();
             if (pedFinal) {
+              dispararConfirmacaoPedidoWhatsApp({
+                pedidoId: pedFinal.id,
+                numeroPedido: pedFinal.numero_pedido,
+                valorTotal: Number(pedFinal.valor_total || 0),
+                telefoneCliente:
+                  pedFinal.cliente_telefone_avulso ||
+                  clienteSelecionado?.whatsapp ||
+                  clienteSelecionado?.telefone ||
+                  whatsappCliente,
+                nomeCliente:
+                  clienteSelecionado?.nome || pedFinal.cliente_nome_avulso || nomeCliente,
+                clienteId: pedFinal.cliente_id || clienteSelecionado?.id || null,
+              });
               const lojaPhone = (loja.whatsapp || (loja as any).telefone || '').replace(/\D/g, '');
               const phoneFinal = lojaPhone.startsWith('55') ? lojaPhone : `55${lojaPhone}`;
               const msgWhatsApp = `🛍️ *PEDIDO ONLINE #${pedFinal.numero_pedido}*\n\nOlá, ${loja.nome_fantasia}! Acabei de confirmar o pagamento/fechamento do meu pedido #${pedFinal.numero_pedido}.\nValor Total: R$ ${Number(pedFinal.valor_total || 0).toFixed(2)}`;
@@ -5673,6 +5763,7 @@ Fico no aguardo da confirmação! ✨`;
           mensagemExterna={mensagemRubiExterna}
           abertoExterno={rubiAbertaExterna}
           onFecharExterno={() => setRubiAbertaExterna(false)}
+          ocultarBotaoFlutuante={Boolean(produtoDetalhesModal)}
         />
       )}
 

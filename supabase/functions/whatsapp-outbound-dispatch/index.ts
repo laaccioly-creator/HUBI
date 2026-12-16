@@ -22,9 +22,235 @@ interface DisparoPayload {
   mensagem?: string;
   evento_gatilho: string;
   descricao_auditoria?: string;
-  template_nome?: string;
-  template_idioma?: string;
+  template_nome?: string | null;
+  template_idioma?: string | null;
   template_parametros?: string[];
+}
+
+interface TemplateResolvido {
+  nome: string;
+  idioma: string;
+  tipoEvento: "pedido_confirmado" | "agendamento" | "notificacao_geral";
+}
+
+interface ResultadoEnvioMetaGraph {
+  ok: boolean;
+  messageId: string | null;
+  codigoMeta: number | null;
+  detalheErro: string | null;
+}
+
+const JANELA_24H_MS = 24 * 60 * 60 * 1000;
+
+function sanitizarParametroTemplate(valor: string, fallback: string, maxLen = 200): string {
+  const limpo = String(valor || "")
+    .replace(/[\r\n\t]+/g, " ")
+    .replace(/[*_`~]/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  const efetivo = limpo || fallback;
+  return efetivo.slice(0, maxLen);
+}
+
+function resolverTemplateParaEvento(
+  eventoGatilho: string,
+  templateNomeExplicito?: string | null,
+  templateIdiomaExplicito?: string | null
+): TemplateResolvido {
+  const idioma = (templateIdiomaExplicito || "pt_BR").trim() || "pt_BR";
+  const nomeExplicito = (templateNomeExplicito || "").trim();
+
+  if (eventoGatilho === "pedido_confirmado") {
+    return {
+      nome: nomeExplicito || (Deno.env.get("META_TEMPLATE_PEDIDO_CONFIRMADO") || "hubi_pedido_confirmado").trim(),
+      idioma,
+      tipoEvento: "pedido_confirmado",
+    };
+  }
+
+  if (
+    eventoGatilho === "agendamento_criado" ||
+    eventoGatilho === "agenda_combo_confirmada" ||
+    eventoGatilho === "lembrete_agendamento" ||
+    eventoGatilho === "remanejamento_agenda"
+  ) {
+    return {
+      nome: nomeExplicito || (Deno.env.get("META_TEMPLATE_AGENDAMENTO_CONFIRMADO") || "hubi_agendamento_confirmado").trim(),
+      idioma,
+      tipoEvento: "agendamento",
+    };
+  }
+
+  return {
+    nome: nomeExplicito || (Deno.env.get("META_TEMPLATE_NOTIFICACAO_PEDIDO") || "hubi_notificacao_pedido").trim(),
+    idioma,
+    tipoEvento: "notificacao_geral",
+  };
+}
+
+function construirPayloadTexto(foneMeta: string, texto: string): Record<string, unknown> {
+  return {
+    messaging_product: "whatsapp",
+    recipient_type: "individual",
+    to: foneMeta,
+    type: "text",
+    text: { preview_url: false, body: texto },
+  };
+}
+
+function construirPayloadTemplate(
+  foneMeta: string,
+  templateNome: string,
+  templateIdioma: string,
+  parametros: string[]
+): Record<string, unknown> {
+  return {
+    messaging_product: "whatsapp",
+    to: foneMeta,
+    type: "template",
+    template: {
+      name: templateNome,
+      language: { code: templateIdioma || "pt_BR" },
+      components:
+        parametros.length > 0
+          ? [
+              {
+                type: "body",
+                parameters: parametros.map((p) => ({
+                  type: "text",
+                  text: p,
+                })),
+              },
+            ]
+          : [],
+    },
+  };
+}
+
+function sanitizarMensagemLog(texto: string, foneMeta?: string): string {
+  let msg = String(texto || "");
+  if (foneMeta) {
+    msg = msg.split(foneMeta).join("[telefone]");
+  }
+  msg = msg.replace(/Bearer\s+[A-Za-z0-9._-]+/gi, "Bearer [redacted]");
+  return msg.slice(0, 900);
+}
+
+async function registrarLogSistema(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  params: {
+    lojaId?: string | null;
+    usuarioId?: string | null;
+    nivel: "ERROR" | "WARN";
+    contexto: string;
+    codigoErro?: string | null;
+    mensagem: string;
+    foneMeta?: string;
+  }
+): Promise<void> {
+  try {
+    await supabaseAdmin.from("sistema_logs").insert({
+      loja_id: params.lojaId || null,
+      usuario_id: params.usuarioId || null,
+      nivel: params.nivel,
+      origem: "whatsapp-outbound-dispatch",
+      contexto: params.contexto.slice(0, 120),
+      codigo_erro: params.codigoErro ? params.codigoErro.slice(0, 50) : null,
+      mensagem: sanitizarMensagemLog(params.mensagem, params.foneMeta),
+    });
+  } catch {
+    // Observabilidade nunca deve interromper o fluxo principal
+  }
+}
+
+async function enviarRequisicaoMetaGraph(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  params: {
+    lojaId: string;
+    usuarioId?: string | null;
+    phoneNumberId: string;
+    accessToken: string;
+    payload: Record<string, unknown>;
+    contextoLog: string;
+    modoEnvioTipo: "text" | "template";
+    templateNome?: string | null;
+    foneMeta: string;
+  }
+): Promise<ResultadoEnvioMetaGraph> {
+  try {
+    const res = await fetch(
+      `https://graph.facebook.com/v21.0/${params.phoneNumberId}/messages`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${params.accessToken}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify(params.payload),
+      }
+    );
+
+    if (res.ok) {
+      const metaJson = await res.json().catch(() => null);
+      return {
+        ok: true,
+        messageId: metaJson?.messages?.[0]?.id || null,
+        codigoMeta: null,
+        detalheErro: null,
+      };
+    }
+
+    const errJson = await res.json().catch(() => null);
+    const errCodeNum = typeof errJson?.error?.code === "number" ? errJson.error.code : null;
+    const errSubcodeNum =
+      typeof errJson?.error?.error_subcode === "number" ? errJson.error.error_subcode : null;
+    const errMsgRaw =
+      errJson?.error?.error_user_msg ||
+      errJson?.error?.message ||
+      res.statusText ||
+      "Falha na Graph API da Meta";
+
+    const codigoErro = errCodeNum !== null ? String(errCodeNum) : `HTTP_${res.status}`;
+    const detalheCurto = `HTTP ${res.status}${errCodeNum !== null ? ` (code=${errCodeNum}${errSubcodeNum !== null ? `, subcode=${errSubcodeNum}` : ""})` : ""}: ${String(errMsgRaw).slice(0, 220)}`;
+    const infoModo =
+      params.modoEnvioTipo === "template" && params.templateNome
+        ? `template="${params.templateNome}"`
+        : "type=\"text\"";
+
+    await registrarLogSistema(supabaseAdmin, {
+      lojaId: params.lojaId,
+      usuarioId: params.usuarioId,
+      nivel: errCodeNum === 131047 ? "WARN" : "ERROR",
+      contexto: params.contextoLog,
+      codigoErro,
+      mensagem: `Falha Meta Graph API (${infoModo}) - ${detalheCurto}`,
+      foneMeta: params.foneMeta,
+    });
+
+    return {
+      ok: false,
+      messageId: null,
+      codigoMeta: errCodeNum,
+      detalheErro: detalheCurto,
+    };
+  } catch (err: unknown) {
+    const msgRede = err instanceof Error ? err.message : "Erro de rede ao contatar Meta Graph API";
+    await registrarLogSistema(supabaseAdmin, {
+      lojaId: params.lojaId,
+      usuarioId: params.usuarioId,
+      nivel: "ERROR",
+      contexto: params.contextoLog,
+      codigoErro: "NETWORK_ERROR",
+      mensagem: `Exceção de rede Meta Graph API (${params.modoEnvioTipo}) - ${msgRede}`,
+      foneMeta: params.foneMeta,
+    });
+    return {
+      ok: false,
+      messageId: null,
+      codigoMeta: null,
+      detalheErro: msgRede.slice(0, 180),
+    };
+  }
 }
 
 function normalizarTelefoneBrasil(telefone: string): string {
@@ -107,6 +333,12 @@ serve(async (req: Request) => {
     return new Response("ok", { headers: corsHeaders, status: 200 });
   }
 
+  let lojaIdCapturado: string | null = null;
+  let usuarioIdCapturado: string | null = null;
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
+
   try {
     const body = (await req.json()) as DisparoPayload;
     const {
@@ -124,6 +356,9 @@ serve(async (req: Request) => {
       template_parametros = [],
     } = body;
 
+    lojaIdCapturado = loja_id || null;
+    usuarioIdCapturado = usuario_id || null;
+
     const mensagemTextoEfetiva = (mensagem_texto || mensagem || "").trim();
 
     if (!loja_id || !telefone_destino || !mensagemTextoEfetiva) {
@@ -140,10 +375,6 @@ serve(async (req: Request) => {
 
     const urlManual = construirUrlManualWhatsApp(telefone_destino, mensagemTextoEfetiva);
     const foneMeta = normalizarTelefoneBrasil(telefone_destino);
-
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
 
     // 1. Carregar dados da loja e parâmetros globais da plataforma
     const [{ data: loja }, { data: configPlat }] = await Promise.all([
@@ -208,66 +439,211 @@ serve(async (req: Request) => {
       );
     }
 
-    const payloadMeta = template_nome
-      ? {
-          messaging_product: "whatsapp",
-          to: foneMeta,
-          type: "template",
-          template: {
-            name: template_nome,
-            language: { code: template_idioma },
-            components:
-              template_parametros.length > 0
-                ? [
-                    {
-                      type: "body",
-                      parameters: template_parametros.map((p) => ({
-                        type: "text",
-                        text: p,
-                      })),
-                    },
-                  ]
-                : [],
-          },
-        }
-      : {
-          messaging_product: "whatsapp",
-          recipient_type: "individual",
-          to: foneMeta,
-          type: "text",
-          text: { preview_url: false, body: mensagemTextoEfetiva },
-        };
+    // PASSO 2: Resolver Janela de 24h e Dados para Template ANTES de escolher texto vs template
+    // (Necessário tanto para Meta Própria quanto para Canal Compartilhado Rubi, pois a Meta
+    // bloqueia type: "text" fora da janela de 24h com erro #131047 e exige type: "template")
+    let janela24hAberta = false;
+    let clienteIdConsultar = cliente_id || null;
+    let clienteNomeResolvido = "";
+    let pedidoNumeroResolvido: string | number | null = null;
+    let pedidoValorTotalResolvido: number | null = null;
 
-    // PASSO 2: Credenciais Próprias da Meta (sem cobrança de saldo nem expiração de bônus no Rubi)
+    if (pedido_id) {
+      const { data: pedDb } = await supabaseAdmin
+        .from("pedidos")
+        .select("cliente_id, numero_pedido, valor_total, cliente_nome_avulso")
+        .eq("id", pedido_id)
+        .eq("loja_id", loja_id)
+        .maybeSingle();
+      if (pedDb) {
+        if (!clienteIdConsultar && pedDb.cliente_id) {
+          clienteIdConsultar = pedDb.cliente_id;
+        }
+        if (pedDb.numero_pedido != null) {
+          pedidoNumeroResolvido = pedDb.numero_pedido;
+        }
+        if (pedDb.valor_total != null) {
+          pedidoValorTotalResolvido = Number(pedDb.valor_total);
+        }
+        if (pedDb.cliente_nome_avulso) {
+          clienteNomeResolvido = String(pedDb.cliente_nome_avulso).trim();
+        }
+      }
+    }
+
+    const digitosTelefone = foneMeta.replace(/^55/, "");
+    if (!clienteIdConsultar && digitosTelefone) {
+      const { data: cliBusca } = await supabaseAdmin
+        .from("clientes")
+        .select("id, nome, whatsapp_ultima_interacao_cliente_em")
+        .eq("loja_id", loja_id)
+        .or(`whatsapp.ilike.%${digitosTelefone}%,telefone.ilike.%${digitosTelefone}%`)
+        .limit(1)
+        .maybeSingle();
+      if (cliBusca) {
+        if (cliBusca.id) clienteIdConsultar = cliBusca.id;
+        if (!clienteNomeResolvido && cliBusca.nome) {
+          clienteNomeResolvido = String(cliBusca.nome).trim();
+        }
+        if (cliBusca.whatsapp_ultima_interacao_cliente_em) {
+          const diffMs = Date.now() - new Date(cliBusca.whatsapp_ultima_interacao_cliente_em).getTime();
+          janela24hAberta = diffMs >= 0 && diffMs < JANELA_24H_MS;
+        }
+      }
+    } else if (clienteIdConsultar) {
+      const { data: cli } = await supabaseAdmin
+        .from("clientes")
+        .select("nome, whatsapp_ultima_interacao_cliente_em")
+        .eq("loja_id", loja_id)
+        .eq("id", clienteIdConsultar)
+        .maybeSingle();
+
+      if (cli) {
+        if (!clienteNomeResolvido && cli.nome) {
+          clienteNomeResolvido = String(cli.nome).trim();
+        }
+        if (cli.whatsapp_ultima_interacao_cliente_em) {
+          const diffMs = Date.now() - new Date(cli.whatsapp_ultima_interacao_cliente_em).getTime();
+          janela24hAberta = diffMs >= 0 && diffMs < JANELA_24H_MS;
+        }
+      }
+    }
+
+    if (!janela24hAberta && digitosTelefone) {
+      const { data: convBusca } = await supabaseAdmin
+        .from("conversas_whatsapp")
+        .select("id, nome_cliente")
+        .eq("loja_id", loja_id)
+        .or(`telefone_cliente.ilike.%${digitosTelefone}%,telefone_cliente.eq.${foneMeta}`)
+        .order("ultima_mensagem_em", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (convBusca?.id) {
+        if (!clienteNomeResolvido && convBusca.nome_cliente) {
+          clienteNomeResolvido = String(convBusca.nome_cliente).trim();
+        }
+        const { data: ultimaMsgCliente } = await supabaseAdmin
+          .from("mensagens_whatsapp")
+          .select("created_at")
+          .eq("loja_id", loja_id)
+          .eq("conversa_id", convBusca.id)
+          .eq("remetente", "cliente")
+          .order("created_at", { ascending: false })
+          .limit(1)
+          .maybeSingle();
+
+        if (ultimaMsgCliente?.created_at) {
+          const diffMs = Date.now() - new Date(ultimaMsgCliente.created_at).getTime();
+          janela24hAberta = diffMs >= 0 && diffMs < JANELA_24H_MS;
+        }
+      }
+    }
+
+    const templateResolvido = resolverTemplateParaEvento(
+      evento_gatilho,
+      template_nome,
+      template_idioma
+    );
+
+    const primeiroNomeCliente = sanitizarParametroTemplate(
+      clienteNomeResolvido ? clienteNomeResolvido.split(" ")[0] : "",
+      "Cliente",
+      60
+    );
+    const nomeLojaFmt = sanitizarParametroTemplate(loja.nome_fantasia || "", "Nossa Loja", 80);
+    const resumoLinhaUnica = sanitizarParametroTemplate(mensagemTextoEfetiva, "Atualização do seu atendimento", 240);
+    const numPedidoFmt = sanitizarParametroTemplate(
+      pedidoNumeroResolvido != null ? `#${pedidoNumeroResolvido}` : "Confirmado",
+      "Confirmado",
+      40
+    );
+    const valorTotalFmt = sanitizarParametroTemplate(
+      pedidoValorTotalResolvido != null
+        ? `R$ ${pedidoValorTotalResolvido.toFixed(2).replace(".", ",")}`
+        : "Consulte os detalhes",
+      "Consulte os detalhes",
+      40
+    );
+
+    const parametrosTemplateEfetivos: string[] =
+      Array.isArray(template_parametros) && template_parametros.length > 0
+        ? template_parametros.map((p) => sanitizarParametroTemplate(String(p || ""), "-", 240))
+        : templateResolvido.tipoEvento === "pedido_confirmado"
+          ? [primeiroNomeCliente, numPedidoFmt, nomeLojaFmt, valorTotalFmt]
+          : [primeiroNomeCliente, nomeLojaFmt, resumoLinhaUnica];
+
+    const payloadTexto = construirPayloadTexto(foneMeta, mensagemTextoEfetiva);
+    const payloadTemplate = construirPayloadTemplate(
+      foneMeta,
+      templateResolvido.nome,
+      templateResolvido.idioma,
+      parametrosTemplateEfetivos
+    );
+    const temTemplateExplicito = Boolean((template_nome || "").trim());
+
+    // PASSO 3: Credenciais Próprias da Meta (sem cobrança de saldo nem expiração de bônus no Rubi)
     const lojaPhoneId = (loja.meta_phone_number_id || "").trim();
     const lojaToken = (loja.meta_access_token || "").trim();
     const usaMetaPropria = Boolean(lojaPhoneId && lojaToken);
 
     if (usaMetaPropria) {
-      const metaResPropria = await fetch(
-        `https://graph.facebook.com/v21.0/${lojaPhoneId}/messages`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${lojaToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(payloadMeta),
-        }
-      );
+      let resultadoPropria: ResultadoEnvioMetaGraph;
+      let motivoPropria = "disparo_meta_propria";
 
-      if (metaResPropria.ok) {
-        const metaJson = await metaResPropria.json();
+      if (janela24hAberta && !temTemplateExplicito) {
+        resultadoPropria = await enviarRequisicaoMetaGraph(supabaseAdmin, {
+          lojaId: loja_id,
+          usuarioId: usuario_id,
+          phoneNumberId: lojaPhoneId,
+          accessToken: lojaToken,
+          payload: payloadTexto,
+          contextoLog: "envio_meta_propria_texto",
+          modoEnvioTipo: "text",
+          foneMeta,
+        });
+
+        // Se a Meta rejeitar texto por janela expirada (#131047), faz fallback imediato para template aprovado
+        if (!resultadoPropria.ok && resultadoPropria.codigoMeta === 131047) {
+          resultadoPropria = await enviarRequisicaoMetaGraph(supabaseAdmin, {
+            lojaId: loja_id,
+            usuarioId: usuario_id,
+            phoneNumberId: lojaPhoneId,
+            accessToken: lojaToken,
+            payload: payloadTemplate,
+            contextoLog: "envio_meta_propria_template_retry",
+            modoEnvioTipo: "template",
+            templateNome: templateResolvido.nome,
+            foneMeta,
+          });
+          motivoPropria = "disparo_meta_propria_template";
+        }
+      } else {
+        resultadoPropria = await enviarRequisicaoMetaGraph(supabaseAdmin, {
+          lojaId: loja_id,
+          usuarioId: usuario_id,
+          phoneNumberId: lojaPhoneId,
+          accessToken: lojaToken,
+          payload: payloadTemplate,
+          contextoLog: "envio_meta_propria_template",
+          modoEnvioTipo: "template",
+          templateNome: templateResolvido.nome,
+          foneMeta,
+        });
+        motivoPropria = "disparo_meta_propria_template";
+      }
+
+      if (resultadoPropria.ok) {
         return new Response(
           JSON.stringify({
             sucesso: true,
             modoEnvio: "auto_meta_propria",
-            motivo: "disparo_meta_propria",
+            motivo: motivoPropria,
             custoDebitado: 0,
             custoAplicado: 0,
             saldoRestante: saldoAtual,
             saldoAtual,
-            messageIdMeta: metaJson?.messages?.[0]?.id || null,
+            messageIdMeta: resultadoPropria.messageId,
             urlManual,
             manualUrl: urlManual,
           }),
@@ -280,6 +656,7 @@ serve(async (req: Request) => {
           sucesso: true,
           modoEnvio: "manual_link",
           motivo: "erro_meta_propria",
+          detalheErro: resultadoPropria.detalheErro,
           custoDebitado: 0,
           custoAplicado: 0,
           saldoRestante: saldoAtual,
@@ -291,7 +668,7 @@ serve(async (req: Request) => {
       );
     }
 
-    // PASSO 3 (Canal Compartilhado Rubi): Expiração do Bônus de 7 Dias
+    // PASSO 4 (Canal Compartilhado Rubi): Expiração do Bônus de 7 Dias
     if (loja.whatsapp_bonus_expira_em && saldoAtual > 0) {
       const expiraTimestamp = new Date(loja.whatsapp_bonus_expira_em).getTime();
       if (Date.now() > expiraTimestamp) {
@@ -329,89 +706,22 @@ serve(async (req: Request) => {
     const { phoneNumberId, accessToken: metaAccessToken } = resolverCredenciaisMetaSaida(loja, configPlat);
     const possuiCredenciaisCloudApi = Boolean(phoneNumberId && metaAccessToken);
 
-    // Validação da Janela Gratuita de 24 Horas (Infraestrutura Compartilhada Rubi)
-    let janela24hAberta = false;
-    let clienteIdConsultar = cliente_id;
-
-    if (!clienteIdConsultar && pedido_id) {
-      const { data: pedDb } = await supabaseAdmin
-        .from("pedidos")
-        .select("cliente_id")
-        .eq("id", pedido_id)
-        .eq("loja_id", loja_id)
-        .maybeSingle();
-      if (pedDb?.cliente_id) {
-        clienteIdConsultar = pedDb.cliente_id;
-      }
-    }
-
-    if (!clienteIdConsultar && telefone_destino) {
-      const digitosTelefone = normalizarTelefoneBrasil(telefone_destino).replace(/^55/, "");
-      const { data: cliBusca } = await supabaseAdmin
-        .from("clientes")
-        .select("id, whatsapp_ultima_interacao_cliente_em")
-        .eq("loja_id", loja_id)
-        .or(`whatsapp.ilike.%${digitosTelefone}%,telefone.ilike.%${digitosTelefone}%`)
-        .limit(1)
-        .maybeSingle();
-      if (cliBusca?.whatsapp_ultima_interacao_cliente_em) {
-        const diffMs = Date.now() - new Date(cliBusca.whatsapp_ultima_interacao_cliente_em).getTime();
-        janela24hAberta = diffMs >= 0 && diffMs < 24 * 60 * 60 * 1000;
-      }
-    } else if (clienteIdConsultar) {
-      const { data: cli } = await supabaseAdmin
-        .from("clientes")
-        .select("whatsapp_ultima_interacao_cliente_em")
-        .eq("loja_id", loja_id)
-        .eq("id", clienteIdConsultar)
-        .maybeSingle();
-
-      if (cli?.whatsapp_ultima_interacao_cliente_em) {
-        const diffMs = Date.now() - new Date(cli.whatsapp_ultima_interacao_cliente_em).getTime();
-        janela24hAberta = diffMs >= 0 && diffMs < 24 * 60 * 60 * 1000;
-      }
-    }
-
-    if (!janela24hAberta && telefone_destino) {
-      const digitosTelefone = normalizarTelefoneBrasil(telefone_destino).replace(/^55/, "");
-      const { data: convBusca } = await supabaseAdmin
-        .from("conversas_whatsapp")
-        .select("ultima_mensagem_em")
-        .eq("loja_id", loja_id)
-        .or(`telefone_cliente.ilike.%${digitosTelefone}%,telefone_cliente.eq.${foneMeta}`)
-        .order("ultima_mensagem_em", { ascending: false })
-        .limit(1)
-        .maybeSingle();
-      if (convBusca?.ultima_mensagem_em) {
-        const diffMs = Date.now() - new Date(convBusca.ultima_mensagem_em).getTime();
-        janela24hAberta = diffMs >= 0 && diffMs < 24 * 60 * 60 * 1000;
-      }
-    }
-
     let erroMetaApiDetalhes: string | null = null;
 
     // ROTA 1: Janela de 24 Horas Aberta (Custo Zero via Service Conversation)
-    if (janela24hAberta && possuiCredenciaisCloudApi) {
-      const metaRes = await fetch(
-        `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${metaAccessToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify({
-            messaging_product: "whatsapp",
-            recipient_type: "individual",
-            to: foneMeta,
-            type: "text",
-            text: { preview_url: false, body: mensagemTextoEfetiva },
-          }),
-        }
-      );
+    if (janela24hAberta && possuiCredenciaisCloudApi && !temTemplateExplicito) {
+      const resJanela = await enviarRequisicaoMetaGraph(supabaseAdmin, {
+        lojaId: loja_id,
+        usuarioId: usuario_id,
+        phoneNumberId,
+        accessToken: metaAccessToken,
+        payload: payloadTexto,
+        contextoLog: "envio_meta_janela_24h",
+        modoEnvioTipo: "text",
+        foneMeta,
+      });
 
-      if (metaRes.ok) {
-        const metaJson = await metaRes.json();
+      if (resJanela.ok) {
         return new Response(
           JSON.stringify({
             sucesso: true,
@@ -419,17 +729,14 @@ serve(async (req: Request) => {
             motivo: "janela_24h_gratuita",
             custoDebitado: 0,
             saldoRestante: saldoAtual,
-            messageIdMeta: metaJson?.messages?.[0]?.id || null,
+            messageIdMeta: resJanela.messageId,
             urlManual,
           }),
           { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }
 
-      const errJson1 = await metaRes.json().catch(() => null);
-      const errMsg1 = errJson1?.error?.message || errJson1?.error?.error_user_msg || "";
-      const errCode1 = errJson1?.error?.code ? `code=${errJson1.error.code}` : "";
-      erroMetaApiDetalhes = `HTTP ${metaRes.status}${errCode1 ? ` (${errCode1})` : ""}${errMsg1 ? `: ${String(errMsg1).slice(0, 180)}` : ""}`;
+      erroMetaApiDetalhes = resJanela.detalheErro;
     }
 
     // Fora da Janela de 24h (Disparo Tarifado na Carteira Pré-Paga)
@@ -448,23 +755,21 @@ serve(async (req: Request) => {
       );
     }
 
-    // ROTA 2: Disparo Tarifado via Meta Cloud API (Infraestrutura Compartilhada Rubi)
+    // ROTA 2: Disparo Tarifado via Meta Cloud API (Infraestrutura Compartilhada Rubi - sempre via template fora da janela)
     if (possuiCredenciaisCloudApi) {
+      const resTarifado = await enviarRequisicaoMetaGraph(supabaseAdmin, {
+        lojaId: loja_id,
+        usuarioId: usuario_id,
+        phoneNumberId,
+        accessToken: metaAccessToken,
+        payload: payloadTemplate,
+        contextoLog: "envio_meta_tarifado",
+        modoEnvioTipo: "template",
+        templateNome: templateResolvido.nome,
+        foneMeta,
+      });
 
-      const metaRes = await fetch(
-        `https://graph.facebook.com/v21.0/${phoneNumberId}/messages`,
-        {
-          method: "POST",
-          headers: {
-            Authorization: `Bearer ${metaAccessToken}`,
-            "Content-Type": "application/json",
-          },
-          body: JSON.stringify(payloadMeta),
-        }
-      );
-
-      if (metaRes.ok) {
-        const metaJson = await metaRes.json();
+      if (resTarifado.ok) {
         const { data: rpcDebito } = await supabaseAdmin.rpc(
           "debitar_saldo_whatsapp_atomico",
           {
@@ -490,17 +795,14 @@ serve(async (req: Request) => {
             motivo: "disparo_cloud_api_tarifado",
             custoDebitado: tarifaDisparo,
             saldoRestante: novoSaldo,
-            messageIdMeta: metaJson?.messages?.[0]?.id || null,
+            messageIdMeta: resTarifado.messageId,
             urlManual,
           }),
           { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
         );
       }
 
-      const errJson2 = await metaRes.json().catch(() => null);
-      const errMsg2 = errJson2?.error?.message || errJson2?.error?.error_user_msg || "";
-      const errCode2 = errJson2?.error?.code ? `code=${errJson2.error.code}` : "";
-      erroMetaApiDetalhes = `HTTP ${metaRes.status}${errCode2 ? ` (${errCode2})` : ""}${errMsg2 ? `: ${String(errMsg2).slice(0, 180)}` : ""}`;
+      erroMetaApiDetalhes = resTarifado.detalheErro;
     }
 
     // ROTA 3: Fallback Manual Gratuito (Sem Saldo, Automação Desligada ou Sem Cloud API)
@@ -527,6 +829,14 @@ serve(async (req: Request) => {
   } catch (err: unknown) {
     const mensagemErro = err instanceof Error ? err.message : "Erro interno no motor de disparo.";
     console.error("[whatsapp-outbound-dispatch] Exceção:", mensagemErro);
+    await registrarLogSistema(supabaseAdmin, {
+      lojaId: lojaIdCapturado,
+      usuarioId: usuarioIdCapturado,
+      nivel: "ERROR",
+      contexto: "excecao_motor",
+      codigoErro: "INTERNAL_ERROR",
+      mensagem: mensagemErro,
+    });
     return new Response(
       JSON.stringify({
         sucesso: false,

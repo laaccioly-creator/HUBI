@@ -91,7 +91,9 @@ export const ModalDefinirEnvio: React.FC<ModalDefinirEnvioProps> = ({
         complemento: pe.destino_complemento || null,
         bairro: pe.destino_bairro || '',
         cidade: pe.destino_cidade || '',
-        uf: pe.destino_uf || 'CE'
+        uf: pe.destino_uf || 'CE',
+        latitude: pe.destino_latitude ?? null,
+        longitude: pe.destino_longitude ?? null
       };
     }
     return null;
@@ -225,6 +227,7 @@ export const ModalDefinirEnvio: React.FC<ModalDefinirEnvioProps> = ({
             dadosEnvioIniciais={dadosEnvioIniciais}
             possuiNfe={Boolean((pedido as any)?.chave_nfe || (pedido as any)?.nfe_numero || (pedido as any)?.metadados?.chave_nfe || (pedido as any)?.metadados?.nfe_numero)}
             onEnderecoAlterado={(novoEnd) => {
+              setSelecaoPendente(null);
               setEnderecoAtualizadoLocal(novoEnd);
             }}
             onChange={(resultado: ShippingSelectionResult) => {
@@ -309,6 +312,7 @@ export const ModalDefinirEnvio: React.FC<ModalDefinirEnvioProps> = ({
             onSucesso={async (cliAtualizado, enderecoSalvo) => {
               setClienteAtivo(cliAtualizado);
               setModalEnderecoAberto(false);
+              setSelecaoPendente(null);
 
               const cepLimpoDest = (enderecoSalvo.cep || '').replace(/\D/g, '');
               const idEndValido = enderecoSalvo.id && !enderecoSalvo.id.startsWith('cli-') && !enderecoSalvo.id.startsWith('end-') ? enderecoSalvo.id : null;

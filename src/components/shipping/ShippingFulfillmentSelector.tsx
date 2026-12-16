@@ -33,14 +33,15 @@ import {
   Transportadora
 } from '../../types/shipping';
 import { FormaEntrega } from '../../types';
-import { ShippingOrchestrator } from '../../services/shippingOrchestrator';
+import {
+  ShippingOrchestrator,
+  ConfiguracoesExtrasShippingCompat
+} from '../../services/shippingOrchestrator';
 import { isUuidValido } from '../../services/syncService';
 import {
   verificarMesmaRegiaoMetropolitana,
   gerarLinkWhatsAppLocalizacaoLoja,
-  normalizarTexto,
-  calcularDistanciaEstimadaUrbanaKm,
-  coordenadasValidas
+  normalizarTexto
 } from '../../utils/geoUtils';
 import { validarRastreioCorreios } from '../../utils/correiosValidator';
 import { ModalEscolherOutroEndereco } from './ModalEscolherOutroEndereco';
@@ -64,6 +65,7 @@ export interface ShippingFulfillmentSelectorProps {
     endereco_cep?: string | null;
     telefone?: string | null;
     whatsapp?: string | null;
+    configuracoes_extras?: ConfiguracoesExtrasShippingCompat | null;
   } | null;
   clienteId?: string | null;
   cliente?: {
@@ -496,6 +498,8 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
           bairro: enderecoEntregaAtual.bairro || '',
           cidade: enderecoEntregaAtual.cidade || '',
           uf: enderecoEntregaAtual.uf || 'CE',
+          latitude: enderecoEntregaAtual.latitude ?? null,
+          longitude: enderecoEntregaAtual.longitude ?? null,
           is_principal: Boolean(enderecoEntregaAtual.is_principal)
         };
         if (ativo) {
@@ -723,7 +727,7 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
     }
 
     const pacoteAtual = obterPacoteAtual();
-    const chaveCotacao = `${endAlvo.cep}_${endAlvo.logradouro}_${endAlvo.numero}_${endAlvo.bairro}_${subtotal}_${itensSig}_${configLoja?.id || 'loja'}_${pacoteAtual.quantidade_volumes}_${pacoteAtual.peso_kg}_${pacoteAtual.comprimento_cm}_${pacoteAtual.largura_cm}_${pacoteAtual.altura_cm}`;
+    const chaveCotacao = `${endAlvo.cep}_${endAlvo.logradouro}_${endAlvo.numero}_${endAlvo.bairro}_${endAlvo.cidade}_${endAlvo.uf}_${endAlvo.latitude ?? ''}_${endAlvo.longitude ?? ''}_${subtotal}_${itensSig}_${configLoja?.id || 'loja'}_${configLoja?.frete_proprio_raio_maximo_km ?? ''}_${pacoteAtual.quantidade_volumes}_${pacoteAtual.peso_kg}_${pacoteAtual.comprimento_cm}_${pacoteAtual.largura_cm}_${pacoteAtual.altura_cm}`;
     if (!forcar && ultimaCotacaoParamRef.current === chaveCotacao) {
       return;
     }
@@ -1226,6 +1230,182 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
     const preco = valoresManuais[forma.id] ?? (forma.valor_taxa > 0 ? forma.valor_taxa.toString() : '0');
     emitirSelecaoManual(forma, preco, enderecoSelecionado || enderecoEntregaAtual);
   };
+
+  const ehFormaEntregaPropria = useCallback((forma: FormaEntrega): boolean => {
+    const nomeNorm = (forma.nome || '').toLowerCase();
+    return (
+      forma.tipo === 'motoboy' ||
+      forma.tipo === 'frota_propria' ||
+      forma.tipo === 'proprio' ||
+      nomeNorm.includes('própri') ||
+      nomeNorm.includes('propri')
+    );
+  }, []);
+
+  const raioMaximoFreteProprio = useMemo(() => {
+    return ShippingOrchestrator.resolverRaioMaximoFreteProprioKm(
+      configLoja,
+      loja?.configuracoes_extras ?? null
+    );
+  }, [configLoja, loja?.configuracoes_extras]);
+
+  const chaveValidacaoRaioProprio = useMemo(() => {
+    return [
+      configLoja?.id || '',
+      configLoja?.origem_cep || loja?.endereco_cep || '',
+      configLoja?.origem_latitude ?? '',
+      configLoja?.origem_longitude ?? '',
+      raioMaximoFreteProprio,
+      enderecoSelecionado?.cep || '',
+      enderecoSelecionado?.logradouro || '',
+      enderecoSelecionado?.numero || '',
+      enderecoSelecionado?.bairro || '',
+      enderecoSelecionado?.cidade || '',
+      enderecoSelecionado?.uf || '',
+      enderecoSelecionado?.latitude ?? '',
+      enderecoSelecionado?.longitude ?? ''
+    ].join('|');
+  }, [
+    configLoja?.id,
+    configLoja?.origem_cep,
+    configLoja?.origem_latitude,
+    configLoja?.origem_longitude,
+    loja?.endereco_cep,
+    raioMaximoFreteProprio,
+    enderecoSelecionado?.cep,
+    enderecoSelecionado?.logradouro,
+    enderecoSelecionado?.numero,
+    enderecoSelecionado?.bairro,
+    enderecoSelecionado?.cidade,
+    enderecoSelecionado?.uf,
+    enderecoSelecionado?.latitude,
+    enderecoSelecionado?.longitude
+  ]);
+
+  const [validacaoRaioProprio, setValidacaoRaioProprio] = useState<{
+    chave: string;
+    permitido: boolean;
+  } | null>(null);
+
+  useEffect(() => {
+    let ativo = true;
+    const possuiFormaPropria = formasManuaisExibidas.some(ehFormaEntregaPropria);
+    if (!configLoja || !possuiFormaPropria) {
+      setValidacaoRaioProprio(null);
+      return;
+    }
+
+    if (raioMaximoFreteProprio <= 0) {
+      const ufOrigem = (configLoja.origem_uf || loja?.endereco_estado || '').toUpperCase().trim();
+      const ufDestino = (enderecoSelecionado?.uf || '').toUpperCase().trim();
+      const outroEstado = Boolean(ufOrigem && ufDestino && ufOrigem !== ufDestino);
+      setValidacaoRaioProprio({
+        chave: chaveValidacaoRaioProprio,
+        permitido: !outroEstado
+      });
+      return;
+    }
+
+    if (!enderecoSelecionado) {
+      setValidacaoRaioProprio({
+        chave: chaveValidacaoRaioProprio,
+        permitido: false
+      });
+      return;
+    }
+
+    const runtimeConfigOrigem: LojaShippingConfig = {
+      ...configLoja,
+      origem_cep: configLoja.origem_cep || loja?.endereco_cep || '',
+      origem_logradouro: configLoja.origem_logradouro || loja?.endereco_logradouro || '',
+      origem_numero: configLoja.origem_numero || loja?.endereco_numero || '',
+      origem_bairro: configLoja.origem_bairro || loja?.endereco_bairro || '',
+      origem_cidade: configLoja.origem_cidade || loja?.endereco_cidade || '',
+      origem_uf: configLoja.origem_uf || loja?.endereco_estado || '',
+      frete_proprio_raio_maximo_km: raioMaximoFreteProprio
+    };
+
+    ShippingOrchestrator.validarElegibilidadeFreteProprio({
+      config: runtimeConfigOrigem,
+      destino: enderecoSelecionado,
+      configuracoesExtras: loja?.configuracoes_extras ?? null
+    })
+      .then((res) => {
+        if (ativo) {
+          setValidacaoRaioProprio({
+            chave: chaveValidacaoRaioProprio,
+            permitido: res.elegivel
+          });
+        }
+      })
+      .catch(() => {
+        if (ativo) {
+          setValidacaoRaioProprio({
+            chave: chaveValidacaoRaioProprio,
+            permitido: false
+          });
+        }
+      });
+
+    return () => {
+      ativo = false;
+    };
+  }, [
+    configLoja,
+    formasManuaisExibidas,
+    ehFormaEntregaPropria,
+    raioMaximoFreteProprio,
+    enderecoSelecionado,
+    chaveValidacaoRaioProprio,
+    loja?.endereco_cep,
+    loja?.endereco_logradouro,
+    loja?.endereco_numero,
+    loja?.endereco_bairro,
+    loja?.endereco_cidade,
+    loja?.endereco_estado,
+    loja?.configuracoes_extras
+  ]);
+
+  const formasManuaisDisponiveis = useMemo<FormaEntrega[]>(() => {
+    return formasManuaisExibidas.filter((forma) => {
+      if (!ehFormaEntregaPropria(forma)) {
+        return true;
+      }
+      if (!configLoja) {
+        return false;
+      }
+      if (raioMaximoFreteProprio <= 0) {
+        const ufOrigem = (configLoja.origem_uf || loja?.endereco_estado || '').toUpperCase().trim();
+        const ufDestino = (enderecoSelecionado?.uf || '').toUpperCase().trim();
+        return !(ufOrigem && ufDestino && ufOrigem !== ufDestino);
+      }
+      return (
+        validacaoRaioProprio?.chave === chaveValidacaoRaioProprio &&
+        validacaoRaioProprio.permitido === true
+      );
+    });
+  }, [
+    formasManuaisExibidas,
+    ehFormaEntregaPropria,
+    configLoja,
+    raioMaximoFreteProprio,
+    loja?.endereco_estado,
+    enderecoSelecionado?.uf,
+    validacaoRaioProprio,
+    chaveValidacaoRaioProprio
+  ]);
+
+  useEffect(() => {
+    if (!formaManualEscolhidaId) return;
+    const formaSelecionada = formasManuaisExibidas.find(f => f.id === formaManualEscolhidaId);
+    if (
+      formaSelecionada &&
+      ehFormaEntregaPropria(formaSelecionada) &&
+      !formasManuaisDisponiveis.some(f => f.id === formaManualEscolhidaId)
+    ) {
+      setFormaManualEscolhidaId(null);
+    }
+  }, [formaManualEscolhidaId, formasManuaisExibidas, formasManuaisDisponiveis, ehFormaEntregaPropria]);
 
   // Dispara cotação automática quando o endereço for definido e houver integrações/frete próprio ativos (e dentro do limite sem NF-e)
   useEffect(() => {
@@ -2171,8 +2351,8 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
                             onClick={() => {
                               setModalidade('entrega');
                               setViaEntrega('manual');
-                              if (formasManuaisExibidas.length > 0 && !formaManualEscolhidaId) {
-                                const primeira = formasManuaisExibidas[0];
+                              if (formasManuaisDisponiveis.length > 0 && !formaManualEscolhidaId) {
+                                const primeira = formasManuaisDisponiveis[0];
                                 setFormaManualEscolhidaId(primeira.id);
                                 const val = valoresManuais[primeira.id] ?? (primeira.valor_taxa > 0 ? primeira.valor_taxa.toString() : '');
                                 emitirSelecaoManual(primeira, val, enderecoSelecionado);
@@ -2508,7 +2688,7 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
               {/* VIA B: INFORMAR FRETE MANUALMENTE (FORMAS RELACIONAIS CADASTRADAS - APENAS PAINEL DO LOJISTA) */}
               {!ehCatalogo && viaEntrega === 'manual' && (
                 <div className="space-y-2.5">
-                  {formasManuaisExibidas.length === 0 ? (
+                  {formasManuaisDisponiveis.length === 0 ? (
                     <div className={`p-4 rounded-2xl border text-center space-y-1.5 ${
                       ehDark ? 'bg-black border-slate-800' : 'bg-slate-50 border-slate-200'
                     }`}>
@@ -2519,45 +2699,9 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
                       </p>
                     </div>
                   ) : (
-                    formasManuaisExibidas.map((forma) => {
+                    formasManuaisDisponiveis.map((forma) => {
                         const selecionada = modalidade === 'entrega' && viaEntrega === 'manual' && formaManualEscolhidaId === forma.id;
                         const valorForma = valoresManuais[forma.id] ?? '';
-                        const ehFormaPropria = forma.tipo === 'motoboy' || forma.tipo === 'frota_propria' || forma.tipo === 'proprio' || (forma.nome || '').toLowerCase().includes('própri') || (forma.nome || '').toLowerCase().includes('propri');
-
-                        let bloqueadaPorRaio = false;
-                        if (ehFormaPropria && configLoja) {
-                          const ufOrigem = (configLoja.origem_uf || '').toUpperCase().trim();
-                          const ufDestino = (enderecoSelecionado?.uf || '').toUpperCase().trim();
-                          if (ufOrigem && ufDestino && ufOrigem !== ufDestino) {
-                            bloqueadaPorRaio = true;
-                          } else {
-                            const raioMaximoRaw = (configLoja as { frete_proprio_raio_maximo_km?: number | string | null })?.frete_proprio_raio_maximo_km;
-                            const raioMaximo = raioMaximoRaw != null && raioMaximoRaw !== '' ? Number(raioMaximoRaw) : 0;
-                            if (raioMaximo > 0) {
-                              const origLat = Number(configLoja.origem_latitude);
-                              const origLng = Number(configLoja.origem_longitude);
-                              const destLat = Number(enderecoSelecionado?.latitude);
-                              const destLng = Number(enderecoSelecionado?.longitude);
-                              if (coordenadasValidas(origLat, origLng) && coordenadasValidas(destLat, destLng)) {
-                                const distKm = calcularDistanciaEstimadaUrbanaKm(origLat, origLng, destLat, destLng);
-                                if (distKm > raioMaximo) {
-                                  bloqueadaPorRaio = true;
-                                }
-                              } else if (
-                                temFreteProprio &&
-                                !cotando &&
-                                ultimaCotacaoParamRef.current !== '' &&
-                                !cotacoes.some(c => c.provedor === 'frete_proprio')
-                              ) {
-                                bloqueadaPorRaio = true;
-                              }
-                            }
-                          }
-                        }
-
-                        if (bloqueadaPorRaio) {
-                          return null;
-                        }
 
                         return (
                           <div
