@@ -559,16 +559,35 @@ export const CatalogoPublico: React.FC = () => {
     try {
       return Boolean(
         window.matchMedia?.('(display-mode: standalone)')?.matches ||
-        (window.navigator as Navigator & { standalone?: boolean }).standalone === true ||
-        document.referrer.startsWith('android-app://')
+        (window.navigator as any).standalone === true
       );
     } catch {
       return false;
     }
   });
+  const { isIOS, isAndroid, isInAppBrowser } = useMemo(() => {
+    const ua = typeof navigator !== 'undefined' ? navigator.userAgent || '' : '';
+    return {
+      isIOS: /iPad|iPhone|iPod/i.test(ua),
+      isAndroid: /Android/i.test(ua),
+      isInAppBrowser: /FBAN|FBAV|Instagram|WhatsApp|Line|MicroMessenger/i.test(ua)
+    };
+  }, []);
   const [bannerInstallDispensado, setBannerInstallDispensado] = useState<boolean>(true);
+  const [bannerInstallOcultoSessao, setBannerInstallOcultoSessao] = useState<boolean>(false);
   const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
   const [modalInstrucoesPwaAberto, setModalInstrucoesPwaAberto] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    console.info('[PWA]', {
+      isStandalone: isStandalonePwa,
+      isAndroid,
+      isIOS,
+      isInAppBrowser,
+      hasDeferredPrompt: Boolean(deferredInstallPrompt)
+    });
+  }, [isStandalonePwa, isAndroid, isIOS, isInAppBrowser, deferredInstallPrompt]);
 
   useEffect(() => {
     if (!slugPwaChave || typeof window === 'undefined') return;
@@ -611,6 +630,7 @@ export const CatalogoPublico: React.FC = () => {
 
   const dispensarBannerInstallPwa = () => {
     setBannerInstallDispensado(true);
+    setBannerInstallOcultoSessao(true);
     setModalInstrucoesPwaAberto(false);
     if (slugPwaChave && typeof window !== 'undefined') {
       try {
@@ -621,7 +641,13 @@ export const CatalogoPublico: React.FC = () => {
     }
   };
 
+  const fecharModalInstrucoesPwaSessao = () => {
+    setModalInstrucoesPwaAberto(false);
+    setBannerInstallOcultoSessao(true);
+  };
+
   const handleInstalarAppLoja = async () => {
+    // Prioridade 1: Prompt nativo disponível (beforeinstallprompt)
     if (deferredInstallPrompt) {
       try {
         await deferredInstallPrompt.prompt();
@@ -635,6 +661,15 @@ export const CatalogoPublico: React.FC = () => {
       }
       return;
     }
+
+    // Prioridade 2: Android em WebView (WhatsApp, Instagram, Facebook, etc.) -> abrir no navegador externo
+    if (isAndroid && isInAppBrowser && typeof window !== 'undefined') {
+      const intentUrl = `intent://${window.location.host}${window.location.pathname}${window.location.search}#Intent;scheme=https;action=android.intent.action.VIEW;category=android.intent.category.BROWSABLE;S.browser_fallback_url=${encodeURIComponent(window.location.href)};end`;
+      window.location.href = intentUrl;
+      return;
+    }
+
+    // Prioridade 3: iOS ou navegador sem beforeinstallprompt -> modal contextualizado
     setModalInstrucoesPwaAberto(true);
   };
 
@@ -6632,7 +6667,7 @@ Fico no aguardo da confirmação! ✨`;
       )}
 
       {/* BANNER DISCRETO DE INSTALAÇÃO PWA WHITE-LABEL DA LOJA */}
-      {loja && slugPwaChave && !isStandalonePwa && !bannerInstallDispensado && (
+      {loja && slugPwaChave && !isStandalonePwa && !bannerInstallDispensado && !bannerInstallOcultoSessao && (
         <div className="fixed bottom-4 left-3 right-20 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-full sm:max-w-md z-40">
           <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-700/80 rounded-2xl shadow-xl px-3 py-2.5 flex items-center gap-2.5">
             {loja.url_logo ? (
@@ -6670,7 +6705,7 @@ Fico no aguardo da confirmação! ✨`;
       )}
 
       {/* MODAL DE PASSO A PASSO PARA INSTALAÇÃO MANUAL DO APP DA LOJA */}
-      {modalInstrucoesPwaAberto && loja && (
+      {!isStandalonePwa && modalInstrucoesPwaAberto && loja && (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
@@ -6689,7 +6724,7 @@ Fico no aguardo da confirmação! ✨`;
               </div>
               <button
                 type="button"
-                onClick={() => setModalInstrucoesPwaAberto(false)}
+                onClick={fecharModalInstrucoesPwaSessao}
                 aria-label="Fechar instruções de instalação"
                 className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
               >
@@ -6698,21 +6733,38 @@ Fico no aguardo da confirmação! ✨`;
             </div>
 
             <div className="space-y-2.5 text-xs">
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-1">
-                <p className="font-extrabold text-slate-900 dark:text-white">Android / Chrome</p>
-                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Toque no menu (⋮) no canto superior direito e selecione &apos;Instalar aplicativo&apos; ou &apos;Adicionar à tela inicial&apos;.
-                </p>
-              </div>
-              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-1">
-                <p className="font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
-                  <Share2 className="w-3.5 h-3.5 text-sky-500" />
-                  <span>iOS / Safari</span>
-                </p>
-                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
-                  Toque no ícone de Compartilhar e depois em &apos;Adicionar à Tela de Início&apos;.
-                </p>
-              </div>
+              {isIOS && isInAppBrowser ? (
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-1">
+                  <p className="font-extrabold text-slate-900 dark:text-white">Abrir no Safari (iOS)</p>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Toque nos 3 pontinhos/ícone do navegador e escolha &apos;Abrir no Safari&apos; para instalar.
+                  </p>
+                </div>
+              ) : isIOS ? (
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-1">
+                  <p className="font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Share2 className="w-3.5 h-3.5 text-sky-500" />
+                    <span>iOS / Safari</span>
+                  </p>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Toque no ícone de Compartilhar e depois em &apos;Adicionar à Tela de Início&apos;.
+                  </p>
+                </div>
+              ) : isAndroid ? (
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-1">
+                  <p className="font-extrabold text-slate-900 dark:text-white">Android / Navegador</p>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Toque no menu do navegador (⋮) e selecione &apos;Instalar aplicativo&apos; ou &apos;Adicionar à tela inicial&apos;.
+                  </p>
+                </div>
+              ) : (
+                <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-1">
+                  <p className="font-extrabold text-slate-900 dark:text-white">Navegador</p>
+                  <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Toque no menu do navegador (⋮) e selecione &apos;Instalar aplicativo&apos; ou &apos;Adicionar à tela inicial&apos;.
+                  </p>
+                </div>
+              )}
             </div>
 
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -6725,7 +6777,7 @@ Fico no aguardo da confirmação! ✨`;
               </button>
               <button
                 type="button"
-                onClick={() => setModalInstrucoesPwaAberto(false)}
+                onClick={fecharModalInstrucoesPwaSessao}
                 className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition cursor-pointer"
               >
                 Entendi
