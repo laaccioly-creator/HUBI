@@ -18,7 +18,8 @@ import {
   Trash2,
   Gift,
   Truck,
-  Menu
+  Menu,
+  Download
 } from 'lucide-react';
 import { supabase, supabaseUrl } from '../lib/supabase';
 import { Loja, Produto, VariacaoProduto, Categoria, FormaEntrega, ModoExibicaoCatalogo, Cupom, Cliente, PedidoEntrega, Pedido, UsuarioLoja, ItemCombo } from '../types';
@@ -150,6 +151,11 @@ const lerParametrosDeepLinkVitrine = (search: string): { buscaInicial: string; a
     return { buscaInicial: '', abrirVitrine: false };
   }
 };
+
+interface BeforeInstallPromptEvent extends Event {
+  prompt: () => Promise<void>;
+  userChoice: Promise<{ outcome: 'accepted' | 'dismissed'; platform: string }>;
+}
 
 export const CatalogoPublico: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
@@ -546,6 +552,92 @@ export const CatalogoPublico: React.FC = () => {
       }
     };
   }, []);
+
+  const slugPwaChave = String(loja?.slug_catalogo || slug || '').trim();
+  const [isStandalonePwa, setIsStandalonePwa] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return Boolean(
+        window.matchMedia?.('(display-mode: standalone)')?.matches ||
+        (window.navigator as Navigator & { standalone?: boolean }).standalone === true ||
+        document.referrer.startsWith('android-app://')
+      );
+    } catch {
+      return false;
+    }
+  });
+  const [bannerInstallDispensado, setBannerInstallDispensado] = useState<boolean>(true);
+  const [deferredInstallPrompt, setDeferredInstallPrompt] = useState<BeforeInstallPromptEvent | null>(null);
+  const [modalInstrucoesPwaAberto, setModalInstrucoesPwaAberto] = useState<boolean>(false);
+
+  useEffect(() => {
+    if (!slugPwaChave || typeof window === 'undefined') return;
+    try {
+      const jaDispensado = window.localStorage.getItem(`pwa_install_dismissed_${slugPwaChave}`) === '1';
+      setBannerInstallDispensado(jaDispensado);
+    } catch {
+      setBannerInstallDispensado(false);
+    }
+  }, [slugPwaChave]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const handleBeforeInstallPrompt = (event: Event) => {
+      event.preventDefault();
+      setDeferredInstallPrompt(event as BeforeInstallPromptEvent);
+    };
+
+    const handleAppInstalled = () => {
+      setDeferredInstallPrompt(null);
+      setModalInstrucoesPwaAberto(false);
+      setIsStandalonePwa(true);
+      if (slugPwaChave) {
+        try {
+          window.localStorage.setItem(`pwa_install_dismissed_${slugPwaChave}`, '1');
+        } catch {
+          // Ignora indisponibilidade de storage
+        }
+      }
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+    window.addEventListener('appinstalled', handleAppInstalled);
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstallPrompt);
+      window.removeEventListener('appinstalled', handleAppInstalled);
+    };
+  }, [slugPwaChave]);
+
+  const dispensarBannerInstallPwa = () => {
+    setBannerInstallDispensado(true);
+    setModalInstrucoesPwaAberto(false);
+    if (slugPwaChave && typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(`pwa_install_dismissed_${slugPwaChave}`, '1');
+      } catch {
+        // Ignora indisponibilidade de storage
+      }
+    }
+  };
+
+  const handleInstalarAppLoja = async () => {
+    if (deferredInstallPrompt) {
+      try {
+        await deferredInstallPrompt.prompt();
+        const { outcome } = await deferredInstallPrompt.userChoice;
+        setDeferredInstallPrompt(null);
+        if (outcome === 'accepted') {
+          dispensarBannerInstallPwa();
+        }
+      } catch {
+        setModalInstrucoesPwaAberto(true);
+      }
+      return;
+    }
+    setModalInstrucoesPwaAberto(true);
+  };
+
   const [modalRetornoMP, setModalRetornoMP] = useState<{
     aberto: boolean;
     pedidoNumero: number;
@@ -6533,6 +6625,110 @@ Fico no aguardo da confirmação! ✨`;
                 className="w-full py-2.5 rounded-xl bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 text-slate-900 dark:text-white font-bold text-xs transition cursor-pointer"
               >
                 Fechar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* BANNER DISCRETO DE INSTALAÇÃO PWA WHITE-LABEL DA LOJA */}
+      {loja && slugPwaChave && !isStandalonePwa && !bannerInstallDispensado && (
+        <div className="fixed bottom-4 left-3 right-20 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 sm:w-full sm:max-w-md z-40">
+          <div className="bg-white/95 dark:bg-slate-900/95 backdrop-blur-md border border-slate-200 dark:border-slate-700/80 rounded-2xl shadow-xl px-3 py-2.5 flex items-center gap-2.5">
+            {loja.url_logo ? (
+              <img
+                src={loja.url_logo}
+                alt={loja.nome_fantasia}
+                className="w-9 h-9 rounded-xl object-cover shrink-0 border border-slate-200 dark:border-slate-700 bg-white"
+              />
+            ) : (
+              <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                <Smartphone className="w-4 h-4 text-emerald-500" />
+              </div>
+            )}
+            <p className="text-xs font-semibold text-slate-800 dark:text-slate-100 leading-snug flex-1 min-w-0">
+              Instale o app da <span className="font-extrabold">{loja.nome_fantasia}</span> no seu celular
+            </p>
+            <button
+              type="button"
+              onClick={handleInstalarAppLoja}
+              className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shrink-0 inline-flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5" />
+              <span>Instalar</span>
+            </button>
+            <button
+              type="button"
+              onClick={dispensarBannerInstallPwa}
+              aria-label="Dispensar aviso de instalação"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition shrink-0 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL DE PASSO A PASSO PARA INSTALAÇÃO MANUAL DO APP DA LOJA */}
+      {modalInstrucoesPwaAberto && loja && (
+        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
+          <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/30 flex items-center justify-center shrink-0">
+                  <Smartphone className="w-4 h-4 text-emerald-500" />
+                </div>
+                <div className="min-w-0">
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                    Instalar app da {loja.nome_fantasia}
+                  </h3>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Adicione à tela inicial do seu celular
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setModalInstrucoesPwaAberto(false)}
+                aria-label="Fechar instruções de instalação"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2.5 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-1">
+                <p className="font-extrabold text-slate-900 dark:text-white">Android / Chrome</p>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Toque no menu (⋮) no canto superior direito e selecione &apos;Instalar aplicativo&apos; ou &apos;Adicionar à tela inicial&apos;.
+                </p>
+              </div>
+              <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 border border-slate-200 dark:border-slate-700 space-y-1">
+                <p className="font-extrabold text-slate-900 dark:text-white flex items-center gap-1.5">
+                  <Share2 className="w-3.5 h-3.5 text-sky-500" />
+                  <span>iOS / Safari</span>
+                </p>
+                <p className="text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Toque no ícone de Compartilhar e depois em &apos;Adicionar à Tela de Início&apos;.
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={dispensarBannerInstallPwa}
+                className="px-3 py-2 rounded-xl text-xs font-semibold text-slate-500 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200 transition cursor-pointer"
+              >
+                Não mostrar novamente
+              </button>
+              <button
+                type="button"
+                onClick={() => setModalInstrucoesPwaAberto(false)}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition cursor-pointer"
+              >
+                Entendi
               </button>
             </div>
           </div>

@@ -132,6 +132,7 @@ serve(async (req: Request) => {
         ];
 
     const manifest = {
+      id: `/catalog/${encodeURIComponent(slugCatalogo)}`,
       name: nomeFantasia,
       short_name: shortName,
       start_url: catalogUrl,

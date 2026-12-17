@@ -390,6 +390,7 @@ export default defineConfig(({ mode }) => {
         display: 'standalone',
         display_override: ['fullscreen', 'standalone', 'minimal-ui'],
         orientation: 'portrait',
+        id: '/',
         start_url: '/',
         scope: '/',
         icons: [

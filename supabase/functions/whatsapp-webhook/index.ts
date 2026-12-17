@@ -538,14 +538,83 @@ function corresponderEscolhaUnidade(texto: string, lojasVinculadas: any[]): any 
 
 function ehComandoTrocarLoja(texto: string): boolean {
   const norm = normalizarTextoSimples(texto)
-    .replace(/[!?.,;:]+/g, " ")
+    .replace(/[^a-z0-9\s]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
   if (!norm) return false;
-  if (/^(?:trocar|empresas|lojas)$/.test(norm)) return true;
-  return /\b(?:trocar(?:\s+de)?\s+(?:loja|unidade|empresa)|mudar(?:\s+de)?\s+(?:loja|unidade|empresa)|(?:escolher|ir\s+para|falar\s+com)\s+outra\s+(?:loja|unidade)|outra\s+loja|menu\s+(?:de\s+)?lojas|ver\s+(?:as\s+)?lojas|listar\s+(?:as\s+)?lojas|sair\s+(?:da|dessa|desta)\s+(?:loja|unidade))\b/.test(
+  if (/^(?:trocar|empresas|lojas|menu)$/.test(norm)) return true;
+
+  if (
+    /\b(?:trocar|mudar|escolher|selecionar|listar|sair)\b(?:\s+(?:de|da|do|das|dos|para|pra|pro|a|o|as|os|uma|um|essa|esta|dessa|desta|outra|outras|nova|novas|diferente)){0,3}\s+(?:loja|lojas|unidade|unidades|empresa|empresas)\b/.test(
+      norm
+    )
+  ) {
+    return true;
+  }
+
+  if (
+    /\b(?:outra|outras|nova|novas)\s+(?:loja|lojas|unidade|unidades|empresa|empresas)\b/.test(norm) ||
+    /\b(?:loja|unidade|empresa)\s+(?:diferente|nova)\b/.test(norm)
+  ) {
+    return true;
+  }
+
+  return /\b(?:ver|acessar|mostrar|abrir|voltar|ir|quais|lista|listar|menu|opcoes)\b(?:\s+(?:a|as|o|os|para|pra|pras|pro|de|da|das|dos|sao|tem|menu|lista)){0,4}\s+(?:lojas|unidades|empresas)\b/.test(
     norm
   );
+}
+
+async function encerrarSessaoEEnviarMenuLojas(params: {
+  supabaseAdmin: any;
+  lojasVinculadas: any[];
+  configPlat: any;
+  rawPhoneId: string;
+  fromCliente: string;
+  dataAtualIso: string;
+  motivo: "troca" | "encerrar";
+}): Promise<void> {
+  const {
+    supabaseAdmin,
+    lojasVinculadas,
+    configPlat,
+    rawPhoneId,
+    fromCliente,
+    dataAtualIso,
+    motivo
+  } = params;
+
+  const todasLojasIds = lojasVinculadas.map((l: any) => l.id);
+  await supabaseAdmin
+    .from("whatsapp_sessoes")
+    .update({ status: "encerrado", atualizado_em: dataAtualIso })
+    .in("loja_id", todasLojasIds)
+    .eq("numero_cliente", fromCliente)
+    .eq("status", "ativo");
+
+  const lojaComToken =
+    lojasVinculadas.find((l: any) => Boolean((l.meta_access_token || "").trim())) ||
+    lojasVinculadas[0];
+  const tokenEnvioSaida = resolverTokenMetaReceptivo(lojaComToken, configPlat);
+
+  if (tokenEnvioSaida) {
+    if (lojasVinculadas.length > 1) {
+      const listaNumerada = lojasVinculadas
+        .map((l: any, idx: number) => `${idx + 1} - ${l.nome_fantasia || `Unidade ${idx + 1}`}`)
+        .join("\n");
+      const textoMenuLojas =
+        motivo === "troca"
+          ? `Claro! Com qual loja você deseja falar agora? Responda apenas com o número correspondente:\n\n${listaNumerada}`
+          : `Atendimento anterior encerrado! Com qual loja você deseja falar agora? Responda apenas com o número correspondente:\n\n${listaNumerada}`;
+      await enviarMensagemMeta(rawPhoneId, tokenEnvioSaida, fromCliente, textoMenuLojas);
+    } else {
+      await enviarMensagemMeta(
+        rawPhoneId,
+        tokenEnvioSaida,
+        fromCliente,
+        `Atendimento encerrado! Quando quiser iniciar uma nova conversa com ${lojasVinculadas[0].nome_fantasia || "nossa loja"}, é só mandar uma mensagem aqui.`
+      );
+    }
+  }
 }
 
 function ehPedidoLinkCatalogoApp(texto: string): boolean {
@@ -973,7 +1042,7 @@ async function processarEventoWhatsApp(payload: any) {
   let escolhaExplicitaUnidade = false;
 
   const textoComandoSessao = normalizarTextoSimples(textoMensagem)
-    .replace(/[!?.,;:]+/g, " ")
+    .replace(/[^a-z0-9\s]+/g, " ")
     .replace(/\s+/g, " ")
     .trim();
 
@@ -987,42 +1056,15 @@ async function processarEventoWhatsApp(payload: any) {
     /^(?:sair|encerrar\s+(?:conversa|atendimento|sessao))$/.test(textoComandoSessao);
 
   if (pediuTrocarLoja || pediuEncerrarSessao) {
-    const todasLojasIds = lojasVinculadas.map((l: any) => l.id);
-    await supabaseAdmin
-      .from("whatsapp_sessoes")
-      .update({ status: "encerrado", atualizado_em: dataAtualIso })
-      .in("loja_id", todasLojasIds)
-      .eq("numero_cliente", fromCliente)
-      .eq("status", "ativo");
-
-    const lojaComToken =
-      lojasVinculadas.find((l: any) => Boolean((l.meta_access_token || "").trim())) ||
-      lojasVinculadas[0];
-    const tokenEnvioSaida = resolverTokenMetaReceptivo(lojaComToken, configPlat);
-
-    if (tokenEnvioSaida) {
-      if (lojasVinculadas.length > 1) {
-        const listaNumerada = lojasVinculadas
-          .map((l: any, idx: number) => `${idx + 1} - ${l.nome_fantasia || `Unidade ${idx + 1}`}`)
-          .join("\n");
-        const textoMenuLojas = pediuTrocarLoja
-          ? `Claro! Com qual loja você deseja falar agora? Responda apenas com o número correspondente:\n\n${listaNumerada}`
-          : `Atendimento anterior encerrado! Com qual loja você deseja falar agora? Responda apenas com o número correspondente:\n\n${listaNumerada}`;
-        await enviarMensagemMeta(
-          rawPhoneId,
-          tokenEnvioSaida,
-          fromCliente,
-          textoMenuLojas
-        );
-      } else {
-        await enviarMensagemMeta(
-          rawPhoneId,
-          tokenEnvioSaida,
-          fromCliente,
-          `Atendimento encerrado! Quando quiser iniciar uma nova conversa com ${lojasVinculadas[0].nome_fantasia || "nossa loja"}, é só mandar uma mensagem aqui.`
-        );
-      }
-    }
+    await encerrarSessaoEEnviarMenuLojas({
+      supabaseAdmin,
+      lojasVinculadas,
+      configPlat,
+      rawPhoneId,
+      fromCliente,
+      dataAtualIso,
+      motivo: pediuTrocarLoja ? "troca" : "encerrar"
+    });
     return;
   }
 
@@ -1745,6 +1787,20 @@ async function processarEventoWhatsApp(payload: any) {
           ]);
         }
       }
+    }
+
+    // 9.1. Interceptar comando de "Trocar de Loja" após transcrição de áudio (ou texto já normalizado), antes do Gemini
+    if (lojasVinculadas.length > 1 && ehComandoTrocarLoja(textoMensagemEfetivo)) {
+      await encerrarSessaoEEnviarMenuLojas({
+        supabaseAdmin,
+        lojasVinculadas,
+        configPlat,
+        rawPhoneId,
+        fromCliente,
+        dataAtualIso,
+        motivo: "troca"
+      });
+      return;
     }
 
     // 10. RAG Dinâmico: Consultar Catálogo Ativo (com cache em memória TTL 5m) e Histórico da Sessão
