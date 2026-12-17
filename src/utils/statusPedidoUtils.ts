@@ -1,4 +1,4 @@
-import { StatusPedido, Loja, Pedido } from '../types';
+import { StatusPedido, Loja, Pedido, PedidoEntrega } from '../types';
 import { obterDataOperacaoYMD } from './dataOperacao';
 import { formatarDataLocal } from './dateTime';
 import { formatarMoeda } from './formatters';
@@ -373,6 +373,9 @@ export function validarTransicaoStatusPedido(
   // 1. Status Pendente só pode evoluir para Confirmado (ou Concluído quando liberado para conclusão direta)
   if (statusAtual === 'pendente') {
     const permitidosPendente = podeConcluirDireto ? ['confirmado', 'concluido'] : ['confirmado'];
+    if (ehRetiradaBalcao && isStatusPedidoAtivo('pronto_para_retirar', loja)) {
+      permitidosPendente.push('pronto_para_retirar');
+    }
     if (!permitidosPendente.includes(novoStatus)) {
       return {
         permitido: false,
@@ -427,6 +430,9 @@ export function validarTransicaoStatusPedido(
 
   if (statusAtual === 'aguardando_envio' || statusAtual === 'envio_pendente') {
     const permitidos = ['enviado', 'cancelado'];
+    if (ehRetiradaBalcao) {
+      permitidos.push('pronto_para_retirar', 'confirmado');
+    }
     if (podeConcluirDireto) permitidos.push('concluido');
     if (!permitidos.includes(novoStatus)) {
       return {
@@ -905,4 +911,92 @@ export function extrairInfoPagamentoEntrega(pedido: Pedido | null | undefined): 
     temTroco: false,
     mensagemPopover: 'Cobrança presencial em dinheiro: Valor exato, sem necessidade de troco.'
   };
+}
+
+/**
+ * Determina se um pedido é de Retirada na Loja ou não possui entrega externa formalizada.
+ * Prioriza o registro relacional `pedido_entregas` e aplica fallback seguro nos metadados e campos do pedido.
+ */
+export function ehPedidoRetiradaOuSemEntregaExterna(
+  pedido: Partial<Pedido> | null | undefined,
+  entrega?: Partial<PedidoEntrega> | null
+): boolean {
+  if (!pedido && !entrega) return false;
+
+  const rawPe =
+    entrega ||
+    (pedido as { pedido_entregas?: Partial<PedidoEntrega>[] | Partial<PedidoEntrega> | null } | null | undefined)?.pedido_entregas ||
+    (pedido as { pedido_entrega?: Partial<PedidoEntrega> | null } | null | undefined)?.pedido_entrega;
+  const pe = Array.isArray(rawPe) ? (rawPe[0] || null) : (rawPe || null);
+
+  if (pe) {
+    const peTipo = String(pe.tipo_atendimento || '').toLowerCase().trim();
+    const peProvedor = String(pe.provedor || '').toLowerCase().trim();
+    if (peTipo === 'retirada' || peProvedor === 'retirada_loja') {
+      return true;
+    }
+    if (peTipo === 'entrega' || (peProvedor && peProvedor !== 'retirada_loja')) {
+      return false;
+    }
+  }
+
+  if (!pedido) return false;
+
+  const meta = (pedido.metadados || {}) as {
+    tipo_atendimento?: string;
+    tipo_entrega?: string;
+    provedor_frete?: string;
+  };
+  const metaTipo = String(meta.tipo_atendimento || '').toLowerCase().trim();
+  const metaTipoEntrega = String(meta.tipo_entrega || '').toLowerCase().trim();
+  const metaProvedor = String(meta.provedor_frete || '').toLowerCase().trim();
+
+  const pedExtra = pedido as {
+    tipo_atendimento?: string;
+    tipo_entrega?: string;
+    tipo_operacao?: string;
+    entrega_provedor?: string;
+    transportadora_nome?: string;
+    levar_produto_no_atendimento?: boolean;
+  };
+
+  const tipoAtendimentoPed = String(pedExtra.tipo_atendimento || '').toLowerCase().trim();
+  const tipoEntregaPed = String(pedExtra.tipo_entrega || '').toLowerCase().trim();
+  const tipoOperacaoPed = String(pedExtra.tipo_operacao || '').toLowerCase().trim();
+  const entregaProvedorPed = String(pedExtra.entrega_provedor || '').toLowerCase().trim();
+  const enderecoLower = String(pedido.endereco_entrega || '').toLowerCase();
+  const nomeTranspStr = String(pedido.nome_transportadora || pedExtra.transportadora_nome || '').trim();
+  const nomeTranspLower = nomeTranspStr.toLowerCase();
+
+  if (
+    metaTipo === 'retirada' ||
+    metaTipoEntrega === 'retirada' ||
+    metaProvedor === 'retirada_loja' ||
+    tipoAtendimentoPed === 'retirada' ||
+    tipoEntregaPed === 'retirada' ||
+    tipoOperacaoPed === 'retirada' ||
+    entregaProvedorPed === 'retirada_loja' ||
+    pedido.forma_entrega?.tipo === 'retirada' ||
+    Boolean(pedExtra.levar_produto_no_atendimento) ||
+    enderecoLower.includes('retirada') ||
+    nomeTranspLower.includes('retirada')
+  ) {
+    return true;
+  }
+
+  const semEntregaExterna =
+    Number(pedido.valor_frete || 0) <= 0 &&
+    !pedido.forma_entrega_id &&
+    !nomeTranspStr &&
+    !String(pedido.entregador_nome || '').trim() &&
+    !String(pedido.endereco_entrega || '').trim();
+
+  return semEntregaExterna;
+}
+
+/**
+ * Resolve o status pós-pagamento adequado para pedidos de Retirada na Loja ou sem entrega externa.
+ */
+export function resolverStatusPosPagamentoRetirada(loja?: Loja | null): StatusPedido {
+  return isStatusPedidoAtivo('pronto_para_retirar', loja) ? 'pronto_para_retirar' : 'confirmado';
 }

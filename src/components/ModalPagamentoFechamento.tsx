@@ -30,7 +30,11 @@ import { CadernetaService } from '../services/cadernetaService';
 import { dashboardJevService } from '../services/dashboardJevService';
 import { obterDataOperacaoISO } from '../utils/dataOperacao';
 import { formatarMoeda, formatarValorBRL } from '../utils/formatters';
-import { ehPedidoExclusivoServico } from '../utils/statusPedidoUtils';
+import {
+  ehPedidoExclusivoServico,
+  ehPedidoRetiradaOuSemEntregaExterna,
+  resolverStatusPosPagamentoRetirada
+} from '../utils/statusPedidoUtils';
 import { ModalDefinirEnvio } from './pedidos/ModalDefinirEnvio';
 import { ShippingOrchestrator } from '../services/shippingOrchestrator';
 import { EstoquePedidoService, STATUS_QUE_BAIXAM_ESTOQUE } from '../services/estoquePedidoService';
@@ -960,34 +964,57 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
         payloadUpdate.data_vencimento_fiado = dataVencimentoCalculada;
       }
 
+      // Consulta explícita em pedido_entregas antes de decidir a transição pós-pagamento
+      let peBanco: any = null;
+      try {
+        const { data: peRow } = await supabase
+          .from('pedido_entregas')
+          .select('id, pedido_id, tipo_atendimento, provedor, transportadora_nome, status_envio, valor_frete')
+          .eq('pedido_id', pedido.id)
+          .limit(1)
+          .maybeSingle();
+        peBanco = peRow || null;
+      } catch {
+        peBanco = null;
+      }
+
+      const rawPeMem = (pedido as any).pedido_entregas || (pedido as any).pedido_entrega;
+      const peMem = Array.isArray(rawPeMem) ? (rawPeMem[0] || null) : (rawPeMem || null);
+      const peEfetivo = peBanco || peMem;
+
       // Se o pedido estava pendente e teve pagamento registrado (ou se foi quitado), transiciona automaticamente
       const ehExclusivoServico = ehPedidoExclusivoServico(pedido.itens || pedido.itens_pedido);
+      const ehRetiradaOuSemEntrega = ehPedidoRetiradaOuSemEntregaExterna(pedido, peEfetivo);
       const isStatusLogistico =
         pedido.status === 'concluido' ||
-        (!ehExclusivoServico && ['aguardando_envio', 'em_expedicao', 'enviado'].includes(pedido.status));
+        (!ehExclusivoServico && !ehRetiradaOuSemEntrega && ['aguardando_envio', 'em_expedicao', 'enviado', 'entregue'].includes(pedido.status)) ||
+        ((ehExclusivoServico || ehRetiradaOuSemEntrega) && ['em_expedicao', 'enviado', 'entregue'].includes(pedido.status));
 
       if (!isStatusLogistico) {
+        const estaPagoOuCredito =
+          quitado ||
+          novoStatusPagamento === 'pago' ||
+          novoStatusPagamento === 'fiado' ||
+          novoStatusPagamento === 'caderneta';
+
         if (ehExclusivoServico) {
           if (quitado && concluirAoQuitarCheck) {
             payloadUpdate.status = 'concluido';
           } else if (['pendente', 'aguardando_envio', 'envio_pendente'].includes(pedido.status)) {
             payloadUpdate.status = 'confirmado';
           }
-        } else {
-          const rawPe = (pedido as any).pedido_entregas || (pedido as any).pedido_entrega;
-          const pe = Array.isArray(rawPe) ? rawPe[0] : rawPe;
-          const ehRetirada = pe?.tipo_atendimento === 'retirada' || (pedido as any).tipo_atendimento === 'retirada';
-          const ehEntrega = !ehRetirada && (
-            Boolean(pe) ||
-            Boolean(pedido.endereco_entrega && !pedido.endereco_entrega.toLowerCase().includes('retirada') && pedido.endereco_entrega.toLowerCase() !== 'retirada na loja') ||
-            Boolean(pedido.forma_entrega_id) ||
-            Boolean((pedido as any).nome_transportadora) ||
-            Number(pedido.valor_frete || 0) > 0
-          );
-
-          if (quitado && concluirAoQuitarCheck && !ehEntrega) {
+        } else if (ehRetiradaOuSemEntrega) {
+          if (quitado && concluirAoQuitarCheck) {
             payloadUpdate.status = 'concluido';
-          } else if (ehEntrega) {
+          } else if (estaPagoOuCredito) {
+            if (['pendente', 'confirmado', 'aguardando_envio', 'envio_pendente'].includes(pedido.status)) {
+              payloadUpdate.status = resolverStatusPosPagamentoRetirada(loja);
+            }
+          } else if (pedido.status === 'pendente') {
+            payloadUpdate.status = 'confirmado';
+          }
+        } else {
+          if (estaPagoOuCredito) {
             payloadUpdate.status = 'aguardando_envio';
           } else if (pedido.status === 'pendente') {
             payloadUpdate.status = 'confirmado';
@@ -1006,7 +1033,8 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
           cliente:clientes(*),
           vendedor:usuarios_loja!pedidos_vendedor_id_fkey(*),
           itens:itens_pedido(*, produto:produtos(tipo_item)),
-          pagamentos:pagamentos_pedido(*)
+          pagamentos:pagamentos_pedido(*),
+          pedido_entregas(*)
         `)
         .single();
 

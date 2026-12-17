@@ -22,6 +22,7 @@ import {
   CoordenadasGeo
 } from '../utils/geoUtils';
 import { EstoquePedidoService, STATUS_QUE_BAIXAM_ESTOQUE } from './estoquePedidoService';
+import { isStatusPedidoAtivo } from '../utils/statusPedidoUtils';
 
 export const RAIO_MAXIMO_PADRAO_FRETE_PROPRIO_KM = 5;
 
@@ -2717,12 +2718,33 @@ export class ShippingOrchestrator {
       : (nomeTransportadora || (provedorFinal === 'uber' ? 'Uber Flash' : 'Entrega'));
 
     // 5. Atualizar snapshot relacional na tabela pedidos (preservando pedidos concluídos ou cancelados)
-    // Regra Rígida: NUNCA transicionar para aguardando_envio sem quitação formal prévia
-    const statusDestinoEnvio = (pedAtual?.status === 'concluido' || pedAtual?.status === 'cancelado')
-      ? pedAtual.status
-      : (pedidoJaPago ? 'aguardando_envio' : 'pendente');
+    // Regra Rígida: NUNCA transicionar para aguardando_envio sem quitação formal prévia, nem quando for Retirada na Loja
+    const ehRetiradaEnvio = resultado.tipo_atendimento === 'retirada' || provedorFinal === 'retirada_loja';
+    let statusDestinoEnvio: string;
+    if (pedAtual?.status === 'concluido' || pedAtual?.status === 'cancelado') {
+      statusDestinoEnvio = pedAtual.status;
+    } else if (ehRetiradaEnvio) {
+      if (pedidoJaPago) {
+        let lojaRow: Partial<Loja> | null = null;
+        if (pedAtual?.loja_id) {
+          const { data: lojaDb } = await supabase
+            .from('lojas')
+            .select('id, status_pronto_para_retirar, configuracoes_extras')
+            .eq('id', pedAtual.loja_id)
+            .maybeSingle();
+          lojaRow = (lojaDb as Partial<Loja> | null) || null;
+        }
+        statusDestinoEnvio = isStatusPedidoAtivo('pronto_para_retirar', lojaRow as Loja | null)
+          ? 'pronto_para_retirar'
+          : 'confirmado';
+      } else {
+        statusDestinoEnvio = 'pendente';
+      }
+    } else {
+      statusDestinoEnvio = pedidoJaPago ? 'aguardando_envio' : 'pendente';
+    }
 
-    const { error: errPed } = await supabase
+    const queryUpdatePedido = supabase
       .from('pedidos')
       .update({
         status: statusDestinoEnvio,
@@ -2744,6 +2766,10 @@ export class ShippingOrchestrator {
         atualizado_em: agora
       })
       .eq('id', pedidoId);
+
+    const { error: errPed } = pedAtual?.loja_id
+      ? await queryUpdatePedido.eq('loja_id', pedAtual.loja_id)
+      : await queryUpdatePedido;
 
     if (errPed) {
       console.error('[ShippingOrchestrator] Erro ao atualizar pedido:', errPed);

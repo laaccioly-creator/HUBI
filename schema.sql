@@ -1066,6 +1066,13 @@ DECLARE
     v_response extensions.http_response;
     v_headers extensions.http_header[];
     v_body JSONB;
+    v_entrega_tipo TEXT := NULL;
+    v_entrega_provedor TEXT := NULL;
+    v_tem_entrega_row BOOLEAN := FALSE;
+    v_status_pronto_para_retirar BOOLEAN := FALSE;
+    v_eh_exclusivo_servico BOOLEAN := FALSE;
+    v_eh_retirada_ou_sem_entrega BOOLEAN := FALSE;
+    v_novo_status TEXT;
 BEGIN
     -- 1. Localizar o pedido da loja
     SELECT * INTO v_pedido
@@ -1079,9 +1086,10 @@ BEGIN
         );
     END IF;
 
-    -- 2. Buscar access_token do Mercado Pago da loja
-    SELECT configuracoes_extras->'pagamentos_digitais'->'mercado_pago'->>'access_token'
-    INTO v_access_token
+    -- 2. Buscar access_token do Mercado Pago e configuração de status da loja
+    SELECT configuracoes_extras->'pagamentos_digitais'->'mercado_pago'->>'access_token',
+           COALESCE(status_pronto_para_retirar, FALSE)
+    INTO v_access_token, v_status_pronto_para_retirar
     FROM public.lojas
     WHERE id = p_loja_id;
 
@@ -1215,15 +1223,65 @@ BEGIN
         FALSE
     );
 
-    -- 8. Atualizar status e valores do pedido (saldo_devedor = 0 para pedido pago)
+    -- 8. Consultar pedido_entregas e tipo de itens antes de definir o status pós-pagamento
+    SELECT pe.tipo_atendimento, pe.provedor
+    INTO v_entrega_tipo, v_entrega_provedor
+    FROM public.pedido_entregas pe
+    WHERE pe.pedido_id = v_pedido.id
+    LIMIT 1;
+
+    v_tem_entrega_row := FOUND;
+
+    SELECT EXISTS (
+        SELECT 1
+        FROM public.itens_pedido ip
+        LEFT JOIN public.produtos pr ON pr.id = ip.produto_id
+        WHERE ip.pedido_id = v_pedido.id
+    ) AND NOT EXISTS (
+        SELECT 1
+        FROM public.itens_pedido ip
+        LEFT JOIN public.produtos pr ON pr.id = ip.produto_id
+        WHERE ip.pedido_id = v_pedido.id
+          AND COALESCE(ip.tipo_item, pr.tipo_item, 'produto') <> 'servico'
+    ) INTO v_eh_exclusivo_servico;
+
+    IF v_tem_entrega_row THEN
+        v_eh_retirada_ou_sem_entrega :=
+            lower(COALESCE(v_entrega_tipo, '')) = 'retirada'
+            OR lower(COALESCE(v_entrega_provedor, '')) = 'retirada_loja';
+    ELSE
+        v_eh_retirada_ou_sem_entrega :=
+            COALESCE(v_pedido.endereco_entrega, '') ILIKE '%retirada%'
+            OR COALESCE(v_pedido.levar_produto_no_atendimento, FALSE) IS TRUE
+            OR (
+                COALESCE(v_pedido.valor_frete, 0) <= 0
+                AND v_pedido.forma_entrega_id IS NULL
+                AND NULLIF(TRIM(COALESCE(v_pedido.nome_transportadora, '')), '') IS NULL
+            );
+    END IF;
+
+    IF v_pedido.status IN ('concluido', 'cancelado', 'enviado', 'saiu_para_entrega', 'entregue') THEN
+        v_novo_status := v_pedido.status;
+    ELSIF v_eh_exclusivo_servico THEN
+        v_novo_status := 'confirmado';
+    ELSIF v_eh_retirada_ou_sem_entrega THEN
+        v_novo_status := CASE
+            WHEN COALESCE(v_status_pronto_para_retirar, FALSE) IS TRUE THEN 'pronto_para_retirar'
+            ELSE 'confirmado'
+        END;
+    ELSE
+        v_novo_status := 'aguardando_envio';
+    END IF;
+
     UPDATE public.pedidos
     SET 
         status_pagamento = 'pago',
-        status = CASE WHEN status = 'pendente' THEN 'confirmado' ELSE status END,
+        status = v_novo_status,
         valor_pago = v_valor_recebido,
         saldo_devedor = 0,
         atualizado_em = NOW()
-    WHERE id = v_pedido.id;
+    WHERE id = v_pedido.id
+      AND loja_id = p_loja_id;
 
     -- 9. Se houver sessão de caixa aberta para esta loja, vincula movimentação no turno do caixa
     SELECT id, aberto_por_usuario_id INTO v_sessao_id, v_usuario_sessao_id

@@ -96,7 +96,8 @@ import {
   obterAbasStatusVisiveis,
   obterOpcoesStatusAlteracao,
   obterInfoVencimentoFiado,
-  podeEditarPedido
+  podeEditarPedido,
+  ehPedidoRetiradaOuSemEntregaExterna
 } from '../utils/statusPedidoUtils';
 
 import {
@@ -490,16 +491,17 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
     const peTransp = String(pe?.transportadora_nome || '').trim();
     const peTipo = String(pe?.tipo_atendimento || '').toLowerCase();
 
-    const textoConsolidado = `${metaProvedor} ${metaTransp} ${diretoProvedor} ${diretoTransp} ${peProvedor} ${peTransp} ${pedido.observacoes || ''}`.toLowerCase();
+    const textoConsolidado = `${metaProvedor} ${metaTransp} ${diretoProvedor} ${diretoTransp} ${peProvedor} ${peTransp} ${pedido.endereco_entrega || ''} ${pedido.observacoes || ''}`.toLowerCase();
 
-    const isRetirada =
-      peTipo === 'retirada' ||
-      metaTipo === 'retirada' ||
-      diretoProvedor === 'retirada_loja' ||
-      peProvedor === 'retirada_loja' ||
-      textoConsolidado.includes('retirada na loja') ||
-      textoConsolidado.includes('retirada') ||
-      (!pe && !metaTransp && !diretoTransp && Number(pedido.valor_frete || 0) === 0 && !pedido.endereco_entrega);
+    const isRetirada = pe
+      ? (peTipo === 'retirada' || peProvedor === 'retirada_loja')
+      : (
+          ehPedidoRetiradaOuSemEntregaExterna(pedido, null) ||
+          metaTipo === 'retirada' ||
+          diretoProvedor === 'retirada_loja' ||
+          textoConsolidado.includes('retirada na loja') ||
+          textoConsolidado.includes('retirada')
+        );
 
     let prov: 'uber' | 'melhor_envio' | 'frete_proprio' | 'retirada_loja' = 'frete_proprio';
     let provNome = 'Frete Próprio / Entrega Local';
@@ -2453,12 +2455,24 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                   );
                 }
 
-                // Prioridade 3: Se status for aguardando_envio e já estiver pago/fiado (não aplicável a serviço exclusivo)
+                const { prov: provDetalhe, pe: peDetalhe, isRetirada: isRetiradaDetalhe } = resolverProvedorEntrega(
+                  pedidoSelecionado,
+                  entregaPedido
+                );
+                const ehRetiradaDetalhe =
+                  isRetiradaDetalhe ||
+                  provDetalhe === 'retirada_loja' ||
+                  peDetalhe?.tipo_atendimento === 'retirada' ||
+                  peDetalhe?.provedor === 'retirada_loja';
+
+                // Prioridade 3: Se status for aguardando_envio e já estiver pago/fiado (não aplicável a serviço exclusivo nem retirada)
                 if (
                   pedidoSelecionado.status === 'aguardando_envio' &&
+                  !ehRetiradaDetalhe &&
                   !ehPedidoExclusivoServico(pedidoSelecionado.itens || pedidoSelecionado.itens_pedido)
                 ) {
-                  const { prov, pe } = resolverProvedorEntrega(pedidoSelecionado, entregaPedido);
+                  const prov = provDetalhe;
+                  const pe = peDetalhe;
 
                   if (prov === 'uber') {
                     return (
@@ -2510,8 +2524,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                   );
                 }
 
-                // Prioridade 4: Conclusão permitida apenas para status operacionais/finais (ou pedidos exclusivos de serviço)
-                const { isRetirada } = resolverProvedorEntrega(pedidoSelecionado, entregaPedido);
+                // Prioridade 4: Conclusão permitida apenas para status operacionais/finais (ou pedidos exclusivos de serviço / retirada)
                 const ehExclusivoServicoDetalhe = ehPedidoExclusivoServico(
                   pedidoSelecionado.itens || pedidoSelecionado.itens_pedido
                 );
@@ -2520,12 +2533,19 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                 const podeConcluirFinal =
                   pedidoSelecionado.status === 'entregue' ||
                   pedidoSelecionado.status === 'pronto_para_retirar' ||
-                  (pedidoSelecionado.status === 'confirmado' && (isRetirada || ehExclusivoServicoDetalhe)) ||
+                  (ehRetiradaDetalhe &&
+                    estaPagoOuCreditoDetalhe &&
+                    ['confirmado', 'pendente', 'aguardando_envio', 'pronto_para_retirar', 'em_separacao', 'em_expedicao'].includes(
+                      pedidoSelecionado.status
+                    )) ||
+                  (pedidoSelecionado.status === 'confirmado' && (ehRetiradaDetalhe || ehExclusivoServicoDetalhe)) ||
                   (pedidoSelecionado.status === 'pendente' && ehExclusivoServicoDetalhe && estaPagoOuCreditoDetalhe) ||
                   (pedidoSelecionado.status === 'aguardando_envio' && ehExclusivoServicoDetalhe) ||
                   pedidoSelecionado.status === 'enviado';
 
                 if (podeConcluirFinal) {
+                  const labelConcluirDetalhe =
+                    ehRetiradaDetalhe && !ehExclusivoServicoDetalhe ? 'Confirmar Retirada' : 'Concluir Pedido';
                   return (
                     <button
                       type="button"
@@ -2540,7 +2560,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                       }}
                       className="hubi-btn-cta flex-1 h-12 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition cursor-pointer"
                     >
-                      <span>Concluir Pedido</span>
+                      <span>{labelConcluirDetalhe}</span>
                       <ArrowRight className="w-4 h-4" />
                     </button>
                   );
@@ -2761,12 +2781,18 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                   pedidoSelecionado.itens || pedidoSelecionado.itens_pedido
                 );
 
+                const ehRetiradaOpcoes =
+                  isRetirada ||
+                  prov === 'retirada_loja' ||
+                  pe?.tipo_atendimento === 'retirada' ||
+                  pe?.provedor === 'retirada_loja';
+
                 const aguardaEnvio =
                   !ehExclusivoServicoOpcoes &&
                   estaPagoOuFiado &&
                   pedidoSelecionado.status !== 'cancelado' &&
                   pedidoSelecionado.status !== 'concluido' &&
-                  !isRetirada &&
+                  !ehRetiradaOpcoes &&
                   (isUber ? !isUberDespachado : (pedidoSelecionado.status === 'aguardando_envio' || pedidoSelecionado.status === 'confirmado'));
 
                 const emTransitoOuEntregue = isUber
@@ -2778,8 +2804,13 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                 const prontoParaConcluir =
                   emTransitoOuEntregue ||
                   pedidoSelecionado.status === 'pronto_para_retirar' ||
+                  (ehRetiradaOpcoes &&
+                    estaPagoOuFiado &&
+                    ['confirmado', 'pendente', 'aguardando_envio', 'pronto_para_retirar', 'em_separacao', 'em_expedicao'].includes(
+                      pedidoSelecionado.status
+                    )) ||
                   ((pedidoSelecionado.status === 'confirmado' || pedidoSelecionado.status === 'aguardando_envio') && ehExclusivoServicoOpcoes) ||
-                  (pedidoSelecionado.status === 'confirmado' && isRetirada);
+                  (pedidoSelecionado.status === 'confirmado' && ehRetiradaOpcoes);
 
                 const temRastreio = Boolean(codigoRastreio || linkRastreio || (ehMelhorEnvio && emTransitoOuEntregue));
 
@@ -2891,8 +2922,11 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                       </button>
                     )}
 
-                    {/* Ação 2: Concluir Pedido (se pronto para concluir e NUNCA se pendente) */}
-                    {prontoParaConcluir && pedidoSelecionado.status !== 'pendente' && pedidoSelecionado.status !== 'concluido' && pedidoSelecionado.status !== 'cancelado' && (
+                    {/* Ação 2: Concluir Pedido / Confirmar Retirada */}
+                    {prontoParaConcluir &&
+                      pedidoSelecionado.status !== 'concluido' &&
+                      pedidoSelecionado.status !== 'cancelado' &&
+                      (pedidoSelecionado.status !== 'pendente' || ((ehRetiradaOpcoes || ehExclusivoServicoOpcoes) && estaPagoOuFiado)) && (
                       <button
                         type="button"
                         onClick={async () => {
@@ -2902,7 +2936,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                         className="hubi-btn-cta w-full h-11 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-2.5 transition text-left cursor-pointer active:scale-98 shadow-sm"
                       >
                         <CheckCircle2 className="w-4 h-4 shrink-0" />
-                        <span>Concluir Pedido</span>
+                        <span>{ehRetiradaOpcoes && !ehExclusivoServicoOpcoes ? 'Confirmar Retirada' : 'Concluir Pedido'}</span>
                       </button>
                     )}
 
