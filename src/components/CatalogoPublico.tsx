@@ -20,7 +20,7 @@ import {
   Truck,
   Menu
 } from 'lucide-react';
-import { supabase } from '../lib/supabase';
+import { supabase, supabaseUrl } from '../lib/supabase';
 import { Loja, Produto, VariacaoProduto, Categoria, FormaEntrega, ModoExibicaoCatalogo, Cupom, Cliente, PedidoEntrega, Pedido, UsuarioLoja, ItemCombo } from '../types';
 import { comboService, calcularEstoqueVirtualCombo } from '../services/comboService';
 import { LojaShippingConfig, ShippingSelectionResult } from '../types/shipping';
@@ -137,6 +137,20 @@ interface PedidoConcluidoInfo {
   aguardandoConfirmacaoGerencia?: boolean;
 }
 
+const lerParametrosDeepLinkVitrine = (search: string): { buscaInicial: string; abrirVitrine: boolean } => {
+  try {
+    const params = new URLSearchParams(search);
+    const buscaInicial = (params.get('busca') || params.get('q') || '').trim();
+    const verParam = (params.get('ver') || '').trim().toLowerCase();
+    return {
+      buscaInicial,
+      abrirVitrine: verParam === 'vitrine' || Boolean(buscaInicial)
+    };
+  } catch {
+    return { buscaInicial: '', abrirVitrine: false };
+  }
+};
+
 export const CatalogoPublico: React.FC = () => {
   const { slug } = useParams<{ slug: string }>();
   const cartContext = useCart();
@@ -147,11 +161,15 @@ export const CatalogoPublico: React.FC = () => {
   const [categorias, setCategorias] = useState<Categoria[]>([]);
   const [profissionaisEquipe, setProfissionaisEquipe] = useState<UsuarioLoja[]>([]);
   const [formasEntrega, setFormasEntrega] = useState<FormaEntrega[]>([]);
-  const [forcarVitrineCompleta, setForcarVitrineCompleta] = useState<boolean>(false);
+  const [forcarVitrineCompleta, setForcarVitrineCompleta] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? lerParametrosDeepLinkVitrine(window.location.search).abrirVitrine : false
+  );
   const [profissionalPreSelecionado, setProfissionalPreSelecionado] = useState<UsuarioLoja | null>(null);
   const [carregando, setCarregando] = useState<boolean>(true);
 
-  const [busca, setBusca] = useState<string>('');
+  const [busca, setBusca] = useState<string>(() =>
+    typeof window !== 'undefined' ? lerParametrosDeepLinkVitrine(window.location.search).buscaInicial : ''
+  );
   const [categoriaSelecionada, setCategoriaSelecionada] = useState<string>('todas');
   const [carrinho, setCarrinho] = useState<ItemCarrinhoPublico[]>(() => {
     if (typeof window === 'undefined') return [];
@@ -369,6 +387,165 @@ export const CatalogoPublico: React.FC = () => {
 
   // Tratamento do Retorno Mercado Pago & Polling do Pix
   const [searchParams, setSearchParams] = useSearchParams();
+
+  useEffect(() => {
+    const buscaUrl = (searchParams.get('busca') || searchParams.get('q') || '').trim();
+    const verUrl = (searchParams.get('ver') || '').trim().toLowerCase();
+    if (buscaUrl) {
+      setBusca(buscaUrl);
+      setForcarVitrineCompleta(true);
+    } else if (verUrl === 'vitrine') {
+      setForcarVitrineCompleta(true);
+    }
+  }, [searchParams]);
+
+  // White-label PWA: aplica manifesto dinâmico e metadados da loja no <head> e restaura o padrão Rubi ao sair
+  const headPwaOriginalRef = useRef<{
+    title: string;
+    manifests: Array<{ el: HTMLLinkElement; href: string }>;
+    createdManifest: HTMLLinkElement | null;
+    appleTouchIcon: { el: HTMLLinkElement; href: string } | null;
+    createdAppleTouchIcon: HTMLLinkElement | null;
+    appleTitle: { el: HTMLMetaElement; content: string } | null;
+    createdAppleTitle: HTMLMetaElement | null;
+    themeColor: { el: HTMLMetaElement; content: string } | null;
+    createdThemeColor: HTMLMetaElement | null;
+  } | null>(null);
+
+  useEffect(() => {
+    if (typeof document === 'undefined' || !loja) return;
+
+    const slugEfetivo = String(loja.slug_catalogo || slug || '').trim();
+    if (!slugEfetivo) return;
+
+    if (!headPwaOriginalRef.current) {
+      const manifestEls = Array.from(document.querySelectorAll('link[rel="manifest"]')) as HTMLLinkElement[];
+      const appleIconEl = document.querySelector('link[rel="apple-touch-icon"]') as HTMLLinkElement | null;
+      const appleTitleEl = document.querySelector('meta[name="apple-mobile-web-app-title"]') as HTMLMetaElement | null;
+      const themeColorEl = document.querySelector('meta[name="theme-color"]') as HTMLMetaElement | null;
+
+      headPwaOriginalRef.current = {
+        title: document.title || 'Rubi — Gestão Inteligente, PDV e Vendas com IA',
+        manifests: manifestEls.map((el) => ({ el, href: el.getAttribute('href') || '/manifest.json?v=3' })),
+        createdManifest: null,
+        appleTouchIcon: appleIconEl ? { el: appleIconEl, href: appleIconEl.getAttribute('href') || '/apple-touch-icon.png?v=3' } : null,
+        createdAppleTouchIcon: null,
+        appleTitle: appleTitleEl ? { el: appleTitleEl, content: appleTitleEl.getAttribute('content') || 'Rubi' } : null,
+        createdAppleTitle: null,
+        themeColor: themeColorEl ? { el: themeColorEl, content: themeColorEl.getAttribute('content') || '#FFFFFF' } : null,
+        createdThemeColor: null
+      };
+    }
+
+    const snap = headPwaOriginalRef.current;
+    const baseSupabase = supabaseUrl.replace(/\/+$/, '');
+    const manifestUrl = `${baseSupabase}/functions/v1/manifest-loja?slug=${encodeURIComponent(slugEfetivo)}`;
+
+    // Garante exatamente um <link rel="manifest"> ativo apontando para o manifesto dinâmico da loja
+    if (snap.manifests.length > 0) {
+      const [principal, ...extras] = snap.manifests;
+      if (!principal.el.isConnected) {
+        document.head.appendChild(principal.el);
+      }
+      principal.el.setAttribute('href', manifestUrl);
+      extras.forEach(({ el }) => {
+        if (el.isConnected) el.remove();
+      });
+    } else {
+      const linkManifest = snap.createdManifest || document.createElement('link');
+      linkManifest.setAttribute('rel', 'manifest');
+      linkManifest.setAttribute('href', manifestUrl);
+      if (!linkManifest.isConnected) {
+        document.head.appendChild(linkManifest);
+      }
+      snap.createdManifest = linkManifest;
+    }
+
+    const nomeLoja = String(loja.nome_fantasia || 'Catálogo Online').trim();
+    const corPrimaria = String(loja.cor_primaria || '').trim() || '#10B981';
+    const urlLogo = String(loja.url_logo || '').trim();
+
+    if (urlLogo) {
+      if (snap.appleTouchIcon) {
+        if (!snap.appleTouchIcon.el.isConnected) {
+          document.head.appendChild(snap.appleTouchIcon.el);
+        }
+        snap.appleTouchIcon.el.setAttribute('href', urlLogo);
+      } else {
+        const linkApple = snap.createdAppleTouchIcon || document.createElement('link');
+        linkApple.setAttribute('rel', 'apple-touch-icon');
+        linkApple.setAttribute('href', urlLogo);
+        if (!linkApple.isConnected) {
+          document.head.appendChild(linkApple);
+        }
+        snap.createdAppleTouchIcon = linkApple;
+      }
+    }
+
+    if (snap.appleTitle) {
+      snap.appleTitle.el.setAttribute('content', nomeLoja);
+    } else {
+      const metaAppleTitle = snap.createdAppleTitle || document.createElement('meta');
+      metaAppleTitle.setAttribute('name', 'apple-mobile-web-app-title');
+      metaAppleTitle.setAttribute('content', nomeLoja);
+      if (!metaAppleTitle.isConnected) {
+        document.head.appendChild(metaAppleTitle);
+      }
+      snap.createdAppleTitle = metaAppleTitle;
+    }
+
+    if (snap.themeColor) {
+      snap.themeColor.el.setAttribute('content', corPrimaria);
+    } else {
+      const metaTheme = snap.createdThemeColor || document.createElement('meta');
+      metaTheme.setAttribute('name', 'theme-color');
+      metaTheme.setAttribute('content', corPrimaria);
+      if (!metaTheme.isConnected) {
+        document.head.appendChild(metaTheme);
+      }
+      snap.createdThemeColor = metaTheme;
+    }
+
+    document.title = nomeLoja;
+  }, [loja?.slug_catalogo, loja?.nome_fantasia, loja?.cor_primaria, loja?.url_logo, slug]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof document === 'undefined') return;
+      const snap = headPwaOriginalRef.current;
+      if (!snap) return;
+
+      document.title = snap.title;
+
+      if (snap.createdManifest && snap.createdManifest.isConnected) {
+        snap.createdManifest.remove();
+      }
+      snap.manifests.forEach(({ el, href }) => {
+        el.setAttribute('href', href);
+        if (!el.isConnected) {
+          document.head.appendChild(el);
+        }
+      });
+
+      if (snap.createdAppleTouchIcon && snap.createdAppleTouchIcon.isConnected) {
+        snap.createdAppleTouchIcon.remove();
+      } else if (snap.appleTouchIcon) {
+        snap.appleTouchIcon.el.setAttribute('href', snap.appleTouchIcon.href);
+      }
+
+      if (snap.createdAppleTitle && snap.createdAppleTitle.isConnected) {
+        snap.createdAppleTitle.remove();
+      } else if (snap.appleTitle) {
+        snap.appleTitle.el.setAttribute('content', snap.appleTitle.content);
+      }
+
+      if (snap.createdThemeColor && snap.createdThemeColor.isConnected) {
+        snap.createdThemeColor.remove();
+      } else if (snap.themeColor) {
+        snap.themeColor.el.setAttribute('content', snap.themeColor.content);
+      }
+    };
+  }, []);
   const [modalRetornoMP, setModalRetornoMP] = useState<{
     aberto: boolean;
     pedidoNumero: number;
@@ -3238,11 +3415,20 @@ Fico no aguardo da confirmação! ✨`;
   }, [categorias]);
 
   const produtosFiltrados = useMemo(() => {
-    const termo = busca.toLowerCase().trim();
+    const normalizarBusca = (valor: string) =>
+      valor
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .toLowerCase()
+        .trim();
+    const termo = normalizarBusca(busca);
 
     const filtrados = produtos.filter(p => {
       if (p.exclusivo_combo === true) return false;
-      const matchBusca = !termo || p.nome.toLowerCase().includes(termo) || (p.codigo_interno && p.codigo_interno.toLowerCase().includes(termo));
+      const matchBusca =
+        !termo ||
+        normalizarBusca(p.nome || '').includes(termo) ||
+        (p.codigo_interno && normalizarBusca(p.codigo_interno).includes(termo));
       const matchCat = produtoPertenceAoFiltroCategoria(p, categoriaSelecionada, categorias, loja?.id);
       if (!matchCat) return false;
 
@@ -3463,6 +3649,16 @@ Fico no aguardo da confirmação! ✨`;
     Array.isArray(loja?.lp_galeria_urls) &&
     loja.lp_galeria_urls.some((u) => typeof u === 'string' && u.trim().length > 0);
 
+  const limparDeepLinkVitrineUrl = () => {
+    if (searchParams.has('busca') || searchParams.has('q') || searchParams.has('ver')) {
+      const next = new URLSearchParams(searchParams);
+      next.delete('busca');
+      next.delete('q');
+      next.delete('ver');
+      setSearchParams(next, { replace: true });
+    }
+  };
+
   const voltarParaApresentacaoInicial = () => {
     setProdutoDetalhesModal(null);
     setCorInicialDetalhesModal(null);
@@ -3470,6 +3666,7 @@ Fico no aguardo da confirmação! ✨`;
     setBusca('');
     setForcarVitrineCompleta(false);
     setProfissionalPreSelecionado(null);
+    limparDeepLinkVitrineUrl();
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -3487,6 +3684,7 @@ Fico no aguardo da confirmação! ✨`;
     setBusca('');
     setForcarVitrineCompleta(false);
     setProfissionalPreSelecionado(null);
+    limparDeepLinkVitrineUrl();
 
     window.setTimeout(() => {
       if (idSecao === 'lp-inicio') {
