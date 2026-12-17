@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   DollarSign,
@@ -59,7 +59,7 @@ import {
   DeclaradoPorMetodo
 } from '../types';
 import { PrintService } from '../services/printService';
-import { caixaService } from '../services/caixaService';
+import { caixaService, UltimaSessaoFechadaResumo } from '../services/caixaService';
 import { financeExportService } from '../services/financeExportService';
 import { FinancasMobile } from './FinancasMobile';
 import { ModalCaixaFechadoAviso } from './caixa/ModalCaixaFechadoAviso';
@@ -214,6 +214,28 @@ export const FinancasCaixa: React.FC = () => {
   const [modalAberturaCaixa, setModalAberturaCaixa] = useState<boolean>(false);
   const [fundoTroco, setFundoTroco] = useState<string>('');
   const [abrindoCaixa, setAbrindoCaixa] = useState<boolean>(false);
+  const inputFundoTrocoRef = useRef<HTMLInputElement>(null);
+  const [ultimaSessaoFechada, setUltimaSessaoFechada] = useState<UltimaSessaoFechadaResumo | null>(null);
+  const [carregandoUltimoFechamento, setCarregandoUltimoFechamento] = useState<boolean>(false);
+  const [modalCriticaAbertura, setModalCriticaAbertura] = useState<{
+    aberto: boolean;
+    tipo: 'menor' | 'maior';
+    saldoAnterior: number;
+    fundoInformado: number;
+    diferenca: number;
+    modoJustificativa: boolean;
+    justificativa: string;
+    erroJustificativa: string;
+  }>({
+    aberto: false,
+    tipo: 'menor',
+    saldoAnterior: 0,
+    fundoInformado: 0,
+    diferenca: 0,
+    modoJustificativa: false,
+    justificativa: '',
+    erroJustificativa: ''
+  });
   const [searchParams, setSearchParams] = useSearchParams();
   const [modalCaixaFechadoFinancas, setModalCaixaFechadoFinancas] = useState<{
     aberto: boolean;
@@ -231,9 +253,35 @@ export const FinancasCaixa: React.FC = () => {
     return false;
   };
 
+  const carregarUltimaSessaoFechada = async (): Promise<UltimaSessaoFechadaResumo | null> => {
+    if (!loja?.id) {
+      setUltimaSessaoFechada(null);
+      return null;
+    }
+    setCarregandoUltimoFechamento(true);
+    try {
+      const ultima = await caixaService.buscarUltimaSessaoFechada(loja.id, terminalId);
+      setUltimaSessaoFechada(ultima);
+      return ultima;
+    } finally {
+      setCarregandoUltimoFechamento(false);
+    }
+  };
+
   const abrirModalAberturaCaixa = () => {
     setFundoTroco('');
+    setModalCriticaAbertura({
+      aberto: false,
+      tipo: 'menor',
+      saldoAnterior: 0,
+      fundoInformado: 0,
+      diferenca: 0,
+      modoJustificativa: false,
+      justificativa: '',
+      erroJustificativa: ''
+    });
     setModalAberturaCaixa(true);
+    void carregarUltimaSessaoFechada();
   };
 
   const parseFundoTrocoInicial = (raw: string): number => {
@@ -347,6 +395,12 @@ export const FinancasCaixa: React.FC = () => {
   useRegisterOverlay(Boolean(modalDetalhesMetrica), () => setModalDetalhesMetrica(null), 'modal-financas-detalhes-metrica', 'modal');
   useRegisterOverlay(modalDrillDown, () => setModalDrillDown(false), 'modal-financas-drilldown', 'modal');
   useRegisterOverlay(modalAberturaCaixa, () => setModalAberturaCaixa(false), 'modal-financas-abertura-caixa', 'modal');
+  useRegisterOverlay(
+    modalCriticaAbertura.aberto,
+    () => setModalCriticaAbertura(prev => ({ ...prev, aberto: false })),
+    'modal-financas-critica-abertura',
+    'modal'
+  );
   useRegisterOverlay(modalSuprimento, () => setModalSuprimento(false), 'modal-financas-suprimento', 'modal');
   useRegisterOverlay(modalSangria, () => setModalSangria(false), 'modal-financas-sangria', 'modal');
   useRegisterOverlay(modalDespesaRapida, () => setModalDespesaRapida(false), 'modal-financas-despesa-rapida', 'modal');
@@ -432,6 +486,7 @@ export const FinancasCaixa: React.FC = () => {
           }
         } else {
           setResumoSessao(null);
+          void carregarUltimaSessaoFechada();
         }
       }
 
@@ -761,24 +816,55 @@ export const FinancasCaixa: React.FC = () => {
     }
   };
 
-  // 2. Abertura Formal de Sessão de Caixa (com Bloqueio de Concorrência)
-  const handleAbrirSessao = async (e: React.FormEvent) => {
-    e.preventDefault();
+  // 2. Abertura Formal de Sessão de Caixa (com Bloqueio de Concorrência e Continuidade de Saldo)
+  const concluirAberturaSessao = async (opcoes: {
+    fundoAbertura: number;
+    ajusteAutomatico?: {
+      tipo: 'SANGRIA' | 'SUPRIMENTO';
+      valor: number;
+      descricao: string;
+    };
+    observacoesAbertura?: string;
+  }) => {
     if (!loja?.id || !usuario?.id) return;
-    if (!permissions.podeAbrirFecharCaixa) {
-      mostrarAviso('Permissão restrita. Seu usuário não possui autorização para abrir ou fechar o caixa.', 'Acesso Restrito');
-      return;
-    }
     try {
       setAbrindoCaixa(true);
-      const valFundo = parseFundoTrocoInicial(fundoTroco);
-      const nova = await caixaService.abrirSessao(loja.id, usuario.id, valFundo, terminalId);
+      const nova = await caixaService.abrirSessao(
+        loja.id,
+        usuario.id,
+        opcoes.fundoAbertura,
+        terminalId,
+        opcoes.observacoesAbertura
+      );
+
+      if (opcoes.ajusteAutomatico && opcoes.ajusteAutomatico.valor > 0) {
+        try {
+          await caixaService.registrarMovimentacao({
+            lojaId: loja.id,
+            sessaoId: nova.id,
+            tipo: opcoes.ajusteAutomatico.tipo,
+            metodoPagamento: 'DINHEIRO',
+            valor: opcoes.ajusteAutomatico.valor,
+            descricao: opcoes.ajusteAutomatico.descricao,
+            usuarioId: usuario.id
+          });
+        } catch (errMov: any) {
+          mostrarAviso(
+            errMov?.message || 'Sessão aberta, mas não foi possível registrar a movimentação automática de ajuste.',
+            'Aviso na Movimentação Automática'
+          );
+        }
+      }
+
       const res = await caixaService.obterResumoSessao(nova.id);
       setSessaoAtiva(nova);
       setResumoSessao(res);
+      setModalCriticaAbertura(prev => ({ ...prev, aberto: false }));
       setModalAberturaCaixa(false);
       setFundoTroco('');
-      mostrarSucesso(`Sessão de caixa aberta com sucesso no terminal ${nova.terminal_id}! Fundo de troco: R$ ${valFundo.toFixed(2)}`);
+      mostrarSucesso(
+        `Sessão de caixa aberta com sucesso no terminal ${nova.terminal_id}! Fundo de troco: ${formatarMoeda(opcoes.fundoAbertura)}`
+      );
       await carregarFinanceiro();
     } catch (err: any) {
       const msg = err.message || 'Erro ao abrir caixa.';
@@ -791,6 +877,86 @@ export const FinancasCaixa: React.FC = () => {
     } finally {
       setAbrindoCaixa(false);
     }
+  };
+
+  const handleAbrirSessao = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!loja?.id || !usuario?.id) return;
+    if (!permissions.podeAbrirFecharCaixa) {
+      mostrarAviso('Permissão restrita. Seu usuário não possui autorização para abrir ou fechar o caixa.', 'Acesso Restrito');
+      return;
+    }
+
+    const valFundo = parseFundoTrocoInicial(fundoTroco);
+    let refFechamento = ultimaSessaoFechada;
+    if (carregandoUltimoFechamento || !refFechamento) {
+      refFechamento = await carregarUltimaSessaoFechada();
+    }
+
+    if (!refFechamento || refFechamento.saldo_declarado_dinheiro === null) {
+      await concluirAberturaSessao({ fundoAbertura: valFundo });
+      return;
+    }
+
+    const saldoAnterior = Number(refFechamento.saldo_declarado_dinheiro);
+    const diff = Number((valFundo - saldoAnterior).toFixed(2));
+
+    if (Math.abs(diff) < 0.01) {
+      await concluirAberturaSessao({ fundoAbertura: valFundo });
+      return;
+    }
+
+    setModalCriticaAbertura({
+      aberto: true,
+      tipo: diff < 0 ? 'menor' : 'maior',
+      saldoAnterior,
+      fundoInformado: valFundo,
+      diferenca: Number(Math.abs(diff).toFixed(2)),
+      modoJustificativa: false,
+      justificativa: '',
+      erroJustificativa: ''
+    });
+  };
+
+  const handleAbrirComAjusteAutomatico = async () => {
+    const { tipo, saldoAnterior, diferenca } = modalCriticaAbertura;
+    const ehMenor = tipo === 'menor';
+    await concluirAberturaSessao({
+      fundoAbertura: saldoAnterior,
+      ajusteAutomatico: {
+        tipo: ehMenor ? 'SANGRIA' : 'SUPRIMENTO',
+        valor: diferenca,
+        descricao: ehMenor
+          ? 'Sangria automática de abertura (diferença do último fechamento)'
+          : 'Suprimento automático de abertura (diferença do último fechamento)'
+      }
+    });
+  };
+
+  const handleCorrigirValorAbertura = () => {
+    setModalCriticaAbertura(prev => ({ ...prev, aberto: false }));
+    setTimeout(() => {
+      inputFundoTrocoRef.current?.focus();
+    }, 50);
+  };
+
+  const handleAbrirComJustificativa = async () => {
+    const texto = modalCriticaAbertura.justificativa.trim();
+    if (!texto) {
+      setModalCriticaAbertura(prev => ({
+        ...prev,
+        erroJustificativa: 'Informe o motivo da diferença para abrir o caixa.'
+      }));
+      return;
+    }
+
+    const { saldoAnterior, fundoInformado } = modalCriticaAbertura;
+    const observacoesAbertura = `[Abertura com diferença | Último fechamento: ${formatarMoeda(saldoAnterior)} | Informado: ${formatarMoeda(fundoInformado)}] Justificativa: ${texto}`;
+
+    await concluirAberturaSessao({
+      fundoAbertura: fundoInformado,
+      observacoesAbertura
+    });
   };
 
   // 3. Registrar Suprimento (Entrada Manual de Troco na Gaveta - Justificativa Obrigatória)
@@ -1809,6 +1975,7 @@ export const FinancasCaixa: React.FC = () => {
           onDrillDownSessao={handleAbrirDrillDown}
           onReimprimirFechamento={handleReimprimirFechamento}
           saldoEsperadoGaveta={resumoSessao?.saldoEsperadoDinheiro || 0}
+          ultimoFechamentoDinheiro={ultimaSessaoFechada?.saldo_declarado_dinheiro ?? null}
         />
       </div>
 
@@ -3366,6 +3533,7 @@ export const FinancasCaixa: React.FC = () => {
                     Fundo de Troco Inicial em Dinheiro (R$):
                   </label>
                   <input
+                    ref={inputFundoTrocoRef}
                     type="text"
                     inputMode="decimal"
                     autoFocus
@@ -3378,6 +3546,15 @@ export const FinancasCaixa: React.FC = () => {
                         : 'bg-emerald-50/50 border-emerald-500 text-emerald-700 placeholder:text-emerald-700/45'
                     }`}
                   />
+                  {carregandoUltimoFechamento ? (
+                    <span className={`text-[11px] block text-center mt-1.5 font-medium ${isDark ? 'text-slate-400' : 'text-slate-700'}`}>
+                      Consultando último fechamento...
+                    </span>
+                  ) : ultimaSessaoFechada && ultimaSessaoFechada.saldo_declarado_dinheiro !== null ? (
+                    <span className={`text-[11px] block text-center mt-1.5 font-semibold ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
+                      Último fechamento: {formatarMoeda(ultimaSessaoFechada.saldo_declarado_dinheiro)}
+                    </span>
+                  ) : null}
                   <span className={`text-[10px] block text-center mt-1 font-medium ${isDark ? 'text-slate-300' : 'text-slate-900'}`}>
                     Valor físico inicial em cédulas e moedas na gaveta (deixe em branco para abrir com R$ 0,00)
                   </span>
@@ -3391,6 +3568,175 @@ export const FinancasCaixa: React.FC = () => {
                   {abrindoCaixa ? 'Abrindo Sessão...' : 'Confirmar Abertura de Caixa'}
                 </button>
               </form>
+            </div>
+          </div>
+        )}
+
+        {/* ========================================================================= */}
+        {/* MODAL: CRÍTICA DE CONTINUIDADE DE SALDO NA ABERTURA DE CAIXA              */}
+        {/* ========================================================================= */}
+        {modalCriticaAbertura.aberto && (
+          <div className="fixed inset-0 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4 z-[60] animate-in fade-in">
+            <div className={`rounded-3xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl ${
+              isDark ? 'bg-[#08131A] text-white border-2 border-amber-500/60' : 'bg-slate-100 text-black border-2 border-amber-500'
+            }`}>
+              <div className={`flex items-center justify-between border-b pb-3 ${
+                isDark ? 'border-slate-700' : 'border-slate-300'
+              }`}>
+                <div className="flex items-center gap-2.5">
+                  <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-500 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <h3 className={`font-black text-base ${isDark ? 'text-white' : 'text-black'}`}>
+                      Diferença no Saldo de Abertura
+                    </h3>
+                    <p className={`text-[11px] font-medium ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
+                      {modalCriticaAbertura.tipo === 'menor'
+                        ? 'O fundo informado está menor que o último fechamento'
+                        : 'O fundo informado está maior que o último fechamento'}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setModalCriticaAbertura(prev => ({ ...prev, aberto: false }))}
+                  className={classeBotaoFecharModal}
+                  title="Fechar"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              <div className={`p-3.5 rounded-2xl border space-y-2 text-xs ${
+                isDark ? 'bg-[#000000] border-slate-700' : 'bg-white border-2 border-slate-300'
+              }`}>
+                <div className="flex justify-between">
+                  <span className={isDark ? 'text-slate-300 font-semibold' : 'text-slate-800 font-semibold'}>Último fechamento:</span>
+                  <strong className="font-black">{formatarMoeda(modalCriticaAbertura.saldoAnterior)}</strong>
+                </div>
+                <div className="flex justify-between">
+                  <span className={isDark ? 'text-slate-300 font-semibold' : 'text-slate-800 font-semibold'}>Valor informado:</span>
+                  <strong className="font-black">{formatarMoeda(modalCriticaAbertura.fundoInformado)}</strong>
+                </div>
+                <div className={`flex justify-between pt-1.5 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+                  <span className={isDark ? 'text-amber-300 font-bold' : 'text-amber-900 font-bold'}>
+                    {modalCriticaAbertura.tipo === 'menor' ? 'Diferença a menor (falta):' : 'Diferença a maior (sobra):'}
+                  </span>
+                  <strong className={`font-black ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>
+                    {formatarMoeda(modalCriticaAbertura.diferenca)}
+                  </strong>
+                </div>
+              </div>
+
+              {!modalCriticaAbertura.modoJustificativa ? (
+                <div className="space-y-2.5 pt-1">
+                  <button
+                    type="button"
+                    disabled={abrindoCaixa}
+                    onClick={handleAbrirComAjusteAutomatico}
+                    className={`w-full py-3 px-4 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50 ${classeBotaoCtaClaro}`}
+                  >
+                    {abrindoCaixa
+                      ? 'Abrindo...'
+                      : modalCriticaAbertura.tipo === 'menor'
+                      ? `Lançar Sangria de ${formatarMoeda(modalCriticaAbertura.diferenca)} e Abrir`
+                      : `Lançar Suprimento de ${formatarMoeda(modalCriticaAbertura.diferenca)} e Abrir`}
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={abrindoCaixa}
+                    onClick={handleCorrigirValorAbertura}
+                    className={`w-full py-3 px-4 rounded-xl text-xs font-bold border transition cursor-pointer disabled:opacity-50 ${
+                      isDark
+                        ? 'bg-[#000000] hover:bg-slate-900 text-white border-slate-700'
+                        : 'bg-white hover:bg-slate-50 text-black border-2 border-slate-300'
+                    }`}
+                  >
+                    Corrigir Valor
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={abrindoCaixa}
+                    onClick={() =>
+                      setModalCriticaAbertura(prev => ({
+                        ...prev,
+                        modoJustificativa: true,
+                        erroJustificativa: ''
+                      }))
+                    }
+                    className={`w-full py-3 px-4 rounded-xl text-xs font-bold border transition cursor-pointer disabled:opacity-50 ${
+                      isDark
+                        ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'
+                        : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border-2 border-amber-400'
+                    }`}
+                  >
+                    Abrir com Justificativa
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3 pt-1">
+                  <div>
+                    <label className={`text-xs font-black block mb-1 ${isDark ? 'text-white' : 'text-black'}`}>
+                      Motivo / Justificativa da Diferença *
+                    </label>
+                    <textarea
+                      rows={3}
+                      autoFocus
+                      placeholder="Descreva o motivo da divergência em relação ao último fechamento..."
+                      value={modalCriticaAbertura.justificativa}
+                      onChange={(e) =>
+                        setModalCriticaAbertura(prev => ({
+                          ...prev,
+                          justificativa: e.target.value,
+                          erroJustificativa: ''
+                        }))
+                      }
+                      className={`w-full rounded-xl px-3.5 py-2.5 text-xs font-semibold focus:outline-none transition ${
+                        isDark
+                          ? 'bg-[#000000] border border-slate-700 text-white focus:border-emerald-500'
+                          : 'bg-white border-2 border-slate-300 text-black focus:border-emerald-600'
+                      }`}
+                    />
+                    {modalCriticaAbertura.erroJustificativa && (
+                      <p className="text-[11px] font-bold text-rose-500 mt-1">
+                        {modalCriticaAbertura.erroJustificativa}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={abrindoCaixa}
+                      onClick={() =>
+                        setModalCriticaAbertura(prev => ({
+                          ...prev,
+                          modoJustificativa: false,
+                          erroJustificativa: ''
+                        }))
+                      }
+                      className={`flex-1 py-3 rounded-xl text-xs font-bold border transition cursor-pointer disabled:opacity-50 ${
+                        isDark
+                          ? 'bg-[#08131A] hover:bg-slate-900 text-white border-slate-700'
+                          : 'bg-slate-200 hover:bg-slate-300 text-black border-slate-300'
+                      }`}
+                    >
+                      Voltar
+                    </button>
+                    <button
+                      type="button"
+                      disabled={abrindoCaixa}
+                      onClick={handleAbrirComJustificativa}
+                      className={`flex-1 py-3 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50 ${classeBotaoCtaClaro}`}
+                    >
+                      {abrindoCaixa ? 'Abrindo...' : 'Confirmar Abertura'}
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           </div>
         )}

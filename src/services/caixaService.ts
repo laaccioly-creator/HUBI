@@ -24,6 +24,13 @@ import { obterDataRecebimentoPedidoISO } from '../utils/regimeCaixa';
 
 export const EVENTO_CAIXA_STATUS_ALTERADO = 'hubi:caixa-status-alterado';
 
+export interface UltimaSessaoFechadaResumo {
+  id: string;
+  fechado_em: string | null;
+  saldo_declarado_dinheiro: number | null;
+  saldo_esperado_dinheiro: number | null;
+}
+
 export function notificarAlteracaoStatusCaixa(): void {
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent(EVENTO_CAIXA_STATUS_ALTERADO));
@@ -206,13 +213,66 @@ export const caixaService = {
   },
 
   /**
+   * Busca o fechamento mais recente (status = 'FECHADO') da loja/terminal para validar continuidade de saldo.
+   */
+  async buscarUltimaSessaoFechada(lojaId: string, terminalId?: string): Promise<UltimaSessaoFechadaResumo | null> {
+    if (!lojaId) return null;
+    const term = terminalId?.trim() || this.obterTerminalId();
+
+    try {
+      let query = supabase
+        .from('sessoes_caixa')
+        .select('id, fechado_em, saldo_declarado_dinheiro, saldo_esperado_dinheiro')
+        .eq('loja_id', lojaId)
+        .eq('status', 'FECHADO');
+
+      if (term) {
+        query = query.eq('terminal_id', term);
+      }
+
+      const { data, error } = await query
+        .order('fechado_em', { ascending: false, nullsFirst: false })
+        .order('aberto_em', { ascending: false })
+        .limit(1);
+
+      if (error || !data || data.length === 0) {
+        return null;
+      }
+
+      const row = data[0] as {
+        id: string;
+        fechado_em: string | null;
+        saldo_declarado_dinheiro: number | string | null;
+        saldo_esperado_dinheiro: number | string | null;
+      };
+
+      return {
+        id: row.id,
+        fechado_em: row.fechado_em ?? null,
+        saldo_declarado_dinheiro:
+          row.saldo_declarado_dinheiro !== null && row.saldo_declarado_dinheiro !== undefined
+            ? Number(row.saldo_declarado_dinheiro)
+            : null,
+        saldo_esperado_dinheiro:
+          row.saldo_esperado_dinheiro !== null && row.saldo_esperado_dinheiro !== undefined
+            ? Number(row.saldo_esperado_dinheiro)
+            : null
+      };
+    } catch (err) {
+      console.error('Erro ao buscar último fechamento de caixa:', err);
+      return null;
+    }
+  },
+
+  /**
    * Bloqueio de Concorrência e Abertura formal de Sessão de Caixa
    */
   async abrirSessao(
     lojaId: string,
     usuarioId: string,
     fundoInicial: number,
-    terminalId?: string
+    terminalId?: string,
+    observacoesAbertura?: string
   ): Promise<SessaoCaixa> {
     const term = terminalId || this.obterTerminalId();
 
@@ -227,7 +287,7 @@ export const caixaService = {
 
     const valorFundo = Math.max(0, Number(fundoInicial) || 0);
 
-    const payload = {
+    const payload: Record<string, unknown> = {
       loja_id: lojaId,
       terminal_id: term,
       aberto_por_usuario_id: usuarioId,
@@ -238,6 +298,10 @@ export const caixaService = {
       total_entradas_sistema: 0,
       total_saidas_sistema: 0
     };
+
+    if (observacoesAbertura && observacoesAbertura.trim()) {
+      payload.observacoes_fechamento = observacoesAbertura.trim();
+    }
 
     const { data, error } = await supabase
       .from('sessoes_caixa')
