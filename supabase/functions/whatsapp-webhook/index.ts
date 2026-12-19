@@ -4223,6 +4223,9 @@ async function salvarPedidoNoBanco(
         .toFixed(2)
     );
     const subtotalConsolidado = Number((subtotalServicos + subtotalProdutos).toFixed(2));
+    const temProdutoPedido = todosItensCombinados.some((it: any) => it.tipo_item !== "servico");
+    const temServicoPedido = todosItensCombinados.some((it: any) => it.tipo_item === "servico");
+    const ehPedidoHibrido = temProdutoPedido && temServicoPedido;
 
     // 2. Calcular taxa de entrega / frete
     const tipoEntregaEfetivo = args.tipo_entrega || pedidoExistente?.metadados?.tipo_entrega || "retirada";
@@ -4283,6 +4286,7 @@ async function salvarPedidoNoBanco(
           valor_total: valorTotal,
           saldo_devedor: valorTotal,
           endereco_entrega: enderecoTexto,
+          levar_produto_no_atendimento: ehPedidoHibrido,
           expira_em: expiraEm5Min,
           atualizado_em: agoraIso,
           metadados: {
@@ -4326,6 +4330,7 @@ async function salvarPedidoNoBanco(
           valor_pago: 0,
           saldo_devedor: valorTotal,
           estoque_baixado: false,
+          levar_produto_no_atendimento: ehPedidoHibrido,
           endereco_entrega: enderecoTexto,
           observacoes: args.observacoes_gerais ? String(args.observacoes_gerais).slice(0, 400) : null,
           data_venda: agoraIso,
@@ -6439,14 +6444,18 @@ async function confirmarFechamentoPreReservaNoBanco(
       }
     }
 
-    const statusFinalPedido = "confirmado";
+    const statusFinalPedido = "pendente";
+    const temProdutoConfirmacao = itensList.some((it: any) => it.tipo_item !== "servico");
+    const temServicoConfirmacao = temAgendamentos || itensList.some((it: any) => it.tipo_item === "servico");
+    const ehPedidoHibridoConfirmacao = temProdutoConfirmacao && temServicoConfirmacao;
 
-    // 1. Promover pedido de 'pre_venda' para definitivo e limpar expira_em
+    // 1. Promover pedido de 'pre_venda' para 'pendente' (permite edição na retaguarda) e limpar expira_em
     const { error: errPromPed } = await supabaseAdmin
       .from("pedidos")
       .update({
         status: statusFinalPedido,
         expira_em: null,
+        ...(ehPedidoHibridoConfirmacao ? { levar_produto_no_atendimento: true } : {}),
         metadados: metadadosPedidoAtual,
         observacoes: temAgendamentos
           ? "Agendado via WhatsApp (Rubi IA)"

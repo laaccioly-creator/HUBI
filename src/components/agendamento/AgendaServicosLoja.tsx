@@ -1766,7 +1766,8 @@ export const AgendaServicosLoja: React.FC = () => {
                         {item.cliente_whatsapp}
                       </span>
                       {['agendado', 'confirmado', 'em_atendimento'].includes(item.status_agendamento) &&
-                        item.pedido?.levar_produto_no_atendimento === true &&
+                        (item.pedido?.levar_produto_no_atendimento === true ||
+                          (item.itens_fisicos_levar?.length || 0) > 0) &&
                         (item.itens_fisicos_levar?.length || 0) > 0 && (
                           <button
                             type="button"

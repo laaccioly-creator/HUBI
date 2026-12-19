@@ -2339,8 +2339,8 @@ export const agendamentoService = {
         });
       });
 
-      const pedidoIdsComMaterial = Array.from(pedidosMap.values())
-        .filter((p) => p.levar_produto_no_atendimento && (!filtrarPedidosCancelados || p.status !== 'cancelado'))
+      const pedidoIdsElegiveis = Array.from(pedidosMap.values())
+        .filter((p) => !filtrarPedidosCancelados || p.status !== 'cancelado')
         .map((p) => p.id);
 
       const itensPorPedido = new Map<
@@ -2348,12 +2348,12 @@ export const agendamentoService = {
         Array<{ nome_produto: string; rotulo_variacao?: string | null; quantidade: number }>
       >();
 
-      if (pedidoIdsComMaterial.length > 0) {
+      if (pedidoIdsElegiveis.length > 0) {
         const { data: itensData } = await supabase
           .from('itens_pedido')
           .select('pedido_id, nome_produto, rotulo_variacao, quantidade, tipo_item')
           .eq('loja_id', lojaId)
-          .in('pedido_id', pedidoIdsComMaterial)
+          .in('pedido_id', pedidoIdsElegiveis)
           .eq('tipo_item', 'produto');
 
         (itensData || []).forEach((it) => {
