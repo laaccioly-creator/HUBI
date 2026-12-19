@@ -81,7 +81,7 @@ import {
   type PedidoReciboInput
 } from '../utils/reciboServicoHelper';
 import { validarRastreioCorreios, detectarServicoPorCodigo } from '../utils/correiosValidator';
-import { formatarNomeTransportadora } from '../utils/shippingDisplay';
+import { formatarNomeTransportadora, ehPedidoRetiradaLoja } from '../utils/shippingDisplay';
 import { ModalRastreioPedido } from './shipping/ModalRastreioPedido';
 import { ModalDespacharPedido } from './shipping/ModalDespacharPedido';
 import { ModalImprimirEtiqueta } from './shipping/ModalImprimirEtiqueta';
@@ -90,6 +90,7 @@ import { ModalConferenciaPesagemPedido } from './pedidos/ModalConferenciaPesagem
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import {
   ROTULOS_STATUS_PEDIDO,
+  obterRotuloStatusPedidoExibicao,
   ROTULOS_STATUS_PAGAMENTO,
   extrairInfoPagamentoEntrega,
   ehPedidoExclusivoServico,
@@ -493,15 +494,14 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
 
     const textoConsolidado = `${metaProvedor} ${metaTransp} ${diretoProvedor} ${diretoTransp} ${peProvedor} ${peTransp} ${pedido.endereco_entrega || ''} ${pedido.observacoes || ''}`.toLowerCase();
 
-    const isRetirada = pe
-      ? (peTipo === 'retirada' || peProvedor === 'retirada_loja')
-      : (
-          ehPedidoRetiradaOuSemEntregaExterna(pedido, null) ||
+    const isRetirada =
+      ehPedidoRetiradaLoja(pedido as any, pe as any) ||
+      (!pe &&
+        (ehPedidoRetiradaOuSemEntregaExterna(pedido, null) ||
           metaTipo === 'retirada' ||
           diretoProvedor === 'retirada_loja' ||
           textoConsolidado.includes('retirada na loja') ||
-          textoConsolidado.includes('retirada')
-        );
+          textoConsolidado.includes('retirada')));
 
     let prov: 'uber' | 'melhor_envio' | 'frete_proprio' | 'retirada_loja' = 'frete_proprio';
     let provNome = 'Frete Próprio / Entrega Local';
@@ -1324,7 +1324,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                 ? (isDark ? 'bg-indigo-950/50 text-indigo-300 border-indigo-500/40' : 'bg-indigo-50 text-indigo-900 border-indigo-300')
                 : (isDark ? 'bg-amber-950/50 text-amber-300 border-amber-500/40' : 'bg-amber-50 text-amber-900 border-amber-300')
             }`}>
-              {ROTULOS_STATUS_PEDIDO[pedidoSelecionado.status] || pedidoSelecionado.status.replace(/_/g, ' ')}
+              {obterRotuloStatusPedidoExibicao(pedidoSelecionado.status, pedidoSelecionado, entregaPedido)}
             </span>
 
             {cli && (
@@ -1406,7 +1406,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                 }`}
               >
                 <Clock className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                <span>{ROTULOS_STATUS_PEDIDO[pedidoSelecionado.status] || pedidoSelecionado.status.replace(/_/g, ' ')}</span>
+                <span>{obterRotuloStatusPedidoExibicao(pedidoSelecionado.status, pedidoSelecionado, entregaPedido)}</span>
                 <ChevronDown className={`w-3.5 h-3.5 ${isDark ? 'text-slate-400' : 'text-slate-700'}`} />
               </button>
             )}
@@ -1657,7 +1657,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
               }`}>
                 <div className="flex items-center justify-between">
                   <span className={`font-bold text-xs ${isDark ? 'text-slate-200' : 'text-black'}`}>
-                    {ROTULOS_STATUS_PEDIDO[pedidoSelecionado.status] || pedidoSelecionado.status.replace(/_/g, ' ')}
+                    {obterRotuloStatusPedidoExibicao(pedidoSelecionado.status, pedidoSelecionado, entregaPedido)}
                   </span>
                   <Clock className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
                 </div>
@@ -2462,6 +2462,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                 const ehRetiradaDetalhe =
                   isRetiradaDetalhe ||
                   provDetalhe === 'retirada_loja' ||
+                  ehPedidoRetiradaLoja(pedidoSelecionado as any, peDetalhe as any) ||
                   peDetalhe?.tipo_atendimento === 'retirada' ||
                   peDetalhe?.provedor === 'retirada_loja';
 
@@ -2558,7 +2559,11 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                           onAbrirReceberPagamento(pedidoSelecionado);
                         }
                       }}
-                      className="hubi-btn-cta flex-1 h-12 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition cursor-pointer"
+                      className={`flex-1 h-12 rounded-2xl font-bold text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition cursor-pointer border ${
+                        isDark
+                          ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                          : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
+                      }`}
                     >
                       <span>{labelConcluirDetalhe}</span>
                       <ArrowRight className="w-4 h-4" />
@@ -2784,6 +2789,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                 const ehRetiradaOpcoes =
                   isRetirada ||
                   prov === 'retirada_loja' ||
+                  ehPedidoRetiradaLoja(pedidoSelecionado as any, pe as any) ||
                   pe?.tipo_atendimento === 'retirada' ||
                   pe?.provedor === 'retirada_loja';
 
@@ -2933,7 +2939,11 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                           setModalOpcoesPedido(false);
                           await onAlterarStatus(pedidoSelecionado.id, 'concluido', undefined, true);
                         }}
-                        className="hubi-btn-cta w-full h-11 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center gap-2.5 transition text-left cursor-pointer active:scale-98 shadow-sm"
+                        className={`w-full h-11 px-3.5 rounded-xl font-bold text-xs flex items-center gap-2.5 transition text-left cursor-pointer active:scale-98 shadow-sm border ${
+                          isDark
+                            ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                            : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
+                        }`}
                       >
                         <CheckCircle2 className="w-4 h-4 shrink-0" />
                         <span>{ehRetiradaOpcoes && !ehExclusivoServicoOpcoes ? 'Confirmar Retirada' : 'Concluir Pedido'}</span>
@@ -3755,7 +3765,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                               ? (isDark ? 'bg-indigo-950/50 text-indigo-300 border-indigo-500/40' : 'bg-indigo-50 text-indigo-900 border-indigo-300')
                               : (isDark ? 'bg-amber-950/50 text-amber-300 border-amber-500/40' : 'bg-amber-50 text-amber-900 border-amber-300')
                           }`}>
-                            {ROTULOS_STATUS_PEDIDO[ped.status] || ped.status.replace(/_/g, ' ')}
+                            {obterRotuloStatusPedidoExibicao(ped.status, ped)}
                           </span>
                         </div>
                       </div>

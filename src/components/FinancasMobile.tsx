@@ -116,6 +116,7 @@ export interface FinancasMobileProps {
   caixaAberto?: any;
   saldoEsperadoGaveta?: number;
   ultimoFechamentoDinheiro?: number | null;
+  ultimoFechamentoFechadoEm?: string | null;
 }
 
 export const FinancasMobile: React.FC<FinancasMobileProps> = ({
@@ -155,7 +156,8 @@ export const FinancasMobile: React.FC<FinancasMobileProps> = ({
   onDrillDownSessao,
   onReimprimirFechamento,
   saldoEsperadoGaveta,
-  ultimoFechamentoDinheiro = null
+  ultimoFechamentoDinheiro = null,
+  ultimoFechamentoFechadoEm = null
 }) => {
   const { isDark } = useTheme();
   const navigate = useNavigate();
@@ -877,8 +879,9 @@ export const FinancasMobile: React.FC<FinancasMobileProps> = ({
                         Abra um novo turno com fundo de troco para iniciar vendas no PDV, receber pagamentos e controlar a gaveta física.
                       </p>
                       {ultimoFechamentoDinheiro !== null && ultimoFechamentoDinheiro !== undefined && (
-                        <p className={`text-xs font-semibold pt-1 ${isDark ? 'text-slate-400' : 'text-slate-700'}`}>
-                          Último fechamento: R$ {Number(ultimoFechamentoDinheiro).toFixed(2).replace('.', ',')}
+                        <p className={`text-xs font-bold pt-1 ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
+                          Último fechamento: {Number(ultimoFechamentoDinheiro).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })}
+                          {ultimoFechamentoFechadoEm ? ` em ${formatarDataLocal(ultimoFechamentoFechadoEm)}` : ''}
                         </p>
                       )}
                     </div>

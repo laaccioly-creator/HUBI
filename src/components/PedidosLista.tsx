@@ -77,7 +77,7 @@ import { whatsappWalletService } from '../services/whatsappWalletService';
 import { dashboardJevService } from '../services/dashboardJevService';
 import { extrairObservacaoLimpa, formatarMoeda, normalizarTelefoneComDDI } from '../utils/formatters';
 import { validarRastreioCorreios, detectarServicoPorCodigo } from '../utils/correiosValidator';
-import { formatarNomeTransportadora } from '../utils/shippingDisplay';
+import { formatarNomeTransportadora, ehPedidoRetiradaLoja } from '../utils/shippingDisplay';
 import { audioService } from '../services/audioService';
 import { EstoquePedidoService, STATUS_QUE_BAIXAM_ESTOQUE } from '../services/estoquePedidoService';
 import { obterDataOperacaoISO } from '../utils/dataOperacao';
@@ -1082,15 +1082,14 @@ export const PedidosLista: React.FC = () => {
 
     const textoConsolidado = `${metaProvedor} ${metaTransp} ${diretoProvedor} ${diretoTransp} ${peProvedor} ${peTransp} ${pedido.endereco_entrega || ''} ${pedido.observacoes || ''}`.toLowerCase();
 
-    const isRetirada = pe
-      ? (peTipo === 'retirada' || peProvedor === 'retirada_loja')
-      : (
-          ehPedidoRetiradaOuSemEntregaExterna(pedido, null) ||
+    const isRetirada =
+      ehPedidoRetiradaLoja(pedido as any, pe as any) ||
+      (!pe &&
+        (ehPedidoRetiradaOuSemEntregaExterna(pedido, null) ||
           metaTipo === 'retirada' ||
           diretoProvedor === 'retirada_loja' ||
           textoConsolidado.includes('retirada na loja') ||
-          textoConsolidado.includes('retirada')
-        );
+          textoConsolidado.includes('retirada')));
 
     let prov: 'uber' | 'melhor_envio' | 'frete_proprio' | 'retirada_loja' = 'frete_proprio';
     let provNome = 'Frete Próprio / Entrega Local';
@@ -1406,7 +1405,7 @@ export const PedidosLista: React.FC = () => {
           const rawEntregaP = p.pedido_entregas || p.pedido_entrega;
           const peP = Array.isArray(rawEntregaP) ? (rawEntregaP[0] || null) : (rawEntregaP || null);
           const { isRetirada } = resolverProvedorEntrega(p, peP);
-          if (isRetirada || ehPedidoRetiradaOuSemEntregaExterna(p, peP)) return false;
+          if (isRetirada || ehPedidoRetiradaLoja(p, peP) || ehPedidoRetiradaOuSemEntregaExterna(p, peP)) return false;
           const temEntregaExterna =
             Boolean(peP && peP.tipo_atendimento !== 'retirada' && peP.provedor !== 'retirada_loja') ||
             Boolean(Number(p.valor_frete || 0) > 0 || p.forma_entrega_id || p.nome_transportadora);
@@ -4340,7 +4339,11 @@ export const PedidosLista: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => atualizarStatus(pedidoSelecionado.id, 'concluido', undefined, true)}
-                                className="hubi-btn-cta w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs uppercase tracking-wider transition shadow-md shadow-emerald-600/20 cursor-pointer active:scale-95"
+                                className={`w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl font-bold text-xs uppercase tracking-wider transition shadow-sm cursor-pointer active:scale-95 border ${
+                                  isDark
+                                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                                    : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
+                                }`}
                               >
                                 <Check className="w-4 h-4 stroke-[2.5]" />
                                 <span>Confirmar Retirada</span>

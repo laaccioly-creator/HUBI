@@ -3064,26 +3064,41 @@ export const CatalogoPublico: React.FC = () => {
         itensFormatados = montarItensFormatados(pedidoCriado.id);
       }
 
-      const ehEntregaFallback = formaEntregaEscolhida?.tipo === 'entrega' || Boolean(enderecoEntrega && !enderecoEntrega.toLowerCase().includes('retirada'));
+      const enderecoLowerCheck = String(enderecoEntregaCheckout || enderecoEntrega || '').toLowerCase();
+      const ehRetiradaCatalogo =
+        pedidoEntrega?.tipo_atendimento === 'retirada' ||
+        pedidoEntrega?.provedor === 'retirada_loja' ||
+        (pedidoEntrega as any)?.tipo_operacao === 'retirada' ||
+        formaEntregaEscolhida?.tipo === 'retirada' ||
+        enderecoLowerCheck.includes('retirada na loja') ||
+        enderecoLowerCheck.includes('retirada no balcão') ||
+        enderecoLowerCheck.includes('retirada no balcao');
+      const ehEntregaFallback =
+        !ehRetiradaCatalogo &&
+        (formaEntregaEscolhida?.tipo === 'entrega' ||
+          Boolean(enderecoEntrega && !enderecoEntrega.toLowerCase().includes('retirada')));
       const entregaPayload = pedidoEntrega ? {
         ...pedidoEntrega,
+        tipo_atendimento: ehRetiradaCatalogo ? 'retirada' : pedidoEntrega.tipo_atendimento,
+        provedor: ehRetiradaCatalogo ? 'retirada_loja' : pedidoEntrega.provedor,
+        transportadora_nome: ehRetiradaCatalogo ? 'Retirada na Loja' : pedidoEntrega.transportadora_nome,
         pedido_id: pedidoCriado.id,
-        valor_frete: pedidoCriado.valor_frete ?? valorFreteEfetivo,
+        valor_frete: ehRetiradaCatalogo ? 0 : (pedidoCriado.valor_frete ?? valorFreteEfetivo),
         forma_entrega_id: formaEntregaIdSanitizada,
         servico_correios: pedidoEntrega.servico_correios || (
           pedidoEntrega.transportadora_nome?.toUpperCase().includes('SEDEX') ? 'SEDEX' :
           pedidoEntrega.transportadora_nome?.toUpperCase().includes('PAC') ? 'PAC' : null
         ),
-        is_frete_gratis: (pedidoCriado.valor_frete ?? valorFreteEfetivo) === 0 && (freteGratisCupom || elegivelFreteGratisLoja)
+        is_frete_gratis: ehRetiradaCatalogo || ((pedidoCriado.valor_frete ?? valorFreteEfetivo) === 0 && (freteGratisCupom || elegivelFreteGratisLoja))
       } : {
         pedido_id: pedidoCriado.id,
-        tipo_atendimento: (ehEntregaFallback || (pedidoCriado.valor_frete ?? valorFreteEfetivo) > 0 ? 'entrega' : 'retirada') as any,
-        valor_frete: pedidoCriado.valor_frete ?? valorFreteEfetivo,
-        provedor: (ehEntregaFallback || (pedidoCriado.valor_frete ?? valorFreteEfetivo) > 0 ? 'uber' : 'retirada_loja') as any,
-        transportadora_nome: (ehEntregaFallback || (pedidoCriado.valor_frete ?? valorFreteEfetivo) > 0) ? (formaEntregaEscolhida?.nome || 'Entrega Padrão') : 'Retirada na Loja',
+        tipo_atendimento: (!ehRetiradaCatalogo && (ehEntregaFallback || (pedidoCriado.valor_frete ?? valorFreteEfetivo) > 0) ? 'entrega' : 'retirada') as any,
+        valor_frete: ehRetiradaCatalogo ? 0 : (pedidoCriado.valor_frete ?? valorFreteEfetivo),
+        provedor: (!ehRetiradaCatalogo && (ehEntregaFallback || (pedidoCriado.valor_frete ?? valorFreteEfetivo) > 0) ? 'frete_proprio' : 'retirada_loja') as any,
+        transportadora_nome: (!ehRetiradaCatalogo && (ehEntregaFallback || (pedidoCriado.valor_frete ?? valorFreteEfetivo) > 0)) ? (formaEntregaEscolhida?.nome || 'Entrega Padrão') : 'Retirada na Loja',
         status_envio: 'pendente',
         forma_entrega_id: formaEntregaIdSanitizada,
-        is_frete_gratis: (pedidoCriado.valor_frete ?? valorFreteEfetivo) === 0 && (freteGratisCupom || elegivelFreteGratisLoja)
+        is_frete_gratis: ehRetiradaCatalogo || ((pedidoCriado.valor_frete ?? valorFreteEfetivo) === 0 && (freteGratisCupom || elegivelFreteGratisLoja))
       };
 
       // Disparar entrega (e inserção de itens apenas no fallback legado)

@@ -1251,7 +1251,11 @@ export class ShippingOrchestrator {
       (entrega.forma_entrega_nome || '').toLowerCase().includes('uber');
 
     let provedorFinal: 'uber' | 'melhor_envio' | 'retirada_loja' | 'frete_proprio' = 'melhor_envio';
-    if (entrega.tipo_atendimento === 'retirada' || entrega.provedor === 'retirada_loja') {
+    const ehRetiradaExplicita =
+      entrega.tipo_atendimento === 'retirada' ||
+      entrega.provedor === 'retirada_loja' ||
+      entrega.tipo_operacao === 'retirada';
+    if (ehRetiradaExplicita) {
       provedorFinal = 'retirada_loja';
     } else if (ehUber) {
       provedorFinal = 'uber';
@@ -1284,6 +1288,7 @@ export class ShippingOrchestrator {
       pedido_id: pedidoId,
       cliente_endereco_id: clienteEnderecoIdSanitizado,
       forma_entrega_id: formaEntregaIdSanitizado,
+      tipo_atendimento: ehRetiradaExplicita ? 'retirada' : entrega.tipo_atendimento,
       provedor: provedorFinal,
       codigo_corrida: codigoCorridaSanitizado,
       codigo_rastreio: codigoRastreioSanitizado,

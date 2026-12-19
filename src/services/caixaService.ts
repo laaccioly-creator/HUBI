@@ -24,11 +24,68 @@ import { obterDataRecebimentoPedidoISO } from '../utils/regimeCaixa';
 
 export const EVENTO_CAIXA_STATUS_ALTERADO = 'hubi:caixa-status-alterado';
 
-export interface UltimaSessaoFechadaResumo {
+export interface UltimoFechamentoCaixaResumo {
   id: string;
   fechado_em: string | null;
   saldo_declarado_dinheiro: number | null;
   saldo_esperado_dinheiro: number | null;
+  diferenca_dinheiro: number | null;
+}
+
+export type UltimaSessaoFechadaResumo = UltimoFechamentoCaixaResumo;
+
+/**
+ * Consulta o último fechamento de caixa (status = 'FECHADO') da loja/terminal.
+ */
+export async function buscarUltimoFechamentoCaixa(
+  lojaId: string,
+  terminalId = 'PDV-01'
+): Promise<UltimoFechamentoCaixaResumo | null> {
+  if (!lojaId) return null;
+  const term = terminalId?.trim() || 'PDV-01';
+
+  try {
+    const { data, error } = await supabase
+      .from('sessoes_caixa')
+      .select('id, fechado_em, saldo_declarado_dinheiro, saldo_esperado_dinheiro, diferenca_dinheiro')
+      .eq('loja_id', lojaId)
+      .eq('terminal_id', term)
+      .eq('status', 'FECHADO')
+      .order('fechado_em', { ascending: false, nullsFirst: false })
+      .limit(1);
+
+    if (error || !data || data.length === 0) {
+      return null;
+    }
+
+    const row = data[0] as {
+      id: string;
+      fechado_em: string | null;
+      saldo_declarado_dinheiro: number | string | null;
+      saldo_esperado_dinheiro: number | string | null;
+      diferenca_dinheiro: number | string | null;
+    };
+
+    return {
+      id: row.id,
+      fechado_em: row.fechado_em ?? null,
+      saldo_declarado_dinheiro:
+        row.saldo_declarado_dinheiro !== null && row.saldo_declarado_dinheiro !== undefined
+          ? Number(row.saldo_declarado_dinheiro)
+          : null,
+      saldo_esperado_dinheiro:
+        row.saldo_esperado_dinheiro !== null && row.saldo_esperado_dinheiro !== undefined
+          ? Number(row.saldo_esperado_dinheiro)
+          : null,
+      diferenca_dinheiro:
+        row.diferenca_dinheiro !== null && row.diferenca_dinheiro !== undefined
+          ? Number(row.diferenca_dinheiro)
+          : null
+    };
+  } catch (err) {
+    console.error('Erro ao buscar último fechamento de caixa:', err);
+    return null;
+  }
 }
 
 export function notificarAlteracaoStatusCaixa(): void {
@@ -215,53 +272,20 @@ export const caixaService = {
   /**
    * Busca o fechamento mais recente (status = 'FECHADO') da loja/terminal para validar continuidade de saldo.
    */
+  async buscarUltimoFechamentoCaixa(
+    lojaId: string,
+    terminalId = 'PDV-01'
+  ): Promise<UltimoFechamentoCaixaResumo | null> {
+    return buscarUltimoFechamentoCaixa(lojaId, terminalId);
+  },
+
+  /**
+   * Alias de compatibilidade para buscar o fechamento mais recente da loja/terminal.
+   */
   async buscarUltimaSessaoFechada(lojaId: string, terminalId?: string): Promise<UltimaSessaoFechadaResumo | null> {
     if (!lojaId) return null;
     const term = terminalId?.trim() || this.obterTerminalId();
-
-    try {
-      let query = supabase
-        .from('sessoes_caixa')
-        .select('id, fechado_em, saldo_declarado_dinheiro, saldo_esperado_dinheiro')
-        .eq('loja_id', lojaId)
-        .eq('status', 'FECHADO');
-
-      if (term) {
-        query = query.eq('terminal_id', term);
-      }
-
-      const { data, error } = await query
-        .order('fechado_em', { ascending: false, nullsFirst: false })
-        .order('aberto_em', { ascending: false })
-        .limit(1);
-
-      if (error || !data || data.length === 0) {
-        return null;
-      }
-
-      const row = data[0] as {
-        id: string;
-        fechado_em: string | null;
-        saldo_declarado_dinheiro: number | string | null;
-        saldo_esperado_dinheiro: number | string | null;
-      };
-
-      return {
-        id: row.id,
-        fechado_em: row.fechado_em ?? null,
-        saldo_declarado_dinheiro:
-          row.saldo_declarado_dinheiro !== null && row.saldo_declarado_dinheiro !== undefined
-            ? Number(row.saldo_declarado_dinheiro)
-            : null,
-        saldo_esperado_dinheiro:
-          row.saldo_esperado_dinheiro !== null && row.saldo_esperado_dinheiro !== undefined
-            ? Number(row.saldo_esperado_dinheiro)
-            : null
-      };
-    } catch (err) {
-      console.error('Erro ao buscar último fechamento de caixa:', err);
-      return null;
-    }
+    return buscarUltimoFechamentoCaixa(lojaId, term);
   },
 
   /**
@@ -272,7 +296,8 @@ export const caixaService = {
     usuarioId: string,
     fundoInicial: number,
     terminalId?: string,
-    observacoesAbertura?: string
+    observacoesAbertura?: string,
+    observacaoDivergenciaAbertura?: string
   ): Promise<SessaoCaixa> {
     const term = terminalId || this.obterTerminalId();
 
@@ -286,6 +311,12 @@ export const caixaService = {
     }
 
     const valorFundo = Math.max(0, Number(fundoInicial) || 0);
+    const obsBase = observacoesAbertura?.trim() || '';
+    const obsDivergencia = observacaoDivergenciaAbertura?.trim() || '';
+    const obsConsolidada =
+      obsBase && obsDivergencia && obsBase !== obsDivergencia
+        ? `${obsBase} | ${obsDivergencia}`
+        : obsDivergencia || obsBase;
 
     const payload: Record<string, unknown> = {
       loja_id: lojaId,
@@ -299,8 +330,8 @@ export const caixaService = {
       total_saidas_sistema: 0
     };
 
-    if (observacoesAbertura && observacoesAbertura.trim()) {
-      payload.observacoes_fechamento = observacoesAbertura.trim();
+    if (obsConsolidada) {
+      payload.observacoes_fechamento = obsConsolidada;
     }
 
     const { data, error } = await supabase
@@ -317,8 +348,33 @@ export const caixaService = {
       }
       throw error;
     }
+
+    const sessaoCriada = data as SessaoCaixa;
+
+    // Preserva o histórico de auditoria da divergência de abertura em movimentacoes_caixa (valor 0 não altera saldo)
+    if (obsDivergencia && sessaoCriada?.id) {
+      try {
+        const ehDiferencaNegativa = /-\s*R\$|diferen[çc]a a menor|falta/i.test(obsDivergencia);
+        await supabase.from('movimentacoes_caixa').insert([
+          {
+            loja_id: lojaId,
+            sessao_caixa_id: sessaoCriada.id,
+            pedido_id: null,
+            tipo: ehDiferencaNegativa ? 'SANGRIA' : 'SUPRIMENTO',
+            metodo_pagamento: 'DINHEIRO',
+            valor: 0,
+            descricao: `[AUDITORIA ABERTURA] ${obsDivergencia}`,
+            criado_por_usuario_id: usuarioId,
+            criado_em: obterDataOperacaoISO()
+          }
+        ]);
+      } catch (errAudit) {
+        console.warn('Não foi possível registrar auditoria complementar de divergência na abertura:', errAudit);
+      }
+    }
+
     notificarAlteracaoStatusCaixa();
-    return data as SessaoCaixa;
+    return sessaoCriada;
   },
 
   /**
@@ -1086,3 +1142,21 @@ export const caixaService = {
     ].filter(Boolean).join('\n');
   }
 };
+
+export async function abrirSessaoCaixa(
+  lojaId: string,
+  usuarioId: string,
+  fundoInicial: number,
+  terminalId?: string,
+  observacoesAbertura?: string,
+  observacaoDivergenciaAbertura?: string
+): Promise<SessaoCaixa> {
+  return caixaService.abrirSessao(
+    lojaId,
+    usuarioId,
+    fundoInicial,
+    terminalId,
+    observacoesAbertura,
+    observacaoDivergenciaAbertura
+  );
+}

@@ -12,6 +12,8 @@ import { ItemAgendamentoInfo } from '../types/agendamento';
 import { obterDataOperacaoISO } from '../utils/dataOperacao';
 import { ResultadoTaxaVisita } from '../utils/taxaDomicilioUtils';
 import { formatarEnderecoCliente } from '../utils/reciboServicoHelper';
+import { ehPedidoRetiradaLoja } from '../utils/shippingDisplay';
+import { resolverStatusPosPagamentoRetirada } from '../utils/statusPedidoUtils';
 import { agendamentoService } from './agendamentoService';
 import { dashboardJevService } from './dashboardJevService';
 
@@ -172,10 +174,17 @@ export class VendaService {
 
     const ehExclusivoServicoVenda =
       itens.length > 0 && itens.every((it) => (it.produto?.tipo_item || 'produto') === 'servico');
-    const ehEntrega = !ehExclusivoServicoVenda && (pedidoEntrega?.tipo_atendimento === 'entrega' || taxaEntrega > 0);
+    const ehRetiradaVenda = ehPedidoRetiradaLoja(pedidoEmEdicao as any, pedidoEntrega as any);
+    const ehEntrega =
+      !ehExclusivoServicoVenda &&
+      !ehRetiradaVenda &&
+      (pedidoEntrega?.tipo_atendimento === 'entrega' || taxaEntrega > 0);
     let statusFinal: StatusPedido = 'concluido';
     if (pedidoEmEdicao?.status && pedidoEmEdicao.status !== 'pendente') {
-      statusFinal = pedidoEmEdicao.status;
+      statusFinal =
+        ehRetiradaVenda && pedidoEmEdicao.status === 'aguardando_envio'
+          ? resolverStatusPosPagamentoRetirada(undefined)
+          : pedidoEmEdicao.status;
     } else {
       statusFinal = ehEntrega ? 'aguardando_envio' : 'concluido';
     }
@@ -551,9 +560,11 @@ export class VendaService {
     // 4a. Gravar registro logístico em public.pedido_entregas
     const entregaPayload: any = pedidoEntrega ? {
       ...pedidoEntrega,
+      tipo_atendimento: ehRetiradaVenda ? 'retirada' : pedidoEntrega.tipo_atendimento,
+      provedor: ehRetiradaVenda ? 'retirada_loja' : pedidoEntrega.provedor,
       forma_entrega_id: formaEntregaIdSanitizada,
       pedido_id: pedidoId,
-      valor_frete: taxaEntrega,
+      valor_frete: ehRetiradaVenda ? 0 : taxaEntrega,
       contato_entregador: pedidoEntrega.contato_entregador?.trim() || null,
       entregador_nome: pedidoEntrega.entregador_nome?.trim() || null,
       codigo_rastreio: pedidoEntrega.codigo_rastreio?.trim() || null,
@@ -565,11 +576,11 @@ export class VendaService {
       tipo_operacao: pedidoEntrega.tipo_operacao || null
     } : {
       pedido_id: pedidoId,
-      tipo_atendimento: (taxaEntrega > 0 ? 'entrega' : 'retirada') as any,
-      valor_frete: taxaEntrega,
+      tipo_atendimento: (ehRetiradaVenda || taxaEntrega <= 0 ? 'retirada' : 'entrega') as any,
+      valor_frete: ehRetiradaVenda ? 0 : taxaEntrega,
       forma_entrega_id: formaEntregaIdSanitizada,
-      provedor: (taxaEntrega > 0 ? 'frete_proprio' : 'retirada_loja') as any,
-      transportadora_nome: taxaEntrega > 0 ? 'Entrega Padrão' : 'Retirada na Loja',
+      provedor: (ehRetiradaVenda || taxaEntrega <= 0 ? 'retirada_loja' : 'frete_proprio') as any,
+      transportadora_nome: (ehRetiradaVenda || taxaEntrega <= 0) ? 'Retirada na Loja' : 'Entrega Padrão',
       status_envio: 'pendente'
     };
 

@@ -3,6 +3,7 @@ import { obterDataOperacaoYMD } from './dataOperacao';
 import { formatarDataLocal } from './dateTime';
 import { formatarMoeda } from './formatters';
 import { calcularProximoVencimentoPorCiclo, obterConfigCicloCliente } from './cadernetaCiclo';
+import { ehPedidoRetiradaLoja } from './shippingDisplay';
 
 export const ROTULOS_STATUS_PEDIDO: Record<string, string> = {
   todos: 'Todos os status',
@@ -206,7 +207,7 @@ export function obterOpcoesStatusAlteracao(
       if (isStatusPedidoAtivo('em_separacao', loja)) {
         opcoes.push({ id: 'em_separacao', label: 'Em separação' });
       }
-      if (isStatusPedidoAtivo('aguardando_envio', loja)) {
+      if (!ehRetiradaBalcao && isStatusPedidoAtivo('aguardando_envio', loja)) {
         opcoes.push({ id: 'aguardando_envio', label: 'Aguardando envio' });
       }
       if (ehRetiradaBalcao && isStatusPedidoAtivo('pronto_para_retirar', loja)) {
@@ -228,7 +229,7 @@ export function obterOpcoesStatusAlteracao(
     if (isStatusPedidoAtivo('em_expedicao', loja)) {
       opcoes.push({ id: 'em_expedicao', label: 'Em expedição' });
     }
-    if (isStatusPedidoAtivo('aguardando_envio', loja)) {
+    if (!ehRetiradaBalcao && isStatusPedidoAtivo('aguardando_envio', loja)) {
       opcoes.push({ id: 'aguardando_envio', label: 'Aguardando envio' });
     }
     if (isStatusPedidoAtivo('pronto_para_retirar', loja)) {
@@ -243,7 +244,7 @@ export function obterOpcoesStatusAlteracao(
     if (ehExclusivoServico || ehRetiradaBalcao) {
       opcoes.push({ id: 'concluido', label: 'Concluído' });
     }
-    if (isStatusPedidoAtivo('aguardando_envio', loja)) {
+    if (!ehRetiradaBalcao && isStatusPedidoAtivo('aguardando_envio', loja)) {
       opcoes.push({ id: 'aguardando_envio', label: 'Aguardando envio' });
     }
     if (isStatusPedidoAtivo('pronto_para_retirar', loja)) {
@@ -258,7 +259,7 @@ export function obterOpcoesStatusAlteracao(
     if (ehExclusivoServico || ehRetiradaBalcao) {
       opcoes.push({ id: 'concluido', label: 'Concluído' });
     }
-    if (isStatusPedidoAtivo('enviado', loja)) {
+    if (!ehRetiradaBalcao && isStatusPedidoAtivo('enviado', loja)) {
       opcoes.push({ id: 'enviado', label: 'Enviado' });
     }
     opcoes.push({ id: 'cancelado', label: 'Cancelar Pedido' });
@@ -929,6 +930,10 @@ export function ehPedidoRetiradaOuSemEntregaExterna(
     (pedido as { pedido_entrega?: Partial<PedidoEntrega> | null } | null | undefined)?.pedido_entrega;
   const pe = Array.isArray(rawPe) ? (rawPe[0] || null) : (rawPe || null);
 
+  if (ehPedidoRetiradaLoja(pedido as any, pe as any)) {
+    return true;
+  }
+
   if (pe) {
     const peTipo = String(pe.tipo_atendimento || '').toLowerCase().trim();
     const peProvedor = String(pe.provedor || '').toLowerCase().trim();
@@ -999,4 +1004,22 @@ export function ehPedidoRetiradaOuSemEntregaExterna(
  */
 export function resolverStatusPosPagamentoRetirada(loja?: Loja | null): StatusPedido {
   return isStatusPedidoAtivo('pronto_para_retirar', loja) ? 'pronto_para_retirar' : 'confirmado';
+}
+
+/**
+ * Retorna o rótulo amigável de exibição do status do pedido.
+ * Para pedidos de Retirada na Loja que eventualmente estejam como 'aguardando_envio', exibe 'Pronto para retirar'.
+ */
+export function obterRotuloStatusPedidoExibicao(
+  status: string,
+  pedido?: Partial<Pedido> | null,
+  entrega?: Partial<PedidoEntrega> | null
+): string {
+  if (
+    (status === 'aguardando_envio' || status === 'envio_pendente') &&
+    ehPedidoRetiradaLoja(pedido as any, entrega as any)
+  ) {
+    return 'Pronto para retirar';
+  }
+  return ROTULOS_STATUS_PEDIDO[status] || status.replace(/_/g, ' ');
 }

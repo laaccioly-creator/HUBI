@@ -59,7 +59,12 @@ import {
   DeclaradoPorMetodo
 } from '../types';
 import { PrintService } from '../services/printService';
-import { caixaService, UltimaSessaoFechadaResumo } from '../services/caixaService';
+import {
+  caixaService,
+  buscarUltimoFechamentoCaixa,
+  abrirSessaoCaixa,
+  UltimoFechamentoCaixaResumo
+} from '../services/caixaService';
 import { financeExportService } from '../services/financeExportService';
 import { FinancasMobile } from './FinancasMobile';
 import { ModalCaixaFechadoAviso } from './caixa/ModalCaixaFechadoAviso';
@@ -215,7 +220,7 @@ export const FinancasCaixa: React.FC = () => {
   const [fundoTroco, setFundoTroco] = useState<string>('');
   const [abrindoCaixa, setAbrindoCaixa] = useState<boolean>(false);
   const inputFundoTrocoRef = useRef<HTMLInputElement>(null);
-  const [ultimaSessaoFechada, setUltimaSessaoFechada] = useState<UltimaSessaoFechadaResumo | null>(null);
+  const [ultimaSessaoFechada, setUltimaSessaoFechada] = useState<UltimoFechamentoCaixaResumo | null>(null);
   const [carregandoUltimoFechamento, setCarregandoUltimoFechamento] = useState<boolean>(false);
   const [modalCriticaAbertura, setModalCriticaAbertura] = useState<{
     aberto: boolean;
@@ -253,14 +258,14 @@ export const FinancasCaixa: React.FC = () => {
     return false;
   };
 
-  const carregarUltimaSessaoFechada = async (): Promise<UltimaSessaoFechadaResumo | null> => {
+  const carregarUltimaSessaoFechada = async (): Promise<UltimoFechamentoCaixaResumo | null> => {
     if (!loja?.id) {
       setUltimaSessaoFechada(null);
       return null;
     }
     setCarregandoUltimoFechamento(true);
     try {
-      const ultima = await caixaService.buscarUltimaSessaoFechada(loja.id, terminalId);
+      const ultima = await buscarUltimoFechamentoCaixa(loja.id, terminalId);
       setUltimaSessaoFechada(ultima);
       return ultima;
     } finally {
@@ -825,16 +830,18 @@ export const FinancasCaixa: React.FC = () => {
       descricao: string;
     };
     observacoesAbertura?: string;
+    observacaoDivergenciaAbertura?: string;
   }) => {
     if (!loja?.id || !usuario?.id) return;
     try {
       setAbrindoCaixa(true);
-      const nova = await caixaService.abrirSessao(
+      const nova = await abrirSessaoCaixa(
         loja.id,
         usuario.id,
         opcoes.fundoAbertura,
         terminalId,
-        opcoes.observacoesAbertura
+        opcoes.observacoesAbertura,
+        opcoes.observacaoDivergenciaAbertura
       );
 
       if (opcoes.ajusteAutomatico && opcoes.ajusteAutomatico.valor > 0) {
@@ -901,7 +908,7 @@ export const FinancasCaixa: React.FC = () => {
     const saldoAnterior = Number(refFechamento.saldo_declarado_dinheiro);
     const diff = Number((valFundo - saldoAnterior).toFixed(2));
 
-    if (Math.abs(diff) < 0.01) {
+    if (Math.abs(diff) <= 0.01) {
       await concluirAberturaSessao({ fundoAbertura: valFundo });
       return;
     }
@@ -912,7 +919,7 @@ export const FinancasCaixa: React.FC = () => {
       saldoAnterior,
       fundoInformado: valFundo,
       diferenca: Number(Math.abs(diff).toFixed(2)),
-      modoJustificativa: false,
+      modoJustificativa: true,
       justificativa: '',
       erroJustificativa: ''
     });
@@ -950,12 +957,13 @@ export const FinancasCaixa: React.FC = () => {
       return;
     }
 
-    const { saldoAnterior, fundoInformado } = modalCriticaAbertura;
-    const observacoesAbertura = `[Abertura com diferença | Último fechamento: ${formatarMoeda(saldoAnterior)} | Informado: ${formatarMoeda(fundoInformado)}] Justificativa: ${texto}`;
+    const { tipo, saldoAnterior, fundoInformado, diferenca } = modalCriticaAbertura;
+    const sinal = tipo === 'menor' ? '-' : '+';
+    const observacaoDivergenciaAbertura = `[Abertura com divergência | Último fechamento: ${formatarMoeda(saldoAnterior)} | Informado: ${formatarMoeda(fundoInformado)} | Diferença: ${sinal}${formatarMoeda(diferenca)}] Justificativa: ${texto}`;
 
     await concluirAberturaSessao({
       fundoAbertura: fundoInformado,
-      observacoesAbertura
+      observacaoDivergenciaAbertura
     });
   };
 
@@ -1976,6 +1984,7 @@ export const FinancasCaixa: React.FC = () => {
           onReimprimirFechamento={handleReimprimirFechamento}
           saldoEsperadoGaveta={resumoSessao?.saldoEsperadoDinheiro || 0}
           ultimoFechamentoDinheiro={ultimaSessaoFechada?.saldo_declarado_dinheiro ?? null}
+          ultimoFechamentoFechadoEm={ultimaSessaoFechada?.fechado_em ?? null}
         />
       </div>
 
@@ -3547,12 +3556,13 @@ export const FinancasCaixa: React.FC = () => {
                     }`}
                   />
                   {carregandoUltimoFechamento ? (
-                    <span className={`text-[11px] block text-center mt-1.5 font-medium ${isDark ? 'text-slate-400' : 'text-slate-700'}`}>
+                    <span className={`text-[11px] block text-center mt-1.5 font-semibold ${isDark ? 'text-slate-200' : 'text-slate-900'}`}>
                       Consultando último fechamento...
                     </span>
                   ) : ultimaSessaoFechada && ultimaSessaoFechada.saldo_declarado_dinheiro !== null ? (
-                    <span className={`text-[11px] block text-center mt-1.5 font-semibold ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
+                    <span className={`text-[11px] block text-center mt-1.5 font-bold ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
                       Último fechamento: {formatarMoeda(ultimaSessaoFechada.saldo_declarado_dinheiro)}
+                      {ultimaSessaoFechada.fechado_em ? ` em ${formatarDataLocal(ultimaSessaoFechada.fechado_em)}` : ''}
                     </span>
                   ) : null}
                   <span className={`text-[10px] block text-center mt-1 font-medium ${isDark ? 'text-slate-300' : 'text-slate-900'}`}>
@@ -3573,34 +3583,36 @@ export const FinancasCaixa: React.FC = () => {
         )}
 
         {/* ========================================================================= */}
-        {/* MODAL: CRÍTICA DE CONTINUIDADE DE SALDO NA ABERTURA DE CAIXA              */}
+        {/* MODAL: CRÍTICA DE DIVERGÊNCIA NO VALOR DE ABERTURA DE CAIXA               */}
         {/* ========================================================================= */}
         {modalCriticaAbertura.aberto && (
           <div className="fixed inset-0 bg-slate-900/75 backdrop-blur-sm flex items-center justify-center p-4 z-[60] animate-in fade-in">
             <div className={`rounded-3xl w-full max-w-md max-h-[90vh] overflow-y-auto p-6 space-y-4 shadow-2xl ${
-              isDark ? 'bg-[#08131A] text-white border-2 border-amber-500/60' : 'bg-slate-100 text-black border-2 border-amber-500'
+              isDark ? 'bg-[#08131A] text-white border-2 border-amber-500/70' : 'bg-white text-black border-2 border-amber-500'
             }`}>
               <div className={`flex items-center justify-between border-b pb-3 ${
                 isDark ? 'border-slate-700' : 'border-slate-300'
               }`}>
                 <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-2xl bg-amber-500/15 border border-amber-500/30 text-amber-500 flex items-center justify-center shrink-0">
+                  <div className={`w-10 h-10 rounded-2xl border flex items-center justify-center shrink-0 ${
+                    isDark
+                      ? 'bg-amber-500/20 border-amber-500/40 text-amber-300'
+                      : 'bg-amber-100 border-amber-400 text-amber-800'
+                  }`}>
                     <AlertTriangle className="w-5 h-5" />
                   </div>
                   <div>
                     <h3 className={`font-black text-base ${isDark ? 'text-white' : 'text-black'}`}>
-                      Diferença no Saldo de Abertura
+                      Divergência no Valor de Abertura
                     </h3>
-                    <p className={`text-[11px] font-medium ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
-                      {modalCriticaAbertura.tipo === 'menor'
-                        ? 'O fundo informado está menor que o último fechamento'
-                        : 'O fundo informado está maior que o último fechamento'}
+                    <p className={`text-[11px] font-semibold ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
+                      Conferência obrigatória em relação ao último fechamento
                     </p>
                   </div>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setModalCriticaAbertura(prev => ({ ...prev, aberto: false }))}
+                  onClick={handleCorrigirValorAbertura}
                   className={classeBotaoFecharModal}
                   title="Fechar"
                 >
@@ -3608,135 +3620,77 @@ export const FinancasCaixa: React.FC = () => {
                 </button>
               </div>
 
-              <div className={`p-3.5 rounded-2xl border space-y-2 text-xs ${
-                isDark ? 'bg-[#000000] border-slate-700' : 'bg-white border-2 border-slate-300'
+              <div className={`p-3.5 rounded-2xl border-2 space-y-2 text-xs leading-relaxed ${
+                isDark ? 'bg-[#000000] border-amber-500/50 text-slate-100' : 'bg-amber-50 border-amber-400 text-slate-950'
               }`}>
-                <div className="flex justify-between">
-                  <span className={isDark ? 'text-slate-300 font-semibold' : 'text-slate-800 font-semibold'}>Último fechamento:</span>
-                  <strong className="font-black">{formatarMoeda(modalCriticaAbertura.saldoAnterior)}</strong>
-                </div>
-                <div className="flex justify-between">
-                  <span className={isDark ? 'text-slate-300 font-semibold' : 'text-slate-800 font-semibold'}>Valor informado:</span>
-                  <strong className="font-black">{formatarMoeda(modalCriticaAbertura.fundoInformado)}</strong>
-                </div>
-                <div className={`flex justify-between pt-1.5 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-                  <span className={isDark ? 'text-amber-300 font-bold' : 'text-amber-900 font-bold'}>
-                    {modalCriticaAbertura.tipo === 'menor' ? 'Diferença a menor (falta):' : 'Diferença a maior (sobra):'}
-                  </span>
-                  <strong className={`font-black ${isDark ? 'text-amber-400' : 'text-amber-700'}`}>
+                <p className="font-semibold">
+                  O último fechamento de caixa foi de{' '}
+                  <strong>{formatarMoeda(modalCriticaAbertura.saldoAnterior)}</strong>, mas você está informando{' '}
+                  <strong>{formatarMoeda(modalCriticaAbertura.fundoInformado)}</strong> na abertura (diferença de{' '}
+                  <strong className={isDark ? 'text-amber-300' : 'text-amber-900'}>
+                    {modalCriticaAbertura.tipo === 'menor' ? '-' : '+'}
                     {formatarMoeda(modalCriticaAbertura.diferenca)}
                   </strong>
-                </div>
+                  ).
+                </p>
+                <p className={`font-medium ${isDark ? 'text-slate-200' : 'text-slate-900'}`}>
+                  Se houve sangria ou retirada para o cofre, ela deve ser registrada. Deseja corrigir o valor ou justificar e abrir assim mesmo?
+                </p>
               </div>
 
-              {!modalCriticaAbertura.modoJustificativa ? (
-                <div className="space-y-2.5 pt-1">
-                  <button
-                    type="button"
-                    disabled={abrindoCaixa}
-                    onClick={handleAbrirComAjusteAutomatico}
-                    className={`w-full py-3 px-4 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50 ${classeBotaoCtaClaro}`}
-                  >
-                    {abrindoCaixa
-                      ? 'Abrindo...'
-                      : modalCriticaAbertura.tipo === 'menor'
-                      ? `Lançar Sangria de ${formatarMoeda(modalCriticaAbertura.diferenca)} e Abrir`
-                      : `Lançar Suprimento de ${formatarMoeda(modalCriticaAbertura.diferenca)} e Abrir`}
-                  </button>
+              <div className="space-y-3 pt-1">
+                <div>
+                  <label className={`text-xs font-black block mb-1.5 ${isDark ? 'text-white' : 'text-black'}`}>
+                    Justificativa da divergência *
+                  </label>
+                  <textarea
+                    rows={3}
+                    autoFocus
+                    placeholder="Informe o motivo da diferença ou se houve sangria não lançada..."
+                    value={modalCriticaAbertura.justificativa}
+                    onChange={(e) =>
+                      setModalCriticaAbertura(prev => ({
+                        ...prev,
+                        justificativa: e.target.value,
+                        erroJustificativa: ''
+                      }))
+                    }
+                    className={`w-full rounded-xl px-3.5 py-2.5 text-xs font-semibold focus:outline-none transition ${
+                      isDark
+                        ? 'bg-[#000000] border border-slate-600 text-white placeholder:text-slate-400 focus:border-emerald-400'
+                        : 'bg-white border-2 border-slate-400 text-black placeholder:text-slate-600 focus:border-emerald-600'
+                    }`}
+                  />
+                  {modalCriticaAbertura.erroJustificativa && (
+                    <p className={`text-[11px] font-bold mt-1 ${isDark ? 'text-rose-300' : 'text-rose-700'}`}>
+                      {modalCriticaAbertura.erroJustificativa}
+                    </p>
+                  )}
+                </div>
 
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
                   <button
                     type="button"
                     disabled={abrindoCaixa}
                     onClick={handleCorrigirValorAbertura}
-                    className={`w-full py-3 px-4 rounded-xl text-xs font-bold border transition cursor-pointer disabled:opacity-50 ${
+                    className={`py-3 px-4 rounded-xl text-xs font-bold border transition cursor-pointer disabled:opacity-50 ${
                       isDark
-                        ? 'bg-[#000000] hover:bg-slate-900 text-white border-slate-700'
-                        : 'bg-white hover:bg-slate-50 text-black border-2 border-slate-300'
+                        ? 'bg-slate-800 hover:bg-slate-700 text-white border-slate-600'
+                        : 'bg-slate-200 hover:bg-slate-300 text-black border-slate-400'
                     }`}
                   >
                     Corrigir Valor
                   </button>
-
                   <button
                     type="button"
-                    disabled={abrindoCaixa}
-                    onClick={() =>
-                      setModalCriticaAbertura(prev => ({
-                        ...prev,
-                        modoJustificativa: true,
-                        erroJustificativa: ''
-                      }))
-                    }
-                    className={`w-full py-3 px-4 rounded-xl text-xs font-bold border transition cursor-pointer disabled:opacity-50 ${
-                      isDark
-                        ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border-amber-500/40'
-                        : 'bg-amber-50 hover:bg-amber-100 text-amber-950 border-2 border-amber-400'
-                    }`}
+                    disabled={abrindoCaixa || !modalCriticaAbertura.justificativa.trim()}
+                    onClick={handleAbrirComJustificativa}
+                    className="flex-1 py-3 px-4 rounded-xl text-xs font-bold border bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 shadow-xs transition cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                   >
-                    Abrir com Justificativa
+                    {abrindoCaixa ? 'Abrindo...' : 'Confirmar Abertura com Justificativa'}
                   </button>
                 </div>
-              ) : (
-                <div className="space-y-3 pt-1">
-                  <div>
-                    <label className={`text-xs font-black block mb-1 ${isDark ? 'text-white' : 'text-black'}`}>
-                      Motivo / Justificativa da Diferença *
-                    </label>
-                    <textarea
-                      rows={3}
-                      autoFocus
-                      placeholder="Descreva o motivo da divergência em relação ao último fechamento..."
-                      value={modalCriticaAbertura.justificativa}
-                      onChange={(e) =>
-                        setModalCriticaAbertura(prev => ({
-                          ...prev,
-                          justificativa: e.target.value,
-                          erroJustificativa: ''
-                        }))
-                      }
-                      className={`w-full rounded-xl px-3.5 py-2.5 text-xs font-semibold focus:outline-none transition ${
-                        isDark
-                          ? 'bg-[#000000] border border-slate-700 text-white focus:border-emerald-500'
-                          : 'bg-white border-2 border-slate-300 text-black focus:border-emerald-600'
-                      }`}
-                    />
-                    {modalCriticaAbertura.erroJustificativa && (
-                      <p className="text-[11px] font-bold text-rose-500 mt-1">
-                        {modalCriticaAbertura.erroJustificativa}
-                      </p>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={abrindoCaixa}
-                      onClick={() =>
-                        setModalCriticaAbertura(prev => ({
-                          ...prev,
-                          modoJustificativa: false,
-                          erroJustificativa: ''
-                        }))
-                      }
-                      className={`flex-1 py-3 rounded-xl text-xs font-bold border transition cursor-pointer disabled:opacity-50 ${
-                        isDark
-                          ? 'bg-[#08131A] hover:bg-slate-900 text-white border-slate-700'
-                          : 'bg-slate-200 hover:bg-slate-300 text-black border-slate-300'
-                      }`}
-                    >
-                      Voltar
-                    </button>
-                    <button
-                      type="button"
-                      disabled={abrindoCaixa}
-                      onClick={handleAbrirComJustificativa}
-                      className={`flex-1 py-3 rounded-xl text-xs font-bold shadow-xs transition cursor-pointer disabled:opacity-50 ${classeBotaoCtaClaro}`}
-                    >
-                      {abrindoCaixa ? 'Abrindo...' : 'Confirmar Abertura'}
-                    </button>
-                  </div>
-                </div>
-              )}
+              </div>
             </div>
           </div>
         )}

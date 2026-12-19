@@ -18,6 +18,7 @@ import {
   ROTULOS_STATUS_PEDIDO,
   obterInfoVencimentoFiado
 } from '../utils/statusPedidoUtils';
+import { ehPedidoRetiradaLoja } from '../utils/shippingDisplay';
 import { formatarMoeda } from '../utils/formatters';
 import { useTheme } from '../contexts/ThemeContext';
 
@@ -62,9 +63,15 @@ export const getStatusBadgeElement = (
       break;
     case 'aguardando_envio':
     case 'envio_pendente':
-      classes = 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800/60 dark:hover:bg-amber-950/70';
-      icone = <Clock className="w-3.5 h-3.5 shrink-0" />;
-      rotulo = 'Aguardando Envio';
+      if (ehPedidoRetiradaLoja(pedido as any)) {
+        classes = 'bg-teal-50 text-teal-800 border-teal-200 hover:bg-teal-100 dark:bg-teal-950/40 dark:text-teal-300 dark:border-teal-800/60 dark:hover:bg-teal-950/70';
+        icone = <Store className="w-3.5 h-3.5 shrink-0" />;
+        rotulo = 'Pronto para retirar';
+      } else {
+        classes = 'bg-amber-50 text-amber-700 border-amber-200 hover:bg-amber-100 dark:bg-amber-950/40 dark:text-amber-400 dark:border-amber-800/60 dark:hover:bg-amber-950/70';
+        icone = <Clock className="w-3.5 h-3.5 shrink-0" />;
+        rotulo = 'Aguardando Envio';
+      }
       break;
     case 'enviado':
     case 'saiu_para_entrega':
@@ -180,11 +187,7 @@ export const ModalAlterarStatusPedido: React.FC<ModalAlterarStatusPedidoProps> =
     temFiado;
   const quitado = pedido.status_pagamento === 'pago' || saldoDev <= 0.009 || ehCadernetaOuFiado;
 
-  const ehRetiradaModal =
-    pedido.forma_entrega?.tipo === 'retirada' ||
-    pedido.pedido_entrega?.tipo_atendimento === 'retirada' ||
-    (pedido as unknown as { tipo_atendimento?: string }).tipo_atendimento === 'retirada' ||
-    (pedido as unknown as { tipo_entrega?: string }).tipo_entrega === 'retirada';
+  const ehRetiradaModal = ehPedidoRetiradaLoja(pedido as any);
 
   const ehExclusivoServicoModal = ehPedidoExclusivoServico(pedido.itens || pedido.itens_pedido);
 
