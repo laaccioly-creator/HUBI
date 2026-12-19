@@ -275,13 +275,14 @@ export const FinancasCaixa: React.FC = () => {
 
   const abrirModalAberturaCaixa = () => {
     setFundoTroco('');
+    setUltimaSessaoFechada(null);
     setModalCriticaAbertura({
       aberto: false,
       tipo: 'menor',
       saldoAnterior: 0,
       fundoInformado: 0,
       diferenca: 0,
-      modoJustificativa: false,
+      modoJustificativa: true,
       justificativa: '',
       erroJustificativa: ''
     });
@@ -895,10 +896,8 @@ export const FinancasCaixa: React.FC = () => {
     }
 
     const valFundo = parseFundoTrocoInicial(fundoTroco);
-    let refFechamento = ultimaSessaoFechada;
-    if (carregandoUltimoFechamento || !refFechamento) {
-      refFechamento = await carregarUltimaSessaoFechada();
-    }
+    // Sempre consulta o último fechamento direto no banco para evitar cache stale após fechar/reabrir
+    const refFechamento = await carregarUltimaSessaoFechada();
 
     if (!refFechamento || refFechamento.saldo_declarado_dinheiro === null) {
       await concluirAberturaSessao({ fundoAbertura: valFundo });
@@ -1167,6 +1166,22 @@ export const FinancasCaixa: React.FC = () => {
       setModalRelatorioFechamento(true);
       setSessaoAtiva(null);
       setResumoSessao(null);
+      setUltimaSessaoFechada({
+        id: sessaoFechada.id,
+        fechado_em: sessaoFechada.fechado_em ?? new Date().toISOString(),
+        saldo_declarado_dinheiro:
+          sessaoFechada.saldo_declarado_dinheiro !== null && sessaoFechada.saldo_declarado_dinheiro !== undefined
+            ? Number(sessaoFechada.saldo_declarado_dinheiro)
+            : null,
+        saldo_esperado_dinheiro:
+          sessaoFechada.saldo_esperado_dinheiro !== null && sessaoFechada.saldo_esperado_dinheiro !== undefined
+            ? Number(sessaoFechada.saldo_esperado_dinheiro)
+            : null,
+        diferenca_dinheiro:
+          sessaoFechada.diferenca_dinheiro !== null && sessaoFechada.diferenca_dinheiro !== undefined
+            ? Number(sessaoFechada.diferenca_dinheiro)
+            : null
+      });
       setContagemDinheiro('');
       setContagemPix('');
       setContagemCredito('');
@@ -3561,7 +3576,7 @@ export const FinancasCaixa: React.FC = () => {
                     </span>
                   ) : ultimaSessaoFechada && ultimaSessaoFechada.saldo_declarado_dinheiro !== null ? (
                     <span className={`text-[11px] block text-center mt-1.5 font-bold ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
-                      Último fechamento: {formatarMoeda(ultimaSessaoFechada.saldo_declarado_dinheiro)}
+                      Último fechamento (dinheiro): {formatarMoeda(ultimaSessaoFechada.saldo_declarado_dinheiro)}
                       {ultimaSessaoFechada.fechado_em ? ` em ${formatarDataLocal(ultimaSessaoFechada.fechado_em)}` : ''}
                     </span>
                   ) : null}
@@ -3572,10 +3587,14 @@ export const FinancasCaixa: React.FC = () => {
 
                 <button
                   type="submit"
-                  disabled={abrindoCaixa}
+                  disabled={abrindoCaixa || carregandoUltimoFechamento}
                   className={`w-full py-3.5 rounded-xl text-xs shadow-xs transition cursor-pointer disabled:opacity-50 ${classeBotaoCtaClaro}`}
                 >
-                  {abrindoCaixa ? 'Abrindo Sessão...' : 'Confirmar Abertura de Caixa'}
+                  {abrindoCaixa
+                    ? 'Abrindo Sessão...'
+                    : carregandoUltimoFechamento
+                    ? 'Verificando último fechamento...'
+                    : 'Confirmar Abertura de Caixa'}
                 </button>
               </form>
             </div>
@@ -3623,18 +3642,16 @@ export const FinancasCaixa: React.FC = () => {
               <div className={`p-3.5 rounded-2xl border-2 space-y-2 text-xs leading-relaxed ${
                 isDark ? 'bg-[#000000] border-amber-500/50 text-slate-100' : 'bg-amber-50 border-amber-400 text-slate-950'
               }`}>
-                <p className="font-semibold">
-                  O último fechamento de caixa foi de{' '}
-                  <strong>{formatarMoeda(modalCriticaAbertura.saldoAnterior)}</strong>, mas você está informando{' '}
-                  <strong>{formatarMoeda(modalCriticaAbertura.fundoInformado)}</strong> na abertura (diferença de{' '}
-                  <strong className={isDark ? 'text-amber-300' : 'text-amber-900'}>
+                <p className="font-black text-center">
+                  Esperado: {formatarMoeda(modalCriticaAbertura.saldoAnterior)} | Informado:{' '}
+                  {formatarMoeda(modalCriticaAbertura.fundoInformado)} | Diferença:{' '}
+                  <span className={isDark ? 'text-amber-300' : 'text-amber-900'}>
                     {modalCriticaAbertura.tipo === 'menor' ? '-' : '+'}
                     {formatarMoeda(modalCriticaAbertura.diferenca)}
-                  </strong>
-                  ).
+                  </span>
                 </p>
                 <p className={`font-medium ${isDark ? 'text-slate-200' : 'text-slate-900'}`}>
-                  Se houve sangria ou retirada para o cofre, ela deve ser registrada. Deseja corrigir o valor ou justificar e abrir assim mesmo?
+                  Se houve sangria ou retirada para o cofre, ela deve ser informada. Deseja corrigir o valor ou justificar e abrir assim mesmo?
                 </p>
               </div>
 

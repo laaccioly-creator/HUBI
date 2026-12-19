@@ -42,7 +42,30 @@ export async function buscarUltimoFechamentoCaixa(
   terminalId = 'PDV-01'
 ): Promise<UltimoFechamentoCaixaResumo | null> {
   if (!lojaId) return null;
-  const term = terminalId?.trim() || 'PDV-01';
+  const term = (terminalId?.trim() || 'PDV-01').toUpperCase();
+
+  const mapearLinha = (row: {
+    id: string;
+    fechado_em: string | null;
+    saldo_declarado_dinheiro: number | string | null;
+    saldo_esperado_dinheiro: number | string | null;
+    diferenca_dinheiro?: number | string | null;
+  }): UltimoFechamentoCaixaResumo => ({
+    id: row.id,
+    fechado_em: row.fechado_em ?? null,
+    saldo_declarado_dinheiro:
+      row.saldo_declarado_dinheiro !== null && row.saldo_declarado_dinheiro !== undefined
+        ? Number(row.saldo_declarado_dinheiro)
+        : null,
+    saldo_esperado_dinheiro:
+      row.saldo_esperado_dinheiro !== null && row.saldo_esperado_dinheiro !== undefined
+        ? Number(row.saldo_esperado_dinheiro)
+        : null,
+    diferenca_dinheiro:
+      row.diferenca_dinheiro !== null && row.diferenca_dinheiro !== undefined
+        ? Number(row.diferenca_dinheiro)
+        : null
+  });
 
   try {
     const { data, error } = await supabase
@@ -54,34 +77,44 @@ export async function buscarUltimoFechamentoCaixa(
       .order('fechado_em', { ascending: false, nullsFirst: false })
       .limit(1);
 
-    if (error || !data || data.length === 0) {
+    if (!error && data && data.length > 0) {
+      return mapearLinha(data[0] as any);
+    }
+
+    if (error) {
+      // Fallback caso alguma coluna opcional não esteja no cache do PostgREST
+      const { data: fbData, error: fbError } = await supabase
+        .from('sessoes_caixa')
+        .select('id, fechado_em, saldo_declarado_dinheiro, saldo_esperado_dinheiro')
+        .eq('loja_id', lojaId)
+        .eq('terminal_id', term)
+        .eq('status', 'FECHADO')
+        .order('fechado_em', { ascending: false })
+        .limit(1);
+
+      if (!fbError && fbData && fbData.length > 0) {
+        return mapearLinha(fbData[0] as any);
+      }
+
+      console.warn('Falha ao consultar último fechamento de caixa:', error.message);
       return null;
     }
 
-    const row = data[0] as {
-      id: string;
-      fechado_em: string | null;
-      saldo_declarado_dinheiro: number | string | null;
-      saldo_esperado_dinheiro: number | string | null;
-      diferenca_dinheiro: number | string | null;
-    };
+    // Fallback case-insensitive caso o terminal tenha sido gravado em minúsculas/espaços
+    const { data: ciData, error: ciError } = await supabase
+      .from('sessoes_caixa')
+      .select('id, fechado_em, saldo_declarado_dinheiro, saldo_esperado_dinheiro, diferenca_dinheiro')
+      .eq('loja_id', lojaId)
+      .ilike('terminal_id', term)
+      .eq('status', 'FECHADO')
+      .order('fechado_em', { ascending: false, nullsFirst: false })
+      .limit(1);
 
-    return {
-      id: row.id,
-      fechado_em: row.fechado_em ?? null,
-      saldo_declarado_dinheiro:
-        row.saldo_declarado_dinheiro !== null && row.saldo_declarado_dinheiro !== undefined
-          ? Number(row.saldo_declarado_dinheiro)
-          : null,
-      saldo_esperado_dinheiro:
-        row.saldo_esperado_dinheiro !== null && row.saldo_esperado_dinheiro !== undefined
-          ? Number(row.saldo_esperado_dinheiro)
-          : null,
-      diferenca_dinheiro:
-        row.diferenca_dinheiro !== null && row.diferenca_dinheiro !== undefined
-          ? Number(row.diferenca_dinheiro)
-          : null
-    };
+    if (!ciError && ciData && ciData.length > 0) {
+      return mapearLinha(ciData[0] as any);
+    }
+
+    return null;
   } catch (err) {
     console.error('Erro ao buscar último fechamento de caixa:', err);
     return null;
@@ -313,6 +346,23 @@ export const caixaService = {
     const valorFundo = Math.max(0, Number(fundoInicial) || 0);
     const obsBase = observacoesAbertura?.trim() || '';
     const obsDivergencia = observacaoDivergenciaAbertura?.trim() || '';
+
+    // 2. Blindagem definitiva no serviço: impede abertura divergente sem justificativa registrada
+    if (!obsDivergencia) {
+      const ultimoFechamento = await buscarUltimoFechamentoCaixa(lojaId, term);
+      if (ultimoFechamento && ultimoFechamento.saldo_declarado_dinheiro !== null) {
+        const saldoAnterior = Number(ultimoFechamento.saldo_declarado_dinheiro);
+        const diff = Number((valorFundo - saldoAnterior).toFixed(2));
+        if (Math.abs(diff) > 0.01) {
+          const fmtBRL = (v: number) =>
+            v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+          const sinal = diff < 0 ? '-' : '+';
+          throw new Error(
+            `Divergência no Valor de Abertura: Esperado: ${fmtBRL(saldoAnterior)} | Informado: ${fmtBRL(valorFundo)} | Diferença: ${sinal}${fmtBRL(Math.abs(diff))}. Informe uma justificativa para confirmar a abertura.`
+          );
+        }
+      }
+    }
     const obsConsolidada =
       obsBase && obsDivergencia && obsBase !== obsDivergencia
         ? `${obsBase} | ${obsDivergencia}`
