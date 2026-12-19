@@ -2468,6 +2468,56 @@ export const agendamentoService = {
       }
     }
 
+    // Sincronização relacional do pedido vinculado ao iniciar atendimento na Agenda
+    if (novoStatus === 'em_atendimento') {
+      try {
+        const { data: agRef, error: errAgRef } = await supabase
+          .from('agendamentos_servicos')
+          .select('pedido_id')
+          .eq('id', agendamentoId)
+          .eq('loja_id', lojaId)
+          .maybeSingle();
+
+        if (errAgRef) throw errAgRef;
+
+        const pedidoId = agRef?.pedido_id ? String(agRef.pedido_id) : null;
+        if (pedidoId) {
+          const { data: pedidoVinculado, error: errPed } = await supabase
+            .from('pedidos')
+            .select('id, status')
+            .eq('id', pedidoId)
+            .eq('loja_id', lojaId)
+            .maybeSingle();
+
+          if (errPed) throw errPed;
+
+          if (pedidoVinculado?.status === 'pendente') {
+            const { error: errUpdPed } = await supabase
+              .from('pedidos')
+              .update({
+                status: 'confirmado',
+                atualizado_em: new Date().toISOString()
+              })
+              .eq('id', pedidoId)
+              .eq('loja_id', lojaId)
+              .eq('status', 'pendente');
+
+            if (errUpdPed) throw errUpdPed;
+          }
+        }
+      } catch (errSync) {
+        logger.warn(
+          'agendamentoService',
+          'alterarStatusAgendamento:sincronizar_pedido_inicio',
+          'Aviso ao promover pedido vinculado de pendente para confirmado ao iniciar atendimento.',
+          {
+            loja_id: lojaId,
+            codigo_erro: errSync instanceof Error ? errSync.name : 'sync_error'
+          }
+        );
+      }
+    }
+
     // Sincronização relacional do pedido vinculado ao concluir um agendamento na Agenda
     if (novoStatus === 'concluido') {
       try {

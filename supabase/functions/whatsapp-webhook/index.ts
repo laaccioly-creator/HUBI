@@ -1685,9 +1685,64 @@ async function processarEventoWhatsApp(payload: any) {
       `📲 *Dica:* ao abrir pelo celular, você pode adicionar à tela inicial para instalar o app com o ícone de *${nomeLojaSel}*.\n\n` +
       `Como posso te ajudar hoje?`;
 
-    const envioOk = tokenMetaEfetivo
-      ? await enviarMensagemMeta(rawPhoneId, tokenMetaEfetivo, fromCliente, msgConfirmacaoLoja)
-      : false;
+    const metaLogCtxUnidade: WebhookLogCtx = {
+      supabaseAdmin,
+      lojaId: loja.id,
+      contexto: "selecao_loja_confirmada"
+    };
+    const deveOferecerVoz = respostaVozAtiva !== true;
+    const sufixoBotaoVoz = "\n\nSe preferir ouvir minhas respostas em áudio, toque no botão abaixo:";
+    const botoesAtivarVoz = [{ id: "rubi_ativar_voz", title: "🔊 Ativar voz" }];
+
+    let envioOk = false;
+    let botaoVozEnviado = false;
+
+    if (tokenMetaEfetivo) {
+      if (deveOferecerVoz) {
+        const cabeNaMensagemPrincipal = msgConfirmacaoLoja.length + sufixoBotaoVoz.length <= 1024;
+        if (cabeNaMensagemPrincipal) {
+          envioOk = await enviarMensagemInterativaBotaoMeta(
+            rawPhoneId,
+            tokenMetaEfetivo,
+            fromCliente,
+            msgConfirmacaoLoja,
+            botoesAtivarVoz,
+            sufixoBotaoVoz,
+            metaLogCtxUnidade
+          );
+          botaoVozEnviado = envioOk;
+        } else {
+          // Mensagem de boas-vindas longa: envia texto principal + botão interativo curto logo em seguida
+          envioOk = await enviarMensagemMeta(
+            rawPhoneId,
+            tokenMetaEfetivo,
+            fromCliente,
+            msgConfirmacaoLoja,
+            metaLogCtxUnidade
+          );
+          if (envioOk) {
+            botaoVozEnviado = await enviarMensagemInterativaBotaoMeta(
+              rawPhoneId,
+              tokenMetaEfetivo,
+              fromCliente,
+              "Se preferir ouvir minhas respostas em áudio, toque no botão abaixo:",
+              botoesAtivarVoz,
+              "",
+              { ...metaLogCtxUnidade, contexto: "selecao_loja_botao_voz" },
+              false
+            );
+          }
+        }
+      } else {
+        envioOk = await enviarMensagemMeta(
+          rawPhoneId,
+          tokenMetaEfetivo,
+          fromCliente,
+          msgConfirmacaoLoja,
+          metaLogCtxUnidade
+        );
+      }
+    }
 
     if (envioOk) {
       if (sessaoId) {
@@ -1698,7 +1753,12 @@ async function processarEventoWhatsApp(payload: any) {
             loja_id: loja.id,
             origem: "model",
             conteudo: msgConfirmacaoLoja,
-            metadata: { tipo: "selecao_loja_confirmada", loja_id: loja.id }
+            metadata: {
+              tipo: "selecao_loja_confirmada",
+              loja_id: loja.id,
+              botao_ativar_voz_solicitado: deveOferecerVoz,
+              botao_ativar_voz_enviado: botaoVozEnviado
+            }
           });
       }
       await salvarMensagemIa(supabaseAdmin, conversa.id, loja.id, msgConfirmacaoLoja);
@@ -2238,7 +2298,8 @@ async function enviarMensagemInterativaBotaoMeta(
   textoCorpo: string,
   botoes: Array<{ id: string; title: string }>,
   sufixoTexto = "\n\nSe preferir ouvir minhas respostas em áudio, toque no botão abaixo:",
-  logCtx?: WebhookLogCtx
+  logCtx?: WebhookLogCtx,
+  permitirFallbackTexto = true
 ): Promise<boolean> {
   try {
     if (ehTelefoneTecnicoAcompanhante(destinatario)) {
@@ -2250,7 +2311,19 @@ async function enviarMensagemInterativaBotaoMeta(
 
     const corpoComConvite = sufixoTexto ? `${corpoBase}${sufixoTexto}` : corpoBase;
     if (corpoComConvite.length > 1024 || botoes.length === 0) {
-      return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, corpoBase, logCtx);
+      const motivo = botoes.length === 0 ? "sem botões" : `body.text excedeu 1024 chars (${corpoComConvite.length})`;
+      console.error(`[WhatsAppWebhook] Payload interactive ignorado (${motivo}).`);
+      await registrarErroSistemaWebhook(logCtx?.supabaseAdmin, {
+        lojaId: logCtx?.lojaId,
+        contexto: logCtx?.contexto || "envio_meta_interactive",
+        codigoErro: botoes.length === 0 ? "INTERACTIVE_NO_BUTTONS" : "INTERACTIVE_BODY_TOO_LONG",
+        mensagem: `Payload interativo não enviado (${motivo}).`,
+        telefone: destinatario,
+        nivel: "WARN"
+      });
+      return permitirFallbackTexto
+        ? await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, corpoBase, logCtx)
+        : false;
     }
 
     const url = `https://graph.facebook.com/v21.0/${metaPhoneNumberId}/messages`;
@@ -2283,14 +2356,38 @@ async function enviarMensagemInterativaBotaoMeta(
 
     if (!response.ok) {
       const errData = await response.json().catch(() => ({}));
-      console.warn("[WhatsAppWebhook] Falha ao enviar botão interativo Meta, usando texto:", JSON.stringify(errData));
-      return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, corpoBase, logCtx);
+      const errCode = errData?.error?.code != null ? String(errData.error.code) : `HTTP_${response.status}`;
+      const errSubcode = errData?.error?.error_subcode != null ? ` (subcode=${errData.error.error_subcode})` : "";
+      const errMsg = errData?.error?.error_user_msg || errData?.error?.message || response.statusText || "Falha ao enviar interactive Meta";
+      console.error(
+        `[WhatsAppWebhook] Rejeição de payload interactive pela Meta Graph API HTTP ${response.status}${errSubcode}:`,
+        JSON.stringify(errData)
+      );
+      await registrarErroSistemaWebhook(logCtx?.supabaseAdmin, {
+        lojaId: logCtx?.lojaId,
+        contexto: logCtx?.contexto || "envio_meta_interactive",
+        codigoErro: errCode,
+        mensagem: `Meta interactive HTTP ${response.status}${errSubcode}: ${String(errMsg)}`,
+        telefone: destinatario
+      });
+      return permitirFallbackTexto
+        ? await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, corpoBase, logCtx)
+        : false;
     }
 
     return true;
   } catch (err: any) {
-    console.warn("[WhatsAppWebhook] Erro em enviarMensagemInterativaBotaoMeta, usando texto:", err?.message);
-    return await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, textoCorpo, logCtx);
+    console.error("[WhatsAppWebhook] Erro em enviarMensagemInterativaBotaoMeta:", err?.message);
+    await registrarErroSistemaWebhook(logCtx?.supabaseAdmin, {
+      lojaId: logCtx?.lojaId,
+      contexto: logCtx?.contexto || "envio_meta_interactive",
+      codigoErro: "META_INTERACTIVE_NETWORK_ERROR",
+      mensagem: err?.message || "Erro de rede ao enviar mensagem interativa para Meta Graph API",
+      telefone: destinatario
+    });
+    return permitirFallbackTexto
+      ? await enviarMensagemMeta(metaPhoneNumberId, metaAccessToken, destinatario, textoCorpo, logCtx)
+      : false;
   }
 }
 
