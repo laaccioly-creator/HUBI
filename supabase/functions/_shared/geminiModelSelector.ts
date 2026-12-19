@@ -4,19 +4,15 @@
 
 export type PerfilModeloGemini = "principal" | "economico";
 
-export const TTL_CACHE_MODELOS_MS = 15 * 60 * 1000;
-const TIMEOUT_DESCOBERTA_MODELOS_MS = 4000;
+export const TTL_CACHE_MODELOS_MS = 60 * 60 * 1000;
+const TIMEOUT_DESCOBERTA_MODELOS_MS = 1500;
 
 export const MODELOS_CONTINGENCIA_PRINCIPAL = [
-  "gemini-3.8-flash",
-  "gemini-3.5-flash-lite",
   "gemini-2.5-flash",
   "gemini-2.5-flash-lite",
 ] as const;
 
 export const MODELOS_CONTINGENCIA_ECONOMICO = [
-  "gemini-3.5-flash-lite",
-  "gemini-3.8-flash",
   "gemini-2.5-flash-lite",
   "gemini-2.5-flash",
 ] as const;
@@ -398,44 +394,48 @@ export async function resolverChavesGeminiCandidatas(
 
   adicionar(extrairChaveGeminiRegistroLoja(loja));
 
-  if (loja?.organizacao_id && supabaseAdmin) {
-    try {
-      const { data: lojasIrmas } = await supabaseAdmin
-        .from("lojas")
-        .select("ativo, gemini_api_key, configuracoes_extras")
-        .eq("organizacao_id", loja.organizacao_id)
-        .neq("id", loja.id)
-        .limit(20);
-      if (Array.isArray(lojasIrmas)) {
-        const ordenadas = [
-          ...lojasIrmas.filter((item: { ativo?: boolean }) => item.ativo !== false),
-          ...lojasIrmas.filter((item: { ativo?: boolean }) => item.ativo === false),
-        ];
-        for (const irma of ordenadas) {
-          adicionar(extrairChaveGeminiRegistroLoja(irma));
-        }
-      }
-    } catch {
-      // Ignora erro na herança de organização
+  // Caminho rápido: se a loja já possui chave própria configurada, evita 2 round-trips extras ao Supabase
+  if (chaves.length > 0) {
+    return chaves;
+  }
+
+  const buscarIrmas =
+    loja?.organizacao_id && supabaseAdmin
+      ? supabaseAdmin
+          .from("lojas")
+          .select("ativo, gemini_api_key, configuracoes_extras")
+          .eq("organizacao_id", loja.organizacao_id)
+          .neq("id", loja.id)
+          .limit(20)
+          .then((res: any) => res, () => ({ data: null }))
+      : Promise.resolve({ data: null });
+
+  const buscarPlataforma = supabaseAdmin
+    ? supabaseAdmin
+        .from("configuracoes_plataforma")
+        .select("gemini_api_key")
+        .limit(10)
+        .then((res: any) => res, () => ({ data: null }))
+    : Promise.resolve({ data: null });
+
+  const [irmasRes, cfgsRes] = await Promise.all([buscarIrmas, buscarPlataforma]);
+
+  if (Array.isArray(irmasRes?.data)) {
+    const ordenadas = [
+      ...irmasRes.data.filter((item: { ativo?: boolean }) => item.ativo !== false),
+      ...irmasRes.data.filter((item: { ativo?: boolean }) => item.ativo === false),
+    ];
+    for (const irma of ordenadas) {
+      adicionar(extrairChaveGeminiRegistroLoja(irma));
     }
   }
 
-  if (supabaseAdmin) {
-    try {
-      const { data: cfgs } = await supabaseAdmin
-        .from("configuracoes_plataforma")
-        .select("*")
-        .limit(10);
-      if (Array.isArray(cfgs)) {
-        for (const row of cfgs as Array<Record<string, unknown>>) {
-          adicionar(row.gemini_api_key);
-          if (row.chave === "gemini_api_key") {
-            adicionar(row.valor);
-          }
-        }
+  if (Array.isArray(cfgsRes?.data)) {
+    for (const row of cfgsRes.data as Array<Record<string, unknown>>) {
+      adicionar(row.gemini_api_key);
+      if (row.chave === "gemini_api_key") {
+        adicionar(row.valor);
       }
-    } catch {
-      // Fallback para variáveis de ambiente
     }
   }
 

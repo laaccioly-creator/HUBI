@@ -21,6 +21,16 @@ declare const EdgeRuntime: {
   waitUntil: (promise: Promise<any>) => void;
 } | undefined;
 
+let supabaseAdminSingleton: ReturnType<typeof createClient> | null = null;
+function obterSupabaseAdmin() {
+  if (!supabaseAdminSingleton) {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+    const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+    supabaseAdminSingleton = createClient(supabaseUrl, supabaseKey);
+  }
+  return supabaseAdminSingleton;
+}
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -849,9 +859,7 @@ serve(async (req: Request) => {
 
       // Se for diferente do token env, verificar se existe na configuracoes_plataforma ou alguma loja
       try {
-        const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-        const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-        const supabaseAdmin = createClient(supabaseUrl, supabaseKey);
+        const supabaseAdmin = obterSupabaseAdmin();
 
         const [{ data: configPlat }, { data: loja }] = await Promise.all([
           supabaseAdmin
@@ -963,9 +971,8 @@ async function processarEventoWhatsApp(payload: any) {
     return;
   }
 
-  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-  const supabaseKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-  const supabaseAdmin = createClient(supabaseUrl, supabaseKey);
+  const tPerfInicio = Date.now();
+  const supabaseAdmin = obterSupabaseAdmin();
 
   // 1. Buscar TODAS as lojas vinculadas ao phone_number_id com retry contra "JWT issued at future"
   const buscarLojasReceptivas = () =>
@@ -990,13 +997,13 @@ async function processarEventoWhatsApp(payload: any) {
   ]);
 
   for (let tentativa = 0; tentativa < 2 && ehErroJwtFuturo(lojasRes.error); tentativa++) {
-    console.warn(`[WhatsAppWebhook] Erro momentâneo JWT issued at future na busca de lojas (tentativa ${tentativa + 1}/2). Aguardando 300ms...`);
-    await new Promise((r) => setTimeout(r, 300));
+    console.warn(`[WhatsAppWebhook] Erro momentâneo JWT issued at future na busca de lojas (tentativa ${tentativa + 1}/2). Aguardando 150ms...`);
+    await new Promise((r) => setTimeout(r, 150));
     lojasRes = await buscarLojasReceptivas();
   }
 
   if (ehErroJwtFuturo(configPlatRes.error)) {
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 150));
     configPlatRes = await buscarConfigPlataforma();
   }
 
@@ -1863,28 +1870,34 @@ async function processarEventoWhatsApp(payload: any) {
       return;
     }
 
-    // 10. RAG Dinâmico: Consultar Catálogo Ativo (com cache em memória TTL 5m) e Histórico da Sessão
-    const [catalogoInfo, historicoRes] = await Promise.all([
+    // 10. RAG Dinâmico: Consultar Catálogo (cache TTL 5m), últimas 10 msgs do Histórico e Pré-reserva em paralelo
+    const tAntesContexto = Date.now();
+    const inicioSessaoLojaMs = tAntesContexto - tPerfInicio;
+    const [catalogoInfo, historicoRes, preReservaAtiva] = await Promise.all([
       getCatalogoLoja(supabaseAdmin, loja),
       sessaoId
         ? supabaseAdmin
             .from("whatsapp_mensagens")
             .select("origem, conteudo, criado_em")
             .eq("sessao_id", sessaoId)
-            .order("criado_em", { ascending: true })
-            .limit(15)
+            .order("criado_em", { ascending: false })
+            .limit(10)
         : supabaseAdmin
             .from("mensagens_whatsapp")
             .select("remetente, conteudo, created_at")
             .eq("conversa_id", conversa.id)
-            .order("created_at", { ascending: true })
-            .limit(8)
+            .order("created_at", { ascending: false })
+            .limit(8),
+      sessaoId
+        ? buscarPreReservaAtivaSessao(supabaseAdmin, loja.id, sessaoId)
+        : Promise.resolve(null)
     ]);
+    const contextoMs = Date.now() - tAntesContexto;
 
     const dadosExpediente = obterStatusExpediente(loja);
 
-    // 11. Montagem do Histórico Multi-turn para Gemini (`contents`) + Janela textual de 15 min
-    const msgsHistorico = (historicoRes.data || []) as any[];
+    // 11. Montagem do Histórico Multi-turn para Gemini (`contents`) em ordem cronológica
+    const msgsHistorico = [...((historicoRes.data || []) as any[])].reverse();
     const limite15MinMs = Date.now() - 15 * 60 * 1000;
     const trechosRecentes: string[] = [];
     for (let i = 0; i < msgsHistorico.length; i++) {
@@ -1970,11 +1983,7 @@ async function processarEventoWhatsApp(payload: any) {
       });
     }
 
-    // 12. Consultar pré-reserva ativa (TTL 5 min) e construir Prompt Especializado
-    const preReservaAtiva = sessaoId
-      ? await buscarPreReservaAtivaSessao(supabaseAdmin, loja.id, sessaoId)
-      : null;
-
+    // 12. Construir Prompt Especializado (preReservaAtiva já carregada em paralelo acima)
     const modoVozAtivoAtual = Boolean(respostaVozAtiva || pediuAudioNaMensagem);
 
     const blocoSelecaoNumerica = montarBlocoSelecaoNumericaHistorico(
@@ -2004,6 +2013,7 @@ async function processarEventoWhatsApp(payload: any) {
     );
 
     // 13. Invocar a Google Gemini API com suporte a Function Calling (Tools), Áudio, Histórico e chave resolvida
+    const tAntesGemini = Date.now();
     const respostaGeminiBruta = await gerarRespostaGemini(
       geminiApiKeyEfetiva,
       systemInstructionText,
@@ -2022,6 +2032,7 @@ async function processarEventoWhatsApp(payload: any) {
         chavesCandidatas: chavesGeminiCandidatas
       }
     );
+    const geminiMs = Date.now() - tAntesGemini;
 
     const urlCatalogoBase = obterLinkCatalogoLoja(loja, configPlat?.url_publica_sistema);
     const termoBuscaUrl = vitrineDetectada?.termoBuscaUrl || vitrineDetectada?.termoBusca || "";
@@ -2080,32 +2091,37 @@ async function processarEventoWhatsApp(payload: any) {
       if (historicoRespostaPersistido) return;
       historicoRespostaPersistido = true;
 
-      if (sessaoId) {
-        await supabaseAdmin
-          .from("whatsapp_mensagens")
-          .insert({
-            sessao_id: sessaoId,
-            loja_id: loja.id,
-            origem: "model",
-            conteudo: respostaGemini,
-            metadata: { status_entrega: "enviada" }
-          });
+      const tarefasPosResposta: Promise<unknown>[] = [
+        salvarMensagemIa(supabaseAdmin, conversa.id, loja.id, respostaGemini),
+        supabaseAdmin.rpc("incrementar_consumo_whatsapp", {
+          p_loja_id: loja.id,
+          p_mes: mesAtual,
+          p_nova_conversa: isNovaConversa
+        })
+      ];
 
-        await supabaseAdmin
-          .from("whatsapp_sessoes")
-          .update({ atualizado_em: new Date().toISOString() })
-          .eq("id", sessaoId);
+      if (sessaoId) {
+        tarefasPosResposta.push(
+          supabaseAdmin
+            .from("whatsapp_mensagens")
+            .insert({
+              sessao_id: sessaoId,
+              loja_id: loja.id,
+              origem: "model",
+              conteudo: respostaGemini,
+              metadata: { status_entrega: "enviada" }
+            }),
+          supabaseAdmin
+            .from("whatsapp_sessoes")
+            .update({ atualizado_em: new Date().toISOString() })
+            .eq("id", sessaoId)
+        );
       }
 
-      await salvarMensagemIa(supabaseAdmin, conversa.id, loja.id, respostaGemini);
-
-      await supabaseAdmin.rpc("incrementar_consumo_whatsapp", {
-        p_loja_id: loja.id,
-        p_mes: mesAtual,
-        p_nova_conversa: isNovaConversa
-      });
+      await Promise.allSettled(tarefasPosResposta);
     };
 
+    const tAntesMeta = Date.now();
     if (usarVoz) {
       envioSucesso = await enviarRespostaComTtsMeta(
         rawPhoneId,
@@ -2142,10 +2158,27 @@ async function processarEventoWhatsApp(payload: any) {
         metaLogCtx
       );
     }
+    const envioMetaMs = Date.now() - tAntesMeta;
+    const totalMs = Date.now() - tPerfInicio;
+    console.info("[WhatsAppWebhook][Perf]", {
+      loja_id: loja.id,
+      inicio_sessao_loja_ms: inicioSessaoLojaMs,
+      catalogo_historico_prereserva_ms: contextoMs,
+      gemini_ms: geminiMs,
+      envio_meta_ms: envioMetaMs,
+      total_ms: totalMs,
+      usar_voz: usarVoz,
+      msgs_historico: msgsHistorico.length
+    });
 
     if (envioSucesso && !historicoRespostaPersistido) {
-      // 15. Gravar resposta da IA no histórico da sessão (whatsapp_mensagens) e na conversa do painel
-      await persistirHistoricoRespostaIa();
+      // 15. Persistir logs/histórico em background após envio à Meta Cloud API
+      const persistPromise = persistirHistoricoRespostaIa();
+      if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) {
+        EdgeRuntime.waitUntil(persistPromise);
+      } else {
+        await persistPromise;
+      }
     }
   } catch (errFluxo: any) {
     await registrarErroSistemaWebhook(supabaseAdmin, {
@@ -7165,10 +7198,14 @@ async function gerarRespostaGemini(
 
   for (let kIdx = 0; kIdx < chavesLista.length; kIdx++) {
     const chaveLimpa = chavesLista[kIdx];
-    const modelos = await obterModelosGeminiPorPerfil(chaveLimpa, "principal");
+    const tAntesModelos = Date.now();
+    // Prioriza modelo mais rápido (flash-lite -> flash) para atendimento conversacional no WhatsApp
+    const modelos = await obterModelosGeminiPorPerfil(chaveLimpa, "economico");
+    const descobertaModelosMs = Date.now() - tAntesModelos;
 
     for (let i = 0; i < modelos.length; i++) {
       const modelo = modelos[i];
+      const tTentativaGemini = Date.now();
       const generationConfigBase = sanitizarGenerationConfigParaModelo(
         {
           temperature: 0.3,
@@ -7190,7 +7227,7 @@ async function gerarRespostaGemini(
       }
 
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), 12000);
+      const timer = setTimeout(() => controller.abort(), 9000);
 
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(chaveLimpa)}`;
@@ -7202,6 +7239,12 @@ async function gerarRespostaGemini(
           },
           signal: controller.signal,
           body: JSON.stringify(payload)
+        });
+        console.info("[WhatsAppWebhook][Perf] gemini_tentativa", {
+          modelo,
+          status: response.status,
+          descoberta_modelos_ms: descobertaModelosMs,
+          latencia_ms: Date.now() - tTentativaGemini
         });
 
         if (!response.ok) {
