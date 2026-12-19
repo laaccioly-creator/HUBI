@@ -813,6 +813,163 @@ export const PedidosLista: React.FC = () => {
   const [entregaPedido, setEntregaPedido] = useState<PedidoEntrega | null>(null);
   const [agendamentosPedido, setAgendamentosPedido] = useState<AgendamentoServico[]>([]);
 
+  const resolverProvedorEntrega = (
+    pedido: Pedido | null,
+    entregaState?: PedidoEntrega | null
+  ): {
+    prov: 'uber' | 'melhor_envio' | 'frete_proprio' | 'retirada_loja';
+    provNome: string;
+    pe: PedidoEntrega | null;
+    rawPe: any;
+    isRetirada: boolean;
+  } => {
+    if (!pedido) {
+      return {
+        prov: 'frete_proprio',
+        provNome: 'Frete Próprio / Entrega Local',
+        pe: null,
+        rawPe: null,
+        isRetirada: false
+      };
+    }
+
+    const rawPe = entregaState || (pedido as any).pedido_entregas || pedido.pedido_entrega;
+    const pe: PedidoEntrega | null = Array.isArray(rawPe) ? (rawPe[0] || null) : (rawPe || null);
+
+    const meta = (pedido as any)?.metadados || {};
+    const metaProvedor = String(meta.provedor_frete || '').toLowerCase();
+    const metaTransp = String(meta.transportadora_nome || '').trim();
+    const metaTipo = String(meta.tipo_atendimento || '').toLowerCase();
+
+    const diretoProvedor = String((pedido as any)?.entrega_provedor || '').toLowerCase();
+    const diretoTransp = String(
+      (pedido as any)?.transportadora_nome ||
+      (pedido as any)?.forma_entrega_nome ||
+      (pedido as any)?.forma_entrega?.nome ||
+      ''
+    ).trim();
+
+    const peProvedor = String(pe?.provedor || '').toLowerCase();
+    const peTransp = String(pe?.transportadora_nome || '').trim();
+    const peTipo = String(pe?.tipo_atendimento || '').toLowerCase();
+
+    const textoConsolidado = `${metaProvedor} ${metaTransp} ${diretoProvedor} ${diretoTransp} ${peProvedor} ${peTransp} ${pedido.endereco_entrega || ''} ${pedido.observacoes || ''}`.toLowerCase();
+
+    const isRetirada =
+      ehPedidoRetiradaLoja(pedido as any, pe as any) ||
+      (!pe &&
+        (ehPedidoRetiradaOuSemEntregaExterna(pedido, null) ||
+          metaTipo === 'retirada' ||
+          diretoProvedor === 'retirada_loja' ||
+          textoConsolidado.includes('retirada na loja') ||
+          textoConsolidado.includes('retirada')));
+
+    let prov: 'uber' | 'melhor_envio' | 'frete_proprio' | 'retirada_loja' = 'frete_proprio';
+    let provNome = 'Frete Próprio / Entrega Local';
+
+    const temTransportadoraManualCadastrada = Boolean(pe?.transportadora_id);
+
+    const ehMelhorEnvio =
+      peProvedor === 'melhor_envio' ||
+      metaProvedor === 'melhor_envio' ||
+      diretoProvedor === 'melhor_envio' ||
+      textoConsolidado.includes('melhor envio') ||
+      textoConsolidado.includes('melhorenvio') ||
+      Boolean(meta.melhor_envio_order_id) ||
+      (!temTransportadoraManualCadastrada && (
+        textoConsolidado.includes('jadlog') ||
+        textoConsolidado.includes('.package') ||
+        textoConsolidado.includes('.com')
+      ));
+
+    const nomeApp = (pedido as any)?.nome_app || pe?.nome_app || (pedido as any)?.metadados?.nome_app;
+    const ehUber =
+      !ehMelhorEnvio &&
+      (peProvedor === 'uber' ||
+      metaProvedor === 'uber' ||
+      diretoProvedor === 'uber' ||
+      peTransp.toLowerCase().includes('uber') ||
+      metaTransp.toLowerCase().includes('uber') ||
+      diretoTransp.toLowerCase().includes('uber') ||
+      String(nomeApp || '').toLowerCase().includes('uber') ||
+      textoConsolidado.includes('uber direct') ||
+      textoConsolidado.includes('uber flash') ||
+      textoConsolidado.includes('uber'));
+
+    const ehAppEntrega =
+      !ehUber &&
+      (pe?.tipo_operacao === 'app_entrega' ||
+      (pedido as any)?.tipo_operacao === 'app_entrega' ||
+      Boolean(pe?.app_entrega_id) ||
+      Boolean(nomeApp));
+
+    const ehTransportadoraPrivada =
+      !ehMelhorEnvio &&
+      !ehUber &&
+      (temTransportadoraManualCadastrada ||
+      ((pe?.tipo_operacao === 'transportadora' || (pedido as any)?.tipo_operacao === 'transportadora') &&
+       (peTransp.toLowerCase().includes('transportadora') || metaTransp.toLowerCase().includes('transportadora') || diretoTransp.toLowerCase().includes('transportadora')) &&
+       !textoConsolidado.includes('correios')));
+
+    const servicoCorreios =
+      (pedido as any)?.servico_correios ||
+      pe?.servico_correios ||
+      (textoConsolidado.includes('sedex') && !ehTransportadoraPrivada ? 'SEDEX' : '') ||
+      (textoConsolidado.includes('pac') && !ehTransportadoraPrivada ? 'PAC' : '') ||
+      (!ehTransportadoraPrivada ? detectarServicoPorCodigo(pe?.codigo_rastreio || pedido.codigo_rastreio) : null);
+
+    const ehCorreios =
+      !ehMelhorEnvio &&
+      !ehUber &&
+      !ehTransportadoraPrivada &&
+      (peProvedor === 'correios' ||
+      metaProvedor === 'correios' ||
+      diretoProvedor === 'correios' ||
+      pe?.tipo_operacao === 'correios' ||
+      (pedido as any)?.tipo_operacao === 'correios' ||
+      peTransp.toLowerCase().includes('correios') ||
+      metaTransp.toLowerCase().includes('correios') ||
+      diretoTransp.toLowerCase().includes('correios') ||
+      Boolean(servicoCorreios));
+
+    if (isRetirada) {
+      prov = 'retirada_loja';
+      provNome = 'Retirada na Loja';
+    } else if (ehMelhorEnvio) {
+      prov = 'melhor_envio';
+      const transpNomeBase = peTransp || metaTransp || diretoTransp || '';
+      if (transpNomeBase && !transpNomeBase.toLowerCase().includes('melhor envio')) {
+        provNome = `Melhor Envio (${formatarNomeTransportadora(transpNomeBase)})`;
+      } else {
+        provNome = transpNomeBase || 'Melhor Envio';
+      }
+    } else if (ehUber) {
+      prov = 'uber';
+      provNome = peTransp || metaTransp || diretoTransp || (nomeApp && String(nomeApp).toLowerCase().includes('flash') ? 'Uber Flash' : 'Uber Direct');
+    } else if (ehAppEntrega) {
+      prov = 'frete_proprio';
+      provNome = nomeApp || peTransp || 'App de Entrega';
+    } else if (ehTransportadoraPrivada) {
+      prov = 'frete_proprio';
+      provNome = formatarNomeTransportadora(peTransp || metaTransp || diretoTransp || 'Jadlog');
+    } else if (ehCorreios) {
+      prov = 'frete_proprio';
+      provNome = servicoCorreios ? `Correios (${servicoCorreios})` : 'Correios';
+    } else if (
+      peProvedor === 'frete_proprio' ||
+      metaProvedor === 'frete_proprio' ||
+      diretoProvedor === 'frete_proprio'
+    ) {
+      prov = 'frete_proprio';
+      provNome = peTransp || metaTransp || diretoTransp || 'Frete Próprio / Entrega Local';
+    } else if (Number(pedido.valor_frete || 0) > 0 || pedido.endereco_entrega) {
+      prov = 'frete_proprio';
+      provNome = peTransp || metaTransp || diretoTransp || 'Frete Próprio / Entrega Local';
+    }
+
+    return { prov, provNome, pe, rawPe, isRetirada };
+  };
+
   // Opções de status permitidas para alteração no pedido selecionado
   const opcoesStatusSelecionado = useMemo(() => {
     const rawPeSel = entregaPedido || (pedidoSelecionado as { pedido_entregas?: PedidoEntrega[] | PedidoEntrega | null } | null)?.pedido_entregas || pedidoSelecionado?.pedido_entrega;
@@ -1038,163 +1195,6 @@ export const PedidosLista: React.FC = () => {
     } catch (err: any) {
       console.error('Erro ao salvar observação do pedido:', err);
     }
-  };
-
-  const resolverProvedorEntrega = (
-    pedido: Pedido | null,
-    entregaState?: PedidoEntrega | null
-  ): {
-    prov: 'uber' | 'melhor_envio' | 'frete_proprio' | 'retirada_loja';
-    provNome: string;
-    pe: PedidoEntrega | null;
-    rawPe: any;
-    isRetirada: boolean;
-  } => {
-    if (!pedido) {
-      return {
-        prov: 'frete_proprio',
-        provNome: 'Frete Próprio / Entrega Local',
-        pe: null,
-        rawPe: null,
-        isRetirada: false
-      };
-    }
-
-    const rawPe = entregaState || (pedido as any).pedido_entregas || pedido.pedido_entrega;
-    const pe: PedidoEntrega | null = Array.isArray(rawPe) ? (rawPe[0] || null) : (rawPe || null);
-
-    const meta = (pedido as any)?.metadados || {};
-    const metaProvedor = String(meta.provedor_frete || '').toLowerCase();
-    const metaTransp = String(meta.transportadora_nome || '').trim();
-    const metaTipo = String(meta.tipo_atendimento || '').toLowerCase();
-
-    const diretoProvedor = String((pedido as any)?.entrega_provedor || '').toLowerCase();
-    const diretoTransp = String(
-      (pedido as any)?.transportadora_nome ||
-      (pedido as any)?.forma_entrega_nome ||
-      (pedido as any)?.forma_entrega?.nome ||
-      ''
-    ).trim();
-
-    const peProvedor = String(pe?.provedor || '').toLowerCase();
-    const peTransp = String(pe?.transportadora_nome || '').trim();
-    const peTipo = String(pe?.tipo_atendimento || '').toLowerCase();
-
-    const textoConsolidado = `${metaProvedor} ${metaTransp} ${diretoProvedor} ${diretoTransp} ${peProvedor} ${peTransp} ${pedido.endereco_entrega || ''} ${pedido.observacoes || ''}`.toLowerCase();
-
-    const isRetirada =
-      ehPedidoRetiradaLoja(pedido as any, pe as any) ||
-      (!pe &&
-        (ehPedidoRetiradaOuSemEntregaExterna(pedido, null) ||
-          metaTipo === 'retirada' ||
-          diretoProvedor === 'retirada_loja' ||
-          textoConsolidado.includes('retirada na loja') ||
-          textoConsolidado.includes('retirada')));
-
-    let prov: 'uber' | 'melhor_envio' | 'frete_proprio' | 'retirada_loja' = 'frete_proprio';
-    let provNome = 'Frete Próprio / Entrega Local';
-
-    const temTransportadoraManualCadastrada = Boolean(pe?.transportadora_id);
-
-    const ehMelhorEnvio =
-      peProvedor === 'melhor_envio' ||
-      metaProvedor === 'melhor_envio' ||
-      diretoProvedor === 'melhor_envio' ||
-      textoConsolidado.includes('melhor envio') ||
-      textoConsolidado.includes('melhorenvio') ||
-      Boolean(meta.melhor_envio_order_id) ||
-      (!temTransportadoraManualCadastrada && (
-        textoConsolidado.includes('jadlog') ||
-        textoConsolidado.includes('.package') ||
-        textoConsolidado.includes('.com')
-      ));
-
-    const nomeApp = (pedido as any)?.nome_app || pe?.nome_app || (pedido as any)?.metadados?.nome_app;
-    const ehUber =
-      !ehMelhorEnvio &&
-      (peProvedor === 'uber' ||
-      metaProvedor === 'uber' ||
-      diretoProvedor === 'uber' ||
-      peTransp.toLowerCase().includes('uber') ||
-      metaTransp.toLowerCase().includes('uber') ||
-      diretoTransp.toLowerCase().includes('uber') ||
-      String(nomeApp || '').toLowerCase().includes('uber') ||
-      textoConsolidado.includes('uber direct') ||
-      textoConsolidado.includes('uber flash') ||
-      textoConsolidado.includes('uber'));
-
-    const ehAppEntrega =
-      !ehUber &&
-      (pe?.tipo_operacao === 'app_entrega' ||
-      (pedido as any)?.tipo_operacao === 'app_entrega' ||
-      Boolean(pe?.app_entrega_id) ||
-      Boolean(nomeApp));
-
-    const ehTransportadoraPrivada =
-      !ehMelhorEnvio &&
-      !ehUber &&
-      (temTransportadoraManualCadastrada ||
-      ((pe?.tipo_operacao === 'transportadora' || (pedido as any)?.tipo_operacao === 'transportadora') &&
-       (peTransp.toLowerCase().includes('transportadora') || metaTransp.toLowerCase().includes('transportadora') || diretoTransp.toLowerCase().includes('transportadora')) &&
-       !textoConsolidado.includes('correios')));
-
-    const servicoCorreios =
-      (pedido as any)?.servico_correios ||
-      pe?.servico_correios ||
-      (textoConsolidado.includes('sedex') && !ehTransportadoraPrivada ? 'SEDEX' : '') ||
-      (textoConsolidado.includes('pac') && !ehTransportadoraPrivada ? 'PAC' : '') ||
-      (!ehTransportadoraPrivada ? detectarServicoPorCodigo(pe?.codigo_rastreio || pedido.codigo_rastreio) : null);
-
-    const ehCorreios =
-      !ehMelhorEnvio &&
-      !ehUber &&
-      !ehTransportadoraPrivada &&
-      (peProvedor === 'correios' ||
-      metaProvedor === 'correios' ||
-      diretoProvedor === 'correios' ||
-      pe?.tipo_operacao === 'correios' ||
-      (pedido as any)?.tipo_operacao === 'correios' ||
-      peTransp.toLowerCase().includes('correios') ||
-      metaTransp.toLowerCase().includes('correios') ||
-      diretoTransp.toLowerCase().includes('correios') ||
-      Boolean(servicoCorreios));
-
-    if (isRetirada) {
-      prov = 'retirada_loja';
-      provNome = 'Retirada na Loja';
-    } else if (ehMelhorEnvio) {
-      prov = 'melhor_envio';
-      const transpNomeBase = peTransp || metaTransp || diretoTransp || '';
-      if (transpNomeBase && !transpNomeBase.toLowerCase().includes('melhor envio')) {
-        provNome = `Melhor Envio (${formatarNomeTransportadora(transpNomeBase)})`;
-      } else {
-        provNome = transpNomeBase || 'Melhor Envio';
-      }
-    } else if (ehUber) {
-      prov = 'uber';
-      provNome = peTransp || metaTransp || diretoTransp || (nomeApp && String(nomeApp).toLowerCase().includes('flash') ? 'Uber Flash' : 'Uber Direct');
-    } else if (ehAppEntrega) {
-      prov = 'frete_proprio';
-      provNome = nomeApp || peTransp || 'App de Entrega';
-    } else if (ehTransportadoraPrivada) {
-      prov = 'frete_proprio';
-      provNome = formatarNomeTransportadora(peTransp || metaTransp || diretoTransp || 'Jadlog');
-    } else if (ehCorreios) {
-      prov = 'frete_proprio';
-      provNome = servicoCorreios ? `Correios (${servicoCorreios})` : 'Correios';
-    } else if (
-      peProvedor === 'frete_proprio' ||
-      metaProvedor === 'frete_proprio' ||
-      diretoProvedor === 'frete_proprio'
-    ) {
-      prov = 'frete_proprio';
-      provNome = peTransp || metaTransp || diretoTransp || 'Frete Próprio / Entrega Local';
-    } else if (Number(pedido.valor_frete || 0) > 0 || pedido.endereco_entrega) {
-      prov = 'frete_proprio';
-      provNome = peTransp || metaTransp || diretoTransp || 'Frete Próprio / Entrega Local';
-    }
-
-    return { prov, provNome, pe, rawPe, isRetirada };
   };
 
   // Identificação e crítica em tempo real para despacho via Correios (SEDEX / PAC)
