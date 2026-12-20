@@ -2029,7 +2029,9 @@ async function processarEventoWhatsApp(payload: any) {
         textoMensagemAtual: textoMensagemEfetivo,
         textoContextoRecente,
         preReservaAtiva,
-        chavesCandidatas: chavesGeminiCandidatas
+        chavesCandidatas: chavesGeminiCandidatas,
+        modoVozAtivo: modoVozAtivoAtual,
+        clienteEscolheuPorNumero: Boolean(blocoSelecaoNumerica)
       }
     );
     const geminiMs = Date.now() - tAntesGemini;
@@ -2900,7 +2902,7 @@ function gerarResumoFaladoCurtoTts(
     (Boolean(opcoes?.ehVitrineAmpla) && (temLista || temLink)) ||
     (temLista &&
       (temLink ||
-        /\b(?:destaques?|mais vendidos?|sele[çc][ãa]o|v[aá]rias op[çc][õo]es|outras op[çc][õo]es|todas as op[çc][õo]es|cat[aá]logo(?:\s+online|\s+completo)?|qual marca|alguma marca|tratamento|objetivo espec[íi]fico|temos\s+\d+\s+op[çc][õo]es)\b/i.test(
+        /\b(?:destaques?|mais vendidos?|sele[çc][ãa]o|v[aá]rias op[çc][õo]es|outras op[çc][õo]es|todas as op[çc][õo]es|cat[aá]logo(?:\s+online|\s+completo)?|qual marca|alguma marca|tratamento|objetivo espec[íi]fico|(?:temos|encontrei)\s+\*?\d+\*?\s+(?:op[çc][õo]es|produtos?))\b/i.test(
           bruto
         )));
 
@@ -2909,7 +2911,7 @@ function gerarResumoFaladoCurtoTts(
     if (ehFluxoAgendamento) {
       return "Temos várias opções disponíveis! Deixei os destaques numerados e o link completo logo aqui em cima. Se quiser algum deles, é só me dizer o número e o dia que você prefere.";
     }
-    const matchTotalTexto = bruto.match(/\btemos\s+(\d+)\s+op[çc][õo]es/i);
+    const matchTotalTexto = bruto.match(/\b(?:temos|encontrei)\s+\*?(\d+)\*?\s+(?:op[çc][õo]es|produtos?)/i);
     const totalInformado =
       (opcoes?.totalVitrineAmpla && opcoes.totalVitrineAmpla > 0 ? opcoes.totalVitrineAmpla : null) ||
       (matchTotalTexto ? parseInt(matchTotalTexto[1], 10) : null);
@@ -2921,7 +2923,7 @@ function gerarResumoFaladoCurtoTts(
 
     if (totalInformado && totalInformado > 0) {
       const qtdDestaquesTxt = qtdOpcoes === 3 ? "os 3 destaques" : "os destaques";
-      return `Temos ${totalInformado} opções disponíveis! Deixei ${qtdDestaquesTxt} numerados e o link do catálogo logo acima. ${chamadaNumero} Ou me fala se você procura alguma marca ou tratamento específico.`;
+      return `Encontrei ${totalInformado} opções disponíveis na loja! Deixei ${qtdDestaquesTxt} numerados e o link do catálogo logo acima. ${chamadaNumero} Ou me fala se você procura alguma marca ou tratamento específico.`;
     }
 
     const qtdFalada = qtdOpcoes === 3 ? "três destaques" : "os destaques";
@@ -4062,15 +4064,128 @@ async function obterMapaEstoqueReservadoOutrasSessoes(
 /**
  * Cria ou atualiza a pré-venda (TTL 5 min, status 'pre_venda') na tabela public.pedidos e public.itens_pedido
  */
+const STOPWORDS_BUSCA_PRODUTO_WPP = new Set([
+  "oi", "ola", "olá", "bom", "boa", "dia", "tarde", "noite", "tudo", "bem",
+  "quero", "queria", "gostaria", "preciso", "procurando", "procuro", "busco",
+  "acrescentar", "acrescenta", "adicionar", "adiciona", "incluir", "inclui",
+  "colocar", "coloca", "botar", "bota", "poe", "pegar", "pega", "separar",
+  "separa", "pedido", "pedidos", "carrinho", "tambem", "mais", "outro",
+  "outra", "outros", "outras", "entao", "depois", "tipo", "algo", "coisa",
+  "ser", "pode", "poderia", "esse", "essa", "isso", "aquele", "aquela",
+  "meu", "minha", "meus", "minhas", "seu", "sua", "voces", "voce", "tem",
+  "possui", "possuem", "vende", "vendem", "trabalha", "trabalham", "quais",
+  "qual", "quanto", "quantos", "custa", "valor", "preco", "precos", "algum",
+  "alguma", "alguns", "algumas", "opcao", "opcoes", "item", "itens", "produto",
+  "produtos", "servico", "servicos", "marca", "marcas", "melhor", "melhores",
+  "vendido", "vendidos", "destaque", "destaques", "mostra", "mostrar", "ver",
+  "passa", "manda", "mande", "envia", "enviar", "lista", "listar", "para",
+  "pra", "com", "sem", "que", "uns", "umas", "um", "uma", "os", "as", "o",
+  "a", "de", "do", "da", "dos", "das", "em", "no", "na", "por", "favor",
+  "pfv", "ai", "aqui", "la", "ne", "hoje", "amanha", "agora", "agendar",
+  "marcar", "fazer", "comprar", "levar", "audio", "texto", "disponivel",
+  "disponiveis", "estoque", "temos"
+]);
+
+function extrairTokensBuscaProdutoTexto(texto?: string | null): string[] {
+  const norm = String(texto || "")
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+  if (!norm) return [];
+  return norm
+    .replace(/[^a-z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter((t) => t.length >= 3 && !/^\d+$/.test(t) && !STOPWORDS_BUSCA_PRODUTO_WPP.has(t));
+}
+
+function formatarRespostaAmbiguidadeProduto(params: {
+  loja: any;
+  urlPublicaSistema?: string | null;
+  termoExibicao: string;
+  termoBuscaUrl: string;
+  correspondentes: any[];
+  modoVozAtivo?: boolean;
+}): {
+  success: false;
+  ambiguidade_produto: true;
+  termo_busca: string;
+  termo_busca_url: string;
+  total_encontrados: number;
+  link_catalogo_filtrado: string;
+  erro: string;
+} {
+  const { loja, urlPublicaSistema, termoExibicao, termoBuscaUrl, correspondentes, modoVozAtivo } = params;
+  const total = correspondentes.length;
+  const ordenados = [...correspondentes].sort((a, b) => {
+    const dA = a.destaque ? 0 : 1;
+    const dB = b.destaque ? 0 : 1;
+    if (dA !== dB) return dA - dB;
+    return String(a.nome || "").localeCompare(String(b.nome || ""), "pt-BR");
+  });
+
+  const limiteLista = modoVozAtivo ? 3 : (total > 6 ? 3 : total);
+  const exibidos = ordenados.slice(0, limiteLista);
+  const ehSelecao = total > exibidos.length;
+
+  const linhas = exibidos.map((p: any, i: number) => {
+    const precoPromo = Number(p.preco_promocional || 0);
+    const precoEfetivo = p.promocao_ativa && precoPromo > 0 ? precoPromo : Number(p.preco_venda_varejo || 0);
+    return `${i + 1}. *${p.nome}* — R$ ${formatarMoedaBr(precoEfetivo)}`;
+  });
+
+  const numsTxt =
+    exibidos.length === 2
+      ? "1 ou 2"
+      : `${exibidos.slice(0, -1).map((_, i) => i + 1).join(", ")} ou ${exibidos.length}`;
+
+  const urlBase = obterLinkCatalogoLoja(loja, urlPublicaSistema);
+  const urlFiltrada = termoBuscaUrl ? montarLinkCatalogoComBusca(urlBase, termoBuscaUrl) : urlBase;
+  const cabecalho = ehSelecao
+    ? `Encontrei ${total} opções de ${termoExibicao} disponíveis na loja! Separei ${exibidos.length} destaques para você escolher:`
+    : `Encontrei ${total} opções de ${termoExibicao} disponíveis na loja! Qual você prefere adicionar?`;
+
+  const erro = [
+    cabecalho,
+    "",
+    ...linhas,
+    "",
+    `Responda com o número (${numsTxt}) para eu adicionar ao seu pedido, ou me diga a marca ou tratamento que você procura.`,
+    "",
+    `🔗 Ver todas as opções no catálogo:\n${urlFiltrada}`
+  ].join("\n");
+
+  return {
+    success: false,
+    ambiguidade_produto: true,
+    termo_busca: termoExibicao,
+    termo_busca_url: termoBuscaUrl,
+    total_encontrados: total,
+    link_catalogo_filtrado: urlFiltrada,
+    erro
+  };
+}
+
 async function salvarPedidoNoBanco(
   supabaseAdmin: any,
   loja: any,
   telefoneCliente: string,
   args: any,
   sessaoId: string | null,
-  clienteIdentificado?: ClienteIdentificadoContexto | null
+  clienteIdentificado?: ClienteIdentificadoContexto | null,
+  opcoes?: {
+    textoMensagemAtual?: string | null;
+    urlPublicaSistema?: string | null;
+    clienteEscolheuPorNumero?: boolean;
+    modoVozAtivo?: boolean;
+  }
 ): Promise<{
   success: boolean;
+  ambiguidade_produto?: boolean;
+  termo_busca?: string;
+  termo_busca_url?: string;
+  total_encontrados?: number;
+  link_catalogo_filtrado?: string;
   erro?: string;
   modo?: string;
   pedido_id?: string;
@@ -4131,7 +4246,7 @@ async function salvarPedidoNoBanco(
     const produtoIds = args.itens.map((it: any) => it.produto_id).filter(Boolean);
     const { data: produtosBanco } = await supabaseAdmin
       .from("produtos")
-      .select("id, nome, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, ativo, tipo_item, requer_agendamento")
+      .select("id, nome, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, ativo, destaque, exibir_catalogo, exclusivo_combo, tipo_item, requer_agendamento, categoria_id, subcategoria_id")
       .in("id", produtoIds)
       .eq("loja_id", loja.id);
 
@@ -4146,25 +4261,109 @@ async function salvarPedidoNoBanco(
       }
     }
 
+    // Cache sob demanda dos produtos físicos ativos e visíveis no catálogo (para detectar buscas genéricas/ambíguas)
+    let catalogoFisicoVisivelCache: Array<any & { _categoriaNome: string; _subcategoriaNome: string }> | null = null;
+    const carregarCatalogoFisicoVisivel = async () => {
+      if (catalogoFisicoVisivelCache) return catalogoFisicoVisivelCache;
+      const [prodsVisRes, catsVisRes] = await Promise.all([
+        supabaseAdmin
+          .from("produtos")
+          .select("id, nome, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, ativo, destaque, exibir_catalogo, exclusivo_combo, tipo_item, requer_agendamento, categoria_id, subcategoria_id")
+          .eq("loja_id", loja.id)
+          .eq("ativo", true)
+          .or("exclusivo_combo.is.null,exclusivo_combo.eq.false")
+          .or("exibir_catalogo.is.null,exibir_catalogo.eq.true")
+          .or("tipo_item.is.null,tipo_item.neq.servico")
+          .or("requer_agendamento.is.null,requer_agendamento.eq.false")
+          .order("nome", { ascending: true })
+          .limit(500),
+        supabaseAdmin
+          .from("categorias")
+          .select("id, nome")
+          .eq("loja_id", loja.id)
+          .eq("ativo", true)
+      ]);
+      const mapaCats = new Map<string, string>(
+        (catsVisRes.data || []).map((c: any) => [c.id, String(c.nome || "")])
+      );
+      catalogoFisicoVisivelCache = (prodsVisRes.data || [])
+        .filter((p: any) => p.exclusivo_combo !== true && p.exibir_catalogo !== false)
+        .filter((p: any) => {
+          if (p.quantidade_estoque === null || p.quantidade_estoque === undefined) return true;
+          const livre = Number(p.quantidade_estoque || 0) - (reservadoOutrasSessoes.get(p.id) || 0) - (qtdNaSessaoPorProduto.get(p.id) || 0);
+          return livre > 0;
+        })
+        .map((p: any) => ({
+          ...p,
+          _categoriaNome: (p.categoria_id && mapaCats.get(p.categoria_id)) || "",
+          _subcategoriaNome: (p.subcategoria_id && mapaCats.get(p.subcategoria_id)) || ""
+        }));
+      return catalogoFisicoVisivelCache;
+    };
+
+    const normSemAcento = (s: string) =>
+      String(s || "")
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase();
+
+    const tokensMsgAtual = extrairTokensBuscaProdutoTexto(opcoes?.textoMensagemAtual);
+    const clienteEscolheuPorNumero = Boolean(opcoes?.clienteEscolheuPorNumero);
+
+    const buscarCompativeisCatalogo = (lista: any[], tokens: string[]) => {
+      const singulares = Array.from(new Set(tokens.map(singularizarTermoBuscaSimples)));
+      const porNomeSubcat = lista.filter((p: any) => {
+        const alvo = normSemAcento(`${p.nome} ${p._subcategoriaNome}`);
+        return singulares.every((tok) => alvo.includes(tok));
+      });
+      const encontrados =
+        porNomeSubcat.length > 0
+          ? porNomeSubcat
+          : lista.filter((p: any) => {
+              const alvo = normSemAcento(`${p.nome} ${p._subcategoriaNome} ${p._categoriaNome}`);
+              return singulares.every((tok) => alvo.includes(tok));
+            });
+      return { encontrados, termoBuscaUrl: singulares.join(" ") };
+    };
+
     let subtotalNovos = 0;
     const itensValidados: any[] = [];
 
     for (const item of args.itens) {
       let prodDb = mapaProdutos.get(item.produto_id);
 
-      // Fallback: se não achar por id exato, busca por nome aproximado
+      // Fallback: se não achar por id exato, busca entre todos os ativos/visíveis (nunca assume o 1º em busca ambígua)
       if (!prodDb && item.nome_produto) {
-        const { data: prodPorNome } = await supabaseAdmin
-          .from("produtos")
-          .select("id, nome, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, ativo, tipo_item, requer_agendamento")
-          .ilike("nome", `%${item.nome_produto.trim()}%`)
-          .eq("loja_id", loja.id)
-          .eq("ativo", true)
-          .limit(1)
-          .maybeSingle();
+        const listaCat = await carregarCatalogoFisicoVisivel();
+        const tokensNomeItem = extrairTokensBuscaProdutoTexto(String(item.nome_produto));
+        if (tokensNomeItem.length > 0) {
+          const { encontrados, termoBuscaUrl } = buscarCompativeisCatalogo(listaCat, tokensNomeItem);
+          if (encontrados.length > 1) {
+            return formatarRespostaAmbiguidadeProduto({
+              loja,
+              urlPublicaSistema: opcoes?.urlPublicaSistema,
+              termoExibicao: tokensNomeItem.join(" "),
+              termoBuscaUrl,
+              correspondentes: encontrados,
+              modoVozAtivo: opcoes?.modoVozAtivo
+            });
+          }
+          if (encontrados.length === 1) {
+            prodDb = encontrados[0];
+          }
+        }
+        if (!prodDb) {
+          const { data: prodPorNome } = await supabaseAdmin
+            .from("produtos")
+            .select("id, nome, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, ativo, destaque, exibir_catalogo, exclusivo_combo, tipo_item, requer_agendamento, categoria_id, subcategoria_id")
+            .ilike("nome", `%${item.nome_produto.trim()}%`)
+            .eq("loja_id", loja.id)
+            .eq("ativo", true)
+            .limit(2);
 
-        if (prodPorNome) {
-          prodDb = prodPorNome;
+          if (prodPorNome && prodPorNome.length === 1) {
+            prodDb = prodPorNome[0];
+          }
         }
       }
 
@@ -4175,8 +4374,40 @@ async function salvarPedidoNoBanco(
         };
       }
 
-      const qtd = Math.max(1, parseInt(item.quantidade) || 1);
       const ehServico = prodDb.tipo_item === "servico" || prodDb.requer_agendamento === true;
+
+      // Guarda anti-ambiguidade: se o cliente pediu termo genérico (ex.: "acrescentar um shampoo")
+      // sem escolher por número ou nome inequívoco, NÃO adiciona automaticamente o 1º item.
+      if (!ehServico && !clienteEscolheuPorNumero && tokensMsgAtual.length > 0) {
+        const listaCat = await carregarCatalogoFisicoVisivel();
+        const itemCatInfo = listaCat.find((p: any) => p.id === prodDb.id);
+        const alvoProdDb = normSemAcento(
+          `${prodDb.nome} ${itemCatInfo?._subcategoriaNome || ""} ${itemCatInfo?._categoriaNome || ""}`
+        );
+        const tokensDoItemNaMensagem = tokensMsgAtual.filter((tok) => {
+          const sing = singularizarTermoBuscaSimples(tok);
+          return alvoProdDb.includes(tok) || alvoProdDb.includes(sing);
+        });
+
+        if (tokensDoItemNaMensagem.length > 0) {
+          const { encontrados, termoBuscaUrl } = buscarCompativeisCatalogo(
+            listaCat,
+            tokensDoItemNaMensagem
+          );
+          if (encontrados.length > 1) {
+            return formatarRespostaAmbiguidadeProduto({
+              loja,
+              urlPublicaSistema: opcoes?.urlPublicaSistema,
+              termoExibicao: tokensDoItemNaMensagem.join(" "),
+              termoBuscaUrl,
+              correspondentes: encontrados,
+              modoVozAtivo: opcoes?.modoVozAtivo
+            });
+          }
+        }
+      }
+
+      const qtd = Math.max(1, parseInt(item.quantidade) || 1);
       if (!ehServico && prodDb.quantidade_estoque !== null) {
         const estoqueFisico = Number(prodDb.quantidade_estoque || 0);
         const reservadoOutros = reservadoOutrasSessoes.get(prodDb.id) || 0;
@@ -7372,6 +7603,8 @@ async function gerarRespostaGemini(
     textoContextoRecente?: string | null;
     preReservaAtiva?: { pedido: any; itens: any[]; agendamentos: any[] } | null;
     chavesCandidatas?: string[];
+    modoVozAtivo?: boolean;
+    clienteEscolheuPorNumero?: boolean;
   }
 ): Promise<string | null> {
   const chavesLista = Array.from(
@@ -7769,7 +8002,13 @@ async function gerarRespostaGemini(
                 contextoTool.fromCliente,
                 args,
                 contextoTool.sessaoId,
-                contextoTool.clienteIdentificado
+                contextoTool.clienteIdentificado,
+                {
+                  textoMensagemAtual: contextoTool.textoMensagemAtual,
+                  urlPublicaSistema: contextoTool.urlPublicaSistema,
+                  clienteEscolheuPorNumero: contextoTool.clienteEscolheuPorNumero,
+                  modoVozAtivo: contextoTool.modoVozAtivo
+                }
               );
               return;
             }
@@ -7803,6 +8042,17 @@ async function gerarRespostaGemini(
         );
         if (idxConfAutoEnviado >= 0) {
           return formatarRespostaFallbackConfirmacao(resultadosPorIndice[idxConfAutoEnviado]);
+        }
+
+        const idxAmbiguidadeProduto = calls.findIndex(
+          (c: any, idx: number) =>
+            c.name === "registrar_pedido" &&
+            resultadosPorIndice[idx]?.success === false &&
+            resultadosPorIndice[idx]?.ambiguidade_produto === true &&
+            Boolean(resultadosPorIndice[idx]?.erro)
+        );
+        if (idxAmbiguidadeProduto >= 0) {
+          return String(resultadosPorIndice[idxAmbiguidadeProduto].erro);
         }
 
         const idxDuplicidadeOuConflito = calls.findIndex(
@@ -8678,26 +8928,7 @@ function analisarConsultaCatalogoVitrine(
 
   if (!norm || /^\d{1,2}(?:\s*(?:,|e)\s*\d{1,2})*$/.test(norm)) return null;
 
-  const stopWords = new Set([
-    "oi", "ola", "olá", "bom", "boa", "dia", "tarde", "noite", "tudo", "bem",
-    "quero", "queria", "gostaria", "preciso", "procurando", "procuro", "busco",
-    "voces", "voce", "tem", "possui", "possuem", "vende", "vendem", "trabalha",
-    "trabalham", "quais", "qual", "quanto", "quantos", "custa", "valor", "preco",
-    "precos", "algum", "alguma", "alguns", "algumas", "opcao", "opcoes", "item",
-    "itens", "produto", "produtos", "servico", "servicos", "marca", "marcas",
-    "melhor", "melhores", "mais", "vendido", "vendidos", "destaque", "destaques",
-    "mostra", "mostrar", "ver", "passa", "manda", "mande", "envia", "enviar",
-    "lista", "listar", "para", "pra", "com", "sem", "que", "uns", "umas", "um",
-    "uma", "os", "as", "o", "a", "de", "do", "da", "dos", "das", "em", "no", "na",
-    "por", "favor", "pfv", "ai", "aqui", "hoje", "amanha", "agora", "agendar",
-    "marcar", "fazer", "comprar", "levar", "audio", "texto", "disponivel",
-    "disponiveis", "estoque", "temos"
-  ]);
-
-  const tokensBrutos = norm
-    .replace(/[^a-z0-9\s]/g, " ")
-    .split(/\s+/)
-    .filter((t) => t.length >= 3 && !/^\d+$/.test(t) && !stopWords.has(t));
+  const tokensBrutos = extrairTokensBuscaProdutoTexto(norm);
 
   if (tokensBrutos.length === 0) return null;
 
@@ -8716,7 +8947,7 @@ function analisarConsultaCatalogoVitrine(
           normalizarCampo(it.subcategoria)
             .replace(/[^a-z0-9\s]/g, " ")
             .split(/\s+/)
-            .filter((t) => t.length >= 4 && !stopWords.has(t))
+            .filter((t) => t.length >= 4 && !STOPWORDS_BUSCA_PRODUTO_WPP.has(t))
             .map(singularizarTermoBuscaSimples)
         )
     );
@@ -9002,7 +9233,7 @@ ${catalogoFormatado}
    - Evite blocos cansativos de texto, mantendo parágrafos objetivos e preservando a lista numerada (\`1.\`, \`2.\`, \`3.\`) sempre que oferecer opções de produtos ou serviços.
 
 5. CONDUÇÃO DO ATENDIMENTO (FLUXO EM 2 ETAPAS COM PRÉ-RESERVA DE 5 MINUTOS):
-   - **Para Produtos (Pré-Venda / Seleção por Número):** Assim que o cliente escolher um ou mais produtos (seja pelo nome ou pelo número da lista), acione imediatamente \`registrar_pedido\` para adicioná-los ao carrinho/pré-reserva de 5 minutos em \`pre_venda\` (não precisa esperar o endereço ou forma de pagamento para colocar no carrinho). Em seguida, confirme os itens adicionados usando exatamente a formatação limpa de totais (\`resumo_totais_formatado\`, sem citar número interno do pedido e sem pedir forma de pagamento) e pergunte exatamente: *"Deseja acrescentar mais algum produto ou já posso fechar o seu pedido?"* (ou *"Deseja acrescentar mais algum item ou já posso fechar o seu pedido?"* se houver serviços juntos).
+   - **Para Produtos (Pré-Venda / Seleção por Número):** Quando o cliente pedir um produto genérico/ambíguo com mais de 1 opção disponível (ex.: *"acrescentar um shampoo"*), **NUNCA** adicione um item automaticamente via \`registrar_pedido\`: informe a quantidade exata encontrada, liste as opções numeradas (ou os 3 destaques) e envie o link do catálogo já filtrado (\`?busca=<termo>&ver=vitrine\`). SOMENTE quando houver **exatamente 1** correspondência clara ou o cliente escolher um item específico (pelo número da lista ou nome inequívoco), acione imediatamente \`registrar_pedido\` para adicioná-los ao carrinho/pré-reserva de 5 minutos em \`pre_venda\` (não precisa esperar o endereço ou forma de pagamento para colocar no carrinho). Em seguida, confirme os itens adicionados usando exatamente a formatação limpa de totais (\`resumo_totais_formatado\`, sem citar número interno do pedido e sem pedir forma de pagamento) e pergunte exatamente: *"Deseja acrescentar mais algum produto ou já posso fechar o seu pedido?"* (ou *"Deseja acrescentar mais algum item ou já posso fechar o seu pedido?"* se houver serviços juntos).
    - **Para Serviços (Pré-Marcação):** Entenda TODOS os serviços pedidos -> consulte a disponibilidade em \`consultar_horarios_servico\` -> ao receber o horário (mesmo sem preferência de profissional), acione \`criar_agendamento_servico\` (que cria a pré-reserva de 5 minutos em \`pre_agendado\`). Quando todos os serviços forem na mesma data, cite a data **uma única vez** na frase de abertura (*"Deixei pré-reservado para você por 5 minutos para segunda-feira, dia 7 de dezembro:"*) e omita a data dentro de cada item (*"• CORTE MASCULINO com Martinha — às 9h"*), usando a formatação limpa de totais (\`resumo_totais_formatado\`) e encerrando com: *"Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?"*
    - **Adição de Novos Itens:** Se o cliente pedir novos itens ou procedimentos, chame novamente \`registrar_pedido\` / \`criar_agendamento_servico\` para somar à mesma pré-reserva (renovando os 5 minutos), apresente o resumo consolidado atualizado com \`resumo_totais_formatado\` (sem repetir a data por linha e sem citar número interno \`#\`) e repita a pergunta de encerramento.
    - **Efetivação Definitiva Imediata na Confirmação:** SOMENTE quando o cliente confirmar o encerramento (*"não"*, *"não, pode fechar o pedido"*, *"só isso"*, *"pode confirmar"*, *"pode confirmar o pedido"*, *"fecha o pedido"*, *"fecha para mim"*, *"confirma para mim"*, *"pode marcar"*, *"pode fechar"*, *"confirma"*, *"fechado"*), acione \`confirmar_fechamento_whatsapp\` **IMEDIATAMENTE** (com \`tipo: "ambos"\` se houver agendamento e pedido, ou \`"pedido"\` / \`"agendamento"\`). **NUNCA** pergunte forma de pagamento (Pix, cartão ou dinheiro) nem bloqueie pedindo modalidade de entrega para confirmar! Se \`comprovante_automatico_enviado\` for \`true\`, responda em apenas 1–2 frases curtas confirmando sem citar número interno \`#\` e sem repetir a lista de serviços nem o link. Caso contrário, envie a confirmação imediata usando \`resumo_totais_formatado\` (sem citar número interno \`#\`) e o **1 único \`link_confirmacao\`** (quando houver agendamento).
