@@ -7,6 +7,7 @@ import { usePermissions } from '../../hooks/usePermissions';
 import { useStatusCaixaAtivo } from '../../hooks/useStatusCaixaAtivo';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { formatarDataLocal, formatarHoraLocal } from '../../utils/dateTime';
+import { ModalAberturaCaixa } from './ModalAberturaCaixa';
 import { ModalCaixaFechadoAviso } from './ModalCaixaFechadoAviso';
 
 export interface BadgeStatusCaixaTopoProps {
@@ -187,16 +188,25 @@ export const BadgeStatusCaixaTopo: React.FC<BadgeStatusCaixaTopoProps> = ({ comp
         </>
       )}
 
-      {/* Modal rápido de abertura de caixa acionado pelo pill */}
-      <ModalCaixaFechadoAviso
-        isOpen={modalAberturaAberto}
-        onClose={() => setModalAberturaAberto(false)}
-        onCaixaAberto={() => {
-          void recarregar();
-        }}
-        abrirFormularioInicial={podeAbrirFecharCaixa}
-        mensagemCustomizada="Nenhum caixa está aberto para esta loja no momento. Abra o caixa para liberar vendas no balcão e movimentações financeiras."
-      />
+      {/* Modal unificado de abertura de caixa acionado pelo pill */}
+      {podeAbrirFecharCaixa ? (
+        <ModalAberturaCaixa
+          isOpen={modalAberturaAberto}
+          onClose={() => setModalAberturaAberto(false)}
+          onCaixaAberto={() => {
+            void recarregar();
+          }}
+        />
+      ) : (
+        <ModalCaixaFechadoAviso
+          isOpen={modalAberturaAberto}
+          onClose={() => setModalAberturaAberto(false)}
+          onCaixaAberto={() => {
+            void recarregar();
+          }}
+          mensagemCustomizada="Nenhum caixa está aberto para esta loja no momento. Abra o caixa para liberar vendas no balcão e movimentações financeiras."
+        />
+      )}
     </div>
   );
 };
