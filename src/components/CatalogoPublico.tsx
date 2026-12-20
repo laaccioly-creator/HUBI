@@ -3083,6 +3083,7 @@ export const CatalogoPublico: React.FC = () => {
         provedor: ehRetiradaCatalogo ? 'retirada_loja' : pedidoEntrega.provedor,
         transportadora_nome: ehRetiradaCatalogo ? 'Retirada na Loja' : pedidoEntrega.transportadora_nome,
         pedido_id: pedidoCriado.id,
+        status_envio: 'pendente',
         valor_frete: ehRetiradaCatalogo ? 0 : (pedidoCriado.valor_frete ?? valorFreteEfetivo),
         forma_entrega_id: formaEntregaIdSanitizada,
         servico_correios: pedidoEntrega.servico_correios || (

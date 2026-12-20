@@ -1436,7 +1436,7 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
           servico_codigo: 'retirada_balcao',
           valor_frete: 0.00,
           prazo_estimado_texto: 'Disponível no balcão',
-          status_envio: 'pronto_para_retirar'
+          status_envio: 'pendente'
         }
       });
     }

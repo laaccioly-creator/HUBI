@@ -6569,9 +6569,19 @@ async function confirmarFechamentoPreReservaNoBanco(
       }
     }
 
-    // 3. Baixa idempotente de estoque para itens físicos
+    // 3. Baixa idempotente de estoque apenas para status que demandam consumo fisico (alinhado ao EstoquePedidoService)
+    const STATUS_QUE_BAIXAM_ESTOQUE_PEDIDO = new Set([
+      "confirmado",
+      "em_separacao",
+      "em_expedicao",
+      "aguardando_envio",
+      "enviado",
+      "pronto_para_retirar",
+      "entregue",
+      "concluido"
+    ]);
     const itensFisicos = itensList.filter((it: any) => it.tipo_item !== "servico" && it.produto_id);
-    if (itensFisicos.length > 0 && !pedidoPre.estoque_baixado) {
+    if (itensFisicos.length > 0 && !pedidoPre.estoque_baixado && STATUS_QUE_BAIXAM_ESTOQUE_PEDIDO.has(statusFinalPedido)) {
       const prodIds = Array.from(new Set(itensFisicos.map((it: any) => it.produto_id)));
       const { data: prodsEstoque } = await supabaseAdmin
         .from("produtos")

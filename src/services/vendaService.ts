@@ -558,12 +558,18 @@ export class VendaService {
     const promessasPosVenda: Promise<unknown>[] = [];
 
     // 4a. Gravar registro logístico em public.pedido_entregas
+    const statusEnvioFinal =
+      ehRetiradaVenda && statusFinal === 'concluido' && statusPagamento === 'pago'
+        ? 'entregue'
+        : (pedidoEntrega?.status_envio || 'pendente');
+
     const entregaPayload: any = pedidoEntrega ? {
       ...pedidoEntrega,
       tipo_atendimento: ehRetiradaVenda ? 'retirada' : pedidoEntrega.tipo_atendimento,
       provedor: ehRetiradaVenda ? 'retirada_loja' : pedidoEntrega.provedor,
       forma_entrega_id: formaEntregaIdSanitizada,
       pedido_id: pedidoId,
+      status_envio: statusEnvioFinal,
       valor_frete: ehRetiradaVenda ? 0 : taxaEntrega,
       contato_entregador: pedidoEntrega.contato_entregador?.trim() || null,
       entregador_nome: pedidoEntrega.entregador_nome?.trim() || null,
@@ -581,7 +587,7 @@ export class VendaService {
       forma_entrega_id: formaEntregaIdSanitizada,
       provedor: (ehRetiradaVenda || taxaEntrega <= 0 ? 'retirada_loja' : 'frete_proprio') as any,
       transportadora_nome: (ehRetiradaVenda || taxaEntrega <= 0) ? 'Retirada na Loja' : 'Entrega Padrão',
-      status_envio: 'pendente'
+      status_envio: statusEnvioFinal
     };
 
     const temProdutoFisicoPedido = itens.some((it) => it.produto?.tipo_item !== 'servico');
