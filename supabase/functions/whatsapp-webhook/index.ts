@@ -2042,7 +2042,10 @@ async function processarEventoWhatsApp(payload: any) {
     const ehVitrineAmplaDetectada = Boolean(vitrineDetectada?.ultrapassouLimite);
     const respostaGemini = respostaGeminiBruta
       ? garantirLinkCatalogoNaResposta(
-          sanitizarVocabularioCliente(normalizarDatasIsoNoTexto(respostaGeminiBruta)),
+          garantirContagemExataVitrine(
+            sanitizarVocabularioCliente(normalizarDatasIsoNoTexto(respostaGeminiBruta)),
+            vitrineDetectada
+          ),
           urlCatalogoLoja,
           ehVitrineAmplaDetectada,
           urlCatalogoBase
@@ -8097,6 +8100,7 @@ async function gerarRespostaGemini(
 interface CatalogoItemIndexado {
   nome: string;
   categoria: string;
+  subcategoria: string;
   disponivel: boolean;
   ehServico: boolean;
   destaque: boolean;
@@ -8166,6 +8170,7 @@ async function getCatalogoLoja(
           ativo,
           destaque,
           categoria_id,
+          subcategoria_id,
           variacoes:variacoes_produto(id, valor_variacao_1, valor_variacao_2, preco_venda_varejo, preco_promocional, quantidade_estoque, ativo)
         `)
         .eq("loja_id", loja.id)
@@ -8201,7 +8206,7 @@ async function getCatalogoLoja(
     if (prodsRes.error || produtosRaw.length === 0) {
       const fallbackProds = await supabaseAdmin
         .from("produtos")
-        .select("id, nome, preco_venda_varejo, preco_promocional, promocao_ativa, descricao, categoria_id, quantidade_estoque, tipo_item, requer_agendamento, duracao_estimada_minutos")
+        .select("id, nome, preco_venda_varejo, preco_promocional, promocao_ativa, descricao, categoria_id, subcategoria_id, quantidade_estoque, tipo_item, requer_agendamento, duracao_estimada_minutos")
         .eq("loja_id", loja.id)
         .eq("ativo", true)
         .order("nome", { ascending: true })
@@ -8242,25 +8247,28 @@ async function getCatalogoLoja(
       mapaCategorias.set(c.id, c.nome);
     });
 
-    // Agrupar produtos por Categoria para formatação compacta em Markdown
-    const produtosPorCategoria = new Map<string, any[]>();
+    // Agrupar produtos por Categoria / Subcategoria para formatação compacta e contagem exata em Markdown
+    const produtosPorCategoria = new Map<string, { categoria: string; subcategoria: string; itens: any[] }>();
     for (const prod of produtosRaw) {
       const catNome = (prod.categoria_id && mapaCategorias.get(prod.categoria_id)) || "Geral";
-      if (!produtosPorCategoria.has(catNome)) {
-        produtosPorCategoria.set(catNome, []);
+      const subcatNome = (prod.subcategoria_id && mapaCategorias.get(prod.subcategoria_id)) || "";
+      const chaveGrupo = subcatNome ? `${catNome} > ${subcatNome}` : catNome;
+      if (!produtosPorCategoria.has(chaveGrupo)) {
+        produtosPorCategoria.set(chaveGrupo, { categoria: catNome, subcategoria: subcatNome, itens: [] });
       }
-      produtosPorCategoria.get(catNome)!.push(prod);
+      produtosPorCategoria.get(chaveGrupo)!.itens.push(prod);
     }
 
     // Montar texto enxuto do Cardápio / Catálogo (RAG Dinâmico) e indexar contagem real
     const linhasCatalogo: string[] = [];
     const itensIndexados: CatalogoItemIndexado[] = [];
-    for (const [categoriaNome, listaProds] of produtosPorCategoria.entries()) {
+    for (const [grupoLabel, grupoInfo] of produtosPorCategoria.entries()) {
+      const { categoria: categoriaNome, subcategoria: subcatNome, itens: listaProds } = grupoInfo;
       const disponiveisNaCategoria = listaProds.filter((p) => {
         const ehSv = p.tipo_item === "servico" || p.requer_agendamento === true;
         return ehSv || p.quantidade_estoque === null || p.quantidade_estoque === undefined || Number(p.quantidade_estoque) > 0;
       }).length;
-      linhasCatalogo.push(`\n[Categoria: ${categoriaNome} (${disponiveisNaCategoria} disponíveis)]`);
+      linhasCatalogo.push(`\n[Categoria: ${grupoLabel} (${disponiveisNaCategoria} disponíveis)]`);
       for (const p of listaProds) {
         const precoVenda = Number(p.preco_venda_varejo || 0);
         const precoPromo = Number(p.preco_promocional || 0);
@@ -8275,6 +8283,7 @@ async function getCatalogoLoja(
         itensIndexados.push({
           nome: String(p.nome || ""),
           categoria: categoriaNome,
+          subcategoria: subcatNome,
           disponivel: disponivelItem,
           ehServico,
           destaque: Boolean(p.destaque)
@@ -8667,10 +8676,12 @@ function analisarConsultaCatalogoVitrine(
     "precos", "algum", "alguma", "alguns", "algumas", "opcao", "opcoes", "item",
     "itens", "produto", "produtos", "servico", "servicos", "marca", "marcas",
     "melhor", "melhores", "mais", "vendido", "vendidos", "destaque", "destaques",
-    "mostra", "mostrar", "ver", "passa", "manda", "lista", "listar", "para", "pra",
-    "com", "sem", "que", "uns", "umas", "um", "uma", "os", "as", "o", "a", "de",
-    "do", "da", "dos", "das", "em", "no", "na", "por", "favor", "pfv", "ai", "aqui",
-    "hoje", "amanha", "agendar", "marcar", "fazer", "comprar", "levar", "audio", "texto"
+    "mostra", "mostrar", "ver", "passa", "manda", "mande", "envia", "enviar",
+    "lista", "listar", "para", "pra", "com", "sem", "que", "uns", "umas", "um",
+    "uma", "os", "as", "o", "a", "de", "do", "da", "dos", "das", "em", "no", "na",
+    "por", "favor", "pfv", "ai", "aqui", "hoje", "amanha", "agora", "agendar",
+    "marcar", "fazer", "comprar", "levar", "audio", "texto", "disponivel",
+    "disponiveis", "estoque", "temos"
   ]);
 
   const tokensBrutos = norm
@@ -8678,28 +8689,80 @@ function analisarConsultaCatalogoVitrine(
     .split(/\s+/)
     .filter((t) => t.length >= 3 && !/^\d+$/.test(t) && !stopWords.has(t));
 
-  if (tokensBrutos.length === 0 || tokensBrutos.length > 4) return null;
+  if (tokensBrutos.length === 0) return null;
 
-  const tokensBusca = Array.from(new Set(tokensBrutos.map(singularizarTermoBuscaSimples)));
-  const correspondentes = itensIndexados.filter((it) => {
-    if (!it.disponivel) return false;
-    const alvoNorm = `${it.nome} ${it.categoria}`
+  const normalizarCampo = (valor: string): string =>
+    String(valor || "")
       .normalize("NFD")
       .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase();
+
+  let tokensBuscaBrutos = tokensBrutos;
+  if (tokensBrutos.length > 4) {
+    const subcatsProdutos = new Set(
+      itensIndexados
+        .filter((it) => it.disponivel && !it.ehServico && it.subcategoria)
+        .flatMap((it) =>
+          normalizarCampo(it.subcategoria)
+            .replace(/[^a-z0-9\s]/g, " ")
+            .split(/\s+/)
+            .filter((t) => t.length >= 4 && !stopWords.has(t))
+            .map(singularizarTermoBuscaSimples)
+        )
+    );
+    const matchSubcat = tokensBrutos.find((t) =>
+      subcatsProdutos.has(singularizarTermoBuscaSimples(t))
+    );
+    if (!matchSubcat) return null;
+    tokensBuscaBrutos = [matchSubcat];
+  }
+
+  const tokensBusca = Array.from(new Set(tokensBuscaBrutos.map(singularizarTermoBuscaSimples)));
+
+  // Prioriza correspondência em nome e subcategoria (evita inflar contagem com categoria pai ampla)
+  const correspondentesNomeSubcat = itensIndexados.filter((it) => {
+    if (!it.disponivel) return false;
+    const alvoNorm = normalizarCampo(`${it.nome} ${it.subcategoria}`);
     return tokensBusca.every((tok) => alvoNorm.includes(tok));
   });
+
+  const correspondentes =
+    correspondentesNomeSubcat.length > 0
+      ? correspondentesNomeSubcat
+      : itensIndexados.filter((it) => {
+          if (!it.disponivel) return false;
+          const alvoNorm = normalizarCampo(`${it.nome} ${it.subcategoria} ${it.categoria}`);
+          return tokensBusca.every((tok) => alvoNorm.includes(tok));
+        });
 
   if (correspondentes.length === 0) return null;
 
   const limiteModo = modoVozAtivo ? 4 : 6;
   return {
-    termoBusca: tokensBrutos.join(" "),
+    termoBusca: tokensBuscaBrutos.join(" "),
     termoBuscaUrl: tokensBusca.join(" "),
     totalEncontrados: correspondentes.length,
     limiteModo,
     ultrapassouLimite: correspondentes.length > limiteModo
   };
+}
+
+function garantirContagemExataVitrine(
+  texto: string,
+  vitrine: VitrineConsultaInfo | null
+): string {
+  if (!texto || !vitrine || !vitrine.ultrapassouLimite || vitrine.totalEncontrados <= 0) {
+    return texto;
+  }
+  const esperado = vitrine.totalEncontrados;
+  return texto.replace(
+    /\b(temos|encontrei|há|ha|contamos com)\s+(\d{1,4})\s+(op[çc][õo]es|produtos?|itens?)\b/gi,
+    (match, verbo, qtdStr, subst) => {
+      const qtd = Number(qtdStr);
+      if (!Number.isFinite(qtd) || qtd === esperado) return match;
+      return `${verbo} ${esperado} ${subst}`;
+    }
+  );
 }
 
 /**
@@ -8814,7 +8877,7 @@ ${preReservaAtiva.itens.filter((it: any) => it.tipo_item !== "servico").length >
     : "";
 
   const alertaVitrineAmpla = vitrineDetectada?.ultrapassouLimite
-    ? `\n- **ALERTA DE VITRINE AMPLA DETECTADA AGORA:** Para "${vitrineDetectada.termoBusca}", constam **${vitrineDetectada.totalEncontrados} opções disponíveis** no catálogo (acima do limite de ${vitrineDetectada.limiteModo}). Comece citando exatamente que temos **${vitrineDetectada.totalEncontrados} opções** disponíveis (deixando claro que os itens abaixo são apenas uma seleção de destaques), faça a pergunta de filtro separando escolha por número da opção e busca por marca/tratamento, e encerre com o link filtrado direto da vitrine ${catalogoLinkVitrine}!`
+    ? `\n- **CONTAGEM EXATA OBRIGATÓRIA (VITRINE AMPLA):** Para "${vitrineDetectada.termoBusca}", constam exatamente **${vitrineDetectada.totalEncontrados} opções disponíveis** no catálogo (NUNCA use o total geral da loja!). Comece citando exatamente **${vitrineDetectada.totalEncontrados} opções** (ex.: *"Temos ${vitrineDetectada.totalEncontrados} opções de ${vitrineDetectada.termoBusca} disponíveis! Separei 3 dos nossos destaques..."*), apresente **até 3 destaques** numerados (\`1.\`, \`2.\`, \`3.\`), faça a pergunta de filtro separando escolha por número da opção e busca por marca/tratamento, e encerre com o link filtrado direto da vitrine: ${catalogoLinkVitrine}`
     : "";
 
   const blocoModoVitrineInteligente = modoVozAtivo
