@@ -1414,14 +1414,10 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
     }
   }, [enderecoSelecionado, configLoja, temUber, temMelhorEnvio, temFreteProprio, excedeLimiteSemNfe, executarCotacao]);
 
-  // Selecionar Modalidade de Retirada (Balcão Físico - Grátis)
-  const handleSelecionarRetirada = () => {
+  const emitirRetirada = useCallback(() => {
     if (!permiteRetirada) return;
-    setModalidade('retirada');
-    setCotacaoEscolhida(null);
-
     const formaRetirada = formasEntrega.find(f => f.tipo === 'retirada');
-    const chaveEmissao = `retirada_0_${lojaId}`;
+    const chaveEmissao = `retirada_0_${lojaId}_${formaRetirada?.id || 'default'}`;
     if (ultimoResultadoEmitidoRef.current !== chaveEmissao) {
       ultimoResultadoEmitidoRef.current = chaveEmissao;
       onChangeRef.current({
@@ -1444,6 +1440,14 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
         }
       });
     }
+  }, [permiteRetirada, formasEntrega, lojaId]);
+
+  // Selecionar Modalidade de Retirada (Balcão Físico - Grátis)
+  const handleSelecionarRetirada = () => {
+    if (!permiteRetirada) return;
+    setModalidade('retirada');
+    setCotacaoEscolhida(null);
+    emitirRetirada();
   };
 
   // Seleção de uma opção cotada específica
@@ -1552,6 +1556,14 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
     }
   }, [ehCatalogo, modalidade, enderecoSelecionado, cotacaoEscolhida, cotando, opcoesCotacaoExibidas, temMetodoOficialAtivo, carregandoConfig, handleSelecionarFreteACombinar, emitirSelecao]);
 
+  // No modo catálogo: garante que "Retirar na Loja" pré-selecionada seja emitida ao abrir o modal,
+  // permitindo clicar direto em "Confirmar Opção" sem precisar clicar no card antes.
+  useEffect(() => {
+    if (ehCatalogo && modalidade === 'retirada' && permiteRetirada && !carregandoConfig) {
+      emitirRetirada();
+    }
+  }, [ehCatalogo, modalidade, permiteRetirada, carregandoConfig, emitirRetirada]);
+
   // Dados da Loja para Retirada
   const dadosLojaFormatados = {
     nome: loja?.nome || loja?.nome_loja || 'Loja Física',
@@ -1659,72 +1671,8 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
         {/* ========================================================================= */}
         {/* BLOCO 1: RETIRADA NA LOJA (BALCÃO FÍSICO) - CUSTO R$ 0,00 (GRÁTIS)        */}
         {/* ========================================================================= */}
-        {permiteRetirada && (
-          ehCatalogo ? (
-            <div
-              onClick={handleSelecionarRetirada}
-              className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-center justify-between gap-3 ${
-                modalidade === 'retirada'
-                  ? ehDark
-                    ? 'bg-slate-800/90 border-2 border-emerald-500 text-white shadow-md shadow-emerald-950/50'
-                    : 'bg-emerald-50/80 border-2 border-emerald-500 text-slate-900 shadow-sm'
-                  : ehDark
-                    ? 'bg-slate-800/40 hover:bg-slate-800/80 border border-slate-700/60 text-slate-200'
-                    : 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 shadow-xs'
-              }`}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <div className={`w-4 h-4 rounded-full flex items-center justify-center transition-all ${
-                  modalidade === 'retirada'
-                    ? 'bg-emerald-500 text-slate-950 shadow-sm'
-                    : ehDark ? 'border-2 border-slate-500' : 'border-2 border-slate-300'
-                }`}>
-                  {modalidade === 'retirada' && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                </div>
-                <Store className="w-4 h-4 text-emerald-500 dark:text-emerald-400 shrink-0" />
-                <span className={`text-xs font-bold truncate ${ehDark ? 'text-slate-100' : 'text-slate-900'}`}>
-                  Retirar na Loja
-                </span>
-                <span className="text-[10px] font-black uppercase bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 px-1.5 py-0.5 rounded border border-emerald-500/20 shrink-0">
-                  Grátis
-                </span>
-              </div>
-
-              <div className="flex items-center gap-1.5 shrink-0">
-                <button
-                  type="button"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    setModalMapaLojaAberto(true);
-                  }}
-                  className={`px-2.5 py-1 rounded-xl font-bold text-[11px] flex items-center gap-1 transition cursor-pointer border ${
-                    ehDark
-                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-slate-700/80'
-                      : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-950 border-slate-200'
-                  }`}
-                  title="Ver endereço e rota no mapa"
-                >
-                  <Navigation className="w-3 h-3 text-emerald-500 dark:text-emerald-400" />
-                  <span>Ver no Mapa</span>
-                </button>
-
-                {linkWhatsAppRetirada && (
-                  <a
-                    href={linkWhatsAppRetirada}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={(e) => e.stopPropagation()}
-                    className="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 transition shadow-sm cursor-pointer"
-                    title="Falar com a loja no WhatsApp"
-                  >
-                    <MessageCircle className="w-3 h-3" />
-                    <span>WhatsApp</span>
-                  </a>
-                )}
-              </div>
-            </div>
-          ) : (
-            <div className="space-y-2">
+        {permiteRetirada && !ehCatalogo && (
+          <div className="space-y-2">
               {/* VERSÃO DESKTOP (Inalterada) */}
               <div className="hidden sm:block space-y-2">
                 <span className={`text-xs font-bold block ${ehDark ? 'text-slate-200' : 'text-slate-700'}`}>Balcão da Loja Física</span>
@@ -1944,18 +1892,108 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
                 )}
               </div>
             </div>
-          )
         )}
 
         {/* ========================================================================= */}
-        {/* BLOCO 2: OPÇÕES DE ENTREGA                                                */}
+        {/* BLOCO 2: OPÇÕES DE RECEBIMENTO (CATÁLOGO) / ENTREGA (LOJISTA)             */}
         {/* ========================================================================= */}
-        <div className={`space-y-3 pt-2 border-t ${ehCatalogo ? 'border-slate-700/60' : 'border-slate-200'} ${modalidade === 'retirada' && !ehCatalogo ? 'hidden sm:block' : ''}`}>
+        <div className={`space-y-3 ${ehCatalogo ? '' : 'pt-2 border-t border-slate-200'} ${modalidade === 'retirada' && !ehCatalogo ? 'hidden sm:block' : ''}`}>
           <div className="flex items-center justify-between">
-            <span className={`text-xs font-bold block ${ehCatalogo ? 'text-slate-200' : 'text-slate-700'}`}>
-              {ehCatalogo ? 'Opções de Entrega' : 'Entrega no Endereço do Cliente'}
+            <span className={`text-xs font-bold block ${ehCatalogo ? (ehDark ? 'text-slate-200' : 'text-slate-700') : 'text-slate-700'}`}>
+              {ehCatalogo ? 'Opções de Recebimento' : 'Entrega no Endereço do Cliente'}
             </span>
           </div>
+
+          {ehCatalogo && permiteRetirada && (
+            <div
+              onClick={handleSelecionarRetirada}
+              className={`p-3.5 rounded-2xl border transition-all flex items-center justify-between gap-3 overflow-hidden min-w-0 cursor-pointer ${
+                modalidade === 'retirada'
+                  ? ehDark
+                    ? 'bg-emerald-950/40 border-2 border-emerald-500 text-white shadow-md shadow-emerald-950/40'
+                    : 'bg-emerald-50/90 border-2 border-emerald-600 text-slate-900 shadow-sm'
+                  : ehDark
+                    ? 'bg-black hover:bg-slate-950 border border-slate-800 text-white'
+                    : 'bg-white hover:bg-slate-50 border border-slate-200 text-slate-900 shadow-xs'
+              }`}
+            >
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 border ${
+                  ehDark
+                    ? 'bg-slate-800 text-emerald-400 border-slate-700'
+                    : 'bg-white text-emerald-600 border-slate-200'
+                }`}>
+                  <Store className="w-4 h-4" />
+                </div>
+
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center gap-2 flex-wrap min-w-0">
+                    <span className={`text-xs font-bold truncate ${
+                      modalidade === 'retirada'
+                        ? ehDark ? 'text-white' : 'text-slate-950'
+                        : ehDark ? 'text-slate-100' : 'text-slate-900'
+                    }`}>
+                      Retirar na Loja
+                    </span>
+                    <span className={`text-[9px] font-black uppercase px-1.5 py-0.5 rounded border shrink-0 ${
+                      ehDark
+                        ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40'
+                        : 'bg-emerald-100 text-emerald-800 border-emerald-200'
+                    }`}>
+                      Grátis
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 flex-wrap mt-1.5">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        setModalMapaLojaAberto(true);
+                      }}
+                      className={`px-2.5 py-1 rounded-xl font-bold text-[11px] flex items-center gap-1 transition cursor-pointer border ${
+                        ehDark
+                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-slate-700/80'
+                          : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-950 border-slate-200'
+                      }`}
+                      title="Ver endereço e rota no mapa"
+                    >
+                      <Navigation className="w-3 h-3 text-emerald-500 dark:text-emerald-400" />
+                      <span>Ver no Mapa</span>
+                    </button>
+
+                    {linkWhatsAppRetirada && (
+                      <a
+                        href={linkWhatsAppRetirada}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        className="px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1 transition shadow-sm cursor-pointer"
+                        title="Falar com a loja no WhatsApp"
+                      >
+                        <MessageCircle className="w-3 h-3" />
+                        <span>WhatsApp</span>
+                      </a>
+                    )}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-3 shrink-0">
+                <span className={`font-extrabold text-sm ${ehDark ? 'text-emerald-400' : 'text-emerald-600'}`}>
+                  Grátis
+                </span>
+                <div className={`w-5 h-5 rounded-full flex items-center justify-center transition-all ${
+                  modalidade === 'retirada'
+                    ? 'bg-emerald-500 text-slate-950 shadow-sm'
+                    : ehDark
+                      ? 'border-2 border-slate-600'
+                      : 'border-2 border-slate-300'
+                }`}>
+                  {modalidade === 'retirada' && <Check className="w-3.5 h-3.5 stroke-[3]" />}
+                </div>
+              </div>
+            </div>
+          )}
 
           {/* Validação de Endereço do Cliente */}
           {carregandoEnderecos && !enderecoSelecionado ? (
