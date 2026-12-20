@@ -34,6 +34,31 @@ export interface UltimoFechamentoCaixaResumo {
 
 export type UltimaSessaoFechadaResumo = UltimoFechamentoCaixaResumo;
 
+export class DivergenciaAberturaCaixaError extends Error {
+  readonly saldoAnterior: number;
+  readonly fundoInformado: number;
+  readonly diferenca: number;
+  readonly tipo: 'menor' | 'maior';
+  readonly ultimoFechamento: UltimoFechamentoCaixaResumo;
+
+  constructor(params: {
+    saldoAnterior: number;
+    fundoInformado: number;
+    diferenca: number;
+    tipo: 'menor' | 'maior';
+    ultimoFechamento: UltimoFechamentoCaixaResumo;
+    message: string;
+  }) {
+    super(params.message);
+    this.name = 'DivergenciaAberturaCaixaError';
+    this.saldoAnterior = params.saldoAnterior;
+    this.fundoInformado = params.fundoInformado;
+    this.diferenca = params.diferenca;
+    this.tipo = params.tipo;
+    this.ultimoFechamento = params.ultimoFechamento;
+  }
+}
+
 /**
  * Consulta o último fechamento de caixa (status = 'FECHADO') da loja/terminal.
  */
@@ -357,9 +382,14 @@ export const caixaService = {
           const fmtBRL = (v: number) =>
             v.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
           const sinal = diff < 0 ? '-' : '+';
-          throw new Error(
-            `Divergência no Valor de Abertura: Esperado: ${fmtBRL(saldoAnterior)} | Informado: ${fmtBRL(valorFundo)} | Diferença: ${sinal}${fmtBRL(Math.abs(diff))}. Informe uma justificativa para confirmar a abertura.`
-          );
+          throw new DivergenciaAberturaCaixaError({
+            saldoAnterior,
+            fundoInformado: valorFundo,
+            diferenca: Number(Math.abs(diff).toFixed(2)),
+            tipo: diff < 0 ? 'menor' : 'maior',
+            ultimoFechamento,
+            message: `Divergência no Valor de Abertura: Esperado: ${fmtBRL(saldoAnterior)} | Informado: ${fmtBRL(valorFundo)} | Diferença: ${sinal}${fmtBRL(Math.abs(diff))}. Informe uma justificativa para confirmar a abertura.`
+          });
         }
       }
     }
