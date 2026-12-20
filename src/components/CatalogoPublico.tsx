@@ -1313,15 +1313,33 @@ export const CatalogoPublico: React.FC = () => {
           if (itensReconstruidos.length > 0) {
             setCarrinho((prev) => {
               if (prev.length === 0) return itensReconstruidos;
-              // Mesclar itens locais existentes na sessão com os itens do banco
-              const mapItens = new Map<string, ItemCarrinhoPublico>();
-              for (const it of itensReconstruidos) {
-                mapItens.set(it.id, it);
+              const chaveProdutoVariacao = (it: ItemCarrinhoPublico) =>
+                `${it.produto.id}::${it.variacao?.id || ''}`;
+
+              // Prioriza e preserva itens locais com dados completos de agendamento (data/hora/profissional)
+              const chavesAgendadasLocais = new Set<string>(
+                prev
+                  .filter((it) => Boolean(it.agendamento))
+                  .map(chaveProdutoVariacao)
+              );
+
+              // Remove também eventual cópia crua (sem agendamento) do mesmo serviço que já tenha ficado no sessionStorage
+              const locaisHigienizados = prev.filter(
+                (it) => Boolean(it.agendamento) || !chavesAgendadasLocais.has(chaveProdutoVariacao(it))
+              );
+
+              const idsLocais = new Set<string>(locaisHigienizados.map((it) => it.id));
+              const resultado: ItemCarrinhoPublico[] = [...locaisHigienizados];
+
+              for (const itDb of itensReconstruidos) {
+                const chaveDb = chaveProdutoVariacao(itDb);
+                if (chavesAgendadasLocais.has(chaveDb)) continue;
+                if (idsLocais.has(itDb.id)) continue;
+                idsLocais.add(itDb.id);
+                resultado.push(itDb);
               }
-              for (const it of prev) {
-                mapItens.set(it.id, it);
-              }
-              return Array.from(mapItens.values());
+
+              return resultado;
             });
           }
         } else if (carrinho.length > 0) {
@@ -2274,14 +2292,32 @@ export const CatalogoPublico: React.FC = () => {
     });
   };
 
+  const sincronizarRemocaoCarrinhoRemoto = (restante: ItemCarrinhoPublico[]) => {
+    if (!loja?.id || !clienteSelecionado?.id) return;
+    if (restante.length === 0) {
+      void ClienteCatalogoService.limparCarrinho(loja.id, clienteSelecionado.id);
+      return;
+    }
+    const itensFormatados = restante.map((item) => ({
+      produto_id: item.produto.id,
+      variacao_id: item.variacao?.id || null,
+      quantidade: item.quantidade
+    }));
+    void ClienteCatalogoService.salvarCarrinho(loja.id, clienteSelecionado.id, itensFormatados);
+  };
+
   const removerItemCarrinho = (index: number) => {
-    setCarrinho(prev => prev.filter((_, i) => i !== index));
+    const restante = carrinho.filter((_, i) => i !== index);
+    setCarrinho(restante);
+    sincronizarRemocaoCarrinhoRemoto(restante);
     audioService.playRemoveSound();
   };
 
   const atualizarQtdCarrinho = (index: number, novaQtd: number) => {
     if (novaQtd <= 0) {
-      setCarrinho(prev => prev.filter((_, i) => i !== index));
+      const restante = carrinho.filter((_, i) => i !== index);
+      setCarrinho(restante);
+      sincronizarRemocaoCarrinhoRemoto(restante);
       audioService.playRemoveSound();
       return;
     }
@@ -2308,9 +2344,13 @@ export const CatalogoPublico: React.FC = () => {
     try {
       const slugKey = slug || window.location.pathname.split('/').pop() || 'default';
       sessionStorage.removeItem(`hubi_carrinho_catalogo_${slugKey}`);
+      if (clienteSelecionado?.id) {
+        sessionStorage.removeItem(`hubi_carrinho_catalogo_${slugKey}_${clienteSelecionado.id}`);
+      }
+      sessionStorage.removeItem(`hubi_carrinho_catalogo_${slugKey}_visitante`);
     } catch (e) {}
     if (loja?.id && clienteSelecionado?.id) {
-      ClienteCatalogoService.limparCarrinho(loja.id, clienteSelecionado.id);
+      void ClienteCatalogoService.limparCarrinho(loja.id, clienteSelecionado.id);
     }
     audioService.playRemoveSound();
   };
