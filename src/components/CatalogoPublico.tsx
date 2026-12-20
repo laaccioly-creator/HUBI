@@ -6695,11 +6695,13 @@ Fico no aguardo da confirmação! ✨`;
       )}
 
       {/* MODAL CONVITE ÚNICO PÓS-CADASTRO PARA INSTALAÇÃO PWA DA LOJA */}
-      {!isStandalonePwa && modalConvitePwaAberto && loja && (
+      {!isStandalonePwa && modalConvitePwaAberto && loja && (() => {
+        const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+        return (
         <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
-              <div className="flex items-center gap-3 min-w-0">
+              <div className="flex items-start gap-3 min-w-0">
                 {loja.url_logo ? (
                   <img
                     src={loja.url_logo}
@@ -6712,11 +6714,11 @@ Fico no aguardo da confirmação! ✨`;
                   </div>
                 )}
                 <div className="min-w-0">
-                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white truncate">
+                  <h3 className="text-sm font-extrabold text-slate-900 dark:text-white leading-snug break-words">
                     App da {loja.nome_fantasia}
                   </h3>
                   <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                    Acesso rápido direto da tela inicial
+                    {isMobile ? 'Acesso rápido direto da tela inicial' : 'Acesso rápido direto do seu computador'}
                   </p>
                 </div>
               </div>
@@ -6724,14 +6726,18 @@ Fico no aguardo da confirmação! ✨`;
                 type="button"
                 onClick={() => setModalConvitePwaAberto(false)}
                 aria-label="Fechar convite de instalação"
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
             <p className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-              Deseja instalar o app da <strong className="font-extrabold">{loja.nome_fantasia}</strong> na tela inicial do seu celular?
+              {isMobile ? (
+                <>Deseja instalar o app da <strong className="font-extrabold">{loja.nome_fantasia}</strong> na tela inicial do seu celular?</>
+              ) : (
+                <>Deseja instalar o app da <strong className="font-extrabold">{loja.nome_fantasia}</strong> no seu computador?</>
+              )}
             </p>
 
             <div className="flex items-center justify-end gap-2 pt-1">
@@ -6753,7 +6759,8 @@ Fico no aguardo da confirmação! ✨`;
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* MODAL DE PASSO A PASSO PARA INSTALAÇÃO MANUAL DO APP DA LOJA */}
       {!isStandalonePwa && modalInstrucoesPwaAberto && loja && (() => {
