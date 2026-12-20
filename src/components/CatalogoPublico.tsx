@@ -180,7 +180,7 @@ export const CatalogoPublico: React.FC = () => {
   const [carrinho, setCarrinho] = useState<ItemCarrinhoPublico[]>(() => {
     if (typeof window === 'undefined') return [];
     try {
-      const slugKey = slug || window.location.pathname.split('/').pop() || 'default';
+      const slugKey = slug || window.location.pathname.replace(/\/+$/, '').split('/').pop() || 'default';
       const salvo = sessionStorage.getItem(`hubi_carrinho_catalogo_${slugKey}`);
       if (salvo) {
         const parsed = JSON.parse(salvo);
@@ -329,15 +329,18 @@ export const CatalogoPublico: React.FC = () => {
   const [mensagemRubiExterna, setMensagemRubiExterna] = useState<{ id: number; texto: string; produto?: Produto } | null>(null);
   const [rubiAbertaExterna, setRubiAbertaExterna] = useState<boolean>(false);
 
+  // Flag de controle para evitar sobrescrita antes do primeiro carregamento remoto
+  const carrinhoRemotoCarregadoRef = React.useRef<boolean>(false);
+
   // Sincronizar carrinho com sessionStorage para preservar estado contra recarregamentos
   useEffect(() => {
     try {
-      const slugKey = slug || window.location.pathname.split('/').pop() || 'default';
+      const slugKey = slug || window.location.pathname.replace(/\/+$/, '').split('/').pop() || 'default';
       const keyCartCliente = `hubi_carrinho_catalogo_${slugKey}_${clienteSelecionado?.id || 'visitante'}`;
       if (carrinho.length > 0) {
         sessionStorage.setItem(keyCartCliente, JSON.stringify(carrinho));
         sessionStorage.setItem(`hubi_carrinho_catalogo_${slugKey}`, JSON.stringify(carrinho));
-      } else {
+      } else if (!clienteSelecionado?.id || carrinhoRemotoCarregadoRef.current) {
         sessionStorage.removeItem(keyCartCliente);
         sessionStorage.removeItem(`hubi_carrinho_catalogo_${slugKey}`);
       }
@@ -1279,8 +1282,109 @@ export const CatalogoPublico: React.FC = () => {
     };
   }, [loja?.id, clienteSelecionado?.id]);
 
-  // Flag de controle para evitar sobrescrita antes do primeiro carregamento remoto
-  const carrinhoRemotoCarregadoRef = React.useRef<boolean>(false);
+  const obterChaveProdutoVariacaoCarrinho = (item: Partial<ItemCarrinhoPublico> & { produto_id?: string | null; variacao_id?: string | null }): string => {
+    const prodId = String(item?.produto?.id || item?.produto_id || '').trim().toLowerCase();
+    const varId = String(item?.variacao?.id || item?.variacao_id || '').trim().toLowerCase();
+    return `${prodId}::${varId}`;
+  };
+
+  const itemCarrinhoPossuiAgendamento = (item: Partial<ItemCarrinhoPublico>): boolean => {
+    const ag = item?.agendamento;
+    return Boolean(ag && (ag.data_agendamento || ag.hora_inicio || ag.profissional_nome));
+  };
+
+  const lerCarrinhoSessionStorageSincrono = (slugBase: string, cliId?: string | null): ItemCarrinhoPublico[] => {
+    if (typeof window === 'undefined') return [];
+    const chavesCandidatas = [
+      cliId ? `hubi_carrinho_catalogo_${slugBase}_${cliId}` : null,
+      `hubi_carrinho_catalogo_${slugBase}`,
+      `hubi_carrinho_catalogo_${slugBase}_visitante`
+    ].filter((k): k is string => Boolean(k));
+
+    let melhorLista: ItemCarrinhoPublico[] = [];
+    for (const chave of chavesCandidatas) {
+      try {
+        const salvo = sessionStorage.getItem(chave);
+        if (!salvo) continue;
+        const parsed = JSON.parse(salvo);
+        if (!Array.isArray(parsed) || parsed.length === 0) continue;
+        const temAgendamento = parsed.some((it) => itemCarrinhoPossuiAgendamento(it));
+        const melhorTemAgendamento = melhorLista.some((it) => itemCarrinhoPossuiAgendamento(it));
+        if (
+          (temAgendamento && !melhorTemAgendamento) ||
+          (temAgendamento === melhorTemAgendamento && parsed.length > melhorLista.length)
+        ) {
+          melhorLista = parsed as ItemCarrinhoPublico[];
+        }
+      } catch {
+        // Ignora entrada corrompida no sessionStorage
+      }
+    }
+    return melhorLista;
+  };
+
+  const mesclarCarrinhoSemDuplicidade = (
+    itensRemotos: ItemCarrinhoPublico[],
+    itensLocais: ItemCarrinhoPublico[]
+  ): ItemCarrinhoPublico[] => {
+    const agendadosPorChave = new Map<string, ItemCarrinhoPublico[]>();
+    const crusLocaisPorChave = new Map<string, ItemCarrinhoPublico>();
+
+    for (const it of itensLocais) {
+      const chave = obterChaveProdutoVariacaoCarrinho(it);
+      if (chave === '::') continue;
+      if (itemCarrinhoPossuiAgendamento(it)) {
+        const lista = agendadosPorChave.get(chave) || [];
+        const jaExisteMesmoId = lista.some((x) => x.id === it.id);
+        if (!jaExisteMesmoId) {
+          lista.push(it);
+          agendadosPorChave.set(chave, lista);
+        }
+      } else if (!crusLocaisPorChave.has(chave)) {
+        crusLocaisPorChave.set(chave, it);
+      }
+    }
+
+    const resultado: ItemCarrinhoPublico[] = [];
+    const chavesEmitidas = new Set<string>();
+
+    // Percorre na ordem do banco, SUBSTITUINDO qualquer item remoto cru (1 un) pelo agendado (1 vaga) no mesmo lugar
+    for (const itDb of itensRemotos) {
+      const chaveDb = obterChaveProdutoVariacaoCarrinho(itDb);
+      if (chaveDb === '::' || chavesEmitidas.has(chaveDb)) continue;
+      chavesEmitidas.add(chaveDb);
+
+      const agendados = agendadosPorChave.get(chaveDb);
+      if (agendados && agendados.length > 0) {
+        resultado.push(...agendados);
+        continue;
+      }
+
+      const localCru = crusLocaisPorChave.get(chaveDb);
+      if (localCru) {
+        resultado.push(localCru);
+        continue;
+      }
+
+      resultado.push(itDb);
+    }
+
+    // Acrescenta apenas itens locais que ainda não constavam no banco (sem duplicar agendados nem crus)
+    for (const it of itensLocais) {
+      const chave = obterChaveProdutoVariacaoCarrinho(it);
+      if (chave === '::' || chavesEmitidas.has(chave)) continue;
+      chavesEmitidas.add(chave);
+
+      const agendados = agendadosPorChave.get(chave);
+      if (agendados && agendados.length > 0) {
+        resultado.push(...agendados);
+      } else {
+        resultado.push(it);
+      }
+    }
+
+    return resultado;
+  };
 
   // Sincronizar carrinho relacional do cliente autenticado com o Supabase
   useEffect(() => {
@@ -1288,6 +1392,15 @@ export const CatalogoPublico: React.FC = () => {
     async function carregarCarrinhoRemoto() {
       if (!loja?.id || !clienteSelecionado?.id || produtos.length === 0) return;
       if (carrinhoRemotoCarregadoRef.current) return;
+
+      const slugEfetivo =
+        slug ||
+        loja?.slug_catalogo ||
+        (typeof window !== 'undefined'
+          ? window.location.pathname.replace(/\/+$/, '').split('/').pop() || 'default'
+          : 'default');
+      // Leitura síncrona imediata do sessionStorage antes da chamada assíncrona ao Supabase
+      const itensSessionAntesFetch = lerCarrinhoSessionStorageSincrono(slugEfetivo, clienteSelecionado.id);
 
       try {
         const itensSalvos = await ClienteCatalogoService.listarCarrinho(loja.id, clienteSelecionado.id);
@@ -1312,44 +1425,27 @@ export const CatalogoPublico: React.FC = () => {
 
           if (itensReconstruidos.length > 0) {
             setCarrinho((prev) => {
-              if (prev.length === 0) return itensReconstruidos;
-              const chaveProdutoVariacao = (it: ItemCarrinhoPublico) =>
-                `${it.produto.id}::${it.variacao?.id || ''}`;
-
-              // Prioriza e preserva itens locais com dados completos de agendamento (data/hora/profissional)
-              const chavesAgendadasLocais = new Set<string>(
-                prev
-                  .filter((it) => Boolean(it.agendamento))
-                  .map(chaveProdutoVariacao)
-              );
-
-              // Remove também eventual cópia crua (sem agendamento) do mesmo serviço que já tenha ficado no sessionStorage
-              const locaisHigienizados = prev.filter(
-                (it) => Boolean(it.agendamento) || !chavesAgendadasLocais.has(chaveProdutoVariacao(it))
-              );
-
-              const idsLocais = new Set<string>(locaisHigienizados.map((it) => it.id));
-              const resultado: ItemCarrinhoPublico[] = [...locaisHigienizados];
-
-              for (const itDb of itensReconstruidos) {
-                const chaveDb = chaveProdutoVariacao(itDb);
-                if (chavesAgendadasLocais.has(chaveDb)) continue;
-                if (idsLocais.has(itDb.id)) continue;
-                idsLocais.add(itDb.id);
-                resultado.push(itDb);
-              }
-
-              return resultado;
+              const itensSessionAgora = lerCarrinhoSessionStorageSincrono(slugEfetivo, clienteSelecionado.id);
+              const locaisCombinados = [
+                ...prev,
+                ...itensSessionAgora,
+                ...itensSessionAntesFetch
+              ];
+              return mesclarCarrinhoSemDuplicidade(itensReconstruidos, locaisCombinados);
             });
           }
-        } else if (carrinho.length > 0) {
-          // Cliente tinha itens locais antes de carregar remoto: salva no banco
-          const itensFormatados = carrinho.map((item) => ({
-            produto_id: item.produto.id,
-            variacao_id: item.variacao?.id || null,
-            quantidade: item.quantidade
-          }));
-          await ClienteCatalogoService.salvarCarrinho(loja.id, clienteSelecionado.id, itensFormatados);
+        } else {
+          const itensSessionAgora = lerCarrinhoSessionStorageSincrono(slugEfetivo, clienteSelecionado.id);
+          const locaisSemDup = mesclarCarrinhoSemDuplicidade([], [...itensSessionAgora, ...itensSessionAntesFetch]);
+          if (locaisSemDup.length > 0) {
+            setCarrinho((prev) => mesclarCarrinhoSemDuplicidade([], [...prev, ...locaisSemDup]));
+            const itensFormatados = locaisSemDup.map((item) => ({
+              produto_id: item.produto.id,
+              variacao_id: item.variacao?.id || null,
+              quantidade: item.quantidade
+            }));
+            await ClienteCatalogoService.salvarCarrinho(loja.id, clienteSelecionado.id, itensFormatados);
+          }
         }
       } catch (err) {
         console.warn('Erro ao carregar carrinho relacional:', err);
@@ -5281,7 +5377,7 @@ Fico no aguardo da confirmação! ✨`;
                     : null;
 
                   return (
-                    <div key={idx} className="bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2 shadow-2xs">
+                    <div key={item.id || idx} className="bg-slate-50 dark:bg-slate-800/60 p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 space-y-2 shadow-2xs">
                       <div className="flex items-center justify-between gap-3">
                         <div className="flex-1 min-w-0">
                           <h4 className="font-bold text-xs text-slate-900 dark:text-slate-100 truncate">{item.produto.nome}</h4>
