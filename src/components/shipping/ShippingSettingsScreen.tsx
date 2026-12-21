@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
   Truck,
   MapPin,
@@ -135,6 +135,102 @@ export const ShippingSettingsScreen: React.FC = () => {
   const [taxaPadraoDomicilio, setTaxaPadraoDomicilio] = useState<number | string>(0);
   const [abaterTaxaDomicilioAoFechar, setAbaterTaxaDomicilioAoFechar] = useState<boolean>(false);
 
+  const [snapshotInicial, setSnapshotInicial] = useState<string>('');
+
+  const snapshotAtual = useMemo(
+    () =>
+      JSON.stringify({
+        origemCep: origemCep.replace(/\D/g, ''),
+        origemLogradouro: origemLogradouro.trim(),
+        origemNumero: origemNumero.trim(),
+        origemComplemento: origemComplemento.trim(),
+        origemBairro: origemBairro.trim(),
+        origemCidade: origemCidade.trim(),
+        origemUf: origemUf.trim().toUpperCase(),
+        uberAtivo: Boolean(uberAtivo),
+        uberCustomerId: uberCustomerId.trim(),
+        uberClientId: uberClientId.trim(),
+        uberClientSecret: uberClientSecret.trim(),
+        freteProprioAtivo: Boolean(freteProprioAtivo),
+        freteProprioNome: freteProprioNome.trim(),
+        freteProprioTipoCobranca,
+        freteProprioValorPadrao: freteProprioValorPadrao.trim(),
+        freteProprioPrazoEstimado: freteProprioPrazoEstimado.trim(),
+        freteProprioRaioMaximoKm: freteProprioRaioMaximoKm.trim(),
+        melhorEnvioAtivo: Boolean(melhorEnvioAtivo),
+        melhorEnvioToken: melhorEnvioToken.trim(),
+        embalagemPadraoPesoKg: embalagemPadraoPesoKg.trim(),
+        embalagemPadraoAlturaCm: embalagemPadraoAlturaCm.trim(),
+        embalagemPadraoLarguraCm: embalagemPadraoLarguraCm.trim(),
+        embalagemPadraoComprimentoCm: embalagemPadraoComprimentoCm.trim(),
+        limiteDeclaracaoConteudo: limiteDeclaracaoConteudo.trim(),
+        retiradaBalcaoAtiva: Boolean(retiradaBalcaoAtiva),
+        freteGratisAtivo: Boolean(freteGratisAtivo),
+        freteGratisValorMinimo: freteGratisValorMinimo.trim(),
+        taxaPadraoDomicilio: String(taxaPadraoDomicilio ?? '0'),
+        abaterTaxaDomicilioAoFechar: Boolean(abaterTaxaDomicilioAoFechar),
+      }),
+    [
+      origemCep,
+      origemLogradouro,
+      origemNumero,
+      origemComplemento,
+      origemBairro,
+      origemCidade,
+      origemUf,
+      uberAtivo,
+      uberCustomerId,
+      uberClientId,
+      uberClientSecret,
+      freteProprioAtivo,
+      freteProprioNome,
+      freteProprioTipoCobranca,
+      freteProprioValorPadrao,
+      freteProprioPrazoEstimado,
+      freteProprioRaioMaximoKm,
+      melhorEnvioAtivo,
+      melhorEnvioToken,
+      embalagemPadraoPesoKg,
+      embalagemPadraoAlturaCm,
+      embalagemPadraoLarguraCm,
+      embalagemPadraoComprimentoCm,
+      limiteDeclaracaoConteudo,
+      retiradaBalcaoAtiva,
+      freteGratisAtivo,
+      freteGratisValorMinimo,
+      taxaPadraoDomicilio,
+      abaterTaxaDomicilioAoFechar,
+    ]
+  );
+
+  const isDirty = Boolean(!carregando && snapshotInicial && snapshotAtual !== snapshotInicial);
+
+  const isDirtyTransp = useMemo(() => {
+    if (!modalTranspAberto) return false;
+    if (!transpEditando) {
+      return Boolean(transpNome.trim());
+    }
+    return (
+      transpNome.trim() !== (transpEditando.nome || '').trim() ||
+      transpSite.trim() !== (transpEditando.site || '').trim() ||
+      transpUrlRastreio.trim() !== (transpEditando.url_rastreio || '').trim() ||
+      transpContato.trim() !== (transpEditando.pessoa_contato || '').trim() ||
+      transpTelefone.trim() !== (transpEditando.telefone || '').trim() ||
+      transpWhatsapp.trim() !== (transpEditando.whatsapp || '').trim() ||
+      transpObservacoes.trim() !== (transpEditando.observacoes || '').trim()
+    );
+  }, [
+    modalTranspAberto,
+    transpEditando,
+    transpNome,
+    transpSite,
+    transpUrlRastreio,
+    transpContato,
+    transpTelefone,
+    transpWhatsapp,
+    transpObservacoes,
+  ]);
+
   // Carregar configurações
   useEffect(() => {
     let ativo = true;
@@ -239,6 +335,97 @@ export const ShippingSettingsScreen: React.FC = () => {
         if (ativo && loja) {
           setTaxaPadraoDomicilio(Number(loja.taxa_padrao_domicilio ?? 0));
           setAbaterTaxaDomicilioAoFechar(Boolean(loja.abater_taxa_domicilio_ao_fechar));
+        }
+
+        if (ativo) {
+          const snapCfg = config
+            ? {
+                origemCep: (config.origem_cep || '').replace(/\D/g, ''),
+                origemLogradouro: (config.origem_logradouro || '').trim(),
+                origemNumero: (config.origem_numero || '').trim(),
+                origemComplemento: (config.origem_complemento || '').trim(),
+                origemBairro: (config.origem_bairro || '').trim(),
+                origemCidade: (config.origem_cidade || '').trim(),
+                origemUf: (config.origem_uf || '').trim().toUpperCase(),
+                uberAtivo: Boolean(config.uber_ativo),
+                uberCustomerId: (config.uber_customer_id || '').trim(),
+                uberClientId: (config.uber_client_id || '').trim(),
+                uberClientSecret: (config.uber_client_secret || '').trim(),
+                freteProprioAtivo: Boolean((config as any).frete_proprio_ativo),
+                freteProprioNome: ((config as any).frete_proprio_nome || 'Entrega Própria da Loja').trim(),
+                freteProprioTipoCobranca: (config as any).frete_proprio_tipo_cobranca || 'fixo',
+                freteProprioValorPadrao: (
+                  (config as any).frete_proprio_valor_padrao != null
+                    ? String((config as any).frete_proprio_valor_padrao)
+                    : '0.00'
+                ).trim(),
+                freteProprioPrazoEstimado: ((config as any).frete_proprio_prazo_estimado || 'Mesmo dia ou até 24h').trim(),
+                freteProprioRaioMaximoKm: ShippingOrchestrator.resolverRaioMaximoFreteProprioKm(
+                  config,
+                  loja?.configuracoes_extras ?? null
+                ).toFixed(2),
+                melhorEnvioAtivo: Boolean(config.melhor_envio_ativo),
+                melhorEnvioToken: (config.melhor_envio_token || '').trim(),
+                embalagemPadraoPesoKg: (
+                  config.embalagem_padrao_peso_kg != null ? String(config.embalagem_padrao_peso_kg) : '0.3'
+                ).trim(),
+                embalagemPadraoAlturaCm: (
+                  config.embalagem_padrao_altura_cm != null ? String(config.embalagem_padrao_altura_cm) : '4'
+                ).trim(),
+                embalagemPadraoLarguraCm: (
+                  config.embalagem_padrao_largura_cm != null ? String(config.embalagem_padrao_largura_cm) : '12'
+                ).trim(),
+                embalagemPadraoComprimentoCm: (
+                  config.embalagem_padrao_comprimento_cm != null ? String(config.embalagem_padrao_comprimento_cm) : '17'
+                ).trim(),
+                limiteDeclaracaoConteudo: (
+                  config.limite_declaracao_conteudo != null ? String(config.limite_declaracao_conteudo) : '1000.00'
+                ).trim(),
+                retiradaBalcaoAtiva: Boolean(
+                  config.retirada_balcao_ativa ?? config.retirada_loja_ativa ?? config.permite_retirada_loja ?? false
+                ),
+                freteGratisAtivo: Boolean(config.frete_gratis_ativo),
+                freteGratisValorMinimo: (
+                  config.frete_gratis_valor_minimo != null ? String(config.frete_gratis_valor_minimo) : ''
+                ).trim(),
+              }
+            : {
+                origemCep: (loja?.endereco_cep || '').replace(/\D/g, ''),
+                origemLogradouro: (loja?.endereco_logradouro || '').trim(),
+                origemNumero: (loja?.endereco_numero || '').trim(),
+                origemComplemento: (loja?.endereco_complemento || '').trim(),
+                origemBairro: (loja?.endereco_bairro || '').trim(),
+                origemCidade: (loja?.endereco_cidade || '').trim(),
+                origemUf: (loja?.endereco_estado || '').trim().toUpperCase(),
+                uberAtivo: false,
+                uberCustomerId: '',
+                uberClientId: '',
+                uberClientSecret: '',
+                freteProprioAtivo: false,
+                freteProprioNome: 'Entrega Própria da Loja',
+                freteProprioTipoCobranca: 'fixo',
+                freteProprioValorPadrao: '0.00',
+                freteProprioPrazoEstimado: 'Mesmo dia ou até 24h',
+                freteProprioRaioMaximoKm: RAIO_MAXIMO_PADRAO_FRETE_PROPRIO_KM.toFixed(2),
+                melhorEnvioAtivo: false,
+                melhorEnvioToken: '',
+                embalagemPadraoPesoKg: '0.3',
+                embalagemPadraoAlturaCm: '4',
+                embalagemPadraoLarguraCm: '12',
+                embalagemPadraoComprimentoCm: '17',
+                limiteDeclaracaoConteudo: '1000.00',
+                retiradaBalcaoAtiva: true,
+                freteGratisAtivo: false,
+                freteGratisValorMinimo: '',
+              };
+
+          setSnapshotInicial(
+            JSON.stringify({
+              ...snapCfg,
+              taxaPadraoDomicilio: String(Number(loja?.taxa_padrao_domicilio ?? 0)),
+              abaterTaxaDomicilioAoFechar: Boolean(loja?.abater_taxa_domicilio_ao_fechar),
+            })
+          );
         }
       } catch (err: unknown) {
         if (ativo) {
@@ -425,8 +612,8 @@ export const ShippingSettingsScreen: React.FC = () => {
     });
   };
 
-  const handleSalvar = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSalvar = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!loja?.id) return;
 
     setSalvando(true);
@@ -536,6 +723,7 @@ export const ShippingSettingsScreen: React.FC = () => {
         .eq('id', loja.id);
 
       setSucesso(true);
+      setSnapshotInicial(snapshotAtual);
       notificarConfiguracaoSalvaParaOnboarding('frete_entrega');
       setTimeout(() => setSucesso(false), 3000);
     } catch (err: unknown) {
@@ -569,8 +757,8 @@ export const ShippingSettingsScreen: React.FC = () => {
         onClose={() => setModalMelhorEnvioAberto(false)}
       />
 
-      {/* Cabeçalho */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-6">
+      {/* Cabeçalho Fixo */}
+      <div className="sticky top-0 z-20 -mx-6 px-6 py-4 backdrop-blur-md bg-white/95 dark:bg-slate-950/95 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800">
         <div>
           <h1 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-3">
             <Truck className="w-7 h-7 text-emerald-500" />
@@ -583,24 +771,28 @@ export const ShippingSettingsScreen: React.FC = () => {
 
         <button
           type="button"
-          onClick={handleSalvar}
-          disabled={salvando}
-          className="hubi-btn-cta inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-xl font-semibold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 transition-all shadow-md shadow-emerald-600/20 disabled:opacity-50"
+          onClick={() => void handleSalvar()}
+          disabled={!isDirty || salvando}
+          className={`inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl font-bold text-xs border transition-all whitespace-nowrap shrink-0 ${
+            isDirty && !salvando
+              ? 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 shadow-sm active:scale-95 cursor-pointer'
+              : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+          }`}
         >
           {salvando ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              Salvando...
+              <span>Salvando...</span>
             </>
-          ) : sucesso ? (
+          ) : sucesso && !isDirty ? (
             <>
               <Check className="w-4 h-4" />
-              Salvo com Sucesso!
+              <span>Salvar Alterações</span>
             </>
           ) : (
             <>
               <Save className="w-4 h-4" />
-              Salvar Alterações
+              <span>Salvar Alterações</span>
             </>
           )}
         </button>
@@ -1498,51 +1690,46 @@ export const ShippingSettingsScreen: React.FC = () => {
 
 
 
-        {/* Botão de Salvar Inferior */}
-        <div className="flex justify-end pt-4">
-          <button
-            type="submit"
-            disabled={salvando}
-            className="hubi-btn-cta inline-flex items-center justify-center gap-2 px-8 py-3 rounded-xl font-bold text-white bg-emerald-600 hover:bg-emerald-700 active:scale-95 transition-all shadow-lg shadow-emerald-600/25 disabled:opacity-50"
-          >
-            {salvando ? (
-              <>
-                <Loader2 className="w-5 h-5 animate-spin" />
-                Salvando Configurações...
-              </>
-            ) : (
-              <>
-                <Save className="w-5 h-5" />
-                Salvar Todas as Configurações
-              </>
-            )}
-          </button>
-        </div>
       </form>
 
       {/* MODAL DE CADASTRO / EDIÇÃO DE TRANSPORTADORA */}
       {modalTranspAberto && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
           <div className="w-full max-w-lg bg-slate-900 border border-slate-800 rounded-3xl shadow-2xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <div className="w-8 h-8 rounded-lg bg-purple-500/10 text-purple-400 flex items-center justify-center font-bold">
+            <div className="px-6 py-4 border-b border-slate-800 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2 min-w-0">
+                <div className="w-8 h-8 rounded-lg bg-purple-500/10 text-purple-400 flex items-center justify-center font-bold shrink-0">
                   <PackageCheck className="w-4 h-4" />
                 </div>
-                <h3 className="text-base font-bold text-white">
+                <h3 className="text-base font-bold text-white truncate">
                   {transpEditando ? 'Editar Transportadora' : 'Nova Transportadora'}
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={() => setModalTranspAberto(false)}
-                className="hubi-btn-close-x p-1.5 rounded-xl border bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-slate-700 transition cursor-pointer"
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="submit"
+                  form="form-transportadora-shipping"
+                  disabled={salvandoTransp || !transpNome.trim() || !isDirtyTransp}
+                  className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap ${
+                    !salvandoTransp && transpNome.trim() && isDirtyTransp
+                      ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black active:scale-95 cursor-pointer shadow-sm'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                  }`}
+                >
+                  {salvandoTransp ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  <span>{salvandoTransp ? 'Salvando...' : transpEditando ? 'Salvar Alterações' : 'Cadastrar'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModalTranspAberto(false)}
+                  className="hubi-btn-close-x p-1.5 rounded-xl border bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-slate-700 transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
-            <form onSubmit={handleSalvarTransp} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
+            <form id="form-transportadora-shipping" onSubmit={handleSalvarTransp} className="p-6 space-y-4 max-h-[80vh] overflow-y-auto">
               <div>
                 <label className="block text-sm font-semibold text-black dark:text-slate-200 mb-1">
                   Nome da Transportadora <span className="text-rose-500 dark:text-rose-400">*</span>
@@ -1640,21 +1827,13 @@ export const ShippingSettingsScreen: React.FC = () => {
                 />
               </div>
 
-              <div className="pt-3 border-t border-slate-800 flex items-center justify-end gap-2">
+              <div className="pt-3 border-t border-slate-800 flex items-center justify-end">
                 <button
                   type="button"
                   onClick={() => setModalTranspAberto(false)}
                   className="hubi-btn-neutral px-4 py-2 rounded-xl text-xs font-bold text-slate-400 hover:text-white hover:bg-slate-800 transition cursor-pointer"
                 >
                   Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={salvandoTransp || !transpNome.trim()}
-                  className="hubi-btn-cta inline-flex items-center gap-2 px-5 py-2 rounded-xl text-xs font-semibold text-slate-900 bg-emerald-200 hover:bg-emerald-300 border border-emerald-300/60 dark:bg-emerald-600 dark:hover:bg-emerald-500 dark:border-emerald-500 dark:text-white active:scale-95 transition disabled:opacity-50 cursor-pointer shadow-sm"
-                >
-                  {salvandoTransp ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-                  {transpEditando ? 'Salvar Alterações' : 'Cadastrar Transportadora'}
                 </button>
               </div>
             </form>

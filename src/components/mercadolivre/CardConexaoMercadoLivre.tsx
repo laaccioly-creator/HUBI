@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   ShoppingBag,
   ExternalLink,
@@ -11,7 +11,8 @@ import {
   Layers,
   HelpCircle,
   ArrowRight,
-  ClipboardList
+  ClipboardList,
+  Save
 } from 'lucide-react';
 import { mercadoLivreService, MarketplaceContaLoja } from '../../services/mercadoLivreService';
 import { mercadoLivrePublicacaoMassaService } from '../../services/mercadoLivrePublicacaoMassaService';
@@ -39,6 +40,20 @@ export const CardConexaoMercadoLivre: React.FC<CardConexaoMercadoLivreProps> = (
   const [importarPedidos, setImportarPedidos] = useState<boolean>(true);
   const [comissaoPercentual, setComissaoPercentual] = useState<number>(16.0);
   const [taxaFixa, setTaxaFixa] = useState<number>(6.0);
+  const [snapshotInicial, setSnapshotInicial] = useState<string>('');
+
+  const snapshotAtual = useMemo(
+    () =>
+      JSON.stringify({
+        syncEstoque,
+        importarPedidos,
+        comissaoPercentual: Number(comissaoPercentual || 0),
+        taxaFixa: Number(taxaFixa || 0),
+      }),
+    [syncEstoque, importarPedidos, comissaoPercentual, taxaFixa]
+  );
+
+  const isDirty = Boolean(conta && snapshotInicial && snapshotAtual !== snapshotInicial);
 
   const carregarDadosConta = async () => {
     if (!lojaId) return;
@@ -47,10 +62,24 @@ export const CardConexaoMercadoLivre: React.FC<CardConexaoMercadoLivreProps> = (
       const dadosConta = await mercadoLivreService.obterConta(lojaId);
       setConta(dadosConta);
       if (dadosConta) {
-        setSyncEstoque(dadosConta.sincronizar_estoque_automatico);
-        setImportarPedidos(dadosConta.importar_pedidos_automatico);
-        setComissaoPercentual(dadosConta.taxa_comissao_padrao_percentual || 16.0);
-        setTaxaFixa(dadosConta.taxa_fixa_padrao || 6.0);
+        const syncInicial = dadosConta.sincronizar_estoque_automatico;
+        const impInicial = dadosConta.importar_pedidos_automatico;
+        const comInicial = dadosConta.taxa_comissao_padrao_percentual || 16.0;
+        const taxaInicial = dadosConta.taxa_fixa_padrao || 6.0;
+        setSyncEstoque(syncInicial);
+        setImportarPedidos(impInicial);
+        setComissaoPercentual(comInicial);
+        setTaxaFixa(taxaInicial);
+        setSnapshotInicial(
+          JSON.stringify({
+            syncEstoque: syncInicial,
+            importarPedidos: impInicial,
+            comissaoPercentual: Number(comInicial || 0),
+            taxaFixa: Number(taxaInicial || 0),
+          })
+        );
+      } else {
+        setSnapshotInicial('');
       }
     } catch (e: any) {
       console.error('[CardConexaoMercadoLivre] Erro ao carregar conta:', e);
@@ -236,6 +265,30 @@ export const CardConexaoMercadoLivre: React.FC<CardConexaoMercadoLivreProps> = (
 
         {/* BOTÃO PRINCIPAL DE AÇÃO */}
         <div className="flex items-center gap-2 flex-wrap self-start sm:self-auto">
+          {!carregando && conta && (
+            <button
+              type="button"
+              onClick={handleSalvarPreferencias}
+              disabled={!isDirty || salvandoConfig}
+              className={`px-3.5 py-1.5 rounded-xl font-black text-xs flex items-center gap-1.5 border transition ${
+                !isDirty || salvandoConfig
+                  ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                  : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 shadow-sm cursor-pointer'
+              }`}
+            >
+              {salvandoConfig ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Salvar Alterações</span>
+                </>
+              )}
+            </button>
+          )}
           {!carregando && (
             <button
               type="button"
@@ -400,27 +453,7 @@ export const CardConexaoMercadoLivre: React.FC<CardConexaoMercadoLivreProps> = (
             </div>
           </div>
 
-          {/* Botão de Salvar Preferências */}
-          <div className="flex justify-end pt-1">
-            <button
-              type="button"
-              onClick={handleSalvarPreferencias}
-              disabled={salvandoConfig}
-              className="hubi-btn-cta px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs flex items-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-50"
-            >
-              {salvandoConfig ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Salvando...</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Salvar Preferências Mercado Livre</span>
-                </>
-              )}
-            </button>
-          </div>
+
         </div>
       )}
 

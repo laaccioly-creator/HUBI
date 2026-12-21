@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   X,
   MapPin,
@@ -6,7 +6,8 @@ import {
   Navigation,
   Loader2,
   AlertCircle,
-  CheckCircle2
+  CheckCircle2,
+  Save
 } from 'lucide-react';
 import { Cliente } from '../../types';
 import { ClienteEndereco } from '../../types/shipping';
@@ -76,6 +77,24 @@ export const ModalAtualizarEnderecoCliente: React.FC<ModalAtualizarEnderecoClien
   const [carregandoGeoloc, setCarregandoGeoloc] = useState<boolean>(false);
   const [salvando, setSalvando] = useState<boolean>(false);
   const [erroMsg, setErroMsg] = useState<string | null>(null);
+  const [snapshotInicial, setSnapshotInicial] = useState<string>('');
+  const [precisaCapturarSnapshot, setPrecisaCapturarSnapshot] = useState<boolean>(false);
+
+  const snapshotAtual = useMemo(
+    () =>
+      JSON.stringify({
+        cep,
+        rua,
+        numero,
+        complemento,
+        bairro,
+        cidade,
+        estado,
+      }),
+    [cep, rua, numero, complemento, bairro, cidade, estado]
+  );
+
+  const isDirty = Boolean(snapshotInicial && snapshotAtual !== snapshotInicial);
 
   useEffect(() => {
     if (aberto && cliente) {
@@ -89,8 +108,19 @@ export const ModalAtualizarEnderecoCliente: React.FC<ModalAtualizarEnderecoClien
       setLatitude(null);
       setLongitude(null);
       setErroMsg(null);
+      setPrecisaCapturarSnapshot(true);
+    } else if (!aberto) {
+      setSnapshotInicial('');
+      setPrecisaCapturarSnapshot(false);
     }
   }, [aberto, cliente]);
+
+  useEffect(() => {
+    if (precisaCapturarSnapshot) {
+      setSnapshotInicial(snapshotAtual);
+      setPrecisaCapturarSnapshot(false);
+    }
+  }, [precisaCapturarSnapshot, snapshotAtual]);
 
   if (!aberto) return null;
 
@@ -319,21 +349,45 @@ export const ModalAtualizarEnderecoCliente: React.FC<ModalAtualizarEnderecoClien
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onFechar}
-            className={`w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer ${
-              isDark
-                ? 'bg-[#000000] border border-slate-700 text-slate-200 hover:bg-slate-900'
-                : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
-            }`}
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="submit"
+              form="form-atualizar-endereco-cliente"
+              disabled={!isDirty || salvando}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition ${
+                !isDirty || salvando
+                  ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                  : 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-xs cursor-pointer'
+              }`}
+            >
+              {salvando ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Salvar Alterações</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onFechar}
+              className={`w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer ${
+                isDark
+                  ? 'bg-[#000000] border border-slate-700 text-slate-200 hover:bg-slate-900'
+                  : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
+              }`}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Formulário */}
-        <form onSubmit={handleSalvar} className="space-y-4 overflow-y-auto flex-1 pr-1">
+        <form id="form-atualizar-endereco-cliente" onSubmit={handleSalvar} className="space-y-4 overflow-y-auto flex-1 pr-1">
           {erroMsg && (
             <div className="p-3 rounded-xl bg-rose-950/40 border border-rose-500/30 text-rose-300 text-xs flex items-center gap-2">
               <AlertCircle className="w-4 h-4 shrink-0" />
@@ -507,28 +561,7 @@ export const ModalAtualizarEnderecoCliente: React.FC<ModalAtualizarEnderecoClien
                   : 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black font-semibold'
               }`}
             >
-              Cancelar
-            </button>
-            <button
-              type="submit"
-              disabled={salvando}
-              className={`px-5 py-2.5 rounded-xl text-xs flex items-center gap-2 shadow-xs transition cursor-pointer active:scale-95 disabled:opacity-50 ${
-                isDark
-                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-500 font-bold'
-                  : 'bg-emerald-300 hover:bg-emerald-400 border border-emerald-400 text-black font-bold'
-              }`}
-            >
-              {salvando ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Salvando...</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-3.5 h-3.5" />
-                  <span>Confirmar</span>
-                </>
-              )}
+              Fechar
             </button>
           </div>
         </form>

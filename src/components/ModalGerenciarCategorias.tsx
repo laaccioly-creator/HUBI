@@ -114,6 +114,38 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
   >(null);
   const [salvando, setSalvando] = useState(false);
   const [categoriaEditando, setCategoriaEditando] = useState<Categoria | null>(null);
+  const [snapshotInicial, setSnapshotInicial] = useState<string>('');
+
+  const snapshotAtual = useMemo(
+    () =>
+      JSON.stringify({
+        editId: categoriaEditando?.id || null,
+        paiId: categoriaPaiSelecionadaId || '',
+        nome: novoNome.trim(),
+        img: imagemUrlPai || null,
+        inputSub: inputSubcategoria.trim(),
+        subs: subcategoriasForm.map((s) => ({
+          id: s.id || null,
+          nome: s.nome.trim(),
+          img: s.imagem_url || null,
+          vinc: Boolean(s.existenteVinculada),
+        })),
+        rem: idsSubcategoriasRemovidas,
+        vincId: categoriaParaVincularId,
+      }),
+    [
+      categoriaEditando?.id,
+      categoriaPaiSelecionadaId,
+      novoNome,
+      imagemUrlPai,
+      inputSubcategoria,
+      subcategoriasForm,
+      idsSubcategoriasRemovidas,
+      categoriaParaVincularId,
+    ]
+  );
+
+  const isDirty = Boolean(snapshotInicial && snapshotAtual !== snapshotInicial);
   const [excluindoId, setExcluindoId] = useState<string | null>(null);
   const [erroMsg, setErroMsg] = useState<string | null>(null);
   const [contagemProdutosPorCat, setContagemProdutosPorCat] = useState<Record<string, number>>({});
@@ -289,7 +321,36 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
     setCategoriaParaVincularId('');
     setModalFotoInternetAlvo(null);
     setErroMsg(null);
+    setSnapshotInicial(
+      JSON.stringify({
+        editId: null,
+        paiId: '',
+        nome: '',
+        img: null,
+        inputSub: '',
+        subs: [],
+        rem: [],
+        vincId: '',
+      })
+    );
   };
+
+  useEffect(() => {
+    if (isOpen) {
+      setSnapshotInicial(
+        JSON.stringify({
+          editId: null,
+          paiId: '',
+          nome: '',
+          img: null,
+          inputSub: '',
+          subs: [],
+          rem: [],
+          vincId: '',
+        })
+      );
+    }
+  }, [isOpen]);
 
   const handleFecharModal = () => {
     cancelarEdicao();
@@ -370,6 +431,23 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
     }));
     setSubcategoriasForm(filhas);
     setErroMsg(null);
+    setSnapshotInicial(
+      JSON.stringify({
+        editId: catAlvo.id,
+        paiId: paiId || '',
+        nome: (catAlvo.nome || '').trim(),
+        img: catAlvo.imagem_url || null,
+        inputSub: '',
+        subs: filhas.map((s) => ({
+          id: s.id || null,
+          nome: s.nome.trim(),
+          img: s.imagem_url || null,
+          vinc: false,
+        })),
+        rem: [],
+        vincId: '',
+      })
+    );
     if (focarGrupos) {
       window.setTimeout(() => {
         inputGruposRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
@@ -390,6 +468,18 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
     setIdsSubcategoriasRemovidas([]);
     setCategoriaParaVincularId('');
     setErroMsg(null);
+    setSnapshotInicial(
+      JSON.stringify({
+        editId: null,
+        paiId: catPai.id,
+        nome: '',
+        img: null,
+        inputSub: '',
+        subs: [],
+        rem: [],
+        vincId: '',
+      })
+    );
     formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
@@ -403,6 +493,18 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
     setIdsSubcategoriasRemovidas([]);
     setCategoriaParaVincularId('');
     setErroMsg(null);
+    setSnapshotInicial(
+      JSON.stringify({
+        editId: null,
+        paiId: subcategoria.id,
+        nome: '',
+        img: null,
+        inputSub: '',
+        subs: [],
+        rem: [],
+        vincId: '',
+      })
+    );
     formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
 
@@ -822,23 +924,55 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
     <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in">
       <div className="bg-slate-100 dark:bg-[#08131A] border-2 border-slate-300 dark:border-slate-400 rounded-2xl w-full max-w-4xl p-5 sm:p-6 space-y-4 shadow-2xl text-black dark:text-white max-h-[92vh] flex flex-col">
         {/* Header */}
-        <div className="flex items-center justify-between border-b border-slate-300 dark:border-slate-700 pb-3 shrink-0">
-          <div className="flex items-center gap-2.5 text-emerald-600 dark:text-emerald-400">
-            <FolderPlus className="w-5 h-5" />
-            <h3 className="font-extrabold text-base text-black dark:text-white">
+        <div className="flex items-center justify-between gap-3 border-b border-slate-300 dark:border-slate-700 pb-3 shrink-0">
+          <div className="flex items-center gap-2.5 text-emerald-600 dark:text-emerald-400 min-w-0">
+            <FolderPlus className="w-5 h-5 shrink-0" />
+            <h3 className="font-extrabold text-base text-black dark:text-white truncate">
               Gerenciar Categorias, Subcategorias e Grupos
             </h3>
           </div>
-          <button
-            type="button"
-            onClick={handleFecharModal}
-            className={`hubi-btn-close-x p-1.5 rounded-xl border transition cursor-pointer ${
-              isDark ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-slate-700' : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
-            }`}
-            title="Fechar"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="submit"
+              form="form-gerenciar-categorias"
+              disabled={!isDirty || salvando || Boolean(uploadingFotoAlvo) || !novoNome.trim()}
+              className={`px-3.5 py-1.5 rounded-xl font-bold text-xs flex items-center gap-1.5 border transition whitespace-nowrap ${
+                isDirty && !salvando && !uploadingFotoAlvo && novoNome.trim()
+                  ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+              }`}
+            >
+              {salvando ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>
+                    {categoriaEditando
+                      ? 'Salvar Alterações'
+                      : nivelAtualForm === 3
+                      ? 'Salvar Grupo(s)'
+                      : nivelAtualForm === 2
+                      ? 'Salvar Subcategoria'
+                      : 'Salvar Categoria'}
+                  </span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleFecharModal}
+              className={`hubi-btn-close-x p-1.5 rounded-xl border transition cursor-pointer ${
+                isDark ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-slate-700' : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+              }`}
+              title="Fechar"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {erroMsg && (
@@ -851,6 +985,7 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
         <div className="overflow-y-auto flex-1 space-y-5 pr-0.5">
           {/* Formulário Contextual (Nível 1, Nível 2 ou Nível 3 — sem dropdown confuso) */}
           <form
+            id="form-gerenciar-categorias"
             ref={formRef}
             onSubmit={handleSalvarFormularioCategoria}
             className="space-y-3 bg-white dark:bg-[#050C10] border-2 border-slate-300 dark:border-slate-700 rounded-2xl p-4"
@@ -1233,27 +1368,6 @@ export const ModalGerenciarCategorias: React.FC<ModalGerenciarCategoriasProps> =
               )}
             </div>
             )}
-
-            <button
-              type="submit"
-              disabled={salvando || Boolean(uploadingFotoAlvo) || !novoNome.trim()}
-              className="hubi-btn-cta w-full py-2.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 active:bg-emerald-500 text-black font-extrabold text-xs shadow-sm flex items-center justify-center gap-1.5 transition disabled:opacity-50 cursor-pointer border border-emerald-400"
-            >
-              {salvando ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <Check className="w-4 h-4" />
-              )}
-              <span>
-                {categoriaEditando
-                  ? 'Salvar Alterações'
-                  : nivelAtualForm === 3
-                  ? 'Salvar Grupo(s)'
-                  : nivelAtualForm === 2
-                  ? 'Salvar Subcategoria'
-                  : 'Salvar Categoria'}
-              </span>
-            </button>
           </form>
 
           {/* Lista em Blocos Horizontais por Categoria Raiz + Cards Visuais */}

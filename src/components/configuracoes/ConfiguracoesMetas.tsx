@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   Target,
   DollarSign,
@@ -69,6 +69,52 @@ export const ConfiguracoesMetas: React.FC<ConfiguracoesMetasProps> = ({
   const [carregando, setCarregando] = useState<boolean>(true);
   const [salvando, setSalvando] = useState<boolean>(false);
   const [mensagemSucesso, setMensagemSucesso] = useState<string | null>(null);
+  const [snapshotInicial, setSnapshotInicial] = useState<string>('');
+
+  const normalizarSnapshotMetas = (
+    fat: string | number,
+    ped: string | number,
+    lucro: string | number,
+    ticket: string | number,
+    desp: string | number,
+    inad: string | number,
+    rup: string | number
+  ) =>
+    JSON.stringify({
+      fat: Math.max(0, parseFloat(String(fat)) || 0),
+      ped: Math.max(0, Math.round(parseFloat(String(ped)) || 0)),
+      lucro: Math.max(0, parseFloat(String(lucro)) || 0),
+      ticket: Math.max(0, parseFloat(String(ticket)) || 0),
+      desp: Math.max(0, parseFloat(String(desp)) || 0),
+      inad: Math.min(100, Math.max(0, parseFloat(String(inad)) || 0)),
+      rup: Math.min(1000, Math.max(0, Math.round(parseFloat(String(rup)) || 0))),
+    });
+
+  const snapshotAtual = useMemo(
+    () =>
+      normalizarSnapshotMetas(
+        metaFaturamento,
+        metaPedidos,
+        metaLucroLiquido,
+        metaTicketMedio,
+        metaDespesasMaximas,
+        metaInadimplenciaMaxima,
+        metaSaudeEstoqueRuptura
+      ),
+    [
+      metaFaturamento,
+      metaPedidos,
+      metaLucroLiquido,
+      metaTicketMedio,
+      metaDespesasMaximas,
+      metaInadimplenciaMaxima,
+      metaSaudeEstoqueRuptura,
+    ]
+  );
+
+  const isDirty = Boolean(
+    !carregando && snapshotInicial && snapshotAtual !== snapshotInicial
+  );
 
   // Carrega as metas atuais da loja
   useEffect(() => {
@@ -84,18 +130,37 @@ export const ConfiguracoesMetas: React.FC<ConfiguracoesMetasProps> = ({
         setCarregando(true);
         const dados = await dashboardService.obterMetasLoja(idLojaAlvo);
         if (ativo && dados) {
-          setMetaFaturamento(Number(dados.meta_faturamento ?? METAS_PADRAO_LOJA.meta_faturamento));
-          setMetaPedidos(Number(dados.meta_pedidos ?? METAS_PADRAO_LOJA.meta_pedidos));
-          setMetaLucroLiquido(Number(dados.meta_lucro_liquido ?? METAS_PADRAO_LOJA.meta_lucro_liquido));
-          setMetaTicketMedio(Number(dados.meta_ticket_medio ?? METAS_PADRAO_LOJA.meta_ticket_medio));
-          setMetaDespesasMaximas(Number(dados.meta_despesas_maximas ?? dados.meta_despesas ?? METAS_PADRAO_LOJA.meta_despesas_maximas ?? 0));
-          setMetaInadimplenciaMaxima(Number(dados.meta_inadimplencia_maxima ?? METAS_PADRAO_LOJA.meta_inadimplencia_maxima));
+          const vFat = Number(dados.meta_faturamento ?? METAS_PADRAO_LOJA.meta_faturamento);
+          const vPed = Number(dados.meta_pedidos ?? METAS_PADRAO_LOJA.meta_pedidos);
+          const vLucro = Number(dados.meta_lucro_liquido ?? METAS_PADRAO_LOJA.meta_lucro_liquido);
+          const vTicket = Number(dados.meta_ticket_medio ?? METAS_PADRAO_LOJA.meta_ticket_medio);
+          const vDesp = Number(dados.meta_despesas_maximas ?? dados.meta_despesas ?? METAS_PADRAO_LOJA.meta_despesas_maximas ?? 0);
+          const vInad = Number(dados.meta_inadimplencia_maxima ?? METAS_PADRAO_LOJA.meta_inadimplencia_maxima);
           const rupturaCarregada = Number(
             dados.meta_saude_estoque_max_ruptura !== undefined && dados.meta_saude_estoque_max_ruptura !== null
               ? dados.meta_saude_estoque_max_ruptura
               : (dados.meta_giro_estoque !== undefined ? dados.meta_giro_estoque : 0)
           );
+          setMetaFaturamento(vFat);
+          setMetaPedidos(vPed);
+          setMetaLucroLiquido(vLucro);
+          setMetaTicketMedio(vTicket);
+          setMetaDespesasMaximas(vDesp);
+          setMetaInadimplenciaMaxima(vInad);
           setMetaSaudeEstoqueRuptura(rupturaCarregada);
+          setSnapshotInicial(normalizarSnapshotMetas(vFat, vPed, vLucro, vTicket, vDesp, vInad, rupturaCarregada));
+        } else if (ativo) {
+          setSnapshotInicial(
+            normalizarSnapshotMetas(
+              METAS_PADRAO_LOJA.meta_faturamento,
+              METAS_PADRAO_LOJA.meta_pedidos,
+              METAS_PADRAO_LOJA.meta_lucro_liquido,
+              METAS_PADRAO_LOJA.meta_ticket_medio,
+              METAS_PADRAO_LOJA.meta_despesas_maximas ?? 0,
+              METAS_PADRAO_LOJA.meta_inadimplencia_maxima,
+              METAS_PADRAO_LOJA.meta_saude_estoque_max_ruptura ?? 0
+            )
+          );
         }
       } catch (err) {
         console.error('[ConfiguracoesMetas] Erro ao carregar metas:', err);
@@ -169,13 +234,26 @@ export const ConfiguracoesMetas: React.FC<ConfiguracoesMetasProps> = ({
       setTimeout(() => setMensagemSucesso(null), 3500);
 
       // Normaliza estados locais para os valores numéricos salvos
+      const vDespSalvo = resultado.meta_despesas_maximas ?? numDespesas;
+      const vRupSalvo = resultado.meta_saude_estoque_max_ruptura ?? numRuptura;
       setMetaFaturamento(resultado.meta_faturamento);
       setMetaPedidos(resultado.meta_pedidos);
       setMetaLucroLiquido(resultado.meta_lucro_liquido);
       setMetaTicketMedio(resultado.meta_ticket_medio);
-      setMetaDespesasMaximas(resultado.meta_despesas_maximas ?? numDespesas);
+      setMetaDespesasMaximas(vDespSalvo);
       setMetaInadimplenciaMaxima(resultado.meta_inadimplencia_maxima);
-      setMetaSaudeEstoqueRuptura(resultado.meta_saude_estoque_max_ruptura ?? numRuptura);
+      setMetaSaudeEstoqueRuptura(vRupSalvo);
+      setSnapshotInicial(
+        normalizarSnapshotMetas(
+          resultado.meta_faturamento,
+          resultado.meta_pedidos,
+          resultado.meta_lucro_liquido,
+          resultado.meta_ticket_medio,
+          vDespSalvo,
+          resultado.meta_inadimplencia_maxima,
+          vRupSalvo
+        )
+      );
 
       if (onSucessoSalvar) {
         onSucessoSalvar(resultado);
@@ -618,35 +696,35 @@ export const ConfiguracoesMetas: React.FC<ConfiguracoesMetasProps> = ({
               Fechar
             </button>
           )}
-
-          {podeEditar && (
-            <button
-              type="button"
-              disabled={salvando || carregando}
-              onClick={handleSalvar}
-              className={`w-full sm:w-auto px-6 py-2.5 rounded-xl text-xs active:scale-95 transition flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 ${
-                isDark
-                  ? 'bg-emerald-600 hover:bg-emerald-500 text-white font-black border border-emerald-500 shadow-md shadow-emerald-500/20'
-                  : 'bg-emerald-300 hover:bg-emerald-400 text-black font-bold border border-emerald-400 shadow-xs'
-              }`}
-            >
-              {salvando ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Salvando...</span>
-                </>
-              ) : (
-                <>
-                  <Save className="w-4 h-4" />
-                  <span>Salvar Metas</span>
-                </>
-              )}
-            </button>
-          )}
         </div>
       </div>
     </div>
   );
+
+  const botaoSalvarTopo = podeEditar ? (
+    <button
+      type="button"
+      disabled={!isDirty || salvando || carregando}
+      onClick={handleSalvar}
+      className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-2 border transition whitespace-nowrap shrink-0 ${
+        isDirty && !salvando && !carregando
+          ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+          : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+      }`}
+    >
+      {salvando ? (
+        <>
+          <Loader2 className="w-4 h-4 animate-spin" />
+          <span>Salvando...</span>
+        </>
+      ) : (
+        <>
+          <Save className="w-4 h-4" />
+          <span>Salvar Alterações</span>
+        </>
+      )}
+    </button>
+  ) : null;
 
   // Se renderizado como Modal Flutuante
   if (isModal) {
@@ -658,35 +736,38 @@ export const ConfiguracoesMetas: React.FC<ConfiguracoesMetasProps> = ({
             : 'bg-white border-2 border-slate-300 text-black'
         }`}>
           {/* Header do Modal */}
-          <div className={`p-4 border-b flex items-center justify-between shrink-0 ${
+          <div className={`p-4 border-b flex items-center justify-between gap-3 shrink-0 ${
             isDark ? 'bg-[#000000] border-slate-800' : 'bg-slate-50 border-slate-200'
           }`}>
-            <div className="flex items-center gap-2.5">
-              <div className={`w-9 h-9 rounded-xl flex items-center justify-center ${
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
                 isDark ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-emerald-50 text-emerald-600 border border-emerald-200'
               }`}>
                 <Target className="w-5 h-5" />
               </div>
-              <div>
+              <div className="min-w-0">
                 <h3 className={`font-black text-sm ${isDark ? 'text-white' : 'text-black'}`}>Configurar Metas da Loja</h3>
-                <p className={`text-sm leading-relaxed font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>Parâmetros executivos mensais para os velocímetros F1</p>
+                <p className={`text-sm leading-relaxed font-medium truncate ${isDark ? 'text-slate-300' : 'text-black'}`}>Parâmetros executivos mensais para os velocímetros F1</p>
               </div>
             </div>
 
-            {onClose && (
-              <button
-                type="button"
-                onClick={onClose}
-                className={`p-1.5 rounded-xl transition cursor-pointer ${
-                  isDark
-                    ? 'text-slate-400 hover:text-white hover:bg-slate-800'
-                    : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
-                }`}
-                title="Fechar (Esc)"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            )}
+            <div className="flex items-center gap-2 shrink-0">
+              {botaoSalvarTopo}
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className={`p-1.5 rounded-xl transition cursor-pointer ${
+                    isDark
+                      ? 'text-slate-400 hover:text-white hover:bg-slate-800'
+                      : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
+                  }`}
+                  title="Fechar (Esc)"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </div>
 
           <div className={`flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 custom-scrollbar ${
@@ -706,15 +787,15 @@ export const ConfiguracoesMetas: React.FC<ConfiguracoesMetasProps> = ({
         ? 'bg-[#000000] border border-slate-700 text-white'
         : 'bg-white border-2 border-slate-300 text-black'
     }`}>
-      <div className={`flex items-center justify-between border-b pb-4 ${
-        isDark ? 'border-slate-800' : 'border-slate-200'
+      <div className={`sticky top-0 z-10 backdrop-blur-md flex items-center justify-between gap-3 border-b py-3 -mx-5 px-5 sm:-mx-6 sm:px-6 rounded-t-3xl ${
+        isDark ? 'bg-[#000000]/95 border-slate-800' : 'bg-white/95 border-slate-200'
       }`}>
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           {onVoltar && (
             <button
               type="button"
               onClick={onVoltar}
-              className={`p-2 rounded-xl transition cursor-pointer ${
+              className={`p-2 rounded-xl transition cursor-pointer shrink-0 ${
                 isDark
                   ? 'bg-[#000000] hover:bg-slate-800 text-white border border-slate-700'
                   : 'bg-white hover:bg-slate-100 text-black border-2 border-slate-300'
@@ -724,11 +805,11 @@ export const ConfiguracoesMetas: React.FC<ConfiguracoesMetasProps> = ({
               <ArrowLeft className="w-4 h-4" />
             </button>
           )}
-          <div>
+          <div className="min-w-0">
             <h2 className={`font-black text-base sm:text-lg flex items-center gap-2 ${
               isDark ? 'text-white' : 'text-black'
             }`}>
-              <Target className="w-5 h-5 text-emerald-500" />
+              <Target className="w-5 h-5 text-emerald-500 shrink-0" />
               <span>Metas da Loja (Cockpit Executivo)</span>
             </h2>
             <p className={`text-sm leading-relaxed mt-0.5 font-medium ${
@@ -738,6 +819,8 @@ export const ConfiguracoesMetas: React.FC<ConfiguracoesMetasProps> = ({
             </p>
           </div>
         </div>
+
+        {botaoSalvarTopo}
       </div>
 
       {conteudoFormulario}

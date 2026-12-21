@@ -1,11 +1,12 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   X,
   ArrowLeft,
   Store,
   HelpCircle,
   Check,
-  Loader2
+  Loader2,
+  Save
 } from 'lucide-react';
 import { Loja } from '../types';
 import { supabase } from '../lib/supabase';
@@ -34,11 +35,29 @@ export const ModalConfigurarRecibo: React.FC<ModalConfigurarReciboProps> = ({
   const [textoCabecalho, setTextoCabecalho] = useState<string>('');
   const [textoRodape, setTextoRodape] = useState<string>('');
   const [logoUrl, setLogoUrl] = useState<string>('');
+  const [snapshotInicial, setSnapshotInicial] = useState<string>('');
+
+  const snapshotAtual = useMemo(
+    () =>
+      JSON.stringify({
+        nomeLoja: nomeLoja.trim(),
+        telefone: telefone.trim(),
+        complemento: complemento.trim(),
+        textoCabecalho: textoCabecalho.trim(),
+        textoRodape: textoRodape.trim(),
+        logoUrl: logoUrl.trim(),
+      }),
+    [nomeLoja, telefone, complemento, textoCabecalho, textoRodape, logoUrl]
+  );
+
+  const isDirty = Boolean(snapshotInicial && snapshotAtual !== snapshotInicial);
 
   useEffect(() => {
-    if (loja) {
-      setNomeLoja(loja.nome_fantasia || loja.razao_social || '');
-      setTelefone(loja.whatsapp || loja.telefone || '');
+    if (loja && aberto) {
+      const initNome = loja.nome_fantasia || loja.razao_social || '';
+      const initTel = loja.whatsapp || loja.telefone || '';
+      setNomeLoja(initNome);
+      setTelefone(initTel);
       const endFormatado = [
         loja.endereco_logradouro,
         loja.endereco_numero,
@@ -46,13 +65,27 @@ export const ModalConfigurarRecibo: React.FC<ModalConfigurarReciboProps> = ({
         loja.endereco_cidade
       ].filter(Boolean).join(', ');
       setEndereco(endFormatado);
-      setLogoUrl(loja.url_logo || (loja as any).logo_url || '');
+      const initLogo = loja.url_logo || (loja as any).logo_url || '';
+      setLogoUrl(initLogo);
 
       const extras = (loja as any).configuracoes_extras || {};
       const configRecibo = extras.recibo || {};
-      setComplemento(configRecibo.complemento || '');
-      setTextoCabecalho(configRecibo.textoCabecalho || '');
-      setTextoRodape(configRecibo.textoRodape || 'Agradecemos a preferência! Volte sempre.');
+      const initComp = configRecibo.complemento || '';
+      const initCab = configRecibo.textoCabecalho || '';
+      const initRod = configRecibo.textoRodape || 'Agradecemos a preferência! Volte sempre.';
+      setComplemento(initComp);
+      setTextoCabecalho(initCab);
+      setTextoRodape(initRod);
+      setSnapshotInicial(
+        JSON.stringify({
+          nomeLoja: initNome.trim(),
+          telefone: initTel.trim(),
+          complemento: initComp.trim(),
+          textoCabecalho: initCab.trim(),
+          textoRodape: initRod.trim(),
+          logoUrl: initLogo.trim(),
+        })
+      );
     }
   }, [loja, aberto]);
 
@@ -89,6 +122,7 @@ export const ModalConfigurarRecibo: React.FC<ModalConfigurarReciboProps> = ({
 
       if (error) throw error;
 
+      setSnapshotInicial(snapshotAtual);
       setSucesso(true);
       setTimeout(() => {
         setSucesso(false);
@@ -106,25 +140,53 @@ export const ModalConfigurarRecibo: React.FC<ModalConfigurarReciboProps> = ({
     <div className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex justify-end animate-in fade-in">
       <div className="w-full max-w-lg bg-white md:bg-slate-900 border-l border-slate-200 md:border-slate-800 h-full flex flex-col shadow-2xl animate-in slide-in-from-right duration-200 text-slate-800 md:text-slate-100">
         {/* HEADER DA GAVETA (TELA010) */}
-        <div className="p-4 border-b border-slate-200 md:border-slate-800 flex items-center justify-between bg-white md:bg-slate-950/80">
-          <div className="flex items-center gap-2">
+        <div className="p-4 border-b border-slate-200 md:border-slate-800 flex items-center justify-between gap-3 bg-white md:bg-slate-950/80 shrink-0">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 md:hover:text-white hover:bg-slate-100 md:hover:bg-slate-800 transition cursor-pointer shrink-0"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+            <h2 className="text-base font-bold text-slate-800 md:text-slate-100 truncate">Configurar recibos</h2>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleSalvar}
+              disabled={!isDirty || salvando}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition flex items-center gap-1.5 whitespace-nowrap shrink-0 ${
+                isDirty && !salvando
+                  ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+              }`}
+            >
+              {salvando ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Salvando...</span>
+                </>
+              ) : sucesso && !isDirty ? (
+                <>
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Salvar Alterações</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-3.5 h-3.5" />
+                  <span>Salvar Alterações</span>
+                </>
+              )}
+            </button>
             <button
               type="button"
               onClick={onClose}
               className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 md:hover:text-white hover:bg-slate-100 md:hover:bg-slate-800 transition cursor-pointer"
             >
-              <ArrowLeft className="w-5 h-5" />
+              <X className="w-5 h-5" />
             </button>
-            <h2 className="text-base font-bold text-slate-800 md:text-slate-100">Configurar recibos</h2>
           </div>
-
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 md:hover:text-white hover:bg-slate-100 md:hover:bg-slate-800 transition cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
         </div>
 
         {/* CONTEÚDO SCROLLÁVEL */}
@@ -250,35 +312,14 @@ export const ModalConfigurarRecibo: React.FC<ModalConfigurarReciboProps> = ({
           </div>
         </div>
 
-        {/* FOOTER COM BOTÕES VOLTAR / SALVAR (TELA010) */}
-        <div className="p-4 border-t border-slate-200 md:border-slate-800 bg-white md:bg-slate-950/90 flex items-center justify-end gap-2.5">
+        {/* FOOTER COM BOTÃO VOLTAR */}
+        <div className="p-4 border-t border-slate-200 md:border-slate-800 bg-white md:bg-slate-950/90 flex items-center justify-end">
           <button
             type="button"
             onClick={onClose}
             className="px-4 py-2 rounded-xl border border-slate-200 md:border-slate-700 bg-slate-100 md:bg-slate-800 hover:bg-slate-200 md:hover:bg-slate-700 text-xs font-bold text-slate-700 md:text-slate-300 transition cursor-pointer"
           >
             Voltar
-          </button>
-
-          <button
-            type="button"
-            onClick={handleSalvar}
-            disabled={salvando}
-            className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition flex items-center gap-1.5 shadow-md cursor-pointer disabled:opacity-50"
-          >
-            {salvando ? (
-              <>
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                <span>Salvando...</span>
-              </>
-            ) : sucesso ? (
-              <>
-                <Check className="w-3.5 h-3.5 text-white" />
-                <span>Salvo com sucesso!</span>
-              </>
-            ) : (
-              <span>Salvar</span>
-            )}
           </button>
         </div>
       </div>

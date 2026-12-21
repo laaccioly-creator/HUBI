@@ -3,7 +3,7 @@
 // Configuração da Grade de Expediente Semanal do Colaborador (Dom a Sáb)
 // =============================================================================
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   X,
   Calendar,
@@ -47,12 +47,35 @@ export const ModalExpedienteProfissional: React.FC<ModalExpedienteProfissionalPr
   const [sucesso, setSucesso] = useState<boolean>(false);
 
   const [horarios, setHorarios] = useState<ProfissionalHorario[]>([]);
+  const [snapshotInicial, setSnapshotInicial] = useState<string>('');
+
+  const normalizarHorariosSnapshot = (lista: ProfissionalHorario[]) =>
+    JSON.stringify(
+      [...lista]
+        .sort((a, b) => a.dia_semana - b.dia_semana)
+        .map((h) => ({
+          dia_semana: h.dia_semana,
+          ativo: Boolean(h.ativo ?? true),
+          hora_inicio: h.hora_inicio || '08:00',
+          hora_fim: h.hora_fim || '18:00',
+          tem_intervalo: Boolean(h.tem_intervalo),
+          intervalo_inicio: h.tem_intervalo ? (h.intervalo_inicio || '12:00') : null,
+          intervalo_fim: h.tem_intervalo ? (h.intervalo_fim || '13:00') : null,
+        }))
+    );
+
+  const snapshotAtual = useMemo(() => normalizarHorariosSnapshot(horarios), [horarios]);
+  const isDirty = Boolean(snapshotInicial && snapshotAtual !== snapshotInicial);
 
   useEffect(() => {
-    if (!isOpen || !lojaId || !profissional?.id) return;
+    if (!isOpen || !lojaId || !profissional?.id) {
+      setSnapshotInicial('');
+      return;
+    }
 
     let montado = true;
     setCarregando(true);
+    setSnapshotInicial('');
     setErro(null);
     setSucesso(false);
 
@@ -60,12 +83,12 @@ export const ModalExpedienteProfissional: React.FC<ModalExpedienteProfissionalPr
       .obterExpedienteProfissional(lojaId, profissional.id)
       .then((dados) => {
         if (montado) {
-          setHorarios(
-            dados.map((d) => ({
-              ...d,
-              ativo: Boolean(d.ativo ?? true)
-            }))
-          );
+          const normalizados = dados.map((d) => ({
+            ...d,
+            ativo: Boolean(d.ativo ?? true)
+          }));
+          setHorarios(normalizados);
+          setSnapshotInicial(normalizarHorariosSnapshot(normalizados));
         }
       })
       .catch((err) => {
@@ -174,6 +197,7 @@ export const ModalExpedienteProfissional: React.FC<ModalExpedienteProfissionalPr
       await agendamentoService.salvarExpedienteProfissional(lojaId, profissional.id, payloadExpediente);
 
       setSucesso(true);
+      setSnapshotInicial(snapshotAtual);
       if (onSalvo) onSalvo();
       setTimeout(() => {
         onClose();
@@ -222,13 +246,37 @@ export const ModalExpedienteProfissional: React.FC<ModalExpedienteProfissionalPr
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-          >
-            <X size={20} />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleSalvar}
+              disabled={!isDirty || salvando || carregando}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-bold border transition ${
+                !isDirty || salvando || carregando
+                  ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                  : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 cursor-pointer shadow-sm'
+              }`}
+            >
+              {salvando ? (
+                <>
+                  <Loader2 size={14} className="animate-spin" />
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <Save size={14} />
+                  <span>Salvar Alterações</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className="p-2 rounded-xl text-slate-400 hover:text-slate-600 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+            >
+              <X size={20} />
+            </button>
+          </div>
         </div>
 
         {/* Barra de Ações Rápidas */}
@@ -374,7 +422,7 @@ export const ModalExpedienteProfissional: React.FC<ModalExpedienteProfissionalPr
           )}
         </div>
 
-        {/* Rodapé com Botão Salvar */}
+        {/* Rodapé */}
         <div className="p-4 sm:p-5 border-t border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-900/80 flex items-center justify-end gap-3 shrink-0">
           <button
             type="button"
@@ -382,25 +430,7 @@ export const ModalExpedienteProfissional: React.FC<ModalExpedienteProfissionalPr
             disabled={salvando}
             className="px-4 py-2.5 rounded-xl text-xs font-bold text-slate-600 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
           >
-            Cancelar
-          </button>
-          <button
-            type="button"
-            onClick={handleSalvar}
-            disabled={salvando || carregando}
-            className="hubi-btn-cta inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold shadow-md shadow-emerald-600/20 transition cursor-pointer disabled:opacity-50"
-          >
-            {salvando ? (
-              <>
-                <Loader2 size={15} className="animate-spin" />
-                <span>Salvando Grade...</span>
-              </>
-            ) : (
-              <>
-                <Save size={15} />
-                <span>Salvar Grade de Expediente</span>
-              </>
-            )}
+            Fechar
           </button>
         </div>
       </div>

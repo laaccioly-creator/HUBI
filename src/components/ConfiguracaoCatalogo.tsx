@@ -29,6 +29,7 @@ import {
   HelpCircle,
   CheckCircle2,
   Save,
+  Loader2,
   Layers,
   ArrowLeft
 } from 'lucide-react';
@@ -457,17 +458,28 @@ export const ConfiguracaoCatalogo: React.FC = () => {
           </div>
 
           <div className="flex items-center gap-3">
-            {isDirty && (
-              <button
-                type="button"
-                onClick={handleSalvarConfiguracoes}
-                disabled={salvando}
-                className="px-4 py-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black text-xs font-black flex items-center gap-2 transition cursor-pointer disabled:opacity-50 animate-in fade-in shadow-md border border-emerald-400"
-              >
-                <Save className="w-4 h-4" />
-                <span>{salvando ? 'Salvando...' : 'Salvar Alterações'}</span>
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={handleSalvarConfiguracoes}
+              disabled={!isDirty || salvando}
+              className={`px-4 py-2 rounded-xl text-xs font-bold flex items-center gap-2 border transition ${
+                isDirty && !salvando
+                  ? 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 shadow-sm active:scale-95 cursor-pointer'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+              }`}
+            >
+              {salvando ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-4 h-4" />
+                  <span>Salvar Alterações</span>
+                </>
+              )}
+            </button>
           </div>
         </div>
 
@@ -1203,8 +1215,12 @@ export const ConfiguracaoCatalogo: React.FC = () => {
               <button
                 type="button"
                 onClick={handleSalvarSlug}
-                disabled={salvando}
-                className="hubi-btn-cta px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-500 shadow-md shadow-emerald-500/20 text-xs font-black cursor-pointer disabled:opacity-50"
+                disabled={salvando || !novoSlug.trim() || novoSlug.trim().toLowerCase() === (slugCatalogo || '').trim().toLowerCase()}
+                className={`px-4 py-2 rounded-xl text-xs font-bold border transition ${
+                  !salvando && novoSlug.trim() && novoSlug.trim().toLowerCase() !== (slugCatalogo || '').trim().toLowerCase()
+                    ? 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 shadow-sm active:scale-95 cursor-pointer'
+                    : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                }`}
               >
                 {salvando ? 'Salvando...' : 'Salvar Novo Link'}
               </button>

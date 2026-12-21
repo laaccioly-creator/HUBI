@@ -45,7 +45,8 @@ import {
   ExternalLink,
   Copy,
   Pencil,
-  Maximize2
+  Maximize2,
+  Save
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -4301,6 +4302,7 @@ export const ProdutoCadastro: React.FC = () => {
           } catch {}
         }
       }
+      setSnapshotInicial(snapshotAtual);
       setTemAlteracoesNaoSalvas(false);
       mostrarSucesso(
         tipoItem === 'servico'
@@ -4342,30 +4344,77 @@ export const ProdutoCadastro: React.FC = () => {
           subtitulo="Preencha as informações abaixo ou tire uma foto para preenchimento automático por IA"
           fallbackVoltar={retornoCombo || '/products'}
           onVoltar={handleVoltarParaProdutos}
+          acoesDireita={
+            <button
+              type="submit"
+              form="form-produto-cadastro"
+              disabled={!isDirty || salvando}
+              className={`px-3 py-1.5 rounded-xl font-bold text-xs border transition whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                isDirty && !salvando
+                  ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+              }`}
+            >
+              {salvando ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{ehEdicao ? 'Salvar Alterações' : (tipoItem === 'servico' ? 'Salvar Serviço' : 'Salvar Produto')}</span>
+                </>
+              )}
+            </button>
+          }
         />
       </div>
 
       <div className="max-w-4xl mx-auto w-full space-y-6 p-3 sm:p-0">
-        {/* Header Superior Desktop */}
-        <div className="hidden sm:flex items-center justify-between">
-          <div className="flex items-center gap-3">
+        {/* Header Superior Desktop Fixo (Sticky) */}
+        <div className="hidden sm:flex sticky top-0 z-20 backdrop-blur-md bg-slate-100/95 dark:bg-[#0B0F17]/95 border-b border-slate-200 dark:border-slate-800 py-3 items-center justify-between gap-4">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
               onClick={handleVoltarParaProdutos}
-              className="p-2 rounded-xl bg-white dark:bg-[#000000] border border-slate-200 dark:border-[#1E293B] text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white transition cursor-pointer"
+              className="p-2 rounded-xl bg-white dark:bg-[#000000] border border-slate-200 dark:border-[#1E293B] text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white transition cursor-pointer shrink-0"
               title={retornoCombo ? 'Voltar para o Kit / Combo' : 'Voltar para Produtos'}
             >
               <ArrowLeft className="w-5 h-5" />
             </button>
-            <div>
-              <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100">
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 truncate">
                 {ehEdicao ? 'Editar Produto / Serviço' : 'Cadastrar Produto / Serviço'}
               </h1>
-              <p className="text-sm leading-relaxed text-black dark:text-slate-300 mt-1">
+              <p className="text-sm leading-relaxed text-black dark:text-slate-300 mt-0.5 truncate">
                 Preencha as informações abaixo ou tire uma foto para preenchimento automático por IA
               </p>
             </div>
           </div>
+
+          <button
+            type="submit"
+            form="form-produto-cadastro"
+            disabled={!isDirty || salvando}
+            className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-2 border transition whitespace-nowrap shrink-0 ${
+              isDirty && !salvando
+                ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+            }`}
+          >
+            {salvando ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Salvando...</span>
+              </>
+            ) : (
+              <>
+                <Save className="w-4 h-4" />
+                <span>{ehEdicao ? 'Salvar Alterações' : (tipoItem === 'servico' ? 'Salvar Serviço' : 'Salvar Produto')}</span>
+              </>
+            )}
+          </button>
         </div>
 
         {/* Banner Informativo de Edição Rápida de Item de Kit / Combo */}
@@ -4694,7 +4743,7 @@ export const ProdutoCadastro: React.FC = () => {
         {/* ========================================================================= */}
         {/* FORMULÁRIO DE CADASTRO COMPLETO                                           */}
         {/* ========================================================================= */}
-        <form onSubmit={salvarProduto} className="space-y-6">
+        <form id="form-produto-cadastro" onSubmit={salvarProduto} className="space-y-6">
           {/* SEÇÃO 2: IDENTIFICAÇÃO DO PRODUTO (ORDEM AJUSTADA) */}
           <div className="bg-white dark:bg-[#000000] border border-slate-200/80 dark:border-[#1E293B] rounded-2xl p-4 sm:p-6 md:p-8 space-y-4 shadow-sm">
             {/* Header da Seção com Toggle de Produto Ativo */}
@@ -6762,33 +6811,15 @@ export const ProdutoCadastro: React.FC = () => {
             </label>
           </div>
 
-          {/* Botões de Ação do Formulário (Cancelar + Salvar Alterações) */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3">
+          {/* Botão Secundário de Cancelamento no Rodapé */}
+          <div className="flex items-center justify-end">
             <button
               type="button"
               disabled={salvando}
               onClick={handleVoltarParaProdutos}
-              className="sm:w-44 py-3.5 bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-bold rounded-xl shadow-xs transition-colors flex items-center justify-center gap-2 text-sm disabled:opacity-50 cursor-pointer"
+              className="sm:w-44 py-3 bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-bold rounded-xl shadow-xs transition-colors flex items-center justify-center gap-2 text-sm disabled:opacity-50 cursor-pointer"
             >
               <span>Cancelar</span>
-            </button>
-
-            <button
-              type="submit"
-              disabled={salvando}
-              className="flex-1 py-3.5 bg-emerald-300 hover:bg-emerald-400 active:bg-emerald-500 text-black border border-emerald-400 font-bold rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2 text-sm disabled:opacity-50 cursor-pointer"
-            >
-              {salvando ? (
-                <>
-                  <Loader2 className="w-5 h-5 animate-spin" />
-                  <span>{ehEdicao ? 'Salvando Alterações na Rubi...' : (tipoItem === 'servico' ? 'Cadastrando Serviço na Rubi...' : 'Cadastrando Produto na Rubi...')}</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-5 h-5" />
-                  <span>{tipoItem === 'servico' ? 'Salvar Serviço' : 'Salvar Produto'}</span>
-                </>
-              )}
             </button>
           </div>
         </form>

@@ -1814,8 +1814,12 @@ export const CadastrosAuxiliares: React.FC = () => {
   const isDirtyCategoria = modalCategoriaAberta && Boolean(
     catEditando
       ? catNome.trim() !== (catEditando.nome || '').trim() ||
-        (catImagemUrl || null) !== (catEditando.imagem_url || null)
-      : Boolean(catNome.trim() || catImagemUrl || gruposRapidosForm.length > 0 || subcategoriasForm.length > 0)
+        (catImagemUrl || null) !== (catEditando.imagem_url || null) ||
+        inputSubcategoria.trim().length > 0 ||
+        idsSubcategoriasExcluidas.length > 0 ||
+        gruposRapidosForm.length > 0 ||
+        subcategoriasForm.some((s: any) => !s.id)
+      : Boolean(catNome.trim() || catImagemUrl || inputSubcategoria.trim() || gruposRapidosForm.length > 0 || subcategoriasForm.length > 0)
   );
   const isDirtyUnidade = modalUnidadeAberta && Boolean(
     unidadeEditando
@@ -1849,7 +1853,43 @@ export const CadastrosAuxiliares: React.FC = () => {
       : (pagNome.trim() || pagTipo !== 'dinheiro')
   );
 
-  const isDirtyGeral = isDirtyPrecificacao || isDirtyCategoria || isDirtyUnidade || isDirtyFornecedor || isDirtyPagamento;
+  const isDirtyFormaEnvio = modalFormaAberta && Boolean(
+    formaEditando
+      ? (
+          formaNome.trim() !== (formaEditando.nome || '').trim() ||
+          formaTipo !== ((formaEditando.tipo === 'proprio' ? 'frota_propria' : formaEditando.tipo) as TipoEntrega) ||
+          formaValorTaxa.trim() !== String(formaEditando.valor_taxa ?? 0).trim() ||
+          formaRequerEntregador !== Boolean(formaEditando.requer_entregador) ||
+          formaRequerRastreio !== Boolean(formaEditando.requer_codigo_rastreio) ||
+          formaRequerLinkRastreio !== Boolean(formaEditando.requer_link_rastreio) ||
+          formaRequerPin !== Boolean(formaEditando.requer_pin)
+        )
+      : Boolean(formaNome.trim())
+  );
+  const isDirtyAppCorrida = modalAppAberta && Boolean(appNome.trim());
+  const isDirtyTransportadora = modalTranspAberta && Boolean(
+    transpEditando
+      ? (
+          transpNome.trim() !== (transpEditando.nome || '').trim() ||
+          transpSite.trim() !== (transpEditando.site || '').trim() ||
+          transpUrlRastreio.trim() !== (transpEditando.url_rastreio || '').trim() ||
+          transpContato.trim() !== (transpEditando.pessoa_contato || '').trim() ||
+          transpTelefone.trim() !== (transpEditando.telefone || '').trim() ||
+          transpWhatsapp.trim() !== (transpEditando.whatsapp || '').trim() ||
+          transpObservacoes.trim() !== (transpEditando.observacoes || '').trim()
+        )
+      : Boolean(transpNome.trim())
+  );
+
+  const isDirtyGeral =
+    isDirtyPrecificacao ||
+    isDirtyCategoria ||
+    isDirtyUnidade ||
+    isDirtyFornecedor ||
+    isDirtyPagamento ||
+    isDirtyFormaEnvio ||
+    isDirtyAppCorrida ||
+    isDirtyTransportadora;
 
   useEffect(() => {
     setTemAlteracoesNaoSalvas(isDirtyGeral);
@@ -1950,21 +1990,42 @@ export const CadastrosAuxiliares: React.FC = () => {
   };
 
   const fecharModalForma = () => {
-    setModalFormaAberta(false);
-    setFormaEditando(null);
-    setModalSecaoAberta('formas_envio');
+    const fechar = () => {
+      setModalFormaAberta(false);
+      setFormaEditando(null);
+      setModalSecaoAberta('formas_envio');
+    };
+    if (isDirtyFormaEnvio) {
+      verificarSaidaComConfirmacao(fechar);
+    } else {
+      fechar();
+    }
   };
 
   const fecharModalApp = () => {
-    setModalAppAberta(false);
-    setAppNome('');
-    setModalSecaoAberta('apps_corrida');
+    const fechar = () => {
+      setModalAppAberta(false);
+      setAppNome('');
+      setModalSecaoAberta('apps_corrida');
+    };
+    if (isDirtyAppCorrida) {
+      verificarSaidaComConfirmacao(fechar);
+    } else {
+      fechar();
+    }
   };
 
   const fecharModalTransp = () => {
-    setModalTranspAberta(false);
-    setTranspEditando(null);
-    setModalSecaoAberta('transportadoras');
+    const fechar = () => {
+      setModalTranspAberta(false);
+      setTranspEditando(null);
+      setModalSecaoAberta('transportadoras');
+    };
+    if (isDirtyTransportadora) {
+      verificarSaidaComConfirmacao(fechar);
+    } else {
+      fechar();
+    }
   };
 
   const fecharDrawerMenu = () => {
@@ -2038,7 +2099,10 @@ export const CadastrosAuxiliares: React.FC = () => {
     isDirtyUnidade,
     isDirtyFornecedor,
     isDirtyPagamento,
-    isDirtyPrecificacao
+    isDirtyPrecificacao,
+    isDirtyFormaEnvio,
+    isDirtyAppCorrida,
+    isDirtyTransportadora
   ]);
 
   // Registro na pilha global do modal da seção e do modal de categorias
@@ -2415,6 +2479,22 @@ export const CadastrosAuxiliares: React.FC = () => {
                     <Plus className="w-4 h-4" />
                     <span className="hidden sm:inline">Nova Transportadora</span>
                     <span className="sm:hidden">+ Novo</span>
+                  </button>
+                )}
+
+                {modalSecaoAberta === 'precificacao' && (
+                  <button
+                    type="submit"
+                    form="form-regras-precificacao"
+                    disabled={!isDirtyPrecificacao || salvando}
+                    className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-bold border transition whitespace-nowrap shrink-0 ${
+                      isDirtyPrecificacao && !salvando
+                        ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                    }`}
+                  >
+                    {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                    <span>{salvando ? 'Salvando...' : 'Salvar Alterações'}</span>
                   </button>
                 )}
 
@@ -3123,7 +3203,7 @@ export const CadastrosAuxiliares: React.FC = () => {
 
               {/* 5. MODAL REGRAS DE PRECIFICAÇÃO */}
               {modalSecaoAberta === 'precificacao' && (
-                <form onSubmit={salvarRegrasPrecificacao} className="space-y-5">
+                <form id="form-regras-precificacao" onSubmit={salvarRegrasPrecificacao} className="space-y-5">
                   <div className={`p-3.5 rounded-2xl flex items-start gap-2.5 border ${
                     isDark ? 'bg-[#000000] border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'
                   }`}>
@@ -3479,25 +3559,6 @@ export const CadastrosAuxiliares: React.FC = () => {
                       </div>
                     </div>
                   </div>
-
-                  {/* Botão Salvar Regras */}
-                  <button
-                    type="submit"
-                    disabled={salvando}
-                    className="hubi-btn-cta w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs sm:text-sm font-black flex items-center justify-center gap-2 shadow-md shadow-emerald-500/20 border border-emerald-500 transition disabled:opacity-50 cursor-pointer"
-                  >
-                    {salvando ? (
-                      <>
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                        <span>Salvando regras...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Save className="w-4 h-4" />
-                        <span>Salvar Regras de Precificação</span>
-                      </>
-                    )}
-                  </button>
                 </form>
               )}
 
@@ -3827,7 +3888,7 @@ export const CadastrosAuxiliares: React.FC = () => {
                 : 'bg-white border-2 border-slate-300 text-black'
             }`}>
               <div className={`flex items-start justify-between gap-3 border-b pb-3 shrink-0 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-                <div>
+                <div className="min-w-0">
                   <h3 className={`font-black text-base ${isDark ? 'text-white' : 'text-black'}`}>
                     {catModoModal === 'nivel3'
                       ? catEditando
@@ -3847,18 +3908,33 @@ export const CadastrosAuxiliares: React.FC = () => {
                     </p>
                   )}
                 </div>
-                <button
-                  type="button"
-                  onClick={fecharModalCategoria}
-                  className={`p-1.5 rounded-lg transition cursor-pointer shrink-0 ${
-                    isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'
-                  }`}
-                >
-                  <X className="w-5 h-5" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="submit"
+                    form="form-aux-categoria"
+                    disabled={!isDirtyCategoria || salvando || uploadingFotoCat}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap flex items-center gap-1.5 ${
+                      isDirtyCategoria && !salvando && !uploadingFotoCat
+                        ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                        : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                    }`}
+                  >
+                    {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                    <span>{salvando ? 'Salvando...' : catEditando ? 'Salvar Alterações' : catModoModal === 'nivel3' ? 'Salvar Grupo(s)' : catModoModal === 'nivel2' ? 'Salvar Subcategoria' : 'Salvar Categoria'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={fecharModalCategoria}
+                    className={`p-1.5 rounded-lg transition cursor-pointer shrink-0 ${
+                      isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'
+                    }`}
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
               </div>
 
-              <form onSubmit={salvarCategoria} className="space-y-4 overflow-y-auto pr-0.5 flex-1">
+              <form id="form-aux-categoria" onSubmit={salvarCategoria} className="space-y-4 overflow-y-auto pr-0.5 flex-1">
                 {/* Campo Principal: Nome */}
                 <div>
                   <label className={`text-sm font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
@@ -4167,34 +4243,15 @@ export const CadastrosAuxiliares: React.FC = () => {
                   </div>
                 )}
 
-                <div className="flex gap-2 pt-2 shrink-0">
+                <div className="flex justify-end pt-2 shrink-0">
                   <button
                     type="button"
                     onClick={fecharModalCategoria}
-                    className={`flex-1 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                    className={`px-5 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
                       isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-800 text-white' : 'bg-slate-200 border-slate-300 hover:bg-slate-300 text-black'
                     }`}
                   >
                     Cancelar
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={salvando || uploadingFotoCat}
-                    className={`flex-1 py-2.5 rounded-xl text-xs font-black transition cursor-pointer disabled:opacity-50 border ${
-                      isDark
-                        ? 'hubi-btn-cta bg-emerald-600 hover:bg-emerald-500 text-white shadow-md shadow-emerald-500/20 border-emerald-500'
-                        : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 shadow-xs'
-                    }`}
-                  >
-                    {salvando
-                      ? 'Salvando...'
-                      : catModoModal === 'nivel3'
-                      ? catEditando
-                        ? 'Salvar Grupo'
-                        : 'Salvar Grupo(s)'
-                      : catModoModal === 'nivel2'
-                      ? 'Salvar Subcategoria'
-                      : 'Salvar Categoria'}
                   </button>
                 </div>
               </form>
@@ -4213,22 +4270,37 @@ export const CadastrosAuxiliares: React.FC = () => {
               ? 'bg-[#000000] border border-slate-700 text-white'
               : 'bg-white border-2 border-slate-300 text-black'
           }`}>
-            <div className={`flex items-center justify-between border-b pb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-              <h3 className={`font-black text-base ${isDark ? 'text-white' : 'text-black'}`}>
+            <div className={`flex items-center justify-between gap-2 border-b pb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+              <h3 className={`font-black text-base truncate ${isDark ? 'text-white' : 'text-black'}`}>
                 {unidadeEditando ? 'Editar Unidade de Medida' : 'Nova Unidade de Medida'}
               </h3>
-              <button
-                type="button"
-                onClick={fecharModalUnidade}
-                className={`p-1 rounded-lg transition ${
-                  isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'
-                }`}
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="submit"
+                  form="form-aux-unidade"
+                  disabled={!isDirtyUnidade || salvando}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap flex items-center gap-1.5 ${
+                    isDirtyUnidade && !salvando
+                      ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                  }`}
+                >
+                  {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  <span>{salvando ? 'Salvando...' : unidadeEditando ? 'Salvar Alterações' : 'Salvar Unidade'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={fecharModalUnidade}
+                  className={`p-1 rounded-lg transition cursor-pointer ${
+                    isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'
+                  }`}
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
-            <form onSubmit={salvarUnidade} className="space-y-4">
+            <form id="form-aux-unidade" onSubmit={salvarUnidade} className="space-y-4">
               <div>
                 <label className={`text-sm font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>Sigla (ex: un, kg, cx, par):*</label>
                 <input
@@ -4277,22 +4349,15 @@ export const CadastrosAuxiliares: React.FC = () => {
                 </div>
               </label>
 
-              <div className="flex gap-2 pt-2">
+              <div className="flex justify-end pt-2">
                 <button
                   type="button"
                   onClick={fecharModalUnidade}
-                  className={`flex-1 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                  className={`px-5 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
                     isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-800 text-white' : 'bg-white border-slate-300 hover:bg-slate-100 text-black'
                   }`}
                 >
                   Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={salvando}
-                  className="hubi-btn-cta flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-md shadow-emerald-500/20 border border-emerald-500 transition cursor-pointer disabled:opacity-50"
-                >
-                  {salvando ? 'Salvando...' : 'Salvar Unidade'}
                 </button>
               </div>
             </form>
@@ -4310,22 +4375,37 @@ export const CadastrosAuxiliares: React.FC = () => {
               ? 'bg-[#000000] border border-slate-700 text-white'
               : 'bg-white border-2 border-slate-300 text-black'
           }`}>
-            <div className={`flex items-center justify-between border-b pb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-              <h3 className={`font-black text-base ${isDark ? 'text-white' : 'text-black'}`}>
+            <div className={`flex items-center justify-between gap-2 border-b pb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+              <h3 className={`font-black text-base truncate ${isDark ? 'text-white' : 'text-black'}`}>
                 {fornecedorEditando ? 'Editar Fornecedor' : 'Novo Fornecedor'}
               </h3>
-              <button
-                type="button"
-                onClick={fecharModalFornecedor}
-                className={`p-1 rounded-lg transition ${
-                  isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'
-                }`}
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="submit"
+                  form="form-aux-fornecedor"
+                  disabled={!isDirtyFornecedor || salvando}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap flex items-center gap-1.5 ${
+                    isDirtyFornecedor && !salvando
+                      ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                  }`}
+                >
+                  {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  <span>{salvando ? 'Salvando...' : fornecedorEditando ? 'Salvar Alterações' : 'Salvar Fornecedor'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={fecharModalFornecedor}
+                  className={`p-1 rounded-lg transition cursor-pointer ${
+                    isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'
+                  }`}
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
-            <form onSubmit={salvarFornecedor} className="space-y-3">
+            <form id="form-aux-fornecedor" onSubmit={salvarFornecedor} className="space-y-3">
               <div>
                 <label className={`text-sm font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>Nome / Razão Social:*</label>
                 <input
@@ -4419,22 +4499,15 @@ export const CadastrosAuxiliares: React.FC = () => {
                 />
               </div>
 
-              <div className="flex gap-2 pt-2">
+              <div className="flex justify-end pt-2">
                 <button
                   type="button"
                   onClick={fecharModalFornecedor}
-                  className={`flex-1 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                  className={`px-5 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
                     isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-800 text-white' : 'bg-white border-slate-300 hover:bg-slate-100 text-black'
                   }`}
                 >
                   Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={salvando}
-                  className="hubi-btn-cta flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-md shadow-emerald-500/20 border border-emerald-500 transition cursor-pointer disabled:opacity-50"
-                >
-                  {salvando ? 'Salvando...' : 'Salvar Fornecedor'}
                 </button>
               </div>
             </form>
@@ -4448,23 +4521,38 @@ export const CadastrosAuxiliares: React.FC = () => {
       {modalPagamentoAberta && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in">
           <div className={`w-full max-w-lg p-6 space-y-4 rounded-3xl shadow-2xl animate-in zoom-in-95 duration-150 border ${isDark ? 'bg-[#000000] border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`}>
-            <div className={`flex items-center justify-between border-b pb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-              <h3 className={`font-black text-base flex items-center gap-2 ${isDark ? 'text-white' : 'text-black'}`}>
-                <div className={`w-8 h-8 rounded-xl flex items-center justify-center border ${isDark ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-emerald-100 border border-emerald-300 text-emerald-700'}`}>
+            <div className={`flex items-center justify-between gap-2 border-b pb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+              <h3 className={`font-black text-base flex items-center gap-2 min-w-0 ${isDark ? 'text-white' : 'text-black'}`}>
+                <div className={`w-8 h-8 rounded-xl flex items-center justify-center border shrink-0 ${isDark ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-emerald-100 border border-emerald-300 text-emerald-700'}`}>
                   <CreditCard className="w-4 h-4" />
                 </div>
-                <span>{pagEditando ? 'Editar Meio de Pagamento' : 'Novo Meio de Pagamento'}</span>
+                <span className="truncate">{pagEditando ? 'Editar Meio de Pagamento' : 'Novo Meio de Pagamento'}</span>
               </h3>
-              <button
-                type="button"
-                onClick={fecharModalPagamento}
-                className={`p-1.5 rounded-xl transition cursor-pointer ${isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'}`}
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="submit"
+                  form="form-aux-pagamento"
+                  disabled={!isDirtyPagamento || salvando}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap flex items-center gap-1.5 ${
+                    isDirtyPagamento && !salvando
+                      ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                  }`}
+                >
+                  {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  <span>{salvando ? 'Salvando...' : pagEditando ? 'Salvar Alterações' : 'Salvar Meio'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={fecharModalPagamento}
+                  className={`p-1.5 rounded-xl transition cursor-pointer ${isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'}`}
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
-            <form onSubmit={salvarFormaPagamento} className="space-y-3.5">
+            <form id="form-aux-pagamento" onSubmit={salvarFormaPagamento} className="space-y-3.5">
               <div>
                 <label className={`text-sm font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
                   Nome de Exibição:*
@@ -4607,27 +4695,13 @@ export const CadastrosAuxiliares: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex gap-2 pt-2">
+              <div className="flex justify-end pt-2">
                 <button
                   type="button"
                   onClick={fecharModalPagamento}
-                  className={`flex-1 py-2.5 rounded-xl border text-xs font-black transition cursor-pointer ${isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-800 text-white' : 'bg-white border-2 border-slate-300 hover:bg-slate-100 text-black'}`}
+                  className={`px-5 py-2.5 rounded-xl border text-xs font-black transition cursor-pointer ${isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-800 text-white' : 'bg-white border-2 border-slate-300 hover:bg-slate-100 text-black'}`}
                 >
                   Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={salvando}
-                  className="hubi-btn-cta flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/20 border border-emerald-500"
-                >
-                  {salvando ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Salvando...</span>
-                    </>
-                  ) : (
-                    <span>Salvar Meio de Pagamento</span>
-                  )}
                 </button>
               </div>
             </form>
@@ -4641,25 +4715,40 @@ export const CadastrosAuxiliares: React.FC = () => {
       {modalFormaAberta && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in">
           <div className={`w-full max-w-md p-6 space-y-4 rounded-3xl shadow-2xl animate-in zoom-in-95 duration-150 border ${isDark ? 'bg-[#000000] border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`}>
-            <div className={`flex items-center justify-between border-b pb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-              <div className="flex items-center gap-2.5">
-                <div className={`w-8 h-8 rounded-xl flex items-center justify-center border ${isDark ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-emerald-100 border border-emerald-300 text-emerald-700'}`}>
+            <div className={`flex items-center justify-between gap-2 border-b pb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className={`w-8 h-8 rounded-xl flex items-center justify-center border shrink-0 ${isDark ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-emerald-100 border border-emerald-300 text-emerald-700'}`}>
                   <Truck className="w-4 h-4" />
                 </div>
-                <h3 className={`font-black text-base ${isDark ? 'text-white' : 'text-black'}`}>
+                <h3 className={`font-black text-base truncate ${isDark ? 'text-white' : 'text-black'}`}>
                   {formaEditando ? 'Editar Forma de Envio' : 'Nova Forma de Envio'}
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={fecharModalForma}
-                className={`p-1.5 rounded-xl transition cursor-pointer ${isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'}`}
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="submit"
+                  form="form-aux-forma-envio"
+                  disabled={!isDirtyFormaEnvio || salvando}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap flex items-center gap-1.5 ${
+                    isDirtyFormaEnvio && !salvando
+                      ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                  }`}
+                >
+                  {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  <span>{salvando ? 'Salvando...' : formaEditando ? 'Salvar Alterações' : 'Salvar Modalidade'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={fecharModalForma}
+                  className={`p-1.5 rounded-xl transition cursor-pointer ${isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'}`}
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
-            <form onSubmit={salvarFormaEnvio} className="space-y-4">
+            <form id="form-aux-forma-envio" onSubmit={salvarFormaEnvio} className="space-y-4">
               <div>
                 <label className={`text-sm font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
                   Nome da Modalidade *
@@ -4759,27 +4848,13 @@ export const CadastrosAuxiliares: React.FC = () => {
                 </label>
               </div>
 
-              <div className="flex gap-2 pt-2">
+              <div className="flex justify-end pt-2">
                 <button
                   type="button"
                   onClick={fecharModalForma}
-                  className={`flex-1 py-2.5 rounded-xl border text-xs font-black transition cursor-pointer ${isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-800 text-white' : 'bg-white border-2 border-slate-300 hover:bg-slate-100 text-black'}`}
+                  className={`px-5 py-2.5 rounded-xl border text-xs font-black transition cursor-pointer ${isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-800 text-white' : 'bg-white border-2 border-slate-300 hover:bg-slate-100 text-black'}`}
                 >
                   Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={salvando}
-                  className="hubi-btn-cta flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/20 border border-emerald-500"
-                >
-                  {salvando ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Salvando...</span>
-                    </>
-                  ) : (
-                    <span>Salvar Modalidade</span>
-                  )}
                 </button>
               </div>
             </form>
@@ -4793,25 +4868,40 @@ export const CadastrosAuxiliares: React.FC = () => {
       {modalAppAberta && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in">
           <div className={`w-full max-w-sm p-6 space-y-4 rounded-3xl shadow-2xl animate-in zoom-in-95 duration-150 border ${isDark ? 'bg-[#000000] border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`}>
-            <div className={`flex items-center justify-between border-b pb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-              <div className="flex items-center gap-2.5">
-                <div className={`w-8 h-8 rounded-xl flex items-center justify-center border ${isDark ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-emerald-100 border border-emerald-300 text-emerald-700'}`}>
+            <div className={`flex items-center justify-between gap-2 border-b pb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className={`w-8 h-8 rounded-xl flex items-center justify-center border shrink-0 ${isDark ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400' : 'bg-emerald-100 border border-emerald-300 text-emerald-700'}`}>
                   <Navigation className="w-4 h-4" />
                 </div>
-                <h3 className={`font-black text-base ${isDark ? 'text-white' : 'text-black'}`}>
+                <h3 className={`font-black text-base truncate ${isDark ? 'text-white' : 'text-black'}`}>
                   Novo Aplicativo de Corrida
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={fecharModalApp}
-                className={`p-1.5 rounded-xl transition cursor-pointer ${isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'}`}
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="submit"
+                  form="form-aux-app-corrida"
+                  disabled={!isDirtyAppCorrida || salvando}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap flex items-center gap-1.5 ${
+                    isDirtyAppCorrida && !salvando
+                      ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                  }`}
+                >
+                  {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  <span>{salvando ? 'Salvando...' : 'Salvar App'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={fecharModalApp}
+                  className={`p-1.5 rounded-xl transition cursor-pointer ${isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'}`}
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
-            <form onSubmit={salvarAppCorrida} className="space-y-4">
+            <form id="form-aux-app-corrida" onSubmit={salvarAppCorrida} className="space-y-4">
               <div>
                 <label className={`text-sm font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
                   Nome do Aplicativo *
@@ -4826,27 +4916,13 @@ export const CadastrosAuxiliares: React.FC = () => {
                 />
               </div>
 
-              <div className="flex gap-2 pt-2">
+              <div className="flex justify-end pt-2">
                 <button
                   type="button"
                   onClick={fecharModalApp}
-                  className={`flex-1 py-2.5 rounded-xl border text-xs font-black transition cursor-pointer ${isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-800 text-white' : 'bg-white border-2 border-slate-300 hover:bg-slate-100 text-black'}`}
+                  className={`px-5 py-2.5 rounded-xl border text-xs font-black transition cursor-pointer ${isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-800 text-white' : 'bg-white border-2 border-slate-300 hover:bg-slate-100 text-black'}`}
                 >
                   Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={salvando}
-                  className="hubi-btn-cta flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/20 border border-emerald-500"
-                >
-                  {salvando ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Salvando...</span>
-                    </>
-                  ) : (
-                    <span>Salvar App</span>
-                  )}
                 </button>
               </div>
             </form>
@@ -4860,25 +4936,40 @@ export const CadastrosAuxiliares: React.FC = () => {
       {modalTranspAberta && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in">
           <div className={`w-full max-w-lg p-6 space-y-4 rounded-3xl shadow-2xl animate-in zoom-in-95 duration-150 border ${isDark ? 'bg-[#000000] border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`}>
-            <div className={`flex items-center justify-between border-b pb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-              <div className="flex items-center gap-2.5">
-                <div className={`w-8 h-8 rounded-xl flex items-center justify-center border ${isDark ? 'bg-amber-500/10 border-amber-500/30 text-amber-400' : 'bg-amber-100 border border-amber-300 text-amber-700'}`}>
+            <div className={`flex items-center justify-between gap-2 border-b pb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className={`w-8 h-8 rounded-xl flex items-center justify-center border shrink-0 ${isDark ? 'bg-amber-500/10 border-amber-500/30 text-amber-400' : 'bg-amber-100 border border-amber-300 text-amber-700'}`}>
                   <PackageCheck className="w-4 h-4" />
                 </div>
-                <h3 className={`font-black text-base ${isDark ? 'text-white' : 'text-black'}`}>
+                <h3 className={`font-black text-base truncate ${isDark ? 'text-white' : 'text-black'}`}>
                   {transpEditando ? 'Editar Transportadora' : 'Nova Transportadora'}
                 </h3>
               </div>
-              <button
-                type="button"
-                onClick={fecharModalTransp}
-                className={`p-1.5 rounded-xl transition cursor-pointer ${isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'}`}
-              >
-                <X className="w-5 h-5" />
-              </button>
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="submit"
+                  form="form-aux-transportadora"
+                  disabled={!isDirtyTransportadora || salvando}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap flex items-center gap-1.5 ${
+                    isDirtyTransportadora && !salvando
+                      ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                  }`}
+                >
+                  {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+                  <span>{salvando ? 'Salvando...' : transpEditando ? 'Salvar Alterações' : 'Salvar Transportadora'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={fecharModalTransp}
+                  className={`p-1.5 rounded-xl transition cursor-pointer ${isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-500 hover:text-black hover:bg-slate-100'}`}
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
             </div>
 
-            <form onSubmit={salvarTransportadora} className="space-y-3.5 text-xs">
+            <form id="form-aux-transportadora" onSubmit={salvarTransportadora} className="space-y-3.5 text-xs">
               <div>
                 <label className={`text-sm font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
                   Nome da Transportadora *
@@ -4978,27 +5069,13 @@ export const CadastrosAuxiliares: React.FC = () => {
                 />
               </div>
 
-              <div className="flex gap-2 pt-2">
+              <div className="flex justify-end pt-2">
                 <button
                   type="button"
                   onClick={fecharModalTransp}
-                  className={`flex-1 py-2.5 rounded-xl border text-xs font-black transition cursor-pointer ${isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-800 text-white' : 'bg-white border-2 border-slate-300 hover:bg-slate-100 text-black'}`}
+                  className={`px-5 py-2.5 rounded-xl border text-xs font-black transition cursor-pointer ${isDark ? 'bg-[#000000] border-slate-700 hover:bg-slate-800 text-white' : 'bg-white border-2 border-slate-300 hover:bg-slate-100 text-black'}`}
                 >
                   Cancelar
-                </button>
-                <button
-                  type="submit"
-                  disabled={salvando}
-                  className="hubi-btn-cta flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/20 border border-emerald-500"
-                >
-                  {salvando ? (
-                    <>
-                      <Loader2 className="w-4 h-4 animate-spin" />
-                      <span>Salvando...</span>
-                    </>
-                  ) : (
-                    <span>Salvar Transportadora</span>
-                  )}
                 </button>
               </div>
             </form>

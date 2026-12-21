@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   X,
   Store,
@@ -81,9 +81,54 @@ export const ModalEditarLojaSuperAdmin: React.FC<ModalEditarLojaSuperAdminProps>
 
   const [salvando, setSalvando] = useState<boolean>(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [snapshotInicial, setSnapshotInicial] = useState<string>('');
+  const [precisaCapturarSnapshot, setPrecisaCapturarSnapshot] = useState<boolean>(false);
+
+  const snapshotAtual = useMemo(
+    () =>
+      JSON.stringify({
+        nomeFantasia,
+        razaoSocial,
+        tipoDocumento,
+        numeroDocumento,
+        whatsapp,
+        email,
+        cep,
+        logradouro,
+        numero,
+        complemento,
+        bairro,
+        cidade,
+        estado,
+        statusAssinatura,
+        trialFimDate,
+        assinaturaFimDate,
+      }),
+    [
+      nomeFantasia,
+      razaoSocial,
+      tipoDocumento,
+      numeroDocumento,
+      whatsapp,
+      email,
+      cep,
+      logradouro,
+      numero,
+      complemento,
+      bairro,
+      cidade,
+      estado,
+      statusAssinatura,
+      trialFimDate,
+      assinaturaFimDate,
+    ]
+  );
+
+  const isDirty = Boolean(snapshotInicial && snapshotAtual !== snapshotInicial);
 
   useEffect(() => {
     if (isOpen && loja) {
+      setPrecisaCapturarSnapshot(true);
       setNomeFantasia(loja.nome_fantasia || '');
       setRazaoSocial(loja.razao_social || '');
       const digits = (loja.numero_documento || '').replace(/\D/g, '');
@@ -104,6 +149,18 @@ export const ModalEditarLojaSuperAdmin: React.FC<ModalEditarLojaSuperAdminProps>
       setErro(null);
     }
   }, [isOpen, loja]);
+
+  useEffect(() => {
+    if (!isOpen) {
+      setSnapshotInicial('');
+      setPrecisaCapturarSnapshot(false);
+      return;
+    }
+    if (precisaCapturarSnapshot) {
+      setSnapshotInicial(snapshotAtual);
+      setPrecisaCapturarSnapshot(false);
+    }
+  }, [isOpen, precisaCapturarSnapshot, snapshotAtual]);
 
   if (!isOpen || !loja) return null;
 
@@ -183,9 +240,23 @@ export const ModalEditarLojaSuperAdmin: React.FC<ModalEditarLojaSuperAdminProps>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="submit"
+              form="form-editar-loja-superadmin"
+              disabled={!isDirty || salvando || !nomeFantasia.trim()}
+              className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-2 border transition ${
+                !isDirty || salvando || !nomeFantasia.trim()
+                  ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                  : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 cursor-pointer shadow-sm'
+              }`}
+            >
+              {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              <span>{salvando ? 'Salvando...' : 'Salvar Alterações'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
             className={`p-2 rounded-xl border transition cursor-pointer shrink-0 ${
               isDark
                 ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
@@ -194,10 +265,11 @@ export const ModalEditarLojaSuperAdmin: React.FC<ModalEditarLojaSuperAdminProps>
           >
             <X className="w-4 h-4" />
           </button>
+          </div>
         </div>
 
         {/* Formulário + Histórico Scrollável */}
-        <form onSubmit={handleSalvar} className="flex-1 overflow-y-auto p-5 space-y-6">
+        <form id="form-editar-loja-superadmin" onSubmit={handleSalvar} className="flex-1 overflow-y-auto p-5 space-y-6">
           {erro && (
             <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-700 text-xs font-semibold text-red-700 dark:text-red-300">
               {erro}
@@ -529,14 +601,7 @@ export const ModalEditarLojaSuperAdmin: React.FC<ModalEditarLojaSuperAdminProps>
               Fechar
             </button>
 
-            <button
-              type="submit"
-              disabled={salvando}
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-2 transition cursor-pointer disabled:opacity-50 shadow-sm"
-            >
-              {salvando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              <span>{salvando ? 'Salvando...' : 'Salvar Alterações'}</span>
-            </button>
+
           </div>
         </form>
       </div>

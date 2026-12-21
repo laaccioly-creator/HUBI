@@ -2,7 +2,8 @@
 // Painel restrito de parâmetros comerciais globais da plataforma HUBI (Super Admin)
 // Governança: supabase-rls-guard, anti-jsonb-linter, pii-leak-detector
 
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import { Save as SaveIcon, Loader2 as Loader2Icon } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import {
   ShieldAlert,
@@ -155,6 +156,126 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
   const [mostrarMeSandboxToken, setMostrarMeSandboxToken] = useState<boolean>(false);
 
   const [copiadoMpWebhook, setCopiadoMpWebhook] = useState<boolean>(false);
+  const [snapshotPubInicial, setSnapshotPubInicial] = useState<string>('');
+  const [snapshotPrivInicial, setSnapshotPrivInicial] = useState<string>('');
+  const [precisaCapturarSnapshotPub, setPrecisaCapturarSnapshotPub] = useState<boolean>(false);
+  const [precisaCapturarSnapshotPriv, setPrecisaCapturarSnapshotPriv] = useState<boolean>(false);
+
+  const snapshotPubAtual = useMemo(
+    () =>
+      JSON.stringify({
+        diasTrial: Number(diasTrial || 0),
+        valorMensalAnual: Number(valorMensalAnual || 0),
+        valorPlanoMensalAvulso: Number(valorPlanoMensalAvulso || 0),
+        descontoPixPercentual: Number(descontoPixPercentual || 0),
+        aceitaDebito: Boolean(aceitaDebito),
+        maxParcelas: Number(maxParcelas || 1),
+        parcelasSemJuros: Number(parcelasSemJuros || 1),
+        promocaoAssinaturaAtiva: Boolean(promocaoAssinaturaAtiva),
+        promocaoTitulo,
+        promocaoValorMensalAnual,
+        promocaoValorMensalAvulso,
+        promocaoValidadeFim,
+        emailSuperAdmin,
+        custoDisparoWhatsapp: Number(custoDisparoWhatsapp || 0),
+        valorMinimoRecargaWhatsapp: Number(valorMinimoRecargaWhatsapp || 0),
+        creditoBonusTrialWhatsapp: Number(creditoBonusTrialWhatsapp || 0),
+        metaPhoneNumberId,
+        metaWabaId,
+        metaAccessToken,
+        metaVerifyToken,
+        urlPublicaSistema,
+        ambienteGlobal,
+      }),
+    [
+      diasTrial,
+      valorMensalAnual,
+      valorPlanoMensalAvulso,
+      descontoPixPercentual,
+      aceitaDebito,
+      maxParcelas,
+      parcelasSemJuros,
+      promocaoAssinaturaAtiva,
+      promocaoTitulo,
+      promocaoValorMensalAnual,
+      promocaoValorMensalAvulso,
+      promocaoValidadeFim,
+      emailSuperAdmin,
+      custoDisparoWhatsapp,
+      valorMinimoRecargaWhatsapp,
+      creditoBonusTrialWhatsapp,
+      metaPhoneNumberId,
+      metaWabaId,
+      metaAccessToken,
+      metaVerifyToken,
+      urlPublicaSistema,
+      ambienteGlobal,
+    ]
+  );
+
+  const snapshotPrivAtual = useMemo(
+    () =>
+      JSON.stringify({
+        mpProdPublicKey,
+        mpProdAccessToken,
+        mpProdWebhookSecret,
+        mlProdClientId,
+        mlProdClientSecret,
+        shopeeProdPartnerId,
+        shopeeProdPartnerKey,
+        mpSandboxPublicKey,
+        mpSandboxAccessToken,
+        mpSandboxWebhookSecret,
+        mlSandboxClientId,
+        mlSandboxClientSecret,
+        shopeeSandboxPartnerId,
+        shopeeSandboxPartnerKey,
+        uberSandboxCustomerId,
+        uberSandboxClientId,
+        uberSandboxClientSecret,
+        melhorEnvioSandboxToken,
+      }),
+    [
+      mpProdPublicKey,
+      mpProdAccessToken,
+      mpProdWebhookSecret,
+      mlProdClientId,
+      mlProdClientSecret,
+      shopeeProdPartnerId,
+      shopeeProdPartnerKey,
+      mpSandboxPublicKey,
+      mpSandboxAccessToken,
+      mpSandboxWebhookSecret,
+      mlSandboxClientId,
+      mlSandboxClientSecret,
+      shopeeSandboxPartnerId,
+      shopeeSandboxPartnerKey,
+      uberSandboxCustomerId,
+      uberSandboxClientId,
+      uberSandboxClientSecret,
+      melhorEnvioSandboxToken,
+    ]
+  );
+
+  useEffect(() => {
+    if (precisaCapturarSnapshotPub) {
+      setSnapshotPubInicial(snapshotPubAtual);
+      setPrecisaCapturarSnapshotPub(false);
+    }
+  }, [precisaCapturarSnapshotPub, snapshotPubAtual]);
+
+  useEffect(() => {
+    if (precisaCapturarSnapshotPriv) {
+      setSnapshotPrivInicial(snapshotPrivAtual);
+      setPrecisaCapturarSnapshotPriv(false);
+    }
+  }, [precisaCapturarSnapshotPriv, snapshotPrivAtual]);
+
+  const isDirty = Boolean(
+    snapshotPubInicial &&
+      (snapshotPubAtual !== snapshotPubInicial ||
+        (ehSuperAdmin && snapshotPrivInicial && snapshotPrivAtual !== snapshotPrivInicial))
+  );
 
   // URLs dos Webhooks dinamicamente montadas com o host do Supabase
   const supabaseUrl = import.meta.env.VITE_SUPABASE_URL || 'https://eylpiwynsbnmcacmwiqg.supabase.co';
@@ -196,6 +317,7 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
     setUberSandboxClientId(priv.uber_sandbox_client_id || '');
     setUberSandboxClientSecret(priv.uber_sandbox_client_secret || '');
     setMelhorEnvioSandboxToken(priv.melhor_envio_sandbox_token || '');
+    setPrecisaCapturarSnapshotPriv(true);
   }, []);
 
   const aplicarParametrosNoFormulario = useCallback((params: ConfiguracoesPlataformaHubi) => {
@@ -236,6 +358,7 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
     setAmbienteGlobal(amb);
     setAbaCredenciais(amb === 'sandbox' ? 'sandbox' : 'producao');
     setUltimaAtualizacao(params.atualizado_em || null);
+    setPrecisaCapturarSnapshotPub(true);
   }, []);
 
   // Carrega credenciais privadas quando Super Admin autenticado
@@ -445,6 +568,10 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
       }
 
       setUltimaAtualizacao(atualizado.atualizado_em || null);
+      setSnapshotPubInicial(snapshotPubAtual);
+      if (ehSuperAdmin && snapshotPrivInicial) {
+        setSnapshotPrivInicial(snapshotPrivAtual);
+      }
       onParametrosGlobaisSalvos?.(atualizado);
       mostrarSucesso(
         'Parâmetros globais, chave mestra de ambiente e cofre privado atualizados com sucesso.',
@@ -479,10 +606,10 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
         isDark ? 'bg-slate-900/90 border border-slate-800' : 'bg-white border-slate-200'
       }`}
     >
-      {/* Cabeçalho do Card */}
+      {/* Cabeçalho do Card (Sticky com Botão Salvar) */}
       <div
-        className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b ${
-          isDark ? 'border-slate-800' : 'border-slate-200'
+        className={`sticky top-0 z-20 backdrop-blur-md flex flex-col sm:flex-row sm:items-center justify-between gap-3 py-3 border-b ${
+          isDark ? 'bg-slate-900/95 border-slate-800' : 'bg-white/95 border-slate-200'
         }`}
       >
         <div className="flex items-start sm:items-center gap-3 min-w-0">
@@ -504,11 +631,35 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
           </div>
         </div>
 
-        {ultimaAtualizacao && (
-          <span className="text-xs font-medium text-black dark:text-slate-300 self-start sm:self-auto font-mono">
-            Última alteração: {formatarDataHoraLocal(ultimaAtualizacao)}
-          </span>
-        )}
+        <div className="flex flex-wrap items-center gap-3 self-start sm:self-auto">
+          {ultimaAtualizacao && (
+            <span className="text-xs font-medium text-black dark:text-slate-300 font-mono">
+              Última alteração: {formatarDataHoraLocal(ultimaAtualizacao)}
+            </span>
+          )}
+          <button
+            type="submit"
+            form="form-parametros-globais-hubi"
+            disabled={!isDirty || salvando || origemAtual !== 'banco'}
+            className={`px-4 py-2 rounded-lg flex items-center justify-center gap-2 transition text-xs font-bold border ${
+              !isDirty || salvando || origemAtual !== 'banco'
+                ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 cursor-pointer shadow-sm'
+            }`}
+          >
+            {salvando ? (
+              <>
+                <Loader2Icon className="w-3.5 h-3.5 animate-spin" />
+                <span>Salvando...</span>
+              </>
+            ) : (
+              <>
+                <SaveIcon className="w-3.5 h-3.5" />
+                <span>Salvar Alterações</span>
+              </>
+            )}
+          </button>
+        </div>
       </div>
 
       {origemAtual !== 'banco' && (
@@ -554,7 +705,7 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
         </div>
       )}
 
-      <form onSubmit={handleSalvar} className="mt-5 space-y-5">
+      <form id="form-parametros-globais-hubi" onSubmit={handleSalvar} className="mt-5 space-y-5">
         {/* Bloco 0 (Exclusivo Super Admin): Chave Mestra Única de Ambiente Global */}
         {ehSuperAdmin && (
           <div
@@ -2137,24 +2288,6 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
                 <span>Área Rubi</span>
               </button>
             )}
-
-            <button
-              type="submit"
-              disabled={salvando || origemAtual !== 'banco'}
-              className="w-full sm:w-auto bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-semibold px-4 py-2.5 sm:py-2 rounded-lg flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50 text-xs shadow-sm"
-            >
-              {salvando ? (
-                <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                  <span>Gravando Parâmetros...</span>
-                </>
-              ) : (
-                <>
-                  <Save className="w-3.5 h-3.5" />
-                  <span>Salvar Parâmetros Globais</span>
-                </>
-              )}
-            </button>
           </div>
         </div>
       </form>

@@ -175,6 +175,7 @@ export const ModalServicosProfissional: React.FC<ModalServicosProfissionalProps>
         usuario.id,
         alteracoesPendentes
       );
+      setVinculadosIniciais(new Set(selecionados));
       mostrarSucesso(
         `Serviços de ${usuario.nome_completo} atualizados com sucesso (${selecionados.size} habilitado(s)).`,
         'Serviços Atualizados'
@@ -222,16 +223,31 @@ export const ModalServicosProfissional: React.FC<ModalServicosProfissionalProps>
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className={`p-2 rounded-xl transition cursor-pointer ${
-              isDark ? 'hover:bg-slate-800 text-slate-400' : 'hover:bg-slate-200 text-slate-600'
-            }`}
-            title="Fechar"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={handleSalvar}
+              disabled={alteracoesPendentes.length === 0 || carregando || salvando}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-black border transition ${
+                alteracoesPendentes.length === 0 || carregando || salvando
+                  ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                  : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 shadow-sm cursor-pointer'
+              }`}
+            >
+              {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              <span>{salvando ? 'Salvando...' : 'Salvar Alterações'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className={`p-2 rounded-xl transition cursor-pointer ${
+                isDark ? 'hover:bg-slate-800 text-slate-400' : 'hover:bg-slate-200 text-slate-600'
+              }`}
+              title="Fechar"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Barra de Busca & Ações em Lote */}
@@ -397,16 +413,7 @@ export const ModalServicosProfissional: React.FC<ModalServicosProfissionalProps>
                   : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-100'
               }`}
             >
-              Cancelar
-            </button>
-            <button
-              type="button"
-              onClick={handleSalvar}
-              disabled={carregando || salvando}
-              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-black bg-emerald-600 hover:bg-emerald-500 text-white shadow-sm transition cursor-pointer disabled:opacity-50"
-            >
-              {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-              <span>{salvando ? 'Salvando...' : 'Salvar Serviços'}</span>
+              Fechar
             </button>
           </div>
         </div>

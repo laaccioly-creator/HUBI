@@ -24,7 +24,8 @@ import {
   Trash2,
   FileText,
   Sparkles,
-  CalendarClock
+  CalendarClock,
+  Save
 } from 'lucide-react';
 import { usePermissions } from '../hooks/usePermissions';
 import { supabase } from '../lib/supabase';
@@ -539,6 +540,29 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
                 </label>
               </div>
             )}
+
+            <button
+              type="button"
+              onClick={handleSalvarUsuario}
+              disabled={!temAlteracoesForm || salvando || uploadingFoto}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap flex items-center gap-1.5 ${
+                temAlteracoesForm && !salvando && !uploadingFoto
+                  ? 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 shadow-sm active:scale-95 cursor-pointer'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+              }`}
+            >
+              {salvando ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>Gravando...</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{usuarioEdicao ? 'Salvar Alterações' : 'Criar usuário'}</span>
+                </>
+              )}
+            </button>
 
             <button
               type="button"
@@ -1272,8 +1296,8 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
 
         </form>
 
-        {/* RODAPÉ DO DRAWER COM AÇÕES */}
-        <div className={`p-4 border-t flex items-center justify-between gap-3 sticky bottom-0 z-10 ${isDark ? 'bg-[#000000] border-slate-800' : 'bg-white border-slate-200'}`}>
+        {/* RODAPÉ DO DRAWER COM CANCELAR */}
+        <div className={`p-4 border-t flex items-center justify-end sticky bottom-0 z-10 ${isDark ? 'bg-[#000000] border-slate-800' : 'bg-white border-slate-200'}`}>
           <button
             type="button"
             onClick={handleFecharComConfirmacao}
@@ -1281,27 +1305,6 @@ export const ModalUsuarioDrawer: React.FC<ModalUsuarioDrawerProps> = ({
           >
             Cancelar
           </button>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleSalvarUsuario}
-              disabled={salvando || uploadingFoto}
-              className="px-6 py-2.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black text-xs sm:text-sm font-black shadow-md border border-emerald-400 transition cursor-pointer flex items-center gap-2 disabled:opacity-50 active:scale-95"
-            >
-              {salvando ? (
-                <>
-                  <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Gravando...</span>
-                </>
-              ) : (
-                <>
-                  <CheckCircle2 className="w-4 h-4 stroke-[3]" />
-                  <span>{usuarioEdicao ? 'Salvar Alterações' : 'Criar usuário'}</span>
-                </>
-              )}
-            </button>
-          </div>
         </div>
 
       </div>

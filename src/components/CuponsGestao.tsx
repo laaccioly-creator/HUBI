@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import {
   Tag,
@@ -18,7 +18,8 @@ import {
   Copy,
   CheckCircle2,
   Percent,
-  DollarSign
+  DollarSign,
+  Save
 } from 'lucide-react';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
@@ -53,6 +54,21 @@ export const CuponsGestao: React.FC = () => {
   const [temValorMinimo, setTemValorMinimo] = useState<boolean>(false);
   const [valorMinimoCarrinho, setValorMinimoCarrinho] = useState<string>('');
   const [erroForm, setErroForm] = useState<string | null>(null);
+  const [snapshotInicialCupom, setSnapshotInicialCupom] = useState<string>('');
+
+  const snapshotAtualCupom = useMemo(
+    () =>
+      JSON.stringify({
+        codigoCupom: codigoCupom.trim().toUpperCase(),
+        tipoDesconto,
+        valorDesconto: String(valorDesconto ?? '').trim(),
+        temValorMinimo: Boolean(temValorMinimo),
+        valorMinimoCarrinho: String(valorMinimoCarrinho ?? '').trim(),
+      }),
+    [codigoCupom, tipoDesconto, valorDesconto, temValorMinimo, valorMinimoCarrinho]
+  );
+
+  const isDirtyCupom = Boolean(snapshotInicialCupom && snapshotAtualCupom !== snapshotInicialCupom);
 
   const carregarCupons = async () => {
     if (!loja?.id) return;
@@ -79,21 +95,51 @@ export const CuponsGestao: React.FC = () => {
     setTemValorMinimo(false);
     setValorMinimoCarrinho('');
     setErroForm(null);
+    setSnapshotInicialCupom(
+      JSON.stringify({
+        codigoCupom: '',
+        tipoDesconto: 'fixo',
+        valorDesconto: '',
+        temValorMinimo: false,
+        valorMinimoCarrinho: '',
+      })
+    );
     setVisao('selecionar_tipo');
   };
 
   const abrirEdicaoCupom = (cupom: Cupom) => {
+    const valMin = cupom.valor_minimo_carrinho ? String(cupom.valor_minimo_carrinho) : '';
+    const tipoDescEdit: 'fixo' | 'percentual' = cupom.tipo === 'desconto_percentual' ? 'percentual' : 'fixo';
+    const valDescEdit = cupom.tipo === 'frete_gratis' ? '' : String(cupom.valor || '');
     setCupomEditandoId(cupom.id);
     setCodigoCupom(cupom.codigo);
     setTemValorMinimo(cupom.tem_valor_minimo);
-    setValorMinimoCarrinho(cupom.valor_minimo_carrinho ? String(cupom.valor_minimo_carrinho) : '');
+    setValorMinimoCarrinho(valMin);
     setErroForm(null);
 
     if (cupom.tipo === 'frete_gratis') {
+      setSnapshotInicialCupom(
+        JSON.stringify({
+          codigoCupom: cupom.codigo.trim().toUpperCase(),
+          tipoDesconto,
+          valorDesconto: String(valorDesconto ?? '').trim(),
+          temValorMinimo: Boolean(cupom.tem_valor_minimo),
+          valorMinimoCarrinho: valMin.trim(),
+        })
+      );
       setVisao('criar_frete_gratis');
     } else {
-      setTipoDesconto(cupom.tipo === 'desconto_percentual' ? 'percentual' : 'fixo');
-      setValorDesconto(String(cupom.valor || ''));
+      setTipoDesconto(tipoDescEdit);
+      setValorDesconto(valDescEdit);
+      setSnapshotInicialCupom(
+        JSON.stringify({
+          codigoCupom: cupom.codigo.trim().toUpperCase(),
+          tipoDesconto: tipoDescEdit,
+          valorDesconto: valDescEdit.trim(),
+          temValorMinimo: Boolean(cupom.tem_valor_minimo),
+          valorMinimoCarrinho: valMin.trim(),
+        })
+      );
       setVisao('criar_desconto');
     }
   };
@@ -139,6 +185,7 @@ export const CuponsGestao: React.FC = () => {
       });
 
       await carregarCupons();
+      setSnapshotInicialCupom(snapshotAtualCupom);
       setVisao('lista');
     } catch (err: any) {
       console.error('Erro ao salvar cupom:', err);
@@ -235,6 +282,29 @@ export const CuponsGestao: React.FC = () => {
               >
                 <Plus className="w-4 h-4" />
                 <span>+ Novo</span>
+              </button>
+            ) : (visao === 'criar_frete_gratis' || visao === 'criar_desconto') ? (
+              <button
+                type="button"
+                onClick={() => handleSalvarCupom(visao === 'criar_frete_gratis' ? 'frete_gratis' : tipoDesconto === 'percentual' ? 'desconto_percentual' : 'desconto_fixo')}
+                disabled={!isDirtyCupom || salvando || !codigoCupom.trim()}
+                className={`px-3.5 py-1.5 rounded-xl font-bold text-xs border transition whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                  isDirtyCupom && !salvando && codigoCupom.trim()
+                    ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                    : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                }`}
+              >
+                {salvando ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Salvando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{cupomEditandoId ? 'Salvar Alterações' : 'Salvar Cupom'}</span>
+                  </>
+                )}
               </button>
             ) : null
           }
@@ -522,16 +592,6 @@ export const CuponsGestao: React.FC = () => {
                   {erroForm}
                 </div>
               )}
-
-              <button
-                type="button"
-                onClick={() => handleSalvarCupom(visao === 'criar_frete_gratis' ? 'frete_gratis' : tipoDesconto === 'percentual' ? 'desconto_percentual' : 'desconto_fixo')}
-                disabled={salvando}
-                className="hubi-btn-cta w-full py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow-md shadow-emerald-500/20 transition disabled:opacity-50 flex items-center justify-center gap-2 border border-emerald-500 cursor-pointer"
-              >
-                {salvando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                <span>{salvando ? 'Salvando...' : 'Salvar Cupom'}</span>
-              </button>
             </div>
           )}
         </div>
@@ -821,17 +881,42 @@ export const CuponsGestao: React.FC = () => {
       {visao === 'criar_frete_gratis' && (
         <div className="flex-1 max-w-2xl mx-auto w-full p-4 md:p-6 space-y-6 animate-in fade-in">
           {/* Header */}
-          <div className={`flex items-center gap-2 pb-3 border-b ${isDark ? 'border-slate-800' : 'border-slate-300'}`}>
+          <div className={`sticky top-0 z-20 backdrop-blur-md flex items-center justify-between gap-3 py-3 border-b ${isDark ? 'bg-[#08131A]/95 border-slate-800' : 'bg-slate-100/95 border-slate-300'}`}>
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setVisao(cupomEditandoId ? 'lista' : 'selecionar_tipo')}
+                className={`p-1.5 rounded-xl transition cursor-pointer shrink-0 ${
+                  isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-600 hover:text-black hover:bg-slate-100'
+                }`}
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h2 className={`text-base font-black truncate ${isDark ? 'text-white' : 'text-black'}`}>Cupom de frete grátis</h2>
+            </div>
+
             <button
               type="button"
-              onClick={() => setVisao(cupomEditandoId ? 'lista' : 'selecionar_tipo')}
-              className={`p-1.5 rounded-xl transition cursor-pointer ${
-                isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-600 hover:text-black hover:bg-slate-100'
+              onClick={() => handleSalvarCupom('frete_gratis')}
+              disabled={!isDirtyCupom || salvando || !codigoCupom.trim()}
+              className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-2 border transition whitespace-nowrap shrink-0 ${
+                isDirtyCupom && !salvando && codigoCupom.trim()
+                  ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
               }`}
             >
-              <ArrowLeft className="w-5 h-5" />
+              {salvando ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-4 h-4" />
+                  <span>{cupomEditandoId ? 'Salvar Alterações' : 'Salvar Cupom'}</span>
+                </>
+              )}
             </button>
-            <h2 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Cupom de frete grátis</h2>
           </div>
 
           {/* Ticket Visual Dinâmico (TELA003) */}
@@ -937,23 +1022,6 @@ export const CuponsGestao: React.FC = () => {
               </div>
             )}
           </div>
-
-          {/* Botão Salvar Fixo no Rodapé (TELA003) */}
-          <button
-            type="button"
-            onClick={() => handleSalvarCupom('frete_gratis')}
-            disabled={salvando}
-            className="hubi-btn-cta w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm transition shadow-lg shadow-emerald-500/20 cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2 border border-emerald-500"
-          >
-            {salvando ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Salvando cupom...</span>
-              </>
-            ) : (
-              <span>Salvar</span>
-            )}
-          </button>
         </div>
       )}
 
@@ -963,17 +1031,46 @@ export const CuponsGestao: React.FC = () => {
       {visao === 'criar_desconto' && (
         <div className="flex-1 max-w-2xl mx-auto w-full p-4 md:p-6 space-y-6 animate-in fade-in">
           {/* Header */}
-          <div className={`flex items-center gap-2 pb-3 border-b ${isDark ? 'border-slate-800' : 'border-slate-300'}`}>
+          <div className={`sticky top-0 z-20 backdrop-blur-md flex items-center justify-between gap-3 py-3 border-b ${isDark ? 'bg-[#08131A]/95 border-slate-800' : 'bg-slate-100/95 border-slate-300'}`}>
+            <div className="flex items-center gap-2 min-w-0">
+              <button
+                type="button"
+                onClick={() => setVisao(cupomEditandoId ? 'lista' : 'selecionar_tipo')}
+                className={`p-1.5 rounded-xl transition cursor-pointer shrink-0 ${
+                  isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-600 hover:text-black hover:bg-slate-100'
+                }`}
+              >
+                <ArrowLeft className="w-5 h-5" />
+              </button>
+              <h2 className={`text-base font-black truncate ${isDark ? 'text-white' : 'text-black'}`}>Cupom de desconto</h2>
+            </div>
+
             <button
               type="button"
-              onClick={() => setVisao(cupomEditandoId ? 'lista' : 'selecionar_tipo')}
-              className={`p-1.5 rounded-xl transition cursor-pointer ${
-                isDark ? 'text-slate-400 hover:text-white hover:bg-slate-800' : 'text-slate-600 hover:text-black hover:bg-slate-100'
+              onClick={() =>
+                handleSalvarCupom(
+                  tipoDesconto === 'percentual' ? 'desconto_percentual' : 'desconto_fixo'
+                )
+              }
+              disabled={!isDirtyCupom || salvando || !codigoCupom.trim()}
+              className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-2 border transition whitespace-nowrap shrink-0 ${
+                isDirtyCupom && !salvando && codigoCupom.trim()
+                  ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
               }`}
             >
-              <ArrowLeft className="w-5 h-5" />
+              {salvando ? (
+                <>
+                  <Loader2 className="w-4 h-4 animate-spin" />
+                  <span>Salvando...</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-4 h-4" />
+                  <span>{cupomEditandoId ? 'Salvar Alterações' : 'Salvar Cupom'}</span>
+                </>
+              )}
             </button>
-            <h2 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Cupom de desconto</h2>
           </div>
 
           {/* Ticket Visual Dinâmico (TELA004) */}
@@ -1146,27 +1243,6 @@ export const CuponsGestao: React.FC = () => {
               </div>
             )}
           </div>
-
-          {/* Botão Salvar Fixo no Rodapé (TELA004) */}
-          <button
-            type="button"
-            onClick={() =>
-              handleSalvarCupom(
-                tipoDesconto === 'percentual' ? 'desconto_percentual' : 'desconto_fixo'
-              )
-            }
-            disabled={salvando}
-            className="hubi-btn-cta w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-sm transition shadow-lg shadow-emerald-500/20 cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2 border border-emerald-500"
-          >
-            {salvando ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Salvando cupom...</span>
-              </>
-            ) : (
-              <span>Salvar</span>
-            )}
-          </button>
         </div>
       )}
       </div>

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Save as SaveIcon } from 'lucide-react';
 import {
   LayoutGrid,
   Sparkles,
@@ -56,6 +57,7 @@ export const PainelApresentacaoCatalogo: React.FC<PainelApresentacaoCatalogoProp
   mostrarFeedback
 }) => {
   const [categorias, setCategorias] = useState<Categoria[]>([]);
+  const [snapshotsCatInicial, setSnapshotsCatInicial] = useState<Record<string, string>>({});
   const [carregandoCats, setCarregandoCats] = useState<boolean>(false);
   const [gerandoIA, setGerandoIA] = useState<boolean>(false);
   const [uploadingGaleria, setUploadingGaleria] = useState<boolean>(false);
@@ -80,7 +82,17 @@ export const PainelApresentacaoCatalogo: React.FC<PainelApresentacaoCatalogoProp
 
         if (!ativo) return;
         if (!error && data) {
-          setCategorias(data as Categoria[]);
+          const lista = data as Categoria[];
+          setCategorias(lista);
+          setSnapshotsCatInicial(
+            lista.reduce<Record<string, string>>((acc, item) => {
+              acc[item.id] = JSON.stringify({
+                descricao: item.descricao || '',
+                imagem_url: item.imagem_url || '',
+              });
+              return acc;
+            }, {})
+          );
         }
       } finally {
         if (ativo) setCarregandoCats(false);
@@ -188,6 +200,10 @@ export const PainelApresentacaoCatalogo: React.FC<PainelApresentacaoCatalogoProp
       if (error) throw error;
 
       setCategorias((prev) => prev.map((item) => (item.id === cat.id ? { ...item, imagem_url: url } : item)));
+      setSnapshotsCatInicial((prev) => ({
+        ...prev,
+        [cat.id]: JSON.stringify({ descricao: cat.descricao || '', imagem_url: url || '' }),
+      }));
       mostrarFeedback?.(`Capa de "${cat.nome}" atualizada!`, 'sucesso');
     } catch (err) {
       console.error('Erro ao enviar capa da categoria:', err);
@@ -212,6 +228,10 @@ export const PainelApresentacaoCatalogo: React.FC<PainelApresentacaoCatalogoProp
         .eq('loja_id', loja.id);
 
       if (error) throw error;
+      setSnapshotsCatInicial((prev) => ({
+        ...prev,
+        [cat.id]: JSON.stringify({ descricao: cat.descricao || '', imagem_url: cat.imagem_url || '' }),
+      }));
       mostrarFeedback?.(`Especialidade "${cat.nome}" salva!`, 'sucesso');
     } catch (err) {
       console.error('Erro ao salvar categoria:', err);
@@ -555,15 +575,35 @@ export const PainelApresentacaoCatalogo: React.FC<PainelApresentacaoCatalogoProp
                               Remover capa
                             </button>
                           )}
-                          <button
-                            type="button"
-                            disabled={salvandoCatId === cat.id}
-                            onClick={() => handleSalvarCategoria(cat)}
-                            className="px-2.5 py-1 rounded-lg text-[11px] font-black bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 inline-flex items-center gap-1 cursor-pointer disabled:opacity-60"
-                          >
-                            {salvandoCatId === cat.id ? <Loader2 className="w-3 h-3 animate-spin" /> : <Check className="w-3 h-3" />}
-                            <span>Salvar</span>
-                          </button>
+                          {(() => {
+                            const snapshotBase = snapshotsCatInicial[cat.id];
+                            const isDirtyCat =
+                              snapshotBase !== undefined &&
+                              JSON.stringify({
+                                descricao: cat.descricao || '',
+                                imagem_url: cat.imagem_url || '',
+                              }) !== snapshotBase;
+                            const desabilitado = !isDirtyCat || salvandoCatId === cat.id;
+                            return (
+                              <button
+                                type="button"
+                                disabled={desabilitado}
+                                onClick={() => handleSalvarCategoria(cat)}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-black border inline-flex items-center gap-1 transition ${
+                                  desabilitado
+                                    ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                                    : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 cursor-pointer shadow-sm'
+                                }`}
+                              >
+                                {salvandoCatId === cat.id ? (
+                                  <Loader2 className="w-3 h-3 animate-spin" />
+                                ) : (
+                                  <SaveIcon className="w-3 h-3" />
+                                )}
+                                <span>{salvandoCatId === cat.id ? 'Salvando...' : 'Salvar Alterações'}</span>
+                              </button>
+                            );
+                          })()}
                         </div>
                       </div>
 

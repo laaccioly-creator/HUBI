@@ -31,7 +31,9 @@ import {
   Layers,
   Smartphone,
   Search,
-  MessageCircle
+  MessageCircle,
+  Save,
+  Loader2
 } from 'lucide-react';
 import { QRCodeSVG } from 'qrcode.react';
 import { supabase } from '../lib/supabase';
@@ -98,7 +100,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
 
   // Tokens de Layout alinhados ao PDV
   const telaContainerClass = `flex flex-col h-full ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'}`;
-  const headerSubtelaClass = `p-4 border-b flex items-center justify-between shrink-0 ${isDark ? 'bg-[#08131A] border-slate-800 text-white' : 'bg-slate-100 border-slate-300 text-black'}`;
+  const headerSubtelaClass = `sticky top-0 z-20 backdrop-blur-md p-4 border-b flex items-center justify-between gap-2 shrink-0 ${isDark ? 'bg-[#08131A]/95 border-slate-800 text-white' : 'bg-slate-100/95 border-slate-300 text-black'}`;
   const headerBtnVoltarClass = `p-2 rounded-xl transition cursor-pointer ${isDark ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-200 text-slate-700'}`;
   const cardBoxClass = `rounded-2xl border p-4 shadow-xs ${isDark ? 'bg-[#000000] border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`;
   const rodapeFixoClass = `p-4 border-t shrink-0 ${isDark ? 'bg-[#08131A] border-slate-800' : 'bg-slate-100 border-slate-300'}`;
@@ -207,6 +209,176 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
   // TELA017 A TELA022: PARCEIROS & PIXELS
   const [facebookPixelId, setFacebookPixelId] = useState<string>('');
   const [tiktokPixelId, setTiktokPixelId] = useState<string>('');
+  const [snapshotInicial, setSnapshotInicial] = useState<string>('');
+
+  const montarSnapshotCatalogo = (d: {
+    publicarCatalogo: boolean;
+    nomeLoja: string;
+    urlLogo: string;
+    telefone: string;
+    complemento: string;
+    cpfCnpj: string;
+    razaoSocial: string;
+    corPrimaria: string;
+    modoExibicao: ModoExibicaoCatalogo;
+    modoPaginaInicial: ModoPaginaInicialCatalogo;
+    lpTituloHero: string;
+    lpSubtituloHero: string;
+    lpSobreTitulo: string;
+    lpSobreTexto: string;
+    lpMostrarEquipe: boolean;
+    lpGaleriaUrls: string[];
+    produtosSemEstoque: ComportamentoSemEstoque;
+    exibirProdutosSemFoto: boolean;
+    catalogoExpandirCores: boolean;
+    bannerUrl: string;
+    exibirBanner: boolean;
+    aceitarPedidosOnline: boolean;
+    resumoWhatsapp: boolean;
+    exigirPesagemPreviaPagamento: boolean;
+    orientacoesPosPedido: string;
+    trabalhoComEntregas: boolean;
+    descricaoEntregas: string;
+    trabalhoComRetirada: boolean;
+    usarTaxaCatalogo: boolean;
+    nomeTaxaCatalogo: string;
+    valorTaxaCatalogo: string;
+    tipoTaxaCatalogo: 'percentual' | 'fixo';
+    aplicarTaxaCatalogo: 'adicionar' | 'incluida';
+    taxaSomenteEntrega: boolean;
+    pagamentoMercadoPagoAtivo: boolean;
+    pixAtivo: boolean;
+    dinheiroAtivo: boolean;
+    debitoAtivo: boolean;
+    creditoAtivo: boolean;
+    outrosAtivo: boolean;
+    whatsappLoja: string;
+    instagramLoja: string;
+    emailLoja: string;
+    informacoesExtras: string;
+    facebookPixelId: string;
+    tiktokPixelId: string;
+  }) =>
+    JSON.stringify({
+      ...d,
+      nomeLoja: d.nomeLoja.trim(),
+      telefone: d.telefone.trim(),
+      complemento: d.complemento.trim(),
+      cpfCnpj: d.cpfCnpj.trim(),
+      razaoSocial: d.razaoSocial.trim(),
+      lpTituloHero: d.lpTituloHero.trim(),
+      lpSubtituloHero: d.lpSubtituloHero.trim(),
+      lpSobreTitulo: d.lpSobreTitulo.trim(),
+      lpSobreTexto: d.lpSobreTexto.trim(),
+      whatsappLoja: d.whatsappLoja.trim(),
+      instagramLoja: d.instagramLoja.trim(),
+      emailLoja: d.emailLoja.trim(),
+      informacoesExtras: d.informacoesExtras.trim(),
+      facebookPixelId: d.facebookPixelId.trim(),
+      tiktokPixelId: d.tiktokPixelId.trim(),
+    });
+
+  const snapshotAtual = useMemo(
+    () =>
+      montarSnapshotCatalogo({
+        publicarCatalogo,
+        nomeLoja,
+        urlLogo,
+        telefone,
+        complemento,
+        cpfCnpj,
+        razaoSocial,
+        corPrimaria,
+        modoExibicao,
+        modoPaginaInicial,
+        lpTituloHero,
+        lpSubtituloHero,
+        lpSobreTitulo,
+        lpSobreTexto,
+        lpMostrarEquipe,
+        lpGaleriaUrls,
+        produtosSemEstoque,
+        exibirProdutosSemFoto,
+        catalogoExpandirCores,
+        bannerUrl,
+        exibirBanner,
+        aceitarPedidosOnline,
+        resumoWhatsapp,
+        exigirPesagemPreviaPagamento,
+        orientacoesPosPedido,
+        trabalhoComEntregas,
+        descricaoEntregas,
+        trabalhoComRetirada,
+        usarTaxaCatalogo,
+        nomeTaxaCatalogo,
+        valorTaxaCatalogo,
+        tipoTaxaCatalogo,
+        aplicarTaxaCatalogo,
+        taxaSomenteEntrega,
+        pagamentoMercadoPagoAtivo,
+        pixAtivo,
+        dinheiroAtivo,
+        debitoAtivo,
+        creditoAtivo,
+        outrosAtivo,
+        whatsappLoja,
+        instagramLoja,
+        emailLoja,
+        informacoesExtras,
+        facebookPixelId,
+        tiktokPixelId,
+      }),
+    [
+      publicarCatalogo,
+      nomeLoja,
+      urlLogo,
+      telefone,
+      complemento,
+      cpfCnpj,
+      razaoSocial,
+      corPrimaria,
+      modoExibicao,
+      modoPaginaInicial,
+      lpTituloHero,
+      lpSubtituloHero,
+      lpSobreTitulo,
+      lpSobreTexto,
+      lpMostrarEquipe,
+      lpGaleriaUrls,
+      produtosSemEstoque,
+      exibirProdutosSemFoto,
+      catalogoExpandirCores,
+      bannerUrl,
+      exibirBanner,
+      aceitarPedidosOnline,
+      resumoWhatsapp,
+      exigirPesagemPreviaPagamento,
+      orientacoesPosPedido,
+      trabalhoComEntregas,
+      descricaoEntregas,
+      trabalhoComRetirada,
+      usarTaxaCatalogo,
+      nomeTaxaCatalogo,
+      valorTaxaCatalogo,
+      tipoTaxaCatalogo,
+      aplicarTaxaCatalogo,
+      taxaSomenteEntrega,
+      pagamentoMercadoPagoAtivo,
+      pixAtivo,
+      dinheiroAtivo,
+      debitoAtivo,
+      creditoAtivo,
+      outrosAtivo,
+      whatsappLoja,
+      instagramLoja,
+      emailLoja,
+      informacoesExtras,
+      facebookPixelId,
+      tiktokPixelId,
+    ]
+  );
+
+  const isDirty = Boolean(snapshotInicial && snapshotAtual !== snapshotInicial);
 
   // -------------------------------------------------------------------------
   // CARREGAR DADOS DO SUPABASE
@@ -228,70 +400,172 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
       const pagsDig = extras.pagamentos_digitais || {};
       const parceiros = extras.integracoes_parceiros || {};
 
-      setPublicarCatalogo(catConfig.publicar_catalogo ?? true);
+      const vPublicar = catConfig.publicar_catalogo ?? true;
+      const vNomeLoja = loja.nome_fantasia || '';
+      const vUrlLogo = loja.url_logo || '';
+      const vTelefone = loja.telefone || '';
+      const vComplemento = loja.endereco_complemento || '';
+      const vCpfCnpj = loja.numero_documento || (loja as any).cpf_cnpj || '';
+      const vRazaoSocial = loja.razao_social || '';
+      const vCorPrimaria = loja.cor_primaria || '#10B981';
+      const vModoExibicao: ModoExibicaoCatalogo = catConfig.modo_exibicao || 'grade';
+      const vModoPaginaInicial: ModoPaginaInicialCatalogo =
+        loja.modo_exibicao_catalogo === 'apresentacao' ? 'apresentacao' : 'vitrine';
+      const vLpTituloHero = loja.lp_titulo_hero || '';
+      const vLpSubtituloHero = loja.lp_subtitulo_hero || '';
+      const vLpSobreTitulo = loja.lp_sobre_titulo || '';
+      const vLpSobreTexto = loja.lp_sobre_texto || '';
+      const vLpMostrarEquipe = loja.lp_mostrar_equipe ?? true;
+      const vLpGaleriaUrls = Array.isArray(loja.lp_galeria_urls) ? loja.lp_galeria_urls : [];
+      const vProdutosSemEstoque: ComportamentoSemEstoque = catConfig.produtos_sem_estoque || 'exibir';
+      const vExibirSemFoto = catConfig.exibir_produtos_sem_foto ?? false;
+      const vExpandirCores = Boolean(loja.catalogo_expandir_cores);
+      const vBannerUrl = loja.url_banner || '';
+      const vExibirBanner = catConfig.exibir_banner ?? Boolean(loja.url_banner);
+      const vAceitarPedidos = loja.aceita_pedidos_online ?? true;
+      const vResumoWpp = loja.resumo_whatsapp ?? true;
+      const vExigirPesagem = Boolean(loja.exigir_pesagem_previa_pagamento);
+      const vOrientacoes =
+        loja.instrucoes_pos_pedido !== undefined && loja.instrucoes_pos_pedido !== null
+          ? loja.instrucoes_pos_pedido
+          : orientacoesPosPedido;
+      const vEntregas = entRet.trabalho_com_entregas ?? true;
+      const vDescEntregas = entRet.descricao_entregas || 'Entregas rápidas via motoboy ou transportadora.';
+      const vRetirada = entRet.trabalho_com_retirada ?? true;
+      const vUsarTaxa = taxas.usar_taxa_catalogo ?? false;
+      const vNomeTaxa = taxas.nome_taxa_catalogo || 'Taxa de Serviço';
+      const vValorTaxa = taxas.valor_taxa_catalogo !== undefined ? String(taxas.valor_taxa_catalogo) : '';
+      const vTipoTaxa: 'percentual' | 'fixo' = taxas.tipo_taxa_catalogo || 'percentual';
+      const vAplicarTaxa: 'adicionar' | 'incluida' = taxas.aplicar_taxa_catalogo || 'adicionar';
+      const vTaxaSomenteEntrega = taxas.taxa_catalogo_somente_entrega ?? true;
+      const vMpAtivo = Boolean(pagsDig.mercado_pago?.ativo);
+      const vPix = pags.pix_ativo ?? true;
+      const vDinheiro = pags.dinheiro_ativo ?? true;
+      const vDebito = pags.debito_ativo ?? true;
+      const vCredito = pags.credito_ativo ?? true;
+      const vOutros = pags.outros_ativo ?? false;
+      const vWpp = loja.whatsapp || loja.telefone || '';
+      const vInsta = loja.instagram || '';
+      const vEmail = loja.email || '';
+      const vExtras = loja.sobre_loja || '';
+      const vFbPixel = parceiros.facebook_pixel_id || '';
+      const vTtPixel = parceiros.tiktok_pixel_id || '';
+
+      setPublicarCatalogo(vPublicar);
       setSlugCatalogo(loja.slug_catalogo || loja.id || '');
       setNovoSlug(loja.slug_catalogo || loja.id || '');
 
-      setNomeLoja(loja.nome_fantasia || '');
-      setUrlLogo(loja.url_logo || '');
-      setTelefone(loja.telefone || '');
+      setNomeLoja(vNomeLoja);
+      setUrlLogo(vUrlLogo);
+      setTelefone(vTelefone);
       setEndereco(
         [loja.endereco_logradouro, loja.endereco_numero, loja.endereco_bairro, loja.endereco_cidade]
           .filter(Boolean)
           .join(', ')
       );
-      setComplemento(loja.endereco_complemento || '');
+      setComplemento(vComplemento);
 
-      setCpfCnpj(loja.numero_documento || (loja as any).cpf_cnpj || '');
-      setRazaoSocial(loja.razao_social || '');
+      setCpfCnpj(vCpfCnpj);
+      setRazaoSocial(vRazaoSocial);
 
-      setCorPrimaria(loja.cor_primaria || '#10B981');
-      setModoExibicao(catConfig.modo_exibicao || 'grade');
-      setModoPaginaInicial(loja.modo_exibicao_catalogo === 'apresentacao' ? 'apresentacao' : 'vitrine');
-      setLpTituloHero(loja.lp_titulo_hero || '');
-      setLpSubtituloHero(loja.lp_subtitulo_hero || '');
-      setLpSobreTitulo(loja.lp_sobre_titulo || '');
-      setLpSobreTexto(loja.lp_sobre_texto || '');
-      setLpMostrarEquipe(loja.lp_mostrar_equipe ?? true);
-      setLpGaleriaUrls(Array.isArray(loja.lp_galeria_urls) ? loja.lp_galeria_urls : []);
-      setProdutosSemEstoque(catConfig.produtos_sem_estoque || 'exibir');
-      setExibirProdutosSemFoto(catConfig.exibir_produtos_sem_foto ?? false);
-      setCatalogoExpandirCores(Boolean(loja.catalogo_expandir_cores));
-      setBannerUrl(loja.url_banner || '');
-      setExibirBanner(catConfig.exibir_banner ?? Boolean(loja.url_banner));
+      setCorPrimaria(vCorPrimaria);
+      setModoExibicao(vModoExibicao);
+      setModoPaginaInicial(vModoPaginaInicial);
+      setLpTituloHero(vLpTituloHero);
+      setLpSubtituloHero(vLpSubtituloHero);
+      setLpSobreTitulo(vLpSobreTitulo);
+      setLpSobreTexto(vLpSobreTexto);
+      setLpMostrarEquipe(vLpMostrarEquipe);
+      setLpGaleriaUrls(vLpGaleriaUrls);
+      setProdutosSemEstoque(vProdutosSemEstoque);
+      setExibirProdutosSemFoto(vExibirSemFoto);
+      setCatalogoExpandirCores(vExpandirCores);
+      setBannerUrl(vBannerUrl);
+      setExibirBanner(vExibirBanner);
 
-      setAceitarPedidosOnline(loja.aceita_pedidos_online ?? true);
-      setResumoWhatsapp(loja.resumo_whatsapp ?? true);
-      setExigirPesagemPreviaPagamento(Boolean(loja.exigir_pesagem_previa_pagamento));
+      setAceitarPedidosOnline(vAceitarPedidos);
+      setResumoWhatsapp(vResumoWpp);
+      setExigirPesagemPreviaPagamento(vExigirPesagem);
       if (loja.instrucoes_pos_pedido !== undefined && loja.instrucoes_pos_pedido !== null) {
         setOrientacoesPosPedido(loja.instrucoes_pos_pedido);
       }
 
-      setTrabalhoComEntregas(entRet.trabalho_com_entregas ?? true);
-      setDescricaoEntregas(entRet.descricao_entregas || 'Entregas rápidas via motoboy ou transportadora.');
-      setTrabalhoComRetirada(entRet.trabalho_com_retirada ?? true);
+      setTrabalhoComEntregas(vEntregas);
+      setDescricaoEntregas(vDescEntregas);
+      setTrabalhoComRetirada(vRetirada);
 
-      setUsarTaxaCatalogo(taxas.usar_taxa_catalogo ?? false);
-      setNomeTaxaCatalogo(taxas.nome_taxa_catalogo || 'Taxa de Serviço');
-      setValorTaxaCatalogo(taxas.valor_taxa_catalogo !== undefined ? String(taxas.valor_taxa_catalogo) : '');
-      setTipoTaxaCatalogo(taxas.tipo_taxa_catalogo || 'percentual');
-      setAplicarTaxaCatalogo(taxas.aplicar_taxa_catalogo || 'adicionar');
-      setTaxaSomenteEntrega(taxas.taxa_catalogo_somente_entrega ?? true);
+      setUsarTaxaCatalogo(vUsarTaxa);
+      setNomeTaxaCatalogo(vNomeTaxa);
+      setValorTaxaCatalogo(vValorTaxa);
+      setTipoTaxaCatalogo(vTipoTaxa);
+      setAplicarTaxaCatalogo(vAplicarTaxa);
+      setTaxaSomenteEntrega(vTaxaSomenteEntrega);
 
-      setPagamentoMercadoPagoAtivo(Boolean(pagsDig.mercado_pago?.ativo));
-      setPixAtivo(pags.pix_ativo ?? true);
-      setDinheiroAtivo(pags.dinheiro_ativo ?? true);
-      setDebitoAtivo(pags.debito_ativo ?? true);
-      setCreditoAtivo(pags.credito_ativo ?? true);
-      setOutrosAtivo(pags.outros_ativo ?? false);
+      setPagamentoMercadoPagoAtivo(vMpAtivo);
+      setPixAtivo(vPix);
+      setDinheiroAtivo(vDinheiro);
+      setDebitoAtivo(vDebito);
+      setCreditoAtivo(vCredito);
+      setOutrosAtivo(vOutros);
 
-      setWhatsappLoja(loja.whatsapp || loja.telefone || '');
-      setInstagramLoja(loja.instagram || '');
-      setEmailLoja(loja.email || '');
-      setInformacoesExtras(loja.sobre_loja || '');
+      setWhatsappLoja(vWpp);
+      setInstagramLoja(vInsta);
+      setEmailLoja(vEmail);
+      setInformacoesExtras(vExtras);
 
-      setFacebookPixelId(parceiros.facebook_pixel_id || '');
-      setTiktokPixelId(parceiros.tiktok_pixel_id || '');
+      setFacebookPixelId(vFbPixel);
+      setTiktokPixelId(vTtPixel);
+
+      setSnapshotInicial(
+        montarSnapshotCatalogo({
+          publicarCatalogo: vPublicar,
+          nomeLoja: vNomeLoja,
+          urlLogo: vUrlLogo,
+          telefone: vTelefone,
+          complemento: vComplemento,
+          cpfCnpj: vCpfCnpj,
+          razaoSocial: vRazaoSocial,
+          corPrimaria: vCorPrimaria,
+          modoExibicao: vModoExibicao,
+          modoPaginaInicial: vModoPaginaInicial,
+          lpTituloHero: vLpTituloHero,
+          lpSubtituloHero: vLpSubtituloHero,
+          lpSobreTitulo: vLpSobreTitulo,
+          lpSobreTexto: vLpSobreTexto,
+          lpMostrarEquipe: vLpMostrarEquipe,
+          lpGaleriaUrls: vLpGaleriaUrls,
+          produtosSemEstoque: vProdutosSemEstoque,
+          exibirProdutosSemFoto: vExibirSemFoto,
+          catalogoExpandirCores: vExpandirCores,
+          bannerUrl: vBannerUrl,
+          exibirBanner: vExibirBanner,
+          aceitarPedidosOnline: vAceitarPedidos,
+          resumoWhatsapp: vResumoWpp,
+          exigirPesagemPreviaPagamento: vExigirPesagem,
+          orientacoesPosPedido: vOrientacoes,
+          trabalhoComEntregas: vEntregas,
+          descricaoEntregas: vDescEntregas,
+          trabalhoComRetirada: vRetirada,
+          usarTaxaCatalogo: vUsarTaxa,
+          nomeTaxaCatalogo: vNomeTaxa,
+          valorTaxaCatalogo: vValorTaxa,
+          tipoTaxaCatalogo: vTipoTaxa,
+          aplicarTaxaCatalogo: vAplicarTaxa,
+          taxaSomenteEntrega: vTaxaSomenteEntrega,
+          pagamentoMercadoPagoAtivo: vMpAtivo,
+          pixAtivo: vPix,
+          dinheiroAtivo: vDinheiro,
+          debitoAtivo: vDebito,
+          creditoAtivo: vCredito,
+          outrosAtivo: vOutros,
+          whatsappLoja: vWpp,
+          instagramLoja: vInsta,
+          emailLoja: vEmail,
+          informacoesExtras: vExtras,
+          facebookPixelId: vFbPixel,
+          tiktokPixelId: vTtPixel,
+        })
+      );
 
       // Carregar Formas de Entrega da Loja
       carregarFormasEntrega(loja.id);
@@ -427,6 +701,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
 
       if (error) throw error;
 
+      setSnapshotInicial(snapshotAtual);
       forcarHidratacaoAposSalvarRef.current = true;
       await recarregarDadosLoja();
       mostrarToast(mensagemSucesso, 'sucesso');
@@ -441,6 +716,31 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
       setSalvando(false);
     }
   };
+
+  const renderBotaoSalvarTopo = (mensagem: string, voltarParaHub: boolean = true) => (
+    <button
+      type="button"
+      disabled={!isDirty || salvando}
+      onClick={() => salvarDadosGerais(mensagem, voltarParaHub)}
+      className={`px-3.5 py-1.5 rounded-xl font-bold text-xs border transition whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+        isDirty && !salvando
+          ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+          : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+      }`}
+    >
+      {salvando ? (
+        <>
+          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+          <span>Salvando...</span>
+        </>
+      ) : (
+        <>
+          <Save className="w-3.5 h-3.5" />
+          <span>Salvar Alterações</span>
+        </>
+      )}
+    </button>
+  );
 
   // -------------------------------------------------------------------------
   // SALVAR SLUG PERSONALIZADO
@@ -809,6 +1109,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <h1 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Dados da Loja</h1>
             </div>
+            {renderBotaoSalvarTopo('Dados da loja salvos!', true)}
           </div>
 
           {/* Formulário Dados da Loja */}
@@ -905,18 +1206,6 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </div>
             </div>
           </div>
-
-          {/* Botão Salvar Fixo */}
-          <div className={rodapeFixoClass}>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => salvarDadosGerais('Dados da loja salvos!', true)}
-              className={btnSalvarFixoClass}
-            >
-              {salvando ? 'Salvando...' : 'Salvar'}
-            </button>
-          </div>
         </div>
       )}
 
@@ -936,6 +1225,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <h1 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Identificação</h1>
             </div>
+            {renderBotaoSalvarTopo('Identificação salva com sucesso!', true)}
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-6">
@@ -979,17 +1269,6 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
                 Informar o CPF ou CNPJ é uma medida para validar a sua conta, preservar sua privacidade e garantir a conformidade e qualidade de todos os catálogos da Rubi.
               </p>
             </div>
-          </div>
-
-          <div className={rodapeFixoClass}>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => salvarDadosGerais('Identificação salva com sucesso!', true)}
-              className={btnSalvarFixoClass}
-            >
-              {salvando ? 'Salvando...' : 'Salvar'}
-            </button>
           </div>
         </div>
       )}
@@ -1104,6 +1383,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
                           }
                         })
                         .eq('id', loja.id);
+                      forcarHidratacaoAposSalvarRef.current = true;
                       recarregarDadosLoja?.();
                       mostrarToast('Preferência de fotos salva!', 'sucesso');
                     } catch {
@@ -1143,6 +1423,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
                         })
                         .eq('id', loja.id);
                       if (error) throw error;
+                      forcarHidratacaoAposSalvarRef.current = true;
                       recarregarDadosLoja?.();
                       mostrarToast('Preferência de variações na vitrine salva!', 'sucesso');
                     } catch {
@@ -1178,6 +1459,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <h1 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Modo de exibição principal</h1>
             </div>
+            {renderBotaoSalvarTopo('Modo de exibição salvo!', true)}
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-6">
@@ -1264,17 +1546,6 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
             </div>
           </div>
-
-          <div className={rodapeFixoClass}>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => salvarDadosGerais('Modo de exibição salvo!', true)}
-              className={btnSalvarFixoClass}
-            >
-              {salvando ? 'Salvando...' : 'Salvar'}
-            </button>
-          </div>
         </div>
       )}
 
@@ -1294,6 +1565,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <h1 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Página de Apresentação</h1>
             </div>
+            {renderBotaoSalvarTopo('Página de apresentação salva!', true)}
           </div>
 
           <div className="flex-1 overflow-y-auto p-4 space-y-4">
@@ -1317,17 +1589,6 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               mostrarFeedback={(msg, tipo) => mostrarToast(msg, tipo === 'erro' ? 'erro' : 'sucesso')}
             />
           </div>
-
-          <div className={rodapeFixoClass}>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => salvarDadosGerais('Página de apresentação salva!', true)}
-              className="w-full py-3.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black text-sm font-black shadow-md flex items-center justify-center gap-2 border border-emerald-400 transition cursor-pointer disabled:opacity-50"
-            >
-              {salvando ? 'Salvando...' : 'Salvar'}
-            </button>
-          </div>
         </div>
       )}
 
@@ -1347,6 +1608,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <h1 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Produtos sem estoque</h1>
             </div>
+            {renderBotaoSalvarTopo('Regra de estoque salva!', true)}
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-4">
@@ -1401,17 +1663,6 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </div>
             </button>
           </div>
-
-          <div className={rodapeFixoClass}>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => salvarDadosGerais('Regra de estoque salva!', true)}
-              className={btnSalvarFixoClass}
-            >
-              {salvando ? 'Salvando...' : 'Salvar'}
-            </button>
-          </div>
         </div>
       )}
 
@@ -1431,6 +1682,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <h1 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Banner</h1>
             </div>
+            {modoPaginaInicial !== 'apresentacao' && renderBotaoSalvarTopo('Banner salvo com sucesso!', true)}
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-6">
@@ -1515,22 +1767,11 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
 
           {modoPaginaInicial !== 'apresentacao' && (
             <div className={rodapeFixoClass}>
-              <div className="space-y-2">
-                <label className="hubi-btn-cta w-full py-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-black shadow-md flex items-center justify-center gap-2 border border-emerald-500 cursor-pointer transition">
-                  <Upload className="w-4 h-4" />
-                  <span>{uploadingBanner ? 'Enviando banner...' : 'Fazer upload do banner'}</span>
-                  <input type="file" accept="image/*" onChange={handleUploadBanner} className="hidden" />
-                </label>
-
-                <button
-                  type="button"
-                  disabled={salvando}
-                  onClick={() => salvarDadosGerais('Banner salvo com sucesso!', true)}
-                  className={btnSecundarioClass}
-                >
-                  Concluir
-                </button>
-              </div>
+              <label className="w-full py-3.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black text-sm font-black shadow-md flex items-center justify-center gap-2 border border-emerald-400 cursor-pointer transition">
+                <Upload className="w-4 h-4" />
+                <span>{uploadingBanner ? 'Enviando banner...' : 'Fazer upload do banner'}</span>
+                <input type="file" accept="image/*" onChange={handleUploadBanner} className="hidden" />
+              </label>
             </div>
           )}
         </div>
@@ -1552,6 +1793,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <h1 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Pedidos</h1>
             </div>
+            {renderBotaoSalvarTopo('Configurações de pedidos salvas!', true)}
           </div>
 
           <div className={`flex-1 overflow-y-auto divide-y ${isDark ? 'divide-slate-800' : 'divide-slate-200'}`}>
@@ -1698,17 +1940,6 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               <ChevronRight className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
             </button>
           </div>
-
-          <div className={rodapeFixoClass}>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => salvarDadosGerais('Configurações de pedidos salvas!', true)}
-              className={btnSalvarFixoClass}
-            >
-              {salvando ? 'Salvando...' : 'Salvar'}
-            </button>
-          </div>
         </div>
       )}
 
@@ -1728,6 +1959,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <h1 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Orientações pós-pedido</h1>
             </div>
+            {renderBotaoSalvarTopo('Orientações salvas!', true)}
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-5">
@@ -1762,17 +1994,6 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </div>
             </div>
           </div>
-
-          <div className={rodapeFixoClass}>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => salvarDadosGerais('Orientações salvas!', true)}
-              className={btnSalvarFixoClass}
-            >
-              {salvando ? 'Salvando...' : 'Salvar'}
-            </button>
-          </div>
         </div>
       )}
 
@@ -1792,13 +2013,16 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <h1 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Entrega</h1>
             </div>
-            <button
-              type="button"
-              onClick={() => mostrarToast('Informe como suas entregas são feitas e adicione taxas por região ou fixas.', 'sucesso')}
-              className={`p-2 rounded-xl transition cursor-pointer ${isDark ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-black'}`}
-            >
-              <HelpCircle className="w-5 h-5" />
-            </button>
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => mostrarToast('Informe como suas entregas são feitas e adicione taxas por região ou fixas.', 'sucesso')}
+                className={`p-2 rounded-xl transition cursor-pointer ${isDark ? 'text-slate-400 hover:text-white' : 'text-slate-500 hover:text-black'}`}
+              >
+                <HelpCircle className="w-5 h-5" />
+              </button>
+              {renderBotaoSalvarTopo('Opções de entrega salvas!', true)}
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-6">
@@ -1864,17 +2088,6 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               )}
             </div>
           </div>
-
-          <div className={rodapeFixoClass}>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => salvarDadosGerais('Opções de entrega salvas!', true)}
-              className={btnSalvarFixoClass}
-            >
-              {salvando ? 'Salvando...' : 'Salvar'}
-            </button>
-          </div>
         </div>
       )}
 
@@ -1894,6 +2107,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <h1 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Retirada</h1>
             </div>
+            {renderBotaoSalvarTopo('Opção de retirada salva!', true)}
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-6">
@@ -1924,17 +2138,6 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </label>
             </div>
           </div>
-
-          <div className={rodapeFixoClass}>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => salvarDadosGerais('Opção de retirada salva!', true)}
-              className={btnSalvarFixoClass}
-            >
-              {salvando ? 'Salvando...' : 'Salvar'}
-            </button>
-          </div>
         </div>
       )}
 
@@ -1954,6 +2157,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <h1 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Taxa</h1>
             </div>
+            {renderBotaoSalvarTopo('Taxa do catálogo salva!', true)}
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-5">
@@ -2073,17 +2277,6 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </div>
             )}
           </div>
-
-          <div className={rodapeFixoClass}>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => salvarDadosGerais('Taxa do catálogo salva!', true)}
-              className={btnSalvarFixoClass}
-            >
-              {salvando ? 'Salvando...' : 'Salvar'}
-            </button>
-          </div>
         </div>
       )}
 
@@ -2103,6 +2296,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <h1 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Meios de pagamento</h1>
             </div>
+            {renderBotaoSalvarTopo('Meios de pagamento salvos!', true)}
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-6">
@@ -2275,17 +2469,6 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </div>
             </div>
           </div>
-
-          <div className={rodapeFixoClass}>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => salvarDadosGerais('Meios de pagamento salvos!', true)}
-              className={btnSalvarFixoClass}
-            >
-              {salvando ? 'Salvando...' : 'Salvar'}
-            </button>
-          </div>
         </div>
       )}
 
@@ -2305,6 +2488,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <h1 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Redes sociais & Outros</h1>
             </div>
+            {renderBotaoSalvarTopo('Redes sociais e informações salvas!', true)}
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-6">
@@ -2402,17 +2586,6 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
                 <ChevronRight className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
               </button>
             </div>
-          </div>
-
-          <div className={rodapeFixoClass}>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => salvarDadosGerais('Redes sociais e informações salvas!', true)}
-              className={btnSalvarFixoClass}
-            >
-              {salvando ? 'Salvando...' : 'Salvar'}
-            </button>
           </div>
         </div>
       )}
@@ -2678,7 +2851,10 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <h1 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>Facebook Pixel</h1>
             </div>
-            <HelpCircle className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
+            <div className="flex items-center gap-1.5 shrink-0">
+              <HelpCircle className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
+              {renderBotaoSalvarTopo('Pixel do Facebook integrado!', true)}
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 space-y-6">
@@ -2713,17 +2889,6 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
                 Insira seu <strong>Facebook Pixel ID</strong> para rastrear visualizações de página, produtos adicionados ao carrinho e compras concluídas no seu catálogo.
               </p>
             </div>
-          </div>
-
-          <div className={rodapeFixoClass}>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => salvarDadosGerais('Pixel do Facebook integrado!', true)}
-              className={btnSalvarFixoClass}
-            >
-              {salvando ? 'Salvando...' : 'Integrar com Facebook Pixel'}
-            </button>
           </div>
         </div>
       )}
@@ -2805,7 +2970,10 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <h1 className={`text-base font-black ${isDark ? 'text-white' : 'text-black'}`}>TikTok Business</h1>
             </div>
-            <HelpCircle className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
+            <div className="flex items-center gap-1.5 shrink-0">
+              <HelpCircle className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
+              {renderBotaoSalvarTopo('TikTok Business integrado!', true)}
+            </div>
           </div>
 
           <div className="flex-1 overflow-y-auto p-5 flex flex-col items-center justify-center text-center space-y-6">
@@ -2835,17 +3003,6 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
             <p className={`text-xs font-semibold max-w-xs ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
               Conecte seu Catálogo Online diretamente à ferramenta de negócios do TikTok!
             </p>
-          </div>
-
-          <div className={rodapeFixoClass}>
-            <button
-              type="button"
-              disabled={salvando}
-              onClick={() => salvarDadosGerais('TikTok Business integrado!', true)}
-              className={btnSalvarFixoClass}
-            >
-              {salvando ? 'Salvando...' : 'Integrar com TikTok Business'}
-            </button>
           </div>
         </div>
       )}
@@ -2900,9 +3057,13 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </button>
               <button
                 type="button"
-                disabled={salvando}
+                disabled={salvando || !novoSlug.trim() || novoSlug.trim().toLowerCase() === (slugCatalogo || '').trim().toLowerCase()}
                 onClick={salvarSlugPersonalizado}
-                className="hubi-btn-cta flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-md shadow-emerald-500/20 border border-emerald-500 transition disabled:opacity-50"
+                className={`flex-1 py-2.5 rounded-xl text-xs font-bold border transition ${
+                  !salvando && novoSlug.trim() && novoSlug.trim().toLowerCase() !== (slugCatalogo || '').trim().toLowerCase()
+                    ? 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 shadow-sm active:scale-95 cursor-pointer'
+                    : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                }`}
               >
                 {salvando ? 'Salvando...' : 'Salvar Link'}
               </button>

@@ -1,4 +1,4 @@
-import React, { useEffect, useState, useCallback, useRef } from 'react';
+import React, { useEffect, useState, useCallback, useRef, useMemo } from 'react';
 import {
   Bot,
   ArrowLeft,
@@ -29,6 +29,7 @@ export interface ConfiguracoesWhatsAppIAProps {
   onVoltar?: () => void;
   saveRef?: React.MutableRefObject<{ salvar: () => Promise<void> } | null>;
   onSalvandoChange?: (salvando: boolean) => void;
+  onDirtyChange?: (dirty: boolean) => void;
 }
 
 export const ConfiguracoesWhatsAppIA: React.FC<ConfiguracoesWhatsAppIAProps> = ({
@@ -36,6 +37,7 @@ export const ConfiguracoesWhatsAppIA: React.FC<ConfiguracoesWhatsAppIAProps> = (
   onVoltar,
   saveRef,
   onSalvandoChange,
+  onDirtyChange,
 }) => {
   const { isDark } = useTheme();
   const { loja, usuario, setLoja, recarregarDadosLoja } = useAuth();
@@ -56,7 +58,30 @@ export const ConfiguracoesWhatsAppIA: React.FC<ConfiguracoesWhatsAppIAProps> = (
     sucesso: boolean;
     mensagem: string;
   } | null>(null);
+  const [snapshotMetaInicial, setSnapshotMetaInicial] = useState<string>('');
   const desligadoManualmenteRef = useRef<boolean>(false);
+
+  const snapshotMetaAtual = useMemo(
+    () =>
+      JSON.stringify({
+        whatsappIaReceptivaAtiva: Boolean(whatsappIaReceptivaAtiva),
+        metaPhoneNumberId: (metaPhoneNumberId || '').trim(),
+        metaWabaId: (metaWabaId || '').trim(),
+        metaAccessToken: (metaAccessToken || '').trim(),
+      }),
+    [whatsappIaReceptivaAtiva, metaPhoneNumberId, metaWabaId, metaAccessToken]
+  );
+
+  const isDirtyMeta = Boolean(
+    !carregandoMeta && snapshotMetaInicial && snapshotMetaAtual !== snapshotMetaInicial
+  );
+
+  useEffect(() => {
+    onDirtyChange?.(isDirtyMeta);
+    return () => {
+      onDirtyChange?.(false);
+    };
+  }, [isDirtyMeta, onDirtyChange]);
 
   useEffect(() => {
     if (!lojaIdEfetivo) return;
@@ -70,15 +95,39 @@ export const ConfiguracoesWhatsAppIA: React.FC<ConfiguracoesWhatsAppIAProps> = (
         if (!ativo) return;
 
         if (config) {
-          setWhatsappIaReceptivaAtiva(Boolean(config.whatsapp_ia_receptiva_ativa));
-          setMetaPhoneNumberId(config.meta_phone_number_id || '');
-          setMetaWabaId(config.meta_waba_id || '');
-          setMetaAccessToken(config.meta_access_token || '');
+          const initAtivo = Boolean(config.whatsapp_ia_receptiva_ativa);
+          const initPhone = config.meta_phone_number_id || '';
+          const initWaba = config.meta_waba_id || '';
+          const initToken = config.meta_access_token || '';
+          setWhatsappIaReceptivaAtiva(initAtivo);
+          setMetaPhoneNumberId(initPhone);
+          setMetaWabaId(initWaba);
+          setMetaAccessToken(initToken);
+          setSnapshotMetaInicial(
+            JSON.stringify({
+              whatsappIaReceptivaAtiva: initAtivo,
+              metaPhoneNumberId: initPhone.trim(),
+              metaWabaId: initWaba.trim(),
+              metaAccessToken: initToken.trim(),
+            })
+          );
         } else if (loja) {
-          setWhatsappIaReceptivaAtiva(Boolean(loja.whatsapp_ia_receptiva_ativa));
-          setMetaPhoneNumberId(loja.meta_phone_number_id || '');
-          setMetaWabaId(loja.meta_waba_id || '');
-          setMetaAccessToken(loja.meta_access_token || '');
+          const initAtivo = Boolean(loja.whatsapp_ia_receptiva_ativa);
+          const initPhone = loja.meta_phone_number_id || '';
+          const initWaba = loja.meta_waba_id || '';
+          const initToken = loja.meta_access_token || '';
+          setWhatsappIaReceptivaAtiva(initAtivo);
+          setMetaPhoneNumberId(initPhone);
+          setMetaWabaId(initWaba);
+          setMetaAccessToken(initToken);
+          setSnapshotMetaInicial(
+            JSON.stringify({
+              whatsappIaReceptivaAtiva: initAtivo,
+              metaPhoneNumberId: initPhone.trim(),
+              metaWabaId: initWaba.trim(),
+              metaAccessToken: initToken.trim(),
+            })
+          );
         }
       } catch (err) {
         console.warn('[ConfiguracoesWhatsAppIA] Erro ao carregar conexão Meta:', err);
@@ -161,6 +210,7 @@ export const ConfiguracoesWhatsAppIA: React.FC<ConfiguracoesWhatsAppIAProps> = (
         });
       }
       await recarregarDadosLoja?.();
+      setSnapshotMetaInicial(snapshotMetaAtual);
       mostrarSucesso(
         'As configurações da Conexão Própria Meta Cloud API foram salvas com sucesso.',
         'Configurações Salvas'
@@ -180,6 +230,7 @@ export const ConfiguracoesWhatsAppIA: React.FC<ConfiguracoesWhatsAppIAProps> = (
     metaPhoneNumberId,
     metaWabaId,
     metaAccessToken,
+    snapshotMetaAtual,
     loja,
     setLoja,
     onSalvandoChange,

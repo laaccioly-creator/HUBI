@@ -61,7 +61,8 @@ import {
   Home,
   Maximize2,
   Info,
-  Pencil
+  Pencil,
+  Save
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -5680,6 +5681,33 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                   )}
                 </>
               )}
+
+              {permissions.podeCadastrarAlterarProdutos && (
+                <button
+                  type="button"
+                  disabled={!temAlteracoesFormulario || salvandoProduto}
+                  onClick={() => {
+                    void salvarProduto(false);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl font-bold text-xs border transition whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                    temAlteracoesFormulario && !salvandoProduto
+                      ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                      : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                  }`}
+                >
+                  {salvandoProduto ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Salvando...</span>
+                    </>
+                  ) : (
+                    <>
+                      <Save className="w-3.5 h-3.5" />
+                      <span>{isNovo ? 'Adicionar' : 'Salvar Alterações'}</span>
+                    </>
+                  )}
+                </button>
+              )}
             </div>
           }
         />
@@ -7940,33 +7968,19 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           </div>
         )}
 
-        {/* Botão Inferior Cancelar + Salvar / Adicionar */}
+        {/* Botão Inferior Cancelar */}
         {permissions.podeCadastrarAlterarProdutos && (
           <div
-            className="p-4 border-t shrink-0 flex items-center gap-2.5"
+            className="p-4 border-t shrink-0 flex items-center justify-end"
             style={{ backgroundColor: temaCores.bgRodape, borderColor: temaCores.bordaRodape }}
           >
             <button
               type="button"
               disabled={salvandoProduto}
               onClick={fecharFormularioComConfirmacao}
-              className="px-4 py-3.5 bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-bold rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50 text-sm shrink-0"
+              className="w-full py-3 bg-slate-100 hover:bg-slate-200 text-black border border-slate-300 font-bold rounded-xl shadow-xs transition-colors cursor-pointer disabled:opacity-50 text-sm"
             >
               Cancelar
-            </button>
-            <button
-              type="button"
-              disabled={salvandoProduto}
-              onClick={() => {
-                void salvarProduto(false);
-              }}
-              className="flex-1 py-3.5 bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold rounded-xl shadow-sm transition-colors flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 text-sm sm:text-base"
-            >
-              {salvandoProduto ? (
-                <Loader2 className="w-5 h-5 animate-spin" />
-              ) : (
-                <span>{isNovo ? 'Adicionar produto' : 'Salvar Alterações'}</span>
-              )}
             </button>
           </div>
         )}

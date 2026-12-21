@@ -24,7 +24,9 @@ import {
   CreditCard,
   Banknote,
   Zap,
-  BookOpen
+  BookOpen,
+  Save,
+  Loader2
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -758,41 +760,58 @@ export const ClientePerfilMobile: React.FC<ClientePerfilMobileProps> = ({
           </h2>
         </div>
 
-        {onClienteExcluido && permissions.ehAdmin && (
-          <button
-            type="button"
-            onClick={() => {
-              if (!loja?.id) return;
-              confirmar({
-                titulo: 'Excluir Cliente?',
-                mensagem: `Deseja realmente excluir o cliente "${cliente.nome}"? Esta ação não pode ser desfeita.`,
-                textoConfirmar: 'Sim, Excluir',
-                textoCancelar: 'Cancelar',
-                onConfirmar: async () => {
-                  try {
-                    const { error } = await supabase
-                      .from('clientes')
-                      .delete()
-                      .eq('id', cliente.id)
-                      .eq('loja_id', loja.id);
-                    if (error) throw error;
-                    mostrarSucesso('Cliente removido com sucesso.');
-                    onClienteExcluido(cliente.id);
-                  } catch (err) {
-                    console.error('Erro ao excluir cliente:', err);
-                    mostrarErro('Não foi possível excluir o cliente. Verifique se há pedidos vinculados.');
+        <div className="flex items-center gap-1.5 shrink-0">
+          {abaAtiva === 'dados' && (
+            <button
+              type="button"
+              onClick={handleSalvarDados}
+              disabled={!temAlteracoesForm || salvando}
+              className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap flex items-center gap-1.5 ${
+                temAlteracoesForm && !salvando
+                  ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+              }`}
+            >
+              {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              <span>{salvando ? 'Salvando...' : 'Salvar Alterações'}</span>
+            </button>
+          )}
+          {onClienteExcluido && permissions.ehAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                if (!loja?.id) return;
+                confirmar({
+                  titulo: 'Excluir Cliente?',
+                  mensagem: `Deseja realmente excluir o cliente "${cliente.nome}"? Esta ação não pode ser desfeita.`,
+                  textoConfirmar: 'Sim, Excluir',
+                  textoCancelar: 'Cancelar',
+                  onConfirmar: async () => {
+                    try {
+                      const { error } = await supabase
+                        .from('clientes')
+                        .delete()
+                        .eq('id', cliente.id)
+                        .eq('loja_id', loja.id);
+                      if (error) throw error;
+                      mostrarSucesso('Cliente removido com sucesso.');
+                      onClienteExcluido(cliente.id);
+                    } catch (err) {
+                      console.error('Erro ao excluir cliente:', err);
+                      mostrarErro('Não foi possível excluir o cliente. Verifique se há pedidos vinculados.');
+                    }
                   }
-                }
-              });
-            }}
-            className={`p-2 transition cursor-pointer rounded-xl ${
-              isDark ? 'text-slate-400 hover:text-red-400 hover:bg-slate-900' : 'text-slate-500 hover:text-red-600 hover:bg-slate-200'
-            }`}
-            title="Excluir Cliente"
-          >
-            <Trash2 className="w-5 h-5" />
-          </button>
-        )}
+                });
+              }}
+              className={`p-2 transition cursor-pointer rounded-xl ${
+                isDark ? 'text-slate-400 hover:text-red-400 hover:bg-slate-900' : 'text-slate-500 hover:text-red-600 hover:bg-slate-200'
+              }`}
+              title="Excluir Cliente"
+            >
+              <Trash2 className="w-5 h-5" />
+            </button>
+          )}
+        </div>
       </div>
 
       {/* 2. Barra de Abas (DADOS | VENDAS | PEDIDOS | CONTA) */}
@@ -1378,17 +1397,6 @@ export const ClientePerfilMobile: React.FC<ClientePerfilMobileProps> = ({
               </div>
             </div>
 
-            {/* Botão Salvar */}
-            <div className="pt-2">
-              <button
-                type="button"
-                onClick={handleSalvarDados}
-                disabled={salvando}
-                className="hubi-btn-cta w-full py-3.5 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase tracking-wider shadow-md border border-emerald-500 transition disabled:opacity-50 cursor-pointer"
-              >
-                {salvando ? 'Salvando...' : 'Salvar Alterações'}
-              </button>
-            </div>
           </div>
         )}
 

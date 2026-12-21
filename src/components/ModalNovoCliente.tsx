@@ -14,7 +14,8 @@ import {
   ShieldCheck,
   AlertTriangle,
   MessageCircle,
-  Lock
+  Lock,
+  Save
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -637,8 +638,8 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
     );
   };
 
-  const handleSubmeter = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const handleSubmeter = async (e?: React.FormEvent) => {
+    e?.preventDefault();
     if (!loja?.id) {
       setErroMsg('Loja não identificada. Faça login novamente.');
       return;
@@ -946,18 +947,42 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={handleFecharComConfirmacao}
-            className={`hubi-btn-close-x p-1.5 rounded-xl border transition shadow-sm cursor-pointer ${
-              isDark
-                ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-slate-700'
-                : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
-            }`}
-            title="Fechar"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={!isDirty || salvando}
+              onClick={() => void handleSubmeter()}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap flex items-center gap-1.5 ${
+                isDirty && !salvando
+                  ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+              }`}
+            >
+              {salvando ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  <span>{clienteEditar ? 'Salvando...' : 'Cadastrando...'}</span>
+                </>
+              ) : (
+                <>
+                  <Save className="w-3.5 h-3.5" />
+                  <span>{clienteEditar ? 'Salvar Alterações' : 'Salvar Cliente'}</span>
+                </>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={handleFecharComConfirmacao}
+              className={`hubi-btn-close-x p-1.5 rounded-xl border transition shadow-sm cursor-pointer ${
+                isDark
+                  ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-slate-700'
+                  : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-200'
+              }`}
+              title="Fechar"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Mensagem de Erro / Alerta */}
@@ -1748,8 +1773,8 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
           </div>
         </form>
 
-        {/* Rodapé com Ações */}
-        <div className={`p-4 sm:p-5 border-t flex flex-col-reverse sm:flex-row items-center justify-end gap-3 shrink-0 ${
+        {/* Rodapé com Ação de Cancelamento */}
+        <div className={`p-4 sm:p-5 border-t flex items-center justify-end shrink-0 ${
           isDark ? 'border-slate-700 bg-[#08131A]' : 'border-slate-300 bg-slate-100'
         }`}>
           <button
@@ -1762,24 +1787,6 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
             }`}
           >
             Cancelar
-          </button>
-          <button
-            type="button"
-            disabled={salvando}
-            onClick={handleSubmeter}
-            className="hubi-btn-cta w-full sm:w-auto px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-98 text-white text-xs font-black shadow-md border border-emerald-500 flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
-          >
-            {salvando ? (
-              <>
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>{clienteEditar ? 'Salvando...' : 'Cadastrando...'}</span>
-              </>
-            ) : (
-              <>
-                <Check className="w-4 h-4" />
-                <span>{clienteEditar ? 'Salvar Alterações' : 'Salvar Cliente'}</span>
-              </>
-            )}
           </button>
         </div>
       </div>

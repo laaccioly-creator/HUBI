@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { X, Target, Save, Loader2 } from 'lucide-react';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
@@ -31,16 +31,48 @@ export const ModalConfigurarMetasHubi: React.FC<ModalConfigurarMetasHubiProps> =
   const [receitaWhatsapp, setReceitaWhatsapp] = useState<number>(0);
   const [salvando, setSalvando] = useState<boolean>(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [snapshotInicial, setSnapshotInicial] = useState<string>('');
+
+  const snapshotAtual = useMemo(
+    () =>
+      JSON.stringify({
+        faturamento: Math.max(0, Number(faturamento || 0)),
+        vendas: Math.max(0, Math.round(Number(vendas || 0))),
+        conversao: Math.max(0, Math.min(100, Number(String(conversao).replace(',', '.') || 0))),
+        maxNaoRenovados: Math.max(0, Math.round(Number(maxNaoRenovados || 0))),
+        lojasAtivas: Math.max(0, Math.round(Number(lojasAtivas || 0))),
+        receitaWhatsapp: Math.max(0, Number(receitaWhatsapp || 0)),
+      }),
+    [faturamento, vendas, conversao, maxNaoRenovados, lojasAtivas, receitaWhatsapp]
+  );
+
+  const isDirty = Boolean(snapshotInicial && snapshotAtual !== snapshotInicial);
 
   useEffect(() => {
     if (isOpen) {
-      setFaturamento(Number(metasAtuais.meta_hubi_faturamento || 0));
-      setVendas(String(Math.round(Number(metasAtuais.meta_hubi_vendas || 0))));
-      setConversao(String(Number(metasAtuais.meta_hubi_conversao_percentual || 0)));
-      setMaxNaoRenovados(String(Math.round(Number(metasAtuais.meta_hubi_max_nao_renovados || 0))));
-      setLojasAtivas(String(Math.round(Number(metasAtuais.meta_hubi_lojas_ativas || 0))));
-      setReceitaWhatsapp(Number(metasAtuais.meta_hubi_receita_whatsapp || 0));
+      const vFat = Number(metasAtuais.meta_hubi_faturamento || 0);
+      const vVen = String(Math.round(Number(metasAtuais.meta_hubi_vendas || 0)));
+      const vConv = String(Number(metasAtuais.meta_hubi_conversao_percentual || 0));
+      const vMax = String(Math.round(Number(metasAtuais.meta_hubi_max_nao_renovados || 0)));
+      const vLoj = String(Math.round(Number(metasAtuais.meta_hubi_lojas_ativas || 0)));
+      const vRec = Number(metasAtuais.meta_hubi_receita_whatsapp || 0);
+      setFaturamento(vFat);
+      setVendas(vVen);
+      setConversao(vConv);
+      setMaxNaoRenovados(vMax);
+      setLojasAtivas(vLoj);
+      setReceitaWhatsapp(vRec);
       setErro(null);
+      setSnapshotInicial(
+        JSON.stringify({
+          faturamento: Math.max(0, Number(vFat || 0)),
+          vendas: Math.max(0, Math.round(Number(vVen || 0))),
+          conversao: Math.max(0, Math.min(100, Number(vConv.replace(',', '.') || 0))),
+          maxNaoRenovados: Math.max(0, Math.round(Number(vMax || 0))),
+          lojasAtivas: Math.max(0, Math.round(Number(vLoj || 0))),
+          receitaWhatsapp: Math.max(0, Number(vRec || 0)),
+        })
+      );
     }
   }, [isOpen, metasAtuais]);
 
@@ -104,20 +136,35 @@ export const ModalConfigurarMetasHubi: React.FC<ModalConfigurarMetasHubiProps> =
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onClose}
-            className={`p-1.5 rounded-xl border transition cursor-pointer ${
-              isDark
-                ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
-                : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-black'
-            }`}
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="submit"
+              form="form-metas-hubi"
+              disabled={!isDirty || salvando}
+              className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap flex items-center gap-1.5 ${
+                isDirty && !salvando
+                  ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+              }`}
+            >
+              {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
+              <span>{salvando ? 'Salvando...' : 'Salvar Alterações'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              className={`p-1.5 rounded-xl border transition cursor-pointer ${
+                isDark
+                  ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+                  : 'bg-slate-100 hover:bg-slate-200 border-slate-300 text-black'
+              }`}
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        <form onSubmit={handleSubmit} className="p-5 space-y-4">
+        <form id="form-metas-hubi" onSubmit={handleSubmit} className="p-5 space-y-4">
           {erro && (
             <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-300 dark:border-red-700 text-xs font-semibold text-red-700 dark:text-red-300">
               {erro}
@@ -194,7 +241,7 @@ export const ModalConfigurarMetasHubi: React.FC<ModalConfigurarMetasHubiProps> =
           </div>
 
           <div
-            className={`pt-4 border-t flex items-center justify-end gap-2.5 ${
+            className={`pt-4 border-t flex items-center justify-end ${
               isDark ? 'border-slate-800' : 'border-slate-200'
             }`}
           >
@@ -209,15 +256,6 @@ export const ModalConfigurarMetasHubi: React.FC<ModalConfigurarMetasHubiProps> =
               }`}
             >
               Cancelar
-            </button>
-
-            <button
-              type="submit"
-              disabled={salvando}
-              className="px-4 py-2 rounded-xl text-xs font-bold bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-2 transition cursor-pointer disabled:opacity-50 shadow-sm"
-            >
-              {salvando ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              <span>{salvando ? 'Salvando...' : 'Salvar Metas Rubi'}</span>
             </button>
           </div>
         </form>

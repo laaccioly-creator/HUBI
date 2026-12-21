@@ -12,7 +12,8 @@ import {
   UserCheck,
   Plus,
   Coffee,
-  Link2
+  Link2,
+  Save
 } from 'lucide-react';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -298,6 +299,7 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
   const [verificandoConflitos, setVerificandoConflitos] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState<string | null>(null);
+  const [snapshotInicial, setSnapshotInicial] = useState<string>('');
   const [resultadoEnvio, setResultadoEnvio] = useState<{
     agendamentoAtualizado: AgendamentoServico;
     manualUrl: string | null;
@@ -307,6 +309,34 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
   const etapasDraft = useMemo(
     () => recalcularEtapasComIntervalos(etapasBase, intervalos),
     [etapasBase, intervalos]
+  );
+
+  const montarSnapshotCombo = useCallback(
+    (lista: EtapaAgendaDraft[]) =>
+      JSON.stringify(
+        lista.map((e) => ({
+          key: e.key,
+          dataExecucao: e.dataExecucao,
+          horaInicio: e.horaInicio,
+          horaFim: e.horaFim,
+          profissionalId: e.profissionalId,
+        }))
+      ),
+    []
+  );
+
+  const snapshotAtual = useMemo(
+    () => montarSnapshotCombo(etapasDraft),
+    [etapasDraft, montarSnapshotCombo]
+  );
+
+  const isDirty = Boolean(snapshotInicial && snapshotAtual !== snapshotInicial);
+  const precisaConfirmacaoInicial = Boolean(
+    agendamento &&
+      (Boolean(agendamento.requer_acao_gerencia) ||
+        agendamento.status_agendamento === 'aguardando_alocacao_gerencia' ||
+        agendamento.status_agendamento === 'pre_agendado' ||
+        (agendamento.alocacoes_equipe || []).some((a) => a.status_alocacao === 'pendente_gerencia'))
   );
 
   const dataHojeStr = useMemo(() => obterDataHojeBrasilYmd(), [isOpen]);
@@ -363,11 +393,12 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
     });
 
     setEtapasBase(drafts);
+    setSnapshotInicial(montarSnapshotCombo(drafts));
     setIntervalos([]);
     setFormIntervaloAberto(false);
     setErroIntervalo(null);
     setDropdownJuntoComKey(null);
-  }, [isOpen, agendamento, dataHojeStr]);
+  }, [isOpen, agendamento, dataHojeStr, montarSnapshotCombo]);
 
   // Fechar popover "Junto com" ao clicar fora, rolar container ou pressionar ESC e reposicionar em resize
   useEffect(() => {
@@ -781,6 +812,12 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
     );
 
   const algumaAjustadaPorPrazo = etapasDraft.some((e) => e.ajustadaPorPrazoCurto);
+  const podeSalvar =
+    !resultadoEnvio &&
+    !salvando &&
+    todasAlocadas &&
+    !analiseSimultaneidade.temConflitoProfissionalInterno &&
+    (isDirty || precisaConfirmacaoInicial);
 
   const handleSalvarEConfirmar = async () => {
     setErro(null);
@@ -820,6 +857,7 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
         window.open(res.manualUrl, '_blank', 'noopener,noreferrer');
       }
 
+      setSnapshotInicial(snapshotAtual);
       onAgendaConfirmada(res.agendamentoAtualizado);
       onClose();
     } catch (err: any) {
@@ -873,15 +911,41 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
               </span>
             </div>
           </div>
-          <button
-            type="button"
-            disabled={salvando}
-            onClick={onClose}
-            className="p-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-black transition cursor-pointer shrink-0"
-            title="Fechar"
-          >
-            <X className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {!resultadoEnvio && (
+              <button
+                type="button"
+                disabled={!podeSalvar}
+                onClick={handleSalvarEConfirmar}
+                className={`px-3.5 py-2 rounded-xl border text-xs font-extrabold inline-flex items-center gap-1.5 transition ${
+                  !podeSalvar
+                    ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                    : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 cursor-pointer shadow-sm'
+                }`}
+              >
+                {salvando ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Salvando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Salvar Alterações</span>
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={salvando}
+              onClick={onClose}
+              className="p-2 rounded-xl border border-slate-300 bg-white hover:bg-slate-100 text-black transition cursor-pointer shrink-0"
+              title="Fechar"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
         {/* Corpo */}
@@ -1440,19 +1504,6 @@ export const ModalGerenciarAgendaCombo: React.FC<ModalGerenciarAgendaComboProps>
               className="px-4 py-2 rounded-xl bg-white hover:bg-slate-100 text-black border border-slate-300 text-xs font-semibold cursor-pointer transition"
             >
               Cancelar
-            </button>
-            <button
-              type="button"
-              disabled={salvando || !todasAlocadas || analiseSimultaneidade.temConflitoProfissionalInterno}
-              onClick={handleSalvarEConfirmar}
-              className="px-4 py-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-extrabold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50 transition"
-            >
-              {salvando ? (
-                <Loader2 className="w-4 h-4 animate-spin" />
-              ) : (
-                <UserCheck className="w-4 h-4" />
-              )}
-              <span>Salvar & Confirmar Agenda do Combo</span>
             </button>
           </div>
         )}

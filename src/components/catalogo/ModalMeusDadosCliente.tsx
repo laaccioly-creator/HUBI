@@ -1,5 +1,5 @@
 // HUBI - Modal de Gerenciamento de Dados Cadastrais e Endereços do Cliente no Catálogo Online
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import {
   X,
   User,
@@ -85,6 +85,52 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
   const [erroMsg, setErroMsg] = useState<string | null>(null);
   const [sucessoMsg, setSucessoMsg] = useState<string | null>(null);
 
+  const [snapshotDadosInicial, setSnapshotDadosInicial] = useState<string>('');
+  const [precisaCapturarDados, setPrecisaCapturarDados] = useState<boolean>(false);
+  const [snapshotEnderecoInicial, setSnapshotEnderecoInicial] = useState<string>('');
+  const [precisaCapturarEndereco, setPrecisaCapturarEndereco] = useState<boolean>(false);
+
+  const snapshotDadosAtual = useMemo(
+    () =>
+      JSON.stringify({
+        nome: nome.trim(),
+        whatsapp,
+        email: email.trim(),
+      }),
+    [nome, whatsapp, email]
+  );
+
+  const snapshotEnderecoAtual = useMemo(
+    () =>
+      JSON.stringify({
+        novoIdentificador: novoIdentificador.trim(),
+        novoCep,
+        novoLogradouro: novoLogradouro.trim(),
+        novoNumero: novoNumero.trim(),
+        novoComplemento: novoComplemento.trim(),
+        novoBairro: novoBairro.trim(),
+        novoCidade: novoCidade.trim(),
+        novoUf: novoUf.trim(),
+        novoIsPrincipal: Boolean(novoIsPrincipal),
+      }),
+    [
+      novoIdentificador,
+      novoCep,
+      novoLogradouro,
+      novoNumero,
+      novoComplemento,
+      novoBairro,
+      novoCidade,
+      novoUf,
+      novoIsPrincipal,
+    ]
+  );
+
+  const isDirtyDados = Boolean(snapshotDadosInicial && snapshotDadosAtual !== snapshotDadosInicial);
+  const isDirtyEndereco = Boolean(
+    exibirFormEndereco && snapshotEnderecoInicial && snapshotEnderecoAtual !== snapshotEnderecoInicial
+  );
+
   // Sincronizar dados do cliente ao abrir
   useEffect(() => {
     if (isOpen && cliente) {
@@ -94,9 +140,29 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
       setErroMsg(null);
       setSucessoMsg(null);
       setMensagemSucessoDados(null);
+      setPrecisaCapturarDados(true);
       carregarEnderecos(cliente.id);
+    } else if (!isOpen) {
+      setSnapshotDadosInicial('');
+      setSnapshotEnderecoInicial('');
+      setPrecisaCapturarDados(false);
+      setPrecisaCapturarEndereco(false);
     }
   }, [isOpen, cliente?.id]);
+
+  useEffect(() => {
+    if (precisaCapturarDados) {
+      setSnapshotDadosInicial(snapshotDadosAtual);
+      setPrecisaCapturarDados(false);
+    }
+  }, [precisaCapturarDados, snapshotDadosAtual]);
+
+  useEffect(() => {
+    if (precisaCapturarEndereco && exibirFormEndereco) {
+      setSnapshotEnderecoInicial(snapshotEnderecoAtual);
+      setPrecisaCapturarEndereco(false);
+    }
+  }, [precisaCapturarEndereco, exibirFormEndereco, snapshotEnderecoAtual]);
 
   const carregarEnderecos = async (cliId: string) => {
     if (!cliId) return;
@@ -166,6 +232,7 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
       } catch {}
 
       onClienteAtualizado(clienteAtualizado);
+      setSnapshotDadosInicial(snapshotDadosAtual);
       setMensagemSucessoDados('Seus dados foram atualizados com sucesso!');
       setTimeout(() => setMensagemSucessoDados(null), 3000);
     } catch (err: any) {
@@ -213,6 +280,8 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
     setNovoIsPrincipal(false);
     setEnderecoEditandoId(null);
     setExibirFormEndereco(false);
+    setSnapshotEnderecoInicial('');
+    setPrecisaCapturarEndereco(false);
   };
 
   const handleAbrirEditarEndereco = (end: ClienteEndereco) => {
@@ -227,6 +296,7 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
     setNovoUf(end.uf || 'CE');
     setNovoIsPrincipal(Boolean(end.is_principal));
     setExibirFormEndereco(true);
+    setPrecisaCapturarEndereco(true);
     setErroMsg(null);
   };
 
@@ -394,13 +464,63 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
               </p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            className="hubi-btn-close-x p-1.5 rounded-xl text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2 shrink-0">
+            {abaAtiva === 'dados' && (
+              <button
+                type="submit"
+                form="form-meus-dados-pessoais"
+                disabled={!isDirtyDados || salvandoDados}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition ${
+                  !isDirtyDados || salvandoDados
+                    ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                    : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 shadow-sm cursor-pointer'
+                }`}
+              >
+                {salvandoDados ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Salvando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Salvar Alterações</span>
+                  </>
+                )}
+              </button>
+            )}
+            {abaAtiva === 'enderecos' && exibirFormEndereco && (
+              <button
+                type="submit"
+                form="form-meu-endereco-cliente"
+                disabled={!isDirtyEndereco || salvandoEndereco}
+                className={`px-3.5 py-2 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition ${
+                  !isDirtyEndereco || salvandoEndereco
+                    ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                    : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 shadow-sm cursor-pointer'
+                }`}
+              >
+                {salvandoEndereco ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Salvando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Salvar Alterações</span>
+                  </>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={onClose}
+              className="hubi-btn-close-x p-1.5 rounded-xl text-slate-400 hover:text-slate-200 hover:bg-slate-800 transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Abas */}
@@ -455,7 +575,7 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
         <div className="flex-1 overflow-y-auto space-y-4 pr-0.5">
           {/* ABA DADOS PESSOAIS */}
           {abaAtiva === 'dados' && (
-            <form onSubmit={handleSalvarDadosPessoais} className="space-y-4">
+            <form id="form-meus-dados-pessoais" onSubmit={handleSalvarDadosPessoais} className="space-y-4">
               <div>
                 <label className="block text-xs font-bold text-slate-700 dark:text-slate-300 mb-1.5">
                   Nome Completo
@@ -514,24 +634,6 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
                   Utilizado para envio de recibos e comunicações do pedido.
                 </p>
               </div>
-
-              <button
-                type="submit"
-                disabled={salvandoDados}
-                className="hubi-btn-cta w-full py-3 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20 flex items-center justify-center gap-2 transition disabled:opacity-50 cursor-pointer active:scale-98"
-              >
-                {salvandoDados ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Salvando...</span>
-                  </>
-                ) : (
-                  <>
-                    <Save className="w-4 h-4" />
-                    <span>Salvar Dados Pessoais</span>
-                  </>
-                )}
-              </button>
             </form>
           )}
 
@@ -545,6 +647,7 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
                   onClick={() => {
                     limparFormEndereco();
                     setExibirFormEndereco(true);
+                    setPrecisaCapturarEndereco(true);
                   }}
                   className="w-full py-2.5 px-3 rounded-2xl border border-dashed border-emerald-500/50 bg-emerald-500/10 hover:bg-emerald-500/15 text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-98"
                 >
@@ -555,7 +658,7 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
 
               {/* Formulário Novo / Editar Endereço */}
               {exibirFormEndereco && (
-                <form onSubmit={handleSalvarEndereco} className={`p-4 rounded-2xl border space-y-3 ${
+                <form id="form-meu-endereco-cliente" onSubmit={handleSalvarEndereco} className={`p-4 rounded-2xl border space-y-3 ${
                   isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
                 }`}>
                   <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 pb-2">
@@ -720,30 +823,13 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
                     </span>
                   </label>
 
-                  <div className="flex items-center gap-2 pt-2">
+                  <div className="flex items-center justify-end gap-2 pt-2">
                     <button
                       type="button"
                       onClick={limparFormEndereco}
-                      className="py-2.5 px-3 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                      className="py-2.5 px-4 rounded-xl border border-slate-300 dark:border-slate-700 text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
                     >
                       Cancelar
-                    </button>
-                    <button
-                      type="submit"
-                      disabled={salvandoEndereco}
-                      className="hubi-btn-cta flex-1 py-2.5 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition disabled:opacity-50 cursor-pointer"
-                    >
-                      {salvandoEndereco ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span>Salvando...</span>
-                        </>
-                      ) : (
-                        <>
-                          <Save className="w-3.5 h-3.5" />
-                          <span>{enderecoEditandoId ? 'Atualizar Endereço' : 'Salvar Endereço'}</span>
-                        </>
-                      )}
                     </button>
                   </div>
                 </form>

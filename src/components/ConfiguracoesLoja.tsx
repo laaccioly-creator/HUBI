@@ -403,6 +403,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
   const hasUnsavedChangesRef = useRef<boolean>(false);
   const whatsappIaRef = useRef<{ salvar: () => Promise<void> } | null>(null);
   const [salvandoWhatsAppIA, setSalvandoWhatsAppIA] = useState<boolean>(false);
+  const [whatsappIaDirty, setWhatsappIaDirty] = useState<boolean>(false);
 
   const [parametrosGlobais, setParametrosGlobais] = useState<ConfiguracoesPlataformaHubi | null>(null);
   const [carregandoParametrosGlobais, setCarregandoParametrosGlobais] = useState<boolean>(false);
@@ -564,6 +565,43 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
   const [valorMinimoAutoatacado, setValorMinimoAutoatacado] = useState<string>('3000.00');
   const [qtdTotalMinimaAutoatacado, setQtdTotalMinimaAutoatacado] = useState<string>('100');
   const [qtdMinimaSkuAutoatacado, setQtdMinimaSkuAutoatacado] = useState<string>('6');
+  const [snapshotTiposVendaInicial, setSnapshotTiposVendaInicial] = useState<string>('');
+
+  const snapshotTiposVendaAtual = useMemo(() => JSON.stringify({
+    varejo: Boolean(tipoVendaVarejo),
+    atacado: Boolean(tipoVendaAtacado),
+    distribuidor: Boolean(tipoVendaDistribuidor),
+    descontoAtacado: String(descontoAtacado ?? ''),
+    tipoMinimoAtacado,
+    valorMinimoAtacado: String(valorMinimoAtacado ?? ''),
+    qtdTotalMinimaAtacado: String(qtdTotalMinimaAtacado ?? ''),
+    qtdMinimaSkuAtacado: String(qtdMinimaSkuAtacado ?? ''),
+    descontoAutoatacado: String(descontoAutoatacado ?? ''),
+    tipoMinimoDistribuidor,
+    valorMinimoAutoatacado: String(valorMinimoAutoatacado ?? ''),
+    qtdTotalMinimaAutoatacado: String(qtdTotalMinimaAutoatacado ?? ''),
+    qtdMinimaSkuAutoatacado: String(qtdMinimaSkuAutoatacado ?? '')
+  }), [
+    tipoVendaVarejo,
+    tipoVendaAtacado,
+    tipoVendaDistribuidor,
+    descontoAtacado,
+    tipoMinimoAtacado,
+    valorMinimoAtacado,
+    qtdTotalMinimaAtacado,
+    qtdMinimaSkuAtacado,
+    descontoAutoatacado,
+    tipoMinimoDistribuidor,
+    valorMinimoAutoatacado,
+    qtdTotalMinimaAutoatacado,
+    qtdMinimaSkuAutoatacado
+  ]);
+
+  const isDirtyTiposVenda = Boolean(
+    !carregandoTiposVenda &&
+    snapshotTiposVendaInicial &&
+    snapshotTiposVendaAtual !== snapshotTiposVendaInicial
+  );
 
   const carregarTiposVendaDoBanco = async () => {
     if (!loja?.id) return;
@@ -693,6 +731,22 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
         setValorMinimoAutoatacado(initValorMinimoAutoatacado);
         setQtdTotalMinimaAutoatacado(initQtdTotalMinimaAutoatacado);
         setQtdMinimaSkuAutoatacado(initQtdMinimaSkuAutoatacado);
+
+        setSnapshotTiposVendaInicial(JSON.stringify({
+          varejo: configBanco.varejo !== false,
+          atacado: configBanco.atacado !== false,
+          distribuidor: configBanco.distribuidor !== false,
+          descontoAtacado: String(initDescAtacado ?? ''),
+          tipoMinimoAtacado: initTipoMinimoAtacado,
+          valorMinimoAtacado: String(initValorMinimoAtacado ?? ''),
+          qtdTotalMinimaAtacado: String(initQtdTotalMinimaAtacado ?? ''),
+          qtdMinimaSkuAtacado: String(initQtdMinimaSkuAtacado ?? ''),
+          descontoAutoatacado: String(initDescAuto ?? ''),
+          tipoMinimoDistribuidor: initTipoMinimoDistribuidor,
+          valorMinimoAutoatacado: String(initValorMinimoAutoatacado ?? ''),
+          qtdTotalMinimaAutoatacado: String(initQtdTotalMinimaAutoatacado ?? ''),
+          qtdMinimaSkuAutoatacado: String(initQtdMinimaSkuAutoatacado ?? '')
+        }));
       }
     } catch (err: any) {
       console.warn('Erro ao carregar tipos de venda diretamente do Supabase:', err);
@@ -846,6 +900,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
       }
       await recarregarDadosLoja();
       limparInteracaoFisica();
+      setSnapshotTiposVendaInicial(snapshotTiposVendaAtual);
       setSnapshotInicial(snapshotAtual);
       setTemAlteracoesNaoSalvas(false);
 
@@ -2624,32 +2679,61 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
               <button
                 type="button"
                 onClick={handleSalvarTiposVenda}
-                disabled={salvandoTiposVenda || (!tipoVendaVarejo && !tipoVendaAtacado && !tipoVendaDistribuidor)}
-                className="hubi-btn-cta px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white font-black text-xs shadow-md shadow-emerald-500/20 active:scale-95 transition cursor-pointer disabled:opacity-50"
+                disabled={!isDirtyTiposVenda || salvandoTiposVenda || (!tipoVendaVarejo && !tipoVendaAtacado && !tipoVendaDistribuidor)}
+                className={`px-3.5 py-1.5 rounded-xl font-bold text-xs border transition whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                  isDirtyTiposVenda && !salvandoTiposVenda && (tipoVendaVarejo || tipoVendaAtacado || tipoVendaDistribuidor)
+                    ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                    : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                }`}
               >
-                {salvandoTiposVenda ? 'Salvando...' : 'Salvar'}
+                {salvandoTiposVenda ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Salvando...</span>
+                  </>
+                ) : (
+                  <span>Salvar Alterações</span>
+                )}
               </button>
             ) : subTela === 'whatsapp-ia' ? (
               <button
                 type="button"
                 onClick={() => whatsappIaRef.current?.salvar()}
-                disabled={salvandoWhatsAppIA}
-                className="hubi-btn-cta px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white font-black text-xs shadow-md shadow-emerald-500/20 active:scale-95 transition cursor-pointer disabled:opacity-50"
+                disabled={!whatsappIaDirty || salvandoWhatsAppIA}
+                className={`px-3.5 py-1.5 rounded-xl font-bold text-xs border transition whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                  whatsappIaDirty && !salvandoWhatsAppIA
+                    ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                    : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                }`}
               >
-                {salvandoWhatsAppIA ? 'Salvando...' : 'Salvar'}
+                {salvandoWhatsAppIA ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Salvando...</span>
+                  </>
+                ) : (
+                  <span>Salvar Alterações</span>
+                )}
               </button>
             ) : subTela !== 'menu' && !['metas', 'exportar', 'importar-exportar', 'importar-exportar-produtos'].includes(subTela) ? (
               <button
                 type="button"
                 onClick={handleSalvarTodasConfiguracoes}
                 disabled={!isDirty || salvando}
-                className={`px-3.5 py-1.5 rounded-xl font-black text-xs border shadow-md active:scale-95 transition ${
+                className={`px-3.5 py-1.5 rounded-xl font-bold text-xs border transition whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
                   isDirty && !salvando
-                    ? 'hubi-btn-cta bg-emerald-600 hover:bg-emerald-500 border-emerald-500 text-white shadow-emerald-500/20 cursor-pointer'
-                    : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-60'
+                    ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                    : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
                 }`}
               >
-                {salvando ? 'Salvando...' : 'Salvar'}
+                {salvando ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Salvando...</span>
+                  </>
+                ) : (
+                  <span>Salvar Alterações</span>
+                )}
               </button>
             ) : null
           }
@@ -4267,6 +4351,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
               onVoltar={() => setSubTela('menu')}
               saveRef={whatsappIaRef}
               onSalvandoChange={setSalvandoWhatsAppIA}
+              onDirtyChange={setWhatsappIaDirty}
             />
           )}
 
@@ -4808,8 +4893,12 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
             <button
               type="button"
               onClick={handleSalvarTiposVenda}
-              disabled={salvandoTiposVenda || (!tipoVendaVarejo && !tipoVendaAtacado && !tipoVendaDistribuidor)}
-              className="hubi-btn-cta px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white font-black text-xs flex items-center gap-2 shadow-md shadow-emerald-500/20 active:scale-95 transition cursor-pointer disabled:opacity-50 animate-in fade-in"
+              disabled={!isDirtyTiposVenda || salvandoTiposVenda || (!tipoVendaVarejo && !tipoVendaAtacado && !tipoVendaDistribuidor)}
+              className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-2 border transition ${
+                isDirtyTiposVenda && !salvandoTiposVenda && (tipoVendaVarejo || tipoVendaAtacado || tipoVendaDistribuidor)
+                  ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+              }`}
             >
               {salvandoTiposVenda ? (
                 <>
@@ -4819,7 +4908,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
               ) : (
                 <>
                   <Save className="w-4 h-4" />
-                  <span>Salvar</span>
+                  <span>Salvar Alterações</span>
                 </>
               )}
             </button>
@@ -4827,8 +4916,12 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
             <button
               type="button"
               onClick={() => whatsappIaRef.current?.salvar()}
-              disabled={salvandoWhatsAppIA}
-              className="hubi-btn-cta px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white font-black text-xs flex items-center gap-2 shadow-md shadow-emerald-500/20 active:scale-95 transition cursor-pointer disabled:opacity-50 animate-in fade-in"
+              disabled={!whatsappIaDirty || salvandoWhatsAppIA}
+              className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-2 border transition ${
+                whatsappIaDirty && !salvandoWhatsAppIA
+                  ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+              }`}
             >
               {salvandoWhatsAppIA ? (
                 <>
@@ -4838,7 +4931,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
               ) : (
                 <>
                   <Save className="w-4 h-4" />
-                  <span>Salvar</span>
+                  <span>Salvar Alterações</span>
                 </>
               )}
             </button>
@@ -4847,10 +4940,10 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
               type="button"
               onClick={handleSalvarTodasConfiguracoes}
               disabled={!isDirty || salvando}
-              className={`px-4 py-2 rounded-xl font-black text-xs flex items-center gap-2 border transition ${
+              className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-2 border transition ${
                 isDirty && !salvando
-                  ? 'hubi-btn-cta bg-emerald-600 hover:bg-emerald-500 border-emerald-500 text-white shadow-md shadow-emerald-500/20 active:scale-95 cursor-pointer'
-                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-60'
+                  ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
               }`}
             >
               {salvando ? (
@@ -6457,32 +6550,6 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                 </div>
               </div>
             </div>
-
-            {/* Rodapé do Formulário Meu Recibo - Salvar Alterações */}
-            <div className="pt-4 border-t border-slate-200 dark:border-slate-800 flex items-center justify-end">
-              <button
-                type="button"
-                onClick={handleSalvarTodasConfiguracoes}
-                disabled={!isDirty || salvando}
-                className={`px-5 py-2.5 rounded-xl font-bold text-xs flex items-center gap-2 transition shadow-md active:scale-95 ${
-                  isDirty && !salvando
-                    ? 'hubi-btn-cta bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white shadow-emerald-500/20 cursor-pointer'
-                    : 'bg-slate-200 dark:bg-slate-800 text-slate-700 dark:text-slate-400 border border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-60'
-                }`}
-              >
-                {salvando ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Salvando Alterações...</span>
-                  </>
-                ) : (
-                  <>
-                    <Save className="w-4 h-4" />
-                    <span>Salvar Alterações</span>
-                  </>
-                )}
-              </button>
-            </div>
           </div>
         )}
 
@@ -7791,6 +7858,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
             onVoltar={() => setSubTela('menu')}
             saveRef={whatsappIaRef}
             onSalvandoChange={setSalvandoWhatsAppIA}
+            onDirtyChange={setWhatsappIaDirty}
           />
         )}
 
