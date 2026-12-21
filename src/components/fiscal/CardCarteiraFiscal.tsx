@@ -79,13 +79,14 @@ export const CardCarteiraFiscal: React.FC<CardCarteiraFiscalProps> = ({
 
   const carregarDadosRef = useRef(carregarDadosCarteira);
   const aoAtualizarLojaRef = useRef(aoAtualizarLoja);
+  const ultimoRefetchRetornoRef = useRef<number>(0);
 
   useEffect(() => {
     carregarDadosRef.current = carregarDadosCarteira;
     aoAtualizarLojaRef.current = aoAtualizarLoja;
   }, [carregarDadosCarteira, aoAtualizarLoja]);
 
-  // Realtime para manter saldo e extrato sincronizados
+  // Assinatura Realtime (lojas + loja_fiscal_transacoes) e refetch ao retornar para a aba
   useEffect(() => {
     if (!loja?.id) return;
 
@@ -99,7 +100,19 @@ export const CardCarteiraFiscal: React.FC<CardCarteiraFiscalProps> = ({
         .on(
           'postgres_changes',
           {
-            event: '*',
+            event: 'INSERT',
+            schema: 'public',
+            table: 'loja_fiscal_transacoes',
+            filter: `loja_id=eq.${loja.id}`,
+          },
+          () => {
+            carregarDadosRef.current(1);
+          }
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: 'UPDATE',
             schema: 'public',
             table: 'loja_fiscal_transacoes',
             filter: `loja_id=eq.${loja.id}`,
@@ -117,10 +130,11 @@ export const CardCarteiraFiscal: React.FC<CardCarteiraFiscalProps> = ({
             filter: `id=eq.${loja.id}`,
           },
           (payload: { new: Record<string, unknown> }) => {
-            const novo = payload.new as { fiscal_saldo?: number };
-            if (typeof novo.fiscal_saldo === 'number') {
-              setSaldo(Number(novo.fiscal_saldo));
-              aoAtualizarLojaRef.current?.({ fiscal_saldo: Number(novo.fiscal_saldo) });
+            const novo = payload.new as { fiscal_saldo?: number | string };
+            const saldoNum = Number(novo.fiscal_saldo);
+            if (novo.fiscal_saldo !== undefined && novo.fiscal_saldo !== null && Number.isFinite(saldoNum)) {
+              setSaldo(saldoNum);
+              aoAtualizarLojaRef.current?.({ fiscal_saldo: saldoNum });
             }
           }
         )
@@ -129,7 +143,29 @@ export const CardCarteiraFiscal: React.FC<CardCarteiraFiscalProps> = ({
       // Silencioso
     }
 
+    const recarregarAoRetornar = () => {
+      const agora = Date.now();
+      if (agora - ultimoRefetchRetornoRef.current < 1500) return;
+      ultimoRefetchRetornoRef.current = agora;
+      carregarDadosRef.current(1);
+    };
+
+    const handleFocus = () => {
+      recarregarAoRetornar();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        recarregarAoRetornar();
+      }
+    };
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (canal) {
         supabase.removeChannel(canal).catch(() => {});
       }

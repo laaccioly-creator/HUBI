@@ -20,6 +20,37 @@ interface CriarRecargaFiscalPayload {
   back_url?: string;
 }
 
+function isUrlPublicaHttps(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    const host = parsed.hostname.toLowerCase();
+    return (
+      parsed.protocol === "https:" &&
+      host !== "localhost" &&
+      host !== "127.0.0.1" &&
+      !host.endsWith(".local")
+    );
+  } catch {
+    return false;
+  }
+}
+
+function resolverBackUrlBaseSegura(
+  rawBackUrl: unknown,
+  urlPublicaSistema: unknown,
+  caminhoPadrao: string
+): string {
+  const candidata = String(rawBackUrl || "").trim().replace(/\/+$/, "");
+  if (isUrlPublicaHttps(candidata)) return candidata;
+
+  const publicaPlataforma = String(urlPublicaSistema || "").trim().replace(/\/+$/, "");
+  if (isUrlPublicaHttps(publicaPlataforma)) {
+    return `${publicaPlataforma}${caminhoPadrao}`;
+  }
+
+  return `https://rubi.ia.br${caminhoPadrao}`;
+}
+
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -120,11 +151,18 @@ serve(async (req: Request) => {
       : undefined;
 
     // Cria preferência oficial do Mercado Pago Checkout Pro (redirecionamento direto, sem QR intermediário)
-    const appUrlPadrao = configMp.urlPublicaSistema || "https://rubi.ia.br";
-    const backUrlBase = String(body?.back_url || `${appUrlPadrao}/config?tab=fiscal`)
-      .trim()
-      .replace(/\/+$/, "");
+    const backUrlBase = resolverBackUrlBaseSegura(
+      body?.back_url,
+      configMp.urlPublicaSistema,
+      "/config?tab=fiscal"
+    );
     const separadorQuery = backUrlBase.includes("?") ? "&" : "?";
+    const backUrls = {
+      success: `${backUrlBase}${separadorQuery}status=aprovado&transacao_id=${transacaoCriada.id}`,
+      failure: `${backUrlBase}${separadorQuery}status=falha&transacao_id=${transacaoCriada.id}`,
+      pending: `${backUrlBase}${separadorQuery}status=pendente&transacao_id=${transacaoCriada.id}`,
+    };
+    const podeUsarAutoReturn = isUrlPublicaHttps(backUrls.success);
 
     const emailPagador =
       loja.email && String(loja.email).includes("@")
@@ -147,12 +185,8 @@ serve(async (req: Request) => {
         transacao_id: transacaoCriada.id,
       },
       ...(emailPagador ? { payer: { email: emailPagador } } : {}),
-      back_urls: {
-        success: `${backUrlBase}${separadorQuery}status=aprovado&transacao_id=${transacaoCriada.id}`,
-        failure: `${backUrlBase}${separadorQuery}status=falha&transacao_id=${transacaoCriada.id}`,
-        pending: `${backUrlBase}${separadorQuery}status=pendente&transacao_id=${transacaoCriada.id}`,
-      },
-      auto_return: "approved",
+      back_urls: backUrls,
+      ...(podeUsarAutoReturn ? { auto_return: "approved" } : {}),
       ...(notificationUrl ? { notification_url: notificationUrl } : {}),
     };
 

@@ -111,6 +111,7 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
   const carregarDadosRef = useRef(carregarDadosCarteira);
   const aoAtualizarLojaRef = useRef(aoAtualizarLoja);
   const autoAtivoRef = useRef(autoAtivo);
+  const ultimoRefetchRetornoRef = useRef<number>(0);
 
   useEffect(() => {
     carregarDadosRef.current = carregarDadosCarteira;
@@ -118,7 +119,7 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
     autoAtivoRef.current = autoAtivo;
   }, [carregarDadosCarteira, aoAtualizarLoja, autoAtivo]);
 
-  // Assinatura Realtime para manter saldo e extrato sincronizados em tempo real
+  // Assinatura Realtime (lojas + loja_whatsapp_transacoes) e refetch ao retornar para a aba
   useEffect(() => {
     if (!loja?.id) return;
 
@@ -132,7 +133,19 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
         .on(
           'postgres_changes',
           {
-            event: '*',
+            event: 'INSERT',
+            schema: 'public',
+            table: 'loja_whatsapp_transacoes',
+            filter: `loja_id=eq.${loja.id}`,
+          },
+          () => {
+            carregarDadosRef.current(1);
+          }
+        )
+        .on(
+          'postgres_changes',
+          {
+            event: 'UPDATE',
             schema: 'public',
             table: 'loja_whatsapp_transacoes',
             filter: `loja_id=eq.${loja.id}`,
@@ -151,13 +164,14 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
           },
           (payload: { new: Record<string, unknown> }) => {
             const novo = payload.new as {
-              whatsapp_saldo?: number;
+              whatsapp_saldo?: number | string;
               whatsapp_auto_ativo?: boolean;
             };
-            if (typeof novo.whatsapp_saldo === 'number') {
-              setSaldo(Number(novo.whatsapp_saldo));
+            const saldoNum = Number(novo.whatsapp_saldo);
+            if (novo.whatsapp_saldo !== undefined && novo.whatsapp_saldo !== null && Number.isFinite(saldoNum)) {
+              setSaldo(saldoNum);
               aoAtualizarLojaRef.current?.({
-                whatsapp_saldo: Number(novo.whatsapp_saldo),
+                whatsapp_saldo: saldoNum,
                 whatsapp_auto_ativo: Boolean(
                   novo.whatsapp_auto_ativo ?? autoAtivoRef.current
                 ),
@@ -170,7 +184,29 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
       // Evita falha de renderização caso o canal Realtime já esteja inscrito
     }
 
+    const recarregarAoRetornar = () => {
+      const agora = Date.now();
+      if (agora - ultimoRefetchRetornoRef.current < 1500) return;
+      ultimoRefetchRetornoRef.current = agora;
+      carregarDadosRef.current(1);
+    };
+
+    const handleFocus = () => {
+      recarregarAoRetornar();
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        recarregarAoRetornar();
+      }
+    };
+
+    window.addEventListener('focus', handleFocus);
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+
     return () => {
+      window.removeEventListener('focus', handleFocus);
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
       if (canal) {
         supabase.removeChannel(canal).catch(() => {});
       }

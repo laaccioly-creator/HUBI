@@ -12,6 +12,31 @@ const corsHeaders = {
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
 };
 
+async function registrarLogWebhook(
+  supabaseAdmin: any,
+  dados: {
+    lojaId?: string | null;
+    nivel?: "error" | "warn" | "info";
+    contexto: string;
+    mensagem: string;
+    codigoErro?: string | null;
+  }
+) {
+  try {
+    await supabaseAdmin.from("sistema_logs").insert({
+      loja_id: dados.lojaId || null,
+      nivel: dados.nivel || "error",
+      origem: "edge_function",
+      contexto: dados.contexto,
+      mensagem: dados.mensagem.slice(0, 1000),
+      codigo_erro: dados.codigoErro ? String(dados.codigoErro).slice(0, 80) : null,
+      rota_url: "/functions/v1/hubi-webhook-mp",
+    });
+  } catch (logErr) {
+    console.warn("[hubi-webhook-mp] Falha ao gravar sistema_logs:", logErr);
+  }
+}
+
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
@@ -25,6 +50,10 @@ serve(async (req: Request) => {
     );
   }
 
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+
   try {
     const url = new URL(req.url);
     const body = await req.json().catch(() => ({}));
@@ -34,12 +63,15 @@ serve(async (req: Request) => {
       body,
     });
 
-    // Captura o payment_id do payload (v2 webhook ou parâmetros de query)
+    // Captura o payment_id do payload (v2 webhook, query params ou IPN resource)
+    const resourceRaw = String(body.resource || url.searchParams.get("resource") || "");
+    const resourcePaymentMatch = resourceRaw.match(/\/payments\/(\d+)/i);
     const paymentId =
       body.data?.id ||
       body.id ||
       url.searchParams.get("data.id") ||
-      url.searchParams.get("id");
+      url.searchParams.get("id") ||
+      (resourcePaymentMatch ? resourcePaymentMatch[1] : null);
 
     const topic = body.type || body.topic || url.searchParams.get("type") || url.searchParams.get("topic");
 
@@ -51,15 +83,17 @@ serve(async (req: Request) => {
       );
     }
 
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-    const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
-
     const configMp = await obterConfigMpPlataforma(supabaseAdmin);
     const mpAccessToken = configMp.mpAccessToken;
 
     if (!mpAccessToken) {
       console.error("[hubi-webhook-mp] Access Token do Mercado Pago da plataforma não configurado.");
+      await registrarLogWebhook(supabaseAdmin, {
+        nivel: "error",
+        contexto: "hubi-webhook-mp",
+        mensagem: `Token do Mercado Pago ausente para ambiente ${configMp.ambienteGlobal} ao processar pagamento ${paymentId}.`,
+        codigoErro: "MP_TOKEN_AUSENTE",
+      });
       return new Response(
         JSON.stringify({ error: "Configuração do gateway da plataforma pendente." }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -84,6 +118,12 @@ serve(async (req: Request) => {
     if (!mpPaymentRes.ok) {
       const erroDetalhe = await mpPaymentRes.text().catch(() => "");
       console.warn(`[hubi-webhook-mp] Falha ao consultar pagamento ${paymentId} no Mercado Pago:`, mpPaymentRes.status, erroDetalhe);
+      await registrarLogWebhook(supabaseAdmin, {
+        nivel: "warn",
+        contexto: "hubi-webhook-mp",
+        mensagem: `Falha ao consultar pagamento ${paymentId} no Mercado Pago (HTTP ${mpPaymentRes.status}, ambiente=${configMp.ambienteGlobal}).`,
+        codigoErro: `MP_LOOKUP_${mpPaymentRes.status}`,
+      });
       return new Response(
         JSON.stringify({ received: true, warning: "payment_lookup_failed", status_mp: mpPaymentRes.status }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -130,6 +170,12 @@ serve(async (req: Request) => {
 
     if (!lojaId) {
       console.warn(`[hubi-webhook-mp] Pagamento ${paymentId} sem external_reference associado à loja.`);
+      await registrarLogWebhook(supabaseAdmin, {
+        nivel: "warn",
+        contexto: "hubi-webhook-mp",
+        mensagem: `Pagamento ${paymentId} (${statusPagamento}) recebido sem external_reference ou loja_id associado.`,
+        codigoErro: "LOJA_ID_MISSING",
+      });
       return new Response(
         JSON.stringify({ received: true, warning: "loja_id_missing" }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -187,6 +233,13 @@ serve(async (req: Request) => {
 
         if (erroRpc) {
           console.error("[hubi-webhook-mp] Erro ao creditar recarga WhatsApp:", erroRpc.message);
+          await registrarLogWebhook(supabaseAdmin, {
+            lojaId: walletLojaId,
+            nivel: "error",
+            contexto: "hubi-webhook-mp:whatsapp_wallet",
+            mensagem: `Erro na RPC creditar_recarga_whatsapp_atomico para pagamento ${mpPaymentIdStr}: ${erroRpc.message}`,
+            codigoErro: erroRpc.code || "RPC_WPP_CREDIT_ERROR",
+          });
           return new Response(
             JSON.stringify({ error: "Falha ao creditar recarga na carteira WhatsApp." }),
             { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -277,6 +330,13 @@ serve(async (req: Request) => {
 
         if (erroRpc) {
           console.error("[hubi-webhook-mp] Erro ao creditar recarga fiscal:", erroRpc.message);
+          await registrarLogWebhook(supabaseAdmin, {
+            lojaId: fiscalLojaId,
+            nivel: "error",
+            contexto: "hubi-webhook-mp:fiscal_wallet",
+            mensagem: `Erro na RPC creditar_recarga_fiscal_atomico para pagamento ${mpPaymentIdStr}: ${erroRpc.message}`,
+            codigoErro: erroRpc.code || "RPC_FISCAL_CREDIT_ERROR",
+          });
           return new Response(
             JSON.stringify({ error: "Falha ao creditar recarga na carteira fiscal." }),
             { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -535,6 +595,12 @@ serve(async (req: Request) => {
     );
   } catch (err: any) {
     console.error("[hubi-webhook-mp] Exceção no webhook:", err);
+    await registrarLogWebhook(supabaseAdmin, {
+      nivel: "error",
+      contexto: "hubi-webhook-mp",
+      mensagem: `Exceção não tratada ao processar webhook Mercado Pago: ${err?.message || "Erro desconhecido"}`,
+      codigoErro: "WEBHOOK_UNHANDLED_EXCEPTION",
+    });
     return new Response(
       JSON.stringify({ error: "Erro interno no processamento do webhook." }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }

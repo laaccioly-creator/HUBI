@@ -24,3 +24,12 @@ verify_jwt = false
 
 [functions.espelhar-imagem-storage]
 verify_jwt = false
+
+[functions.hubi-webhook-mp]
+verify_jwt = false
+
+[functions.hubi-criar-recarga-whatsapp-mp]
+verify_jwt = false
+
+[functions.fiscal-criar-recarga-mp]
+verify_jwt = false
