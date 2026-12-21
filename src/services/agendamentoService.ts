@@ -2432,17 +2432,23 @@ export const agendamentoService = {
     lojaId: string,
     agendamentoId: string,
     novoStatus: StatusAgendamento,
-    motivo?: string
+    motivo?: string,
+    opcoes?: {
+      pedidoId?: string | null;
+      modoAtendimento?: string | null;
+      comboMultiDias?: boolean;
+    }
   ): Promise<void> {
+    const agoraIso = new Date().toISOString();
     const updates: Record<string, any> = {
       status_agendamento: novoStatus,
-      atualizado_em: new Date().toISOString()
+      atualizado_em: agoraIso
     };
 
     if (novoStatus === 'confirmado') {
-      updates.confirmado_pelo_cliente_em = new Date().toISOString();
+      updates.confirmado_pelo_cliente_em = agoraIso;
     } else if (novoStatus === 'cancelado') {
-      updates.cancelado_em = new Date().toISOString();
+      updates.cancelado_em = agoraIso;
       updates.motivo_cancelamento = motivo || 'Cancelado pelo operador no painel';
     }
 
@@ -2456,32 +2462,64 @@ export const agendamentoService = {
       throw error;
     }
 
-    if (novoStatus === 'cancelado' || novoStatus === 'concluido') {
-      try {
-        await supabase
-          .from('agendamento_alocacoes_equipe')
-          .update({ status_alocacao: novoStatus })
-          .eq('loja_id', lojaId)
-          .eq('agendamento_id', agendamentoId);
-      } catch {
-        // Tabela opcional se migration ainda não foi aplicada
-      }
-    }
+    // Tarefas secundárias executadas em segundo plano (não bloqueiam resposta visual do botão)
+    const executarTarefasSecundarias = async () => {
+      const deveAtualizarAlocacoes =
+        (novoStatus === 'cancelado' || novoStatus === 'concluido') &&
+        !(opcoes?.modoAtendimento === 'individual' && !opcoes?.comboMultiDias);
 
-    // Sincronização relacional do pedido vinculado ao iniciar atendimento na Agenda
-    if (novoStatus === 'em_atendimento') {
-      try {
-        const { data: agRef, error: errAgRef } = await supabase
-          .from('agendamentos_servicos')
-          .select('pedido_id')
-          .eq('id', agendamentoId)
-          .eq('loja_id', lojaId)
-          .maybeSingle();
+      const atualizarAlocacoes = async () => {
+        if (!deveAtualizarAlocacoes) return;
+        try {
+          const { error: errAloc } = await supabase
+            .from('agendamento_alocacoes_equipe')
+            .update({ status_alocacao: novoStatus })
+            .eq('loja_id', lojaId)
+            .eq('agendamento_id', agendamentoId);
+          if (errAloc) {
+            logger.warn(
+              'agendamentoService',
+              'alterarStatusAgendamento:atualizar_alocacoes',
+              'Aviso ao sincronizar status das alocações de equipe em segundo plano.',
+              {
+                loja_id: lojaId,
+                codigo_erro: errAloc.code || 'aloc_sync_error'
+              }
+            );
+          }
+        } catch (errAloc) {
+          logger.warn(
+            'agendamentoService',
+            'alterarStatusAgendamento:atualizar_alocacoes',
+            'Aviso ao sincronizar status das alocações de equipe em segundo plano.',
+            {
+              loja_id: lojaId,
+              codigo_erro: errAloc instanceof Error ? errAloc.name : 'aloc_sync_error'
+            }
+          );
+        }
+      };
 
-        if (errAgRef) throw errAgRef;
+      const sincronizarPedidoInicio = async () => {
+        if (novoStatus !== 'em_atendimento') return;
+        try {
+          let pedidoId: string | null =
+            opcoes?.pedidoId !== undefined ? opcoes.pedidoId : null;
 
-        const pedidoId = agRef?.pedido_id ? String(agRef.pedido_id) : null;
-        if (pedidoId) {
+          if (opcoes?.pedidoId === undefined) {
+            const { data: agRef, error: errAgRef } = await supabase
+              .from('agendamentos_servicos')
+              .select('pedido_id')
+              .eq('id', agendamentoId)
+              .eq('loja_id', lojaId)
+              .maybeSingle();
+
+            if (errAgRef) throw errAgRef;
+            pedidoId = agRef?.pedido_id ? String(agRef.pedido_id) : null;
+          }
+
+          if (!pedidoId) return;
+
           const { data: pedidoVinculado, error: errPed } = await supabase
             .from('pedidos')
             .select('id, status')
@@ -2504,91 +2542,113 @@ export const agendamentoService = {
 
             if (errUpdPed) throw errUpdPed;
           }
+        } catch (errSync) {
+          logger.warn(
+            'agendamentoService',
+            'alterarStatusAgendamento:sincronizar_pedido_inicio',
+            'Aviso ao promover pedido vinculado de pendente para confirmado ao iniciar atendimento.',
+            {
+              loja_id: lojaId,
+              codigo_erro: errSync instanceof Error ? errSync.name : 'sync_error'
+            }
+          );
         }
-      } catch (errSync) {
-        logger.warn(
-          'agendamentoService',
-          'alterarStatusAgendamento:sincronizar_pedido_inicio',
-          'Aviso ao promover pedido vinculado de pendente para confirmado ao iniciar atendimento.',
-          {
-            loja_id: lojaId,
-            codigo_erro: errSync instanceof Error ? errSync.name : 'sync_error'
+      };
+
+      const sincronizarPedidoConclusao = async () => {
+        if (novoStatus !== 'concluido') return;
+        try {
+          let pedidoId: string | null =
+            opcoes?.pedidoId !== undefined ? opcoes.pedidoId : null;
+
+          if (opcoes?.pedidoId === undefined) {
+            const { data: agRef, error: errAgRef } = await supabase
+              .from('agendamentos_servicos')
+              .select('pedido_id')
+              .eq('id', agendamentoId)
+              .eq('loja_id', lojaId)
+              .maybeSingle();
+
+            if (errAgRef) throw errAgRef;
+            pedidoId = agRef?.pedido_id ? String(agRef.pedido_id) : null;
           }
-        );
-      }
-    }
 
-    // Sincronização relacional do pedido vinculado ao concluir um agendamento na Agenda
-    if (novoStatus === 'concluido') {
-      try {
-        const { data: agRef } = await supabase
-          .from('agendamentos_servicos')
-          .select('pedido_id')
-          .eq('id', agendamentoId)
-          .eq('loja_id', lojaId)
-          .maybeSingle();
+          if (!pedidoId) return;
 
-        const pedidoId = agRef?.pedido_id ? String(agRef.pedido_id) : null;
-        if (pedidoId) {
-          const { data: pedidoVinculado } = await supabase
-            .from('pedidos')
-            .select('id, status, status_pagamento')
-            .eq('id', pedidoId)
-            .eq('loja_id', lojaId)
-            .maybeSingle();
-
-          if (pedidoVinculado && pedidoVinculado.status !== 'cancelado') {
-            const { data: agsDoPedido } = await supabase
+          const [pedidoRes, agsRes] = await Promise.all([
+            supabase
+              .from('pedidos')
+              .select('id, status, status_pagamento')
+              .eq('id', pedidoId)
+              .eq('loja_id', lojaId)
+              .maybeSingle(),
+            supabase
               .from('agendamentos_servicos')
               .select('id, status_agendamento, expira_em')
               .eq('pedido_id', pedidoId)
+              .eq('loja_id', lojaId)
+          ]);
+
+          const pedidoVinculado = pedidoRes.data;
+          const agsDoPedido = agsRes.data;
+
+          if (!pedidoVinculado || pedidoVinculado.status === 'cancelado') return;
+
+          const agoraMs = Date.now();
+          const relevantes = (agsDoPedido || []).filter((ag: any) => {
+            if (ag.status_agendamento === 'cancelado') return false;
+            if (ag.status_agendamento === 'pre_agendado' && ag.expira_em) {
+              const expMs = new Date(ag.expira_em).getTime();
+              if (Number.isFinite(expMs) && expMs <= agoraMs) return false;
+            }
+            return true;
+          });
+
+          const todosConcluidos =
+            relevantes.length > 0 &&
+            relevantes.every((ag: any) => ag.status_agendamento === 'concluido');
+
+          if (!todosConcluidos) return;
+
+          const statusPag = String(pedidoVinculado.status_pagamento || '').toLowerCase();
+          const statusPedidoDestino = statusPag === 'pago' ? 'concluido' : 'confirmado';
+          if (pedidoVinculado.status !== statusPedidoDestino) {
+            await supabase
+              .from('pedidos')
+              .update({
+                status: statusPedidoDestino,
+                atualizado_em: new Date().toISOString()
+              })
+              .eq('id', pedidoId)
               .eq('loja_id', lojaId);
 
-            const agoraMs = Date.now();
-            const relevantes = (agsDoPedido || []).filter((ag: any) => {
-              if (ag.status_agendamento === 'cancelado') return false;
-              if (ag.status_agendamento === 'pre_agendado' && ag.expira_em) {
-                const expMs = new Date(ag.expira_em).getTime();
-                if (Number.isFinite(expMs) && expMs <= agoraMs) return false;
-              }
-              return true;
+            await EstoquePedidoService.baixarEstoquePedido({
+              pedidoId,
+              lojaId,
+              usuarioId: null
             });
-
-            const todosConcluidos =
-              relevantes.length > 0 &&
-              relevantes.every((ag: any) => ag.status_agendamento === 'concluido');
-
-            if (todosConcluidos) {
-              const statusPag = String(pedidoVinculado.status_pagamento || '').toLowerCase();
-              const statusPedidoDestino = statusPag === 'pago' ? 'concluido' : 'confirmado';
-              if (pedidoVinculado.status !== statusPedidoDestino) {
-                await supabase
-                  .from('pedidos')
-                  .update({
-                    status: statusPedidoDestino,
-                    atualizado_em: new Date().toISOString()
-                  })
-                  .eq('id', pedidoId)
-                  .eq('loja_id', lojaId);
-
-                await EstoquePedidoService.baixarEstoquePedido({
-                  pedidoId,
-                  lojaId,
-                  usuarioId: null
-                });
-              }
-            }
           }
+        } catch (errSync) {
+          logger.warn(
+            'agendamentoService',
+            'alterarStatusAgendamento:sincronizar_pedido',
+            'Aviso ao sincronizar status do pedido após conclusão na agenda.',
+            {
+              loja_id: lojaId,
+              codigo_erro: errSync instanceof Error ? errSync.name : 'sync_error'
+            }
+          );
         }
-      } catch (errSync) {
-        logger.warn(
-          'agendamentoService',
-          'alterarStatusAgendamento:sincronizar_pedido',
-          'Aviso ao sincronizar status do pedido após conclusão na agenda.',
-          { codigo_erro: errSync instanceof Error ? errSync.name : 'sync_error' }
-        );
-      }
-    }
+      };
+
+      await Promise.allSettled([
+        atualizarAlocacoes(),
+        sincronizarPedidoInicio(),
+        sincronizarPedidoConclusao()
+      ]);
+    };
+
+    void executarTarefasSecundarias();
   },
 
   /**

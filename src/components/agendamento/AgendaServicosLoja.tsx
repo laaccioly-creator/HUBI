@@ -191,6 +191,7 @@ export const AgendaServicosLoja: React.FC = () => {
   const [carregandoReciboId, setCarregandoReciboId] = useState<string | null>(null);
   const [motivoCancelamento, setMotivoCancelamento] = useState<string>('');
   const [processandoAcaoId, setProcessandoAcaoId] = useState<string | null>(null);
+  const seqRequisicaoAgendaRef = useRef<number>(0);
 
   // Carrega contagem de lembretes pendentes dentro da janela da loja
   const carregarContadorLembretes = useCallback(async () => {
@@ -286,9 +287,13 @@ export const AgendaServicosLoja: React.FC = () => {
     (statusFiltro === 'concluido' || statusFiltro === 'cancelado' || statusFiltro === 'nao_compareceu');
 
   // Carrega agendamentos conforme o período selecionado (padrão: hoje para frente + atrasados em aberto)
-  const carregarAgendamentos = useCallback(async () => {
+  const carregarAgendamentos = useCallback(async (opcoes?: { silencioso?: boolean }) => {
     if (!loja?.id) return;
-    setCarregando(true);
+    const silencioso = Boolean(opcoes?.silencioso);
+    const reqId = ++seqRequisicaoAgendaRef.current;
+    if (!silencioso) {
+      setCarregando(true);
+    }
     try {
       const dados = await agendamentoService.listarAgendamentosLoja({
         lojaId: loja.id,
@@ -300,14 +305,22 @@ export const AgendaServicosLoja: React.FC = () => {
         incluirConcluidos: true,
         incluirAtrasadosEmAberto: modoPeriodo === 'hoje_para_frente'
       });
-      setAgendamentos(dados || []);
+      if (reqId === seqRequisicaoAgendaRef.current) {
+        setAgendamentos(dados || []);
+      }
     } catch (err: unknown) {
-      console.error('[AgendaServicosLoja] Erro ao carregar agendamentos:', err);
-      setAgendamentos([]);
-      const errMsg = err instanceof Error ? err.message : String(err || 'Erro ao consultar agendamentos.');
-      mostrarErro(errMsg, 'Erro ao Carregar Agenda');
+      if (silencioso) {
+        console.warn('[AgendaServicosLoja] Falha no refresh silencioso da agenda:', err);
+      } else if (reqId === seqRequisicaoAgendaRef.current) {
+        console.error('[AgendaServicosLoja] Erro ao carregar agendamentos:', err);
+        setAgendamentos([]);
+        const errMsg = err instanceof Error ? err.message : String(err || 'Erro ao consultar agendamentos.');
+        mostrarErro(errMsg, 'Erro ao Carregar Agenda');
+      }
     } finally {
-      setCarregando(false);
+      if (!silencioso && reqId === seqRequisicaoAgendaRef.current) {
+        setCarregando(false);
+      }
     }
   }, [
     loja?.id,
@@ -333,10 +346,14 @@ export const AgendaServicosLoja: React.FC = () => {
   }, [carregarAgendamentos, carregarContadorLembretes, carregarEscalonamentosPendentes]);
 
   useEffect(() => {
-    const aoAtualizarAgenda = () => {
-      carregarAgendamentos();
-      carregarContadorLembretes();
-      carregarEscalonamentosPendentes();
+    const aoAtualizarAgenda = (event: Event) => {
+      const detail = (event as CustomEvent<{ origem?: string }>).detail;
+      if (detail?.origem === 'agenda_local') {
+        return;
+      }
+      void carregarAgendamentos({ silencioso: true });
+      void carregarContadorLembretes();
+      void carregarEscalonamentosPendentes();
     };
 
     window.addEventListener('hubi:agenda-atualizada', aoAtualizarAgenda);
@@ -565,22 +582,90 @@ export const AgendaServicosLoja: React.FC = () => {
     ehFiltroHistoricoNoPadrao
   ]);
 
-  // Transição de Status
+  // Transição de Status com atualização otimista local e sincronização silenciosa
   const handleAlterarStatus = async (agendamentoId: string, novoStatus: StatusAgendamento, motivo?: string) => {
-    if (!loja?.id) return;
+    if (!loja?.id || processandoAcaoId === agendamentoId) return;
+
+    const itemAnteriorLista = agendamentos.find((a) => a.id === agendamentoId) ?? null;
+    const itemAnteriorEscal = escalonamentosPendentes.find((a) => a.id === agendamentoId) ?? null;
+    const itemAlvo = itemAnteriorLista ?? itemAnteriorEscal;
+    const agoraIso = new Date().toISOString();
+
+    const aplicarAtualizacaoOtimista = (item: AgendamentoServico): AgendamentoServico => {
+      if (item.id !== agendamentoId) return item;
+      const atualizado: AgendamentoServico = {
+        ...item,
+        status_agendamento: novoStatus,
+        atualizado_em: agoraIso
+      };
+      if (novoStatus === 'confirmado') {
+        atualizado.confirmado_pelo_cliente_em = agoraIso;
+      } else if (novoStatus === 'cancelado') {
+        atualizado.cancelado_em = agoraIso;
+        atualizado.motivo_cancelamento = motivo || 'Cancelado pelo operador no painel';
+      }
+      if ((novoStatus === 'cancelado' || novoStatus === 'concluido') && item.alocacoes_equipe?.length) {
+        atualizado.alocacoes_equipe = item.alocacoes_equipe.map((al) => ({
+          ...al,
+          status_alocacao: novoStatus
+        }));
+      }
+      return atualizado;
+    };
+
+    // Invalida qualquer refresh anterior em voo para evitar sobrescrever o estado otimista
+    seqRequisicaoAgendaRef.current += 1;
     setProcessandoAcaoId(agendamentoId);
+    if (itemAnteriorLista) {
+      setAgendamentos((prev) => prev.map(aplicarAtualizacaoOtimista));
+    }
+    if (itemAnteriorEscal) {
+      setEscalonamentosPendentes((prev) => prev.map(aplicarAtualizacaoOtimista));
+    }
+
     try {
-      await agendamentoService.alterarStatusAgendamento(loja.id, agendamentoId, novoStatus, motivo);
+      await agendamentoService.alterarStatusAgendamento(
+        loja.id,
+        agendamentoId,
+        novoStatus,
+        motivo,
+        itemAlvo
+          ? {
+              pedidoId: itemAlvo.pedido_id,
+              modoAtendimento: itemAlvo.modo_atendimento,
+              comboMultiDias: itemAlvo.combo_multi_dias
+            }
+          : undefined
+      );
       mostrarToast(`Status atualizado para "${novoStatus}".`, 'sucesso');
-      await carregarAgendamentos();
-      await carregarEscalonamentosPendentes();
-      window.dispatchEvent(new CustomEvent('hubi:agenda-atualizada'));
+      void carregarAgendamentos({ silencioso: true });
+      void carregarEscalonamentosPendentes();
+      window.dispatchEvent(
+        new CustomEvent('hubi:agenda-atualizada', {
+          detail: { origem: 'agenda_local', agendamentoId, status: novoStatus }
+        })
+      );
     } catch (err: unknown) {
-      console.error('Erro ao alterar status:', err);
-      const errMsg = err instanceof Error ? err.message : 'Erro ao atualizar status do agendamento.';
+      // Reverte imediatamente apenas o card que falhou
+      seqRequisicaoAgendaRef.current += 1;
+      if (itemAnteriorLista) {
+        setAgendamentos((prev) =>
+          prev.map((item) => (item.id === agendamentoId ? itemAnteriorLista : item))
+        );
+      }
+      if (itemAnteriorEscal) {
+        setEscalonamentosPendentes((prev) =>
+          prev.map((item) => (item.id === agendamentoId ? itemAnteriorEscal : item))
+        );
+      }
+      console.error('[AgendaServicosLoja] Erro ao alterar status:', err instanceof Error ? err.name : 'status_update_error');
+      const errMsg =
+        err instanceof Error && err.message && !/sqlstate|postgres|relation|column|constraint/i.test(err.message)
+          ? err.message
+          : 'Não foi possível atualizar o status do agendamento. Tente novamente.';
       mostrarErro(errMsg);
     } finally {
-      setProcessandoAcaoId(null);
+      setProcessandoAcaoId((prev) => (prev === agendamentoId ? null : prev));
       setAgendamentoParaCancelar(null);
       setMotivoCancelamento('');
     }
