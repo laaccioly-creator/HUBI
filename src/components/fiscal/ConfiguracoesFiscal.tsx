@@ -78,12 +78,17 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
   const [salvando, setSalvando] = useState<boolean>(false);
   const [enviandoCertificado, setEnviandoCertificado] = useState<boolean>(false);
   const [feedback, setFeedback] = useState<{ tipo: 'ok' | 'erro'; texto: string } | null>(null);
+  const [feedbackCertificado, setFeedbackCertificado] = useState<{
+    tipo: 'ok' | 'erro';
+    texto: string;
+  } | null>(null);
 
   useEffect(() => {
     const inicial = montarEstadoInicial(loja);
     setForm(inicial);
     setSenhaCertificadoNova('');
     setSnapshotInicial(JSON.stringify({ ...inicial, senhaCertificadoNova: '' }));
+    setFeedbackCertificado(null);
   }, [loja.id]);
 
   const snapshotAtual = useMemo(
@@ -107,22 +112,27 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
 
     const nomeLower = arquivo.name.toLowerCase();
     if (!nomeLower.endsWith('.pfx') && !nomeLower.endsWith('.p12')) {
-      setFeedback({
-        tipo: 'erro',
+      const msg = {
+        tipo: 'erro' as const,
         texto: 'Selecione um Certificado Digital A1 válido no formato .pfx ou .p12.',
-      });
+      };
+      setFeedback(msg);
+      setFeedbackCertificado(msg);
       return;
     }
 
     if (arquivo.size > 5 * 1024 * 1024) {
-      setFeedback({
-        tipo: 'erro',
+      const msg = {
+        tipo: 'erro' as const,
         texto: 'O arquivo do certificado excede o limite de 5 MB.',
-      });
+      };
+      setFeedback(msg);
+      setFeedbackCertificado(msg);
       return;
     }
 
     setFeedback(null);
+    setFeedbackCertificado(null);
     setEnviandoCertificado(true);
     try {
       const ext = nomeLower.endsWith('.p12') ? 'p12' : 'pfx';
@@ -142,15 +152,19 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
         ...prev,
         certificado_digital_storage_path: caminho,
       }));
-      setFeedback({
-        tipo: 'ok',
+      const msgOk = {
+        tipo: 'ok' as const,
         texto: 'Certificado A1 carregado no cofre privado. Informe a senha e clique em Salvar Alterações.',
-      });
+      };
+      setFeedback(msgOk);
+      setFeedbackCertificado(msgOk);
     } catch (err) {
-      setFeedback({
-        tipo: 'erro',
+      const msgErro = {
+        tipo: 'erro' as const,
         texto: err instanceof Error ? err.message : 'Erro ao enviar o certificado digital.',
-      });
+      };
+      setFeedback(msgErro);
+      setFeedbackCertificado(msgErro);
     } finally {
       setEnviandoCertificado(false);
     }
@@ -228,39 +242,39 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
 
   const cardClass = `rounded-2xl border p-5 space-y-4 ${
     isDark
-      ? 'bg-[#000000] border-slate-800 text-slate-100'
-      : 'bg-white border-slate-200 text-slate-900 shadow-xs'
+      ? 'bg-slate-900 border-slate-600 text-slate-100'
+      : 'bg-white border-slate-400 text-black shadow-xs'
   }`;
 
-  const inputClass = `w-full rounded-xl px-3.5 py-2.5 text-xs font-medium border outline-none transition ${
+  const inputClass = `w-full rounded-xl px-3.5 py-2.5 text-base font-medium border outline-none transition placeholder:text-slate-600 dark:placeholder:text-slate-400 ${
     isDark
-      ? 'bg-slate-950 border-slate-800 text-white focus:border-emerald-500'
-      : 'bg-white border-slate-300 text-slate-900 focus:border-emerald-500'
+      ? 'bg-slate-900 border-slate-600 text-white focus:border-emerald-400'
+      : 'bg-white border-slate-400 text-black focus:border-emerald-600'
   }`;
 
-  const labelClass = `block text-xs font-bold mb-1 ${
-    isDark ? 'text-slate-300' : 'text-slate-700'
+  const labelClass = `block text-sm font-semibold mb-1.5 ${
+    isDark ? 'text-slate-100' : 'text-black'
   }`;
 
   return (
     <div className="space-y-5">
       {/* Header Sticky Top-0 com Salvar Alterações à direita e controle isDirty */}
       <div
-        className={`sticky top-0 z-10 rounded-2xl border px-4 py-3 flex items-center justify-between gap-3 backdrop-blur-md ${
+        className={`sticky top-0 z-10 rounded-2xl border px-4 py-3.5 flex items-center justify-between gap-3 backdrop-blur-md ${
           isDark
-            ? 'bg-[#000000]/95 border-slate-800 text-white'
-            : 'bg-white/95 border-slate-200 text-slate-900 shadow-xs'
+            ? 'bg-slate-900/95 border-slate-600 text-slate-100'
+            : 'bg-white/95 border-slate-400 text-black shadow-xs'
         }`}
       >
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-10 h-10 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center shrink-0">
             <FileCheck2 className="w-5 h-5" />
           </div>
           <div className="min-w-0">
-            <h2 className="text-sm sm:text-base font-black truncate">
+            <h2 className={`text-base sm:text-lg font-bold truncate ${isDark ? 'text-slate-100' : 'text-black'}`}>
               Módulo Fiscal Inteligente (NFC-e & NF-e)
             </h2>
-            <p className="text-xs text-slate-500 dark:text-slate-400 truncate">
+            <p className={`text-sm truncate ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
               Incluso na licença base • Carteira pré-paga sem mensalidade fixa
             </p>
           </div>
@@ -270,10 +284,10 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
           type="button"
           onClick={handleSalvar}
           disabled={!isDirty || salvando}
-          className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-2 border transition shrink-0 ${
+          className={`px-4 py-2.5 rounded-xl font-semibold text-sm flex items-center gap-2 border transition shrink-0 ${
             isDirty && !salvando
               ? 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 shadow-sm active:scale-95 cursor-pointer'
-              : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+              : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-400 border-slate-400 dark:border-slate-600 cursor-not-allowed opacity-80'
           }`}
         >
           {salvando ? (
@@ -292,10 +306,14 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
 
       {feedback && (
         <div
-          className={`p-3.5 rounded-2xl border flex items-center gap-2.5 text-xs font-bold ${
+          className={`p-3.5 rounded-2xl border flex items-center gap-2.5 text-sm font-semibold ${
             feedback.tipo === 'ok'
-              ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-700 dark:text-emerald-300'
-              : 'bg-rose-500/10 border-rose-500/30 text-rose-700 dark:text-rose-300'
+              ? isDark
+                ? 'bg-emerald-950/60 border-emerald-500/60 text-emerald-200'
+                : 'bg-emerald-50 border-emerald-500 text-emerald-950'
+              : isDark
+              ? 'bg-rose-950/60 border-rose-500/60 text-rose-200'
+              : 'bg-rose-50 border-rose-500 text-rose-950'
           }`}
         >
           {feedback.tipo === 'ok' ? (
@@ -311,8 +329,10 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
       <div className={cardClass}>
         <div className="flex items-center justify-between gap-4">
           <div>
-            <h3 className="text-sm font-black">Ativar Módulo Fiscal na Loja</h3>
-            <p className="text-xs text-slate-500 dark:text-slate-400 mt-0.5">
+            <h3 className={`text-base font-semibold ${isDark ? 'text-slate-100' : 'text-black'}`}>
+              Ativar Módulo Fiscal na Loja
+            </h3>
+            <p className={`text-sm mt-1 ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
               Quando ativo, o botão "Emitir NFC-e" aparece automaticamente no recibo e pós-venda do PDV.
             </p>
           </div>
@@ -327,7 +347,7 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
               }))
             }
             className={`relative inline-flex h-7 w-12 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-              form.modulo_fiscal_ativo ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
+              form.modulo_fiscal_ativo ? 'bg-emerald-500' : 'bg-slate-400 dark:bg-slate-600'
             }`}
           >
             <span
@@ -350,14 +370,16 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
       <div className={cardClass}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Store className="w-4 h-4 text-emerald-500" />
-            <h3 className="text-sm font-black">Dados do Emitente (Cadastro da Loja)</h3>
+            <Store className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+            <h3 className={`text-base font-semibold ${isDark ? 'text-slate-100' : 'text-black'}`}>
+              Dados do Emitente (Cadastro da Loja)
+            </h3>
           </div>
           {onIrParaDadosLoja && (
             <button
               type="button"
               onClick={onIrParaDadosLoja}
-              className="text-xs font-bold text-emerald-600 dark:text-emerald-400 hover:underline cursor-pointer"
+              className="text-sm font-semibold text-emerald-700 dark:text-emerald-400 hover:underline cursor-pointer"
             >
               Editar em Dados da Loja
             </button>
@@ -365,27 +387,57 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
         </div>
 
         {!documentoEmitenteOk && (
-          <div className="p-3 rounded-xl border border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-300 text-xs font-medium">
+          <div
+            className={`p-3.5 rounded-xl border text-sm font-medium ${
+              isDark
+                ? 'border-amber-500/60 bg-amber-950/50 text-amber-200'
+                : 'border-amber-500 bg-amber-50 text-amber-950'
+            }`}
+          >
             Complete CNPJ/CPF, Razão Social e Endereço com CEP na aba "Dados da Loja" antes de emitir notas em produção.
           </div>
         )}
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-          <div className={`p-3 rounded-xl border ${isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-            <span className="text-[11px] text-slate-500 block">Razão Social / Nome Fantasia</span>
-            <span className="font-bold block mt-0.5">
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
+          <div
+            className={`p-3.5 rounded-xl border ${
+              isDark
+                ? 'bg-slate-900 border-slate-600'
+                : 'bg-white border-slate-400'
+            }`}
+          >
+            <span className={`text-sm font-medium block ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
+              Razão Social / Nome Fantasia
+            </span>
+            <span className={`text-base font-semibold block mt-0.5 ${isDark ? 'text-white' : 'text-black'}`}>
               {loja.razao_social || loja.nome_fantasia || 'Não informado'}
             </span>
           </div>
-          <div className={`p-3 rounded-xl border ${isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-            <span className="text-[11px] text-slate-500 block">CNPJ / CPF</span>
-            <span className="font-bold block mt-0.5">
+          <div
+            className={`p-3.5 rounded-xl border ${
+              isDark
+                ? 'bg-slate-900 border-slate-600'
+                : 'bg-white border-slate-400'
+            }`}
+          >
+            <span className={`text-sm font-medium block ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
+              CNPJ / CPF
+            </span>
+            <span className={`text-base font-semibold block mt-0.5 ${isDark ? 'text-white' : 'text-black'}`}>
               {loja.numero_documento || 'Não informado'}
             </span>
           </div>
-          <div className={`sm:col-span-2 p-3 rounded-xl border ${isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'}`}>
-            <span className="text-[11px] text-slate-500 block">Endereço Fiscal</span>
-            <span className="font-bold block mt-0.5">
+          <div
+            className={`sm:col-span-2 p-3.5 rounded-xl border ${
+              isDark
+                ? 'bg-slate-900 border-slate-600'
+                : 'bg-white border-slate-400'
+            }`}
+          >
+            <span className={`text-sm font-medium block ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
+              Endereço Fiscal
+            </span>
+            <span className={`text-base font-semibold block mt-0.5 ${isDark ? 'text-white' : 'text-black'}`}>
               {[
                 loja.endereco_logradouro,
                 loja.endereco_numero,
@@ -404,7 +456,9 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
 
       {/* Configuração Tributária, CSC e Numeração */}
       <div className={cardClass}>
-        <h3 className="text-sm font-black">Configuração Tributária, CSC e Numeração</h3>
+        <h3 className={`text-base font-semibold ${isDark ? 'text-slate-100' : 'text-black'}`}>
+          Configuração Tributária, CSC e Numeração
+        </h3>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
           <div>
@@ -555,24 +609,26 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
       {/* Certificado Digital A1 (.pfx / .p12) */}
       <div className={cardClass}>
         <div className="flex items-center gap-2">
-          <KeyRound className="w-4 h-4 text-emerald-500" />
-          <h3 className="text-sm font-black">Certificado Digital A1 (.pfx / .p12)</h3>
+          <KeyRound className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
+          <h3 className={`text-base font-semibold ${isDark ? 'text-slate-100' : 'text-black'}`}>
+            Certificado Digital A1 (.pfx / .p12)
+          </h3>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
           <div>
             <label className={labelClass}>Arquivo do Certificado A1</label>
             <label
-              className={`w-full rounded-xl px-3.5 py-2.5 text-xs font-bold border inline-flex items-center justify-center gap-2 cursor-pointer transition ${
+              className={`w-full rounded-xl px-3.5 py-2.5 text-base font-semibold border inline-flex items-center justify-center gap-2 cursor-pointer transition ${
                 isDark
-                  ? 'bg-slate-950 border-slate-700 hover:border-emerald-500 text-slate-200'
-                  : 'bg-slate-50 border-slate-300 hover:border-emerald-500 text-slate-800'
+                  ? 'bg-slate-900 border-slate-600 hover:border-emerald-400 text-white'
+                  : 'bg-white border-slate-400 hover:border-emerald-600 text-black'
               }`}
             >
               {enviandoCertificado ? (
                 <Loader2 className="w-4 h-4 animate-spin text-emerald-500" />
               ) : (
-                <Upload className="w-4 h-4 text-emerald-500" />
+                <Upload className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
               )}
               <span>
                 {enviandoCertificado
@@ -589,6 +645,26 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
                 className="hidden"
               />
             </label>
+            {feedbackCertificado && (
+              <div
+                className={`mt-2 p-2.5 rounded-xl border flex items-start gap-2 text-sm font-medium ${
+                  feedbackCertificado.tipo === 'ok'
+                    ? isDark
+                      ? 'bg-emerald-950/60 border-emerald-500/60 text-emerald-200'
+                      : 'bg-emerald-50 border-emerald-500 text-emerald-950'
+                    : isDark
+                    ? 'bg-rose-950/60 border-rose-500/60 text-rose-200'
+                    : 'bg-rose-50 border-rose-500 text-rose-950'
+                }`}
+              >
+                {feedbackCertificado.tipo === 'ok' ? (
+                  <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+                ) : (
+                  <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                )}
+                <span>{feedbackCertificado.texto}</span>
+              </div>
+            )}
           </div>
 
           <div>
@@ -624,8 +700,8 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 text-[11px] text-slate-500 dark:text-slate-400">
-          <ShieldCheck className="w-4 h-4 text-emerald-500 shrink-0" />
+        <div className={`flex items-center gap-2 text-sm ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
+          <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           <span>
             {form.certificado_digital_storage_path
               ? 'Certificado A1 armazenado em bucket privado restrito ao servidor.'

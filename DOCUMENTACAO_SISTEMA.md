@@ -1,7 +1,7 @@
 # 📘 DOCUMENTAÇÃO TÉCNICA E ARQUITETURAL DO SISTEMA HUBI
 
-> **Versão do Documento:** 1.9.0  
-> **Data de Atualização:** 28/11/2026  
+> **Versão do Documento:** 2.0.0  
+> **Data de Atualização:** 21/12/2026  
 > **Classificação:** Documento Técnico de Arquitetura, Engenharia e Operações  
 > **Público-alvo:** Desenvolvedores, Engenheiros de Software, Arquitetos e Agentes de IA
 
@@ -47,6 +47,7 @@
    - [4.20 Cockpit Área HUBI (Super Admin)](#420-cockpit-área-hubi-super-admin)
    - [4.21 Onboarding Inteligente, Checklist de Prontidão e Governança de Módulos](#421-onboarding-inteligente-checklist-de-prontidão-e-governança-de-módulos)
    - [4.22 Regime de Caixa (`data_pagamento`), Comprovante no Catálogo e Recuperação de Senha via WhatsApp](#422-regime-de-caixa-data_pagamento-comprovante-no-catálogo-e-recuperação-de-senha-via-whatsapp)
+   - [4.23 Módulo Fiscal Inteligente (iNotaFiscal — NFC-e / NF-e) e Carteira Fiscal Pré-Paga](#423-módulo-fiscal-inteligente-inotafiscal--nfc-e--nf-e-e-carteira-fiscal-pré-paga)
 5. [Serviços e Utilitários Globais](#5-serviços-e-utilitários-globais)
    - [5.1 Supabase Client e Camada de Acesso a Dados](#51-supabase-client-e-camada-de-acesso-a-dados)
    - [5.2 Orquestrador e Serviços de Logística (Uber Direct, Melhor Envio e Despachos Manuais)](#52-orquestrador-e-serviços-de-logística-uber-direct-melhor-envio-e-despachos-manuais)
@@ -75,6 +76,7 @@
    - [5.25 Motor de Agendamento e Gestão de Capacidade (`agendamentoService.ts`)](#525-motor-de-agendamento-e-gestão-de-capacidade-agendamentoservicets)
    - [5.26 Serviços de Marketplaces Unificados (Shopee, Publicação em Massa e Espelhamento de Imagens)](#526-serviços-de-marketplaces-unificados-shopee-publicação-em-massa-e-espelhamento-de-imagens)
    - [5.27 Serviços de Onboarding, Área HUBI, Comprovantes, Recuperação de Senha e Utilitários Recentes](#527-serviços-de-onboarding-área-hubi-comprovantes-recuperação-de-senha-e-utilitários-recentes)
+   - [5.28 Serviços e Utilitários do Módulo Fiscal (`src/services/fiscal/`)](#528-serviços-e-utilitários-do-módulo-fiscal-srcservicesfiscal)
 
 ---
 
@@ -130,12 +132,14 @@ O **HUBI** é uma solução completa de Enterprise Resource Planning (ERP), Pont
 - **Backend as a Service (BaaS):** Supabase Cloud / Self-Hosted.
 - **Banco de Dados Relacional:** PostgreSQL 15 com extensões `uuid-ossp` e `pgcrypto`.
 - **Segurança de Acesso:** Row Level Security (RLS) mandatória em todas as tabelas públicas com isolamento por `loja_id` e verificação de `auth.uid()`.
-- **Sincronização em Tempo Real:** Supabase Realtime (WebSockets) nos canais de `pedidos`, `itens_pedido`, `pedido_entregas`, `caixas` e `loja_whatsapp_transacoes`.
+- **Sincronização em Tempo Real:** Supabase Realtime (WebSockets) nos canais de `pedidos`, `itens_pedido`, `pedido_entregas`, `caixas`, `loja_whatsapp_transacoes`, `documentos_fiscais` e `loja_fiscal_transacoes`.
 - **Serverless Edge Functions:** Deno runtime no Supabase Functions para integrações protegidas que requerem chaves de API restritas e execução server-side:
   - `gemini-proxy`: Proxy Zero-Trust para chamadas ao Google Gemini com resolução hierárquica de chaves (BYOK > Loja no Banco > Plataforma `GEMINI_API_KEY`) sem exposição no bundle front-end.
   - `whatsapp-outbound-dispatch`: Orquestrador de notificações automáticas via Meta Cloud API com verificação de janela gratuita de 24h, débito atômico na carteira pré-paga e fallback manual.
   - `hubi-criar-recarga-whatsapp-mp`: Emissão de cobrança Pix dinâmica para recargas da carteira WhatsApp.
-  - `hubi-criar-assinatura-mp` & `hubi-webhook-mp`: Gestão de anuidade do software, checkout Mercado Pago e confirmação em tempo real.
+  - `fiscal-criar-recarga-mp`: Emissão de cobrança Pix dinâmica no Mercado Pago (com fallback Checkout Pro) para recargas da Carteira Fiscal pré-paga (`external_reference = "fiscal_wallet:<loja_id>:<transacao_id>"`).
+  - `fiscal-emitir-nfce`: Emissão de NFC-e (modelo 65) via adaptador desacoplado **iNotaFiscal** (`POST /v1/nfce`), com `Idempotency-Key`, `Prefer: wait=20`, tratamento síncrono/assíncrono (`200`/`201`/`202`) e débito atômico na carteira fiscal apenas quando `status === 'autorizada'` em ambiente `producao`.
+  - `hubi-criar-assinatura-mp` & `hubi-webhook-mp`: Gestão de anuidade do software, checkout Mercado Pago e confirmação em tempo real (incluindo recargas `fiscal_wallet:` via `creditar_recarga_fiscal_atomico`).
   - `ml-oauth`, `ml-estoque-sync`, `ml-webhook`, `ml-etiquetas`: Conexão OAuth 2.0 com Mercado Livre, push de estoque, ingestão de pedidos e download de etiquetas.
   - `shopee-oauth`, `shopee-estoque-sync`, `shopee-webhook`: Conexão OAuth 2.0 com a Shopee (`_shared/shopeeClient.ts`), sincronização de estoque e ingestão idempotente de pedidos.
   - `espelhar-imagem-storage`: Espelhamento de imagens externas de produtos para o Supabase Storage (`_shared/imagemStorageHelper.ts`).
@@ -147,8 +151,9 @@ O **HUBI** é uma solução completa de Enterprise Resource Planning (ERP), Pont
   - `melhor-envio-despacho` & `melhor-envio-webhook`: Cotação, emissão de etiquetas e sincronização SRO / webhooks de rastreamento.
   - `whatsapp-webhook`: Receptor de eventos inbound da Meta Cloud API para ativação da janela gratuita de 24h e atendimento receptivo.
   - `typesafe-eval`: Proxy blindado para avaliações e julgamentos com o modelo **Jev (TypeSafe AI / System One)**.
-  - Módulos compartilhados (`supabase/functions/_shared/`): `mpPlataformaConfig.ts` (credenciais Mercado Pago), `whatsappMetaConfig.ts` (Meta Cloud API), `shopeeClient.ts` e `imagemStorageHelper.ts`.
+  - Módulos compartilhados (`supabase/functions/_shared/`): `mpPlataformaConfig.ts` (credenciais Mercado Pago), `whatsappMetaConfig.ts` (Meta Cloud API), `fiscalProviderConfig.ts` (provedor/credenciais fiscais iNotaFiscal), `credenciaisPlataforma.ts` (resolução centralizada de ambiente global e credenciais privadas), `shopeeClient.ts` e `imagemStorageHelper.ts`.
 - **APIs e Gateways Externos:**
+  - *iNotaFiscal API v1*: Emissão de documentos fiscais eletrônicos (`POST /v1/nfce`) com autenticação Bearer Token, `Idempotency-Key` e `Prefer: wait=20`.
   - *Uber Direct REST API v1*: Cotação de entrega expressa ponto a ponto e despacho de entregadores.
   - *Melhor Envio API v2*: Cotação de fretes multisedex (Correios, Jadlog, Loggi, Latam Cargo) e emissão de etiquetas.
   - *SerpApi Google Images Engine*: Enriquecimento de catálogo com busca automática de fotos de produtos via código de barras ou nome.
@@ -1138,6 +1143,62 @@ Estruturas dedicadas da Onda 2 do **Anti-REA-Shield** (`20261126_anti_rea_shield
 - `security_audit.blacklisted_actors`: registra atores interceptados (`usuario_id`, `ip_address`, `user_agent`, `tabela_isca`, `modo_operacao`, `bloqueio_ativo`, `expira_em` com TTL de 60 minutos para IPs anônimos evitando falsos positivos em CGNAT).
 - Iscas públicas com políticas RLS `VOLATILE SECURITY DEFINER` (`armadilha_leitura_honeypot`): `public.system_master_config`, `public.api_keys_vault` e `public.tenant_admin_bypass`, além da RPC chamariz `public.rpc_export_full_database_dump()`.
 
+#### 39. `plataforma_credenciais_privadas` (Cofre Singleton de Credenciais da Plataforma)
+Criada em `20261208180000_ambiente_global_e_credenciais_privadas.sql` e estendida em `20261221120000_modulo_fiscal_e_carteira_prepaga.sql`. Tabela relacional pura (zero colunas `JSONB`), singleton (`id INTEGER PRIMARY KEY DEFAULT 1`, `CHECK (id = 1)`), com **RLS estrita** restrita exclusivamente ao Super Admin (`public.eh_super_admin_plataforma()`) e `service_role`.
+- **Credenciais de Produção:** `mp_prod_public_key`, `mp_prod_access_token`, `mp_prod_webhook_secret`, `ml_prod_client_id`, `ml_prod_client_secret`, `shopee_prod_partner_id`, `shopee_prod_partner_key`.
+- **Credenciais de Sandbox:** `mp_sandbox_public_key`, `mp_sandbox_access_token`, `mp_sandbox_webhook_secret`, `ml_sandbox_client_id`, `ml_sandbox_client_secret`, `shopee_sandbox_partner_id`, `shopee_sandbox_partner_key`, `uber_sandbox_client_id`, `uber_sandbox_client_secret`, `uber_sandbox_customer_id`, `melhor_envio_sandbox_token`.
+- **Credenciais do Módulo Fiscal (iNotaFiscal):** `fiscal_prod_api_key` (Bearer Token usado em homologação e produção para NFC-e/NF-e), `fiscal_prod_api_secret` (opcional), `fiscal_sandbox_api_key` (opcional/fallback) e `fiscal_sandbox_api_secret` (opcional).
+- **Auditoria:** `atualizado_em`, `atualizado_por`.
+*Colunas relacionadas adicionadas a `configuracoes_plataforma`:* `ambiente_global` (`'production'` | `'sandbox'`, sincronizado por trigger), `custo_emissao_nota_fiscal` (`NUMERIC(10,2) DEFAULT 0.10`), `valor_minimo_recarga_fiscal` (`NUMERIC(10,2) DEFAULT 10.00`), `fiscal_provedor` (`VARCHAR(40) DEFAULT 'inotafiscal'`), `fiscal_ambiente` (`'homologacao'` | `'producao'`, `DEFAULT 'homologacao'`) e `franquia_notas_mensal` (`INT4 DEFAULT 400`).
+
+#### 40. `documentos_fiscais` (Notas Fiscais Eletrônicas — NFC-e / NF-e)
+Criada em `20261221120000_modulo_fiscal_e_carteira_prepaga.sql` (zero colunas `JSONB`). Isolamento multi-tenant via RLS (`auth.uid() IS NOT NULL AND public.usuario_pertence_loja(loja_id)`).
+
+| Coluna | Tipo | Restrições / Default | Descrição |
+| :--- | :--- | :--- | :--- |
+| `id` | UUID | PK, DEFAULT gen_random_uuid() | Identificador único do documento fiscal |
+| `loja_id` | UUID | NOT NULL, FK -> lojas(id) | Vínculo multi-tenant |
+| `pedido_id` | UUID | NOT NULL, FK -> pedidos(id) | Pedido de origem |
+| `tipo_documento` | VARCHAR(10) | NOT NULL (`'NFCE'`, `'NFE'`) | Modelo fiscal emitido |
+| `ambiente` | VARCHAR(20) | NOT NULL (`'homologacao'`, `'producao'`) | Ambiente SEFAZ da emissão |
+| `numero` | INT4 | NOT NULL | Numeração sequencial do documento |
+| `serie` | INT4 | NOT NULL | Série fiscal da loja |
+| `chave_acesso` | VARCHAR(44) | NULL | Chave de acesso de 44 dígitos da SEFAZ |
+| `protocolo_autorizacao` | VARCHAR(50) | NULL | Protocolo retornado pela SEFAZ |
+| `codigo_status_sefaz` | VARCHAR(10) | NULL | Código cStat da SEFAZ |
+| `status` | VARCHAR(20) | NOT NULL DEFAULT `'processando'` | `'processando'`, `'autorizada'`, `'rejeitada'`, `'cancelada'` ou `'erro'` |
+| `motivo_status` | TEXT | NULL | Mensagem descritiva do retorno |
+| `valor_total` | NUMERIC(12,2) | NOT NULL | Valor total da nota |
+| `xml_url` / `danfe_pdf_url` / `qrcode_url` | TEXT | NULL | Links para XML autorizado, PDF do DANFE e QR Code |
+| `emitido_em` / `cancelado_em` / `criado_em` | TIMESTAMPTZ | `criado_em` DEFAULT NOW() | Carimbos de emissão, cancelamento e criação |
+
+*Índices:* `idx_documentos_fiscais_loja_criado` `(loja_id, criado_em DESC)`, `idx_documentos_fiscais_pedido` `(pedido_id)` e `idx_documentos_fiscais_chave` `(chave_acesso)`.
+
+#### 41. `loja_fiscal_transacoes` (Ledger Auditável da Carteira Fiscal Pré-Paga)
+Espelha a estrutura de `loja_whatsapp_transacoes`, sem colunas `JSONB`, com RLS `auth.uid() IS NOT NULL AND public.usuario_pertence_loja(loja_id)`.
+
+| Coluna | Tipo | Restrições / Default | Descrição |
+| :--- | :--- | :--- | :--- |
+| `id` | UUID | PK, DEFAULT gen_random_uuid() | ID do lançamento |
+| `loja_id` | UUID | NOT NULL, FK -> lojas(id) | Vínculo multi-tenant |
+| `usuario_id` | UUID | NULL, FK | Operador responsável (quando aplicável) |
+| `documento_fiscal_id` | UUID | NULL, FK -> documentos_fiscais(id) | Nota vinculada ao consumo/estorno |
+| `tipo` | VARCHAR(25) | NOT NULL | `'recarga_pix'`, `'consumo_nfce'`, `'consumo_nfe'` ou `'estorno'` |
+| `valor` | NUMERIC(12,2) | NOT NULL | Valor do crédito ou débito |
+| `saldo_anterior` / `saldo_posterior` | NUMERIC(12,2) | NOT NULL | Rastreabilidade contábil do saldo |
+| `mp_payment_id` | TEXT | UNIQUE NULL | Chave de idempotência do pagamento Mercado Pago |
+| `status_pagamento` | VARCHAR(25) | NOT NULL DEFAULT `'concluido'` | `'pendente'`, `'concluido'` ou `'cancelado'` |
+| `descricao` | TEXT | NOT NULL | Histórico legível da movimentação |
+| `criado_em` | TIMESTAMPTZ | NOT NULL DEFAULT NOW() | Carimbo de criação |
+
+*Índices:* `idx_loja_fiscal_transacoes_loja_criado` `(loja_id, criado_em DESC)` e `idx_loja_fiscal_transacoes_mp_payment` `(mp_payment_id)`.
+
+*Colunas fiscais e operacionais recentes adicionadas a tabelas existentes:*
+- **`public.lojas`:** `aceita_pagamento_na_entrega` (`BOOLEAN NOT NULL DEFAULT false`, alterado para `false` em novas lojas preservando registros existentes — `20261221104000_set_default_false_aceita_pagamento_na_entrega_lojas.sql`), `modulo_fiscal_ativo` (`BOOLEAN DEFAULT false`), `fiscal_saldo` (`NUMERIC(12,2) DEFAULT 0.00`), `fiscal_alerta_saldo_baixo` (`NUMERIC(10,2) DEFAULT 2.00`), `inscricao_estadual`, `regime_tributario` (`DEFAULT 'simples_nacional'`), `certificado_digital_storage_path`, `certificado_senha_criptografada`, `certificado_validade`, `csc_token_id`, `csc_codigo`, `serie_nfce` / `ultimo_numero_nfce`, `serie_nfe` / `ultimo_numero_nfe` e `aliquota_simples_padrao`.
+- **`public.produtos`:** `ncm`, `cest`, `origem_mercadoria` (`INT2 DEFAULT 0`), `cfop_padrao` (`DEFAULT '5102'`), `csosn_padrao` (`DEFAULT '102'`) e `unidade_tributavel` (`DEFAULT 'UN'`).
+- **`public.clientes`:** `inscricao_estadual` e `indicador_ie` (`INT2 DEFAULT 9`, `CHECK` em `1`, `2`, `9`).
+- **Storage Privado:** Bucket `certificados-fiscais` (`public = false`, limite de 5 MB, arquivos `.pfx`/`.p12`), com política `certificados_fiscais_insert_loja` permitindo `INSERT` autenticado apenas na pasta `<loja_id>/` da própria loja e leitura (`SELECT`) restrita a `service_role`.
+
 ### 3.3 Triggers, Automações e Segurança no Banco (RLS)
 1. **Baixa e Reajuste Automático de Estoque (`fn_atualizar_estoque_pedido`):**
    - Disparado em `AFTER INSERT` na tabela `itens_pedido`.
@@ -1168,6 +1229,11 @@ Estruturas dedicadas da Onda 2 do **Anti-REA-Shield** (`20261126_anti_rea_shield
    - `public.creditar_recarga_whatsapp_atomico(...)`: RPC idempotente invocada via webhook do Mercado Pago para creditar saldo e ativar automações após aprovação de recarga Pix.
    - `public.processar_pedido_shopee_atomico(...)`: RPC idempotente por `(loja_id, shopee_order_sn)` para ingestão de vendas da Shopee com baixa física de estoque.
    - `public.obter_dados_cockpit_area_hubi(...)`, `public.admin_atualizar_dados_loja(...)` e `public.ativar_assinatura_loja_manual(...)`: RPCs exclusivas do Super Admin para operação do Cockpit Área HUBI.
+   - `public.eh_super_admin_plataforma()`: Valida de forma centralizada se o usuário autenticado pertence à lista/critério de Super Admin da plataforma, protegendo a leitura e escrita em `plataforma_credenciais_privadas` e RPCs administrativas.
+   - `trg_sincronizar_ambiente_global_plataforma` / `public.sincronizar_ambiente_global_plataforma()`: Mantém `configuracoes_plataforma.ambiente_global` (`'production'` | `'sandbox'`) sincronizado em mutações administrativas.
+   - `public.debitar_saldo_fiscal_atomico(p_loja_id, p_valor_tarifa, p_tipo, p_descricao, p_documento_fiscal_id, p_usuario_id)`: RPC exclusiva de `service_role` com bloqueio pessimista (`SELECT ... FOR UPDATE`) para debitar a carteira fiscal apenas após autorização efetiva em produção.
+   - `public.creditar_recarga_fiscal_atomico(p_loja_id, p_valor_recarga, p_mp_payment_id, p_transacao_id)`: RPC exclusiva de `service_role`, idempotente por `mp_payment_id`, invocada pelo webhook `hubi-webhook-mp` para creditar recargas Pix fiscais.
+   - `public.obter_monitor_fiscal_area_hubi(p_mes_inicio, p_mes_fim)`: RPC protegida por `eh_super_admin_plataforma()` que retorna o consolidado mensal de notas autorizadas e receita de recargas fiscais para o Cockpit Área HUBI.
 
 ---
 
@@ -1609,6 +1675,25 @@ Conjunto de evoluções financeiras, de autoatendimento e segurança operacional
    - Fluxo seguro de redefinição de senha para colaboradores e operadores utilizando código numérico de 6 dígitos enviado via WhatsApp, com hash SHA-256 armazenado em `recuperacao_senha_tokens`, controle de tentativas, expiração e atualização final em `bcrypt` via `atualizar_senha_hash_colaborador`.
 4. **Prevenção de Duplicidade de Produtos (`produtoDuplicado.ts` & `ModalProdutoDuplicado.tsx`):**
    - Detecção proativa de produtos com mesmo código de barras (EAN) ou nome similar durante o cadastro, oferecendo abertura rápida do item existente ou confirmação consciente.
+
+### 4.23 Módulo Fiscal Inteligente (iNotaFiscal — NFC-e / NF-e) e Carteira Fiscal Pré-Paga
+Módulo construído sob arquitetura estritamente isolada (`src/components/fiscal/`, `src/services/fiscal/`, `supabase/functions/fiscal-*` e `supabase/functions/_shared/fiscalProviderConfig.ts`), sem impactar fluxos existentes de PDV, pedidos, caixa, estoque, agenda ou catálogo online:
+1. **Modelo Comercial Pré-Pago (Sem Mensalidade Fiscal Extra):**
+   - Incluso na licença base da plataforma; o lojista adiciona créditos via Pix dinâmico (Mercado Pago) na Carteira Fiscal pré-paga da loja (recarga mínima padrão **R$ 10,00**, configurável em `configuracoes_plataforma.valor_minimo_recarga_fiscal`).
+   - Tarifa padrão de **R$ 0,10** por nota autorizada em produção (`configuracoes_plataforma.custo_emissao_nota_fiscal`).
+   - **Regra rígida de cobrança:** o débito atômico (`debitar_saldo_fiscal_atomico`) ocorre **exclusivamente** quando `status === 'autorizada'` e `ambiente === 'producao'`. Notas em homologação ou rejeitadas não debitam saldo.
+2. **Integração Desacoplada com API iNotaFiscal (`POST /v1/nfce`):**
+   - Contrato oficial em `https://api.inotafiscal.com.br/v1`, autenticado apenas via **Bearer Token** (`Authorization: Bearer <api_key>`, com `api_secret` opcional/não bloqueante), utilizando `Idempotency-Key` e `Prefer: wait=20`.
+   - Payload alinhado ao contrato oficial (valores em centavos, `quantidade` e `origem` como string, `gtin`), com tratamento para respostas `200`/`201` (síncronas) e `202` (assíncronas gravadas como `processando`).
+   - Para NFC-e/NF-e no iNotaFiscal, testes de homologação SEFAZ utilizam a chave de produção (`fiscal_prod_api_key`) + Certificado A1 da empresa (com fallback para `fiscal_sandbox_api_key` quando aplicável).
+3. **Preenchimento Fiscal Automático com IA (`gemini-proxy` Zero-Trust):**
+   - Em **Produtos** (`SecaoFiscalProduto.tsx`), dispara automaticamente com debounce de 700ms ao informar nome/categoria **apenas quando `ncm` estiver vazio**, sugerindo `ncm`, `cest`, `cfop_padrao`, `csosn_padrao`, `origem_mercadoria` e `unidade_tributavel` sem sobrescrever edições manuais.
+   - Em **Clientes** (`SecaoFiscalCliente.tsx`), dispara automaticamente com debounce de 600ms ao preencher CPF/CNPJ ou endereço **apenas quando IE estiver vazio e não editado manualmente**, sugerindo `indicador_ie` e padronização de endereço via ViaCEP/`gemini-proxy`.
+4. **Certificado Digital A1, Emissão no PDV e Gestão Super Admin:**
+   - Na sub-aba **Módulo Fiscal** de `ConfiguracoesLoja.tsx` (`ConfiguracoesFiscal.tsx`), a loja ativa `modulo_fiscal_ativo`, acompanha o saldo (`CardCarteiraFiscal.tsx`), faz recargas Pix (`ModalRecargaFiscal.tsx`), reaproveita os dados cadastrais já existentes em `lojas` e envia o Certificado A1 (`.pfx`/`.p12`) para o bucket privado `certificados-fiscais`.
+   - No recibo/pós-venda (`ReciboPedidoModal.tsx`), o botão **`BotaoEmitirNfce.tsx`** é exibido **somente quando `loja.modulo_fiscal_ativo === true`**.
+   - No painel de **Super Admin** (`CardConfigFiscalSuperAdmin.tsx`, acoplado em `CardParametrosHubiAdmin.tsx`), o administrador configura parâmetros globais (`configuracoes_plataforma`) e credenciais privadas (`plataforma_credenciais_privadas`), com controle de alterações (`isDirty`), carregamento protegido por `eh_super_admin_plataforma()` e recarga via `onAuthStateChange`.
+   - No **Cockpit Área HUBI** (`CardMonitorFiscalAreaHubi.tsx`), exibe o consumo mensal de notas autorizadas frente à `franquia_notas_mensal` (barra verde/amarela/vermelha) e a receita consolidada de recargas fiscais.
 
 ---
 
@@ -2092,12 +2177,18 @@ O `agendamentoService.ts` opera como motor unificado e centralizado de inteligê
 - **`imagemStorageService.ts`:** Cliente da Edge Function `espelhar-imagem-storage` para espelhamento resiliente de fotos externas para o Supabase Storage.
 
 ### 5.27 Serviços de Onboarding, Área HUBI, Comprovantes, Recuperação de Senha e Utilitários Recentes
-- **`areaHubiService.ts`:** Camada de dados do Cockpit Área HUBI consumindo as RPCs administrativas `obter_dados_cockpit_area_hubi`, `admin_atualizar_dados_loja` e `ativar_assinatura_loja_manual`.
+- **`areaHubiService.ts`:** Camada de dados do Cockpit Área HUBI consumindo as RPCs administrativas `obter_dados_cockpit_area_hubi`, `admin_atualizar_dados_loja`, `ativar_assinatura_loja_manual` e `obter_monitor_fiscal_area_hubi` (`obterMonitorFiscalMensal`).
 - **`onboardingSetupService.ts` & `useLojaProntidao.ts`:** Persistência do questionário inicial (`loja_onboarding_setup`) e cálculo reativo do checklist de prontidão da filial.
 - **`comprovantePedidoService.ts`:** Upload de comprovante Pix para o bucket `comprovantes-pagamento` e registro auditável via `rpc_registrar_comprovante_pedido_catalogo`.
 - **`recuperacaoSenhaService.ts`:** Integração com a Edge Function `recuperar-senha-whatsapp` para solicitação e validação do token de 6 dígitos via WhatsApp.
 - **`useSystemBillingConfig.ts` & `billingConfigSchema.ts`:** Hook e validação Zod para parametrização das credenciais do Mercado Pago e valores de assinatura pelo Super Admin.
 - **Novos Utilitários (`src/utils/`):** `regimeCaixa.ts` (datas efetivas de pagamento), `cadernetaCiclo.ts` (cálculo de ciclos mensal/quinzenal/semanal), `taxaDomicilioUtils.ts` (regras de deslocamento e abatimento), `reciboServicoHelper.ts` (impressão e resumo de pedidos híbridos), `produtoDuplicado.ts` (detecção de duplicidade no cadastro) e `dateTime.ts` (formatação e normalização de fusos horários).
+
+### 5.28 Serviços e Utilitários do Módulo Fiscal (`src/services/fiscal/`)
+- **`fiscalTypes.ts`:** Tipagens TypeScript relacionais para documentos fiscais, carteira fiscal, transações, configurações da plataforma e payloads de sugestão por IA.
+- **`fiscalWalletService.ts`:** Consulta de saldo (`fiscal_saldo`), estimativa de notas disponíveis, extrato paginado em `loja_fiscal_transacoes` e criação de recarga Pix via Edge Function `fiscal-criar-recarga-mp`.
+- **`fiscalAiService.ts`:** Sugestão automática de enquadramento fiscal para produtos (`sugerirDadosFiscaisProduto`) e clientes (`sugerirDadosFiscaisCliente`) usando exclusivamente `gemini-proxy` (Zero-Trust) e consulta auxiliar ao ViaCEP.
+- **`danfeImpressaoService.ts`:** Emissão/abertura de PDF oficial ou geração de HTML de DANFE NFC-e simplificado para bobinas térmicas de 58mm e 80mm.
 
 ---
 

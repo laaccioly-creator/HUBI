@@ -207,9 +207,11 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
               <QrCode className="w-5 h-5" />
             </div>
             <div>
-              <h3 className="text-sm font-black">Recarregar Carteira Fiscal</h3>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Crédito instantâneo via Pix • {formatCurrency(custoEmissaoNota)} por nota em produção
+              <h3 className={`text-base font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
+                Recarregar Carteira Fiscal
+              </h3>
+              <p className={`text-sm ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
+                Pagamento exclusivo via Mercado Pago (Pix) • {formatCurrency(custoEmissaoNota)} por nota em produção
               </p>
             </div>
           </div>
@@ -242,14 +244,30 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
             </div>
           ) : dadosPix ? (
             <div className="space-y-4">
+              <div className="text-center space-y-1">
+                <span
+                  className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold ${
+                    isDark
+                      ? 'bg-emerald-950/60 border-emerald-500/50 text-emerald-300'
+                      : 'bg-emerald-50 border-emerald-500 text-emerald-950'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5" />
+                  Aguardando pagamento Mercado Pago — Pix ({formatCurrency(dadosPix.valor)})
+                </span>
+                <p className={`text-sm ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
+                  Escaneie o QR Code ou copie o código Pix abaixo. O saldo é liberado automaticamente via Mercado Pago.
+                </p>
+              </div>
+
               {dadosPix.qrCodeBase64 ? (
-                <div className="flex flex-col items-center gap-2 p-4 rounded-2xl bg-white border border-slate-200">
+                <div className="flex flex-col items-center gap-2 p-4 rounded-2xl bg-white border border-slate-400">
                   <img
                     src={`data:image/png;base64,${dadosPix.qrCodeBase64}`}
-                    alt="QR Code Pix Recarga Fiscal"
+                    alt="QR Code Pix Mercado Pago Recarga Fiscal"
                     className="w-44 h-44 object-contain"
                   />
-                  <span className="text-xs font-black text-slate-900">
+                  <span className="text-sm font-black text-black">
                     {formatCurrency(dadosPix.valor)}
                   </span>
                 </div>
@@ -407,24 +425,24 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
                 type="button"
                 disabled={gerandoPix}
                 onClick={handleGerarPix}
-                className="w-full py-3 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-black flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
+                className="w-full py-3 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-sm font-semibold flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
               >
                 {gerandoPix ? (
                   <>
                     <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Gerando Pix...</span>
+                    <span>Iniciando Mercado Pago...</span>
                   </>
                 ) : (
                   <>
                     <QrCode className="w-4 h-4" />
-                    <span>Gerar Pix de {formatCurrency(valorEfetivo)}</span>
+                    <span>Pagar {formatCurrency(valorEfetivo)} com Mercado Pago</span>
                   </>
                 )}
               </button>
 
-              <div className="flex items-center justify-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-500" />
-                <span>Saldo sem mensalidade • Debita apenas notas autorizadas em produção</span>
+              <div className={`flex items-center justify-center gap-1.5 text-sm ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
+                <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                <span>Processado exclusivamente via Mercado Pago • Sem mensalidade fixa</span>
               </div>
             </div>
           )}

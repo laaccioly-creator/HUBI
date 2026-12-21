@@ -81,7 +81,7 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
         setValorMinimoRecarga(resumo.valorMinimoRecarga);
         setTemRecargaPaga(resumo.temRecargaPaga);
 
-        if (!temMetaPropria && resumo.autoAtivo) {
+        if (!temMetaPropria) {
           const extrato = await whatsappWalletService.listarExtratoCarteira(
             loja.id,
             pagAtual,
@@ -420,8 +420,8 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
         aoAtualizarLoja={aoAtualizarLoja}
       />
 
-      {/* CARTEIRA PRÉ-PAGA E EXTRATO: Exibidos EXCLUSIVAMENTE no Cenário 2 (!temMetaPropria && autoAtivo) */}
-      {!temMetaPropria && autoAtivo && (
+      {/* CARTEIRA PRÉ-PAGA E EXTRATO: Sempre visíveis quando a loja não usa API própria da Meta */}
+      {!temMetaPropria && (
         <>
           {/* Cards de Métricas da Carteira */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">

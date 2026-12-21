@@ -1,7 +1,7 @@
 # 🗺️ MAPA DE COMPONENTES E ARQUITETURA FRONTEND (HUBI)
 
-> **Versão do Documento:** 1.9.0  
-> **Data de Atualização:** 28/11/2026  
+> **Versão do Documento:** 2.0.0  
+> **Data de Atualização:** 21/12/2026  
 > **Classificação:** Guia de Referência Rápida de Componentes, Hooks, Serviços e Utilitários  
 > **Objetivo:** Localização cirúrgica de arquivos em `src/`, agilizando a navegação de desenvolvedores e agentes de IA com máxima economia de contexto.
 
@@ -27,6 +27,7 @@
 17. [Módulo de Agendamento de Serviços Omnichannel](#17-módulo-de-agendamento-de-serviços-omnichannel)
 18. [Integração Nativa Shopee e Publicação em Massa (ML & Shopee)](#18-integração-nativa-shopee-e-publicação-em-massa-ml--shopee)
 19. [Cockpit Área HUBI (Super Admin) e Onboarding de Implantação](#19-cockpit-área-hubi-super-admin-e-onboarding-de-implantação)
+20. [Módulo Fiscal Inteligente (iNotaFiscal — NFC-e / NF-e)](#20-módulo-fiscal-inteligente-inotafiscal--nfc-e--nf-e)
 
 ---
 
@@ -392,8 +393,10 @@
 | **gemini-proxy** | `supabase/functions/gemini-proxy/` | Proxy Zero-Trust para Google Gemini com resolução hierárquica de chaves (BYOK > Loja > Plataforma) e CORS seguro. |
 | **whatsapp-outbound-dispatch** | `supabase/functions/whatsapp-outbound-dispatch/` | Disparo oficial de mensagens Meta Cloud API com checagem de janela 24h, débito na carteira e fallback manual. |
 | **hubi-criar-recarga-whatsapp-mp**| `supabase/functions/hubi-criar-recarga-whatsapp-mp/`| Geração de Pix dinâmico no Mercado Pago para recarga pré-paga da carteira WhatsApp. |
+| **fiscal-criar-recarga-mp** | `supabase/functions/fiscal-criar-recarga-mp/` | Geração de Pix dinâmico (com fallback Checkout Pro) no Mercado Pago para recarga pré-paga da Carteira Fiscal (`fiscal_wallet:`). |
+| **fiscal-emitir-nfce** | `supabase/functions/fiscal-emitir-nfce/` | Adaptador **iNotaFiscal** (`POST /v1/nfce`) com Bearer Token, `Idempotency-Key`, `Prefer: wait=20`, tratamento `200`/`201`/`202` e débito atômico em produção. |
 | **hubi-criar-assinatura-mp** | `supabase/functions/hubi-criar-assinatura-mp/` | Emissão de preferência Checkout Pro Mercado Pago para anuidade de 12 meses (R$ 598,80) por filial. |
-| **hubi-webhook-mp** | `supabase/functions/hubi-webhook-mp/` | Receptor webhook unificado para liquidações de assinaturas anuais e recargas Pix de WhatsApp. |
+| **hubi-webhook-mp** | `supabase/functions/hubi-webhook-mp/` | Receptor webhook unificado para liquidações de assinaturas anuais, recargas Pix de WhatsApp e recargas da Carteira Fiscal (`fiscal_wallet:`). |
 | **ml-oauth** | `supabase/functions/ml-oauth/` | Fluxo OAuth 2.0 com Mercado Livre com assinatura anti-CSRF HMAC e callback transacional seguro. |
 | **ml-estoque-sync** | `supabase/functions/ml-estoque-sync/` | Sincronização push automática de saldo de estoque local para anúncios ativos do Mercado Livre. |
 | **ml-webhook** | `supabase/functions/ml-webhook/` | Ingestão resiliente e idempotente de notificações de venda (`orders_v2`) do Mercado Livre. |
@@ -410,7 +413,7 @@
 | **buscar-fotos-serpapi** | `supabase/functions/buscar-fotos-serpapi/` | Enriquecimento de catálogo com busca de fotos de produtos via Google Imagens (BYOK e fallback de plataforma). |
 | **uber-dispatch** & **webhook** | `supabase/functions/uber-dispatch/` | Cotação e despacho sob demanda ponto a ponto via Uber Direct v1 com acompanhamento de rotas. |
 | **melhor-envio-despacho** & **webhook** | `supabase/functions/melhor-envio-despacho/` | Cotação multi-sedex, emissão de etiquetas e rastreamento GraphQL (`melhor-envio-webhook`). |
-| **Módulos Compartilhados (`_shared`)** | `supabase/functions/_shared/` | Helpers server-side: `mpPlataformaConfig.ts`, `whatsappMetaConfig.ts`, `shopeeClient.ts` e `imagemStorageHelper.ts`. |
+| **Módulos Compartilhados (`_shared`)** | `supabase/functions/_shared/` | Helpers server-side: `mpPlataformaConfig.ts`, `whatsappMetaConfig.ts`, `fiscalProviderConfig.ts`, `credenciaisPlataforma.ts`, `shopeeClient.ts` e `imagemStorageHelper.ts`. |
 
 ---
 
@@ -460,4 +463,36 @@
 | **ModalQuestionarioOnboarding** | `src/components/onboarding/ModalQuestionarioOnboarding.tsx` | Onboarding Inicial | Diagnóstico inicial guiado (operação individual vs. equipe e seleção de módulos de interesse). |
 | **ModalPorQueUsarModulo** | `src/components/onboarding/ModalPorQueUsarModulo.tsx` | Onboarding / Configurações | Explicação contextual dos benefícios operacionais de cada módulo antes da ativação. |
 | **ModalChecklistConfiguracao** | `src/components/configuracoes/ModalChecklistConfiguracao.tsx` | Header / Configurações | Checklist dinâmico de prontidão da loja conectado ao `useLojaProntidao`. |
+
+---
+
+## 20. Módulo Fiscal Inteligente (iNotaFiscal — NFC-e / NF-e)
+
+### 20.1 Componentes e Modais (`src/components/fiscal/`)
+
+| Componente / Modal | Caminho do Arquivo | Localização / Acoplamento | Resumo da Responsabilidade |
+| :--- | :--- | :--- | :--- |
+| **ConfiguracoesFiscal** | `src/components/fiscal/ConfiguracoesFiscal.tsx` | `ConfiguracoesLoja.tsx` (sub-aba `fiscal`) | Painel da loja para ativar `modulo_fiscal_ativo`, reutilizar dados cadastrais de `lojas`, configurar IE/regime/CSC/séries/alíquota e enviar Certificado A1 (`.pfx`/`.p12`) ao bucket privado `certificados-fiscais` (`sticky top-0` + `isDirty`). |
+| **CardCarteiraFiscal** | `src/components/fiscal/CardCarteiraFiscal.tsx` | `ConfiguracoesFiscal.tsx` | Exibe saldo pré-pago (`fiscal_saldo`), estimativa de notas disponíveis e extrato paginado em tempo real de `loja_fiscal_transacoes`. |
+| **ModalRecargaFiscal** | `src/components/fiscal/ModalRecargaFiscal.tsx` | `CardCarteiraFiscal.tsx` | Modal de recarga Pix via Mercado Pago (QR Code e copia e cola) com confirmação automática via Realtime. |
+| **SecaoFiscalProduto** | `src/components/fiscal/SecaoFiscalProduto.tsx` | `ProdutoCadastro.tsx` e `ProdutosMobile.tsx` | Acordeão **"Dados Fiscais (NFC-e / NF-e)"** com preenchimento automático por IA (debounce 700ms apenas quando `ncm` está vazio) preservando edições manuais. |
+| **SecaoFiscalCliente** | `src/components/fiscal/SecaoFiscalCliente.tsx` | `ModalNovoCliente.tsx` | Bloco recolhível **"Dados Fiscais (NF-e)"** (`inscricao_estadual` e `indicador_ie`) com sugestão automática via ViaCEP/`gemini-proxy` (debounce 600ms quando IE está vazio e intocado). |
+| **BotaoEmitirNfce** | `src/components/fiscal/BotaoEmitirNfce.tsx` | `ReciboPedidoModal.tsx` (PDV/Pedidos) | Acionamento de emissão de NFC-e e impressão do DANFE; renderizado **somente** quando `loja.modulo_fiscal_ativo === true`. |
+| **CardConfigFiscalSuperAdmin** | `src/components/fiscal/CardConfigFiscalSuperAdmin.tsx` | `CardParametrosHubiAdmin.tsx` (`/config`) | Configuração exclusiva de Super Admin dos parâmetros globais (`configuracoes_plataforma`) e credenciais privadas iNotaFiscal (`plataforma_credenciais_privadas`), com controle `isDirty` e recarga via `onAuthStateChange`. |
+| **CardMonitorFiscalAreaHubi** | `src/components/fiscal/CardMonitorFiscalAreaHubi.tsx` | `AreaHubiCockpit.tsx` (`/area-hubi`) | Monitor mensal de notas autorizadas frente à `franquia_notas_mensal` (barra verde/amarela/vermelha) e receita consolidada de recargas fiscais. |
+
+### 20.2 Serviços (`src/services/fiscal/`) e Pontos de Integração
+
+| Tipo | Caminho do Arquivo | Resumo da Responsabilidade |
+| :--- | :--- | :--- |
+| **Tipos Fiscais** | `src/services/fiscal/fiscalTypes.ts` | Contratos TypeScript relacionais de documentos fiscais, carteira pré-paga, transações e sugestões de IA. |
+| **Serviço de Carteira** | `src/services/fiscal/fiscalWalletService.ts` | Leitura de saldo, cálculo de notas estimadas, extrato paginado e abertura de recarga Pix via `fiscal-criar-recarga-mp`. |
+| **Serviço de IA Fiscal** | `src/services/fiscal/fiscalAiService.ts` | `sugerirDadosFiscaisProduto` e `sugerirDadosFiscaisCliente` via `gemini-proxy` (Zero-Trust) e ViaCEP. |
+| **Impressão DANFE** | `src/services/fiscal/danfeImpressaoService.ts` | Impressão/visualização de PDF oficial ou HTML de DANFE NFC-e simplificado (58mm / 80mm). |
+| **Monitor Área HUBI** | `src/services/areaHubiService.ts` | Função `obterMonitorFiscalMensal` consumindo a RPC `obter_monitor_fiscal_area_hubi`. |
+| **Edge Function (Emissão)** | `supabase/functions/fiscal-emitir-nfce/index.ts` | Adaptador iNotaFiscal (`POST /v1/nfce`) com `Idempotency-Key`, `Prefer: wait=20`, tratamento `200`/`201`/`202` e débito atômico somente em `autorizada` + `producao`. |
+| **Edge Function (Recarga)** | `supabase/functions/fiscal-criar-recarga-mp/index.ts` | Criação de Pix dinâmico no Mercado Pago (com fallback Checkout Pro) para crédito na Carteira Fiscal. |
+| **Config Compartilhada** | `supabase/functions/_shared/fiscalProviderConfig.ts` | Resolução de URL base (`https://api.inotafiscal.com.br/v1`), ambiente e Bearer Token privado a partir de `plataforma_credenciais_privadas`. |
+| **Webhook Compartilhado** | `supabase/functions/hubi-webhook-mp/index.ts` | Tratamento do prefixo `fiscal_wallet:` acionando `creditar_recarga_fiscal_atomico`. |
+
 
