@@ -41,7 +41,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import { notificarConfiguracaoSalvaParaOnboarding } from '../services/onboardingSetupService';
-import { usePublicAppUrl } from '../utils/appUrl'; // 🔴 [ALTERAÇÃO] Usa hook reativo da URL pública
+import { getCatalogNavigationBaseUrl, usePublicAppUrl } from '../utils/appUrl'; // 🔴 [ALTERAÇÃO] Usa hook reativo da URL pública
 
 const CORES_PALETA = [
   { hex: '#F59E0B', nome: 'Amarelo Ouro' },
@@ -191,6 +191,7 @@ export const ConfiguracaoCatalogo: React.FC = () => {
 
   // URL pública do catálogo
   const catalogoUrl = `${publicAppUrl}/catalog/${slugCatalogo || loja?.id || ''}`; // 🔴 [ALTERAÇÃO]
+  const catalogoNavigationUrl = `${getCatalogNavigationBaseUrl(publicAppUrl)}/catalog/${slugCatalogo || loja?.id || ''}`;
 
 
 
@@ -511,7 +512,7 @@ export const ConfiguracaoCatalogo: React.FC = () => {
             </div>
 
             <a
-              href={catalogoUrl}
+              href={catalogoNavigationUrl}
               target="_blank"
               rel="noopener noreferrer"
               className="hubi-btn-cta px-5 py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition cursor-pointer shrink-0 shadow-md border border-emerald-500"

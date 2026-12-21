@@ -48,7 +48,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import { notificarConfiguracaoSalvaParaOnboarding } from '../services/onboardingSetupService';
 import { comprimirLogoComTransparencia } from '../utils/imageCompressor';
-import { usePublicAppUrl } from '../utils/appUrl'; // 🔴 [ALTERAÇÃO] Usa hook reativo da URL pública
+import { getCatalogNavigationBaseUrl, usePublicAppUrl } from '../utils/appUrl'; // 🔴 [ALTERAÇÃO] Usa hook reativo da URL pública
 
 type SubTelaCatalogoMobile =
   | 'hub'                  // TELA001
@@ -314,6 +314,10 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
   const catalogoUrl = useMemo(() => {
     return `${publicAppUrl}/catalog/${slugCatalogo || loja?.id || ''}`; // 🔴 [ALTERAÇÃO]
   }, [publicAppUrl, slugCatalogo, loja?.id]); // 🔴 [ALTERAÇÃO]
+
+  const catalogoNavigationUrl = useMemo(() => {
+    return `${getCatalogNavigationBaseUrl(publicAppUrl)}/catalog/${slugCatalogo || loja?.id || ''}`;
+  }, [publicAppUrl, slugCatalogo, loja?.id]);
 
   const feedInstagramUrl = `${catalogoUrl}/feed/instagram`;
   const feedGoogleUrl = `${catalogoUrl}/feed/google`;
@@ -767,7 +771,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
           <div className={rodapeFixoClass}>
             <div className="space-y-2.5">
               <a
-                href={catalogoUrl}
+                href={catalogoNavigationUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className={btnSecundarioClass}

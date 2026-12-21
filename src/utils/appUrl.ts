@@ -57,6 +57,21 @@ export function getPublicAppUrl(): string {
 }
 
 /**
+ * Retorna a URL base usada ao abrir/navegar para o Catálogo Online pelo painel:
+ * - Em ambiente local (`localhost` ou `127.0.0.1`), utiliza `window.location.origin`.
+ * - Nos demais ambientes (produção), utiliza `configuracoes_plataforma.url_publica_sistema`.
+ */
+export function getCatalogNavigationBaseUrl(publicAppUrl?: string): string {
+  if (typeof window !== 'undefined' && window.location?.origin) {
+    const hostname = (window.location.hostname || '').toLowerCase();
+    if (hostname === 'localhost' || hostname === '127.0.0.1') {
+      return window.location.origin.replace(/\/+$/, '');
+    }
+  }
+  return normalizeOptionalPublicAppUrl(publicAppUrl) || getPublicAppUrl();
+}
+
+/**
  * Atualiza imediatamente o cache em memória da URL base pública.
  * Se nulo/vazio, limpa o cache para utilizar o fallback dinâmico (`window.location.origin`).
  */

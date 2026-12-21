@@ -35,7 +35,7 @@ import { useDataOperacao } from '../../contexts/DataOperacaoContext';
 import { useMenu } from '../../contexts/MenuContext';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { supabase } from '../../lib/supabase';
-import { usePublicAppUrl } from '../../utils/appUrl'; // 🔴 [INCLUSÃO]
+import { getCatalogNavigationBaseUrl, usePublicAppUrl } from '../../utils/appUrl'; // 🔴 [INCLUSÃO]
 
 interface MobileMenuDrawerProps {
   aberto?: boolean;
@@ -124,7 +124,7 @@ export const MobileMenuDrawer: React.FC<MobileMenuDrawerProps> = ({
   if (!aberto) return null;
 
   const catalogPath = loja?.slug_catalogo ? `/catalog/${loja.slug_catalogo}` : '/catalog'; // 🔴 [ALTERAÇÃO]
-  const catalogUrl = `${publicAppUrl}${catalogPath}`; // 🔴 [ALTERAÇÃO] Usa URL base pública resolvida (banco -> window.location.origin)
+  const catalogUrl = `${getCatalogNavigationBaseUrl(publicAppUrl)}${catalogPath}`; // 🔴 [ALTERAÇÃO] Usa origin local em localhost/127.0.0.1 ou URL pública em produção
   const pedidosCount = countProp !== undefined ? countProp : internalCount;
 
   const navegarPara = (caminho: string) => {

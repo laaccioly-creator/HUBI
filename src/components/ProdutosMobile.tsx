@@ -97,7 +97,7 @@ import { ModalDetalhesProduto } from './ModalDetalhesProduto';
 import { ModalGerenciarCategorias } from './ModalGerenciarCategorias';
 import { ModalEditorDescricaoComercial } from './ModalEditorDescricaoComercial';
 import { ModalVincularAnuncioMl } from './mercadolivre/ModalVincularAnuncioMl';
-import { usePublicAppUrl } from '../utils/appUrl'; // 🔴 [ALTERAÇÃO] Usa hook reativo da URL pública
+import { getCatalogNavigationBaseUrl, usePublicAppUrl } from '../utils/appUrl'; // 🔴 [ALTERAÇÃO] Usa hook reativo da URL pública
 import { ModalConectarMercadoLivre } from './mercadolivre/ModalConectarMercadoLivre';
 import { ModalVincularAnuncioShopee } from './shopee/ModalVincularAnuncioShopee';
 import { ModalConectarShopee } from './shopee/ModalConectarShopee';
@@ -3701,6 +3701,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
   };
 
   const catalogUrl = `${publicAppUrl}/catalog/${loja?.slug_catalogo || ''}`; // 🔴 [ALTERAÇÃO]
+  const catalogNavigationUrl = `${getCatalogNavigationBaseUrl(publicAppUrl)}/catalog/${loja?.slug_catalogo || ''}`;
 
   // =========================================================================
   // RENDERIZAÇÃO DE TOAST
@@ -9999,7 +10000,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
               {/* Ações TELA005 */}
               <div className="pt-2 border-t border-slate-300 dark:border-slate-700 space-y-1.5">
                 <a
-                  href={catalogUrl}
+                  href={catalogNavigationUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="w-full p-3 rounded-2xl bg-white dark:bg-[#000000] border-2 border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-900 flex items-center gap-3 text-xs sm:text-sm font-bold text-black dark:text-white transition"

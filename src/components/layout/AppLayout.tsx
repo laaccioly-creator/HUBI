@@ -66,7 +66,7 @@ import {
   whatsappWalletService,
 } from '../../services/whatsappWalletService';
 import { formatarMoeda as formatCurrency } from '../../utils/formatters';
-import { usePublicAppUrl } from '../../utils/appUrl'; // 🔴 [INCLUSÃO]
+import { getCatalogNavigationBaseUrl, usePublicAppUrl } from '../../utils/appUrl'; // 🔴 [INCLUSÃO]
 import { ModalQuestionarioOnboarding } from '../onboarding/ModalQuestionarioOnboarding';
 import { BadgeStatusCaixaTopo } from '../caixa/BadgeStatusCaixaTopo';
 import {
@@ -555,7 +555,7 @@ export const AppLayout: React.FC = () => {
   }
 
   const catalogPath = loja?.slug_catalogo ? `/catalog/${loja.slug_catalogo}` : '/catalog'; // 🔴 [ALTERAÇÃO]
-  const catalogUrl = `${publicAppUrl}${catalogPath}`; // 🔴 [ALTERAÇÃO]
+  const catalogUrl = `${getCatalogNavigationBaseUrl(publicAppUrl)}${catalogPath}`; // 🔴 [ALTERAÇÃO]
 
   // 12 BOTÕES DISTRIBUÍDOS EM 2 FILEIRAS DE 6 BOTÕES CADA (ALINHADOS E COM FONTE BRANCA)
   const ehGestor = permissions.ehOwner || permissions.ehAdmin || permissions.ehGerente;
