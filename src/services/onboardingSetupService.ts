@@ -89,6 +89,7 @@ export interface CamposDiretosLojaOnboarding {
   status_pronto_para_retirar?: boolean;
   caderneta_ativa?: boolean;
   exigir_pesagem_previa_pagamento?: boolean;
+  aceita_pagamento_na_entrega?: boolean;
 }
 
 export interface EtapaOnboardingItem {
@@ -113,6 +114,7 @@ export interface SnapshotLojaOnboarding {
   status_entregue: boolean;
   status_pronto_para_retirar: boolean;
   exigir_pesagem_previa_pagamento: boolean;
+  aceita_pagamento_na_entrega: boolean;
   caderneta_ativa: boolean;
   trabalha_com_agenda: boolean;
   aceita_pedidos_online: boolean;
@@ -173,6 +175,7 @@ export interface LojaOnboardingQueryRow {
   meta_phone_number_id?: string | null;
   meta_access_token?: string | null;
   exigir_pesagem_previa_pagamento?: boolean | null;
+  aceita_pagamento_na_entrega?: boolean | null;
   caderneta_ativa?: boolean | null;
   trabalha_com_agenda?: boolean | null;
   atendimento_domicilio_ativo?: boolean | null;
@@ -768,6 +771,9 @@ export async function atualizarConfiguracaoDiretaLoja(
   if (typeof camposLoja.exigir_pesagem_previa_pagamento === 'boolean') {
     payloadUpdate.exigir_pesagem_previa_pagamento = camposLoja.exigir_pesagem_previa_pagamento;
   }
+  if (typeof camposLoja.aceita_pagamento_na_entrega === 'boolean') {
+    payloadUpdate.aceita_pagamento_na_entrega = camposLoja.aceita_pagamento_na_entrega;
+  }
 
   if (Object.keys(payloadUpdate).length === 0) return;
 
@@ -1130,6 +1136,7 @@ export async function avaliarProgressoCompletoOnboarding(
       statusAtivosExtras.pronto_para_retirar
     ),
     exigir_pesagem_previa_pagamento: Boolean(lojaEfetiva?.exigir_pesagem_previa_pagamento),
+    aceita_pagamento_na_entrega: lojaEfetiva?.aceita_pagamento_na_entrega === true,
     caderneta_ativa: Boolean(lojaEfetiva?.caderneta_ativa),
     trabalha_com_agenda: lojaEfetiva?.trabalha_com_agenda === true,
     aceita_pedidos_online: Boolean(lojaEfetiva?.aceita_pedidos_online),

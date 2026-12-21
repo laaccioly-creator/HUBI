@@ -153,16 +153,18 @@ export const CONTEUDO_POR_QUE_USAR_ETAPAS: Record<EtapaOnboardingId, ConteudoPor
     titulo: 'Formas de Pagamento e Taxas de Maquininha',
     subtitulo: 'Recebimento organizado no PDV e apuração fiel do Lucro Líquido Real',
     resumoPratico:
-      'Cadastrar seus meios de pagamento (Pix, Dinheiro, Débito, Crédito e taxas de operadora) garante que cada venda dê baixa correta no caixa e que os indicadores financeiros descontem as taxas reais antes de mostrar o lucro.',
+      'Cadastrar seus meios de pagamento (Pix, Dinheiro, Débito, Crédito e taxas de operadora) garante que cada venda dê baixa correta no caixa e que os indicadores financeiros descontem as taxas reais antes de mostrar o lucro. Na opção "Você aceita pagamento na entrega?", você define se entregas do Catálogo Online aceitam Dinheiro e maquininha no recebimento (padrão desligado para receber antes via Pix, Mercado Pago ou Caderneta, mantendo todas as formas ativas no balcão/PDV e retirada).',
     problemasResolvidos: [
       'Falsa impressão de lucro alto por ignorar taxas de cartão e prazos de recebimento.',
       'Fechamento de caixa confuso sem separação por forma de pagamento.',
       'Falta de opções claras para o cliente escolher na hora de fechar o pedido online.',
+      'Risco de enviar pedido sem pagamento confirmado quando a loja não manda maquininha na entrega.',
     ],
     ganhosReais: [
       'Quebra de caixa por modalidade (Pix, Dinheiro, Cartão) conferida no fechamento.',
       'Cockpit financeiro exibindo o Lucro Líquido Real já descontando operadoras.',
       'Suporte nativo a pagamento dividido (split payment) no balcão.',
+      'Controle independente entre entregas do Catálogo Online e atendimento presencial no balcão/retirada.',
     ],
     exemploPratico:
       'Ao vender R$ 200,00 no cartão de crédito com taxa de 3,5%, o Cockpit já registra o custo financeiro de R$ 7,00 automaticamente no resultado líquido.',

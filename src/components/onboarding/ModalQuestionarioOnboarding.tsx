@@ -256,6 +256,9 @@ export const ModalQuestionarioOnboarding: React.FC<ModalQuestionarioOnboardingPr
   const [metaFaturamentoInline, setMetaFaturamentoInline] = useState<string>('');
   const [metaPedidosInline, setMetaPedidosInline] = useState<string>('');
   const [metaLucroInline, setMetaLucroInline] = useState<string>('');
+  const [aceitaPagamentoEntregaInline, setAceitaPagamentoEntregaInline] = useState<boolean>(
+    loja?.aceita_pagamento_na_entrega === true
+  );
 
   // Sub-modais educativos / operacionais integrados
   const [modalGeminiAberto, setModalGeminiAberto] = useState<boolean>(false);
@@ -318,6 +321,9 @@ export const ModalQuestionarioOnboarding: React.FC<ModalQuestionarioOnboardingPr
           resultado.lojaSnapshot.meta_lucro_liquido > 0
             ? String(resultado.lojaSnapshot.meta_lucro_liquido)
             : ''
+        );
+        setAceitaPagamentoEntregaInline(
+          resultado.lojaSnapshot.aceita_pagamento_na_entrega === true
         );
       }
     } catch (err) {
@@ -640,6 +646,53 @@ export const ModalQuestionarioOnboarding: React.FC<ModalQuestionarioOnboardingPr
     }
   };
 
+  const handleDefinirAceitaPagamentoEntrega = async (novoValor: boolean) => {
+    if (!loja?.id || salvandoChaveInline === 'aceita_pagamento_na_entrega') return;
+    const valorAnterior = aceitaPagamentoEntregaInline;
+    if (valorAnterior === novoValor) return;
+
+    setErroMensagem(null);
+    setSalvandoChaveInline('aceita_pagamento_na_entrega');
+    setAceitaPagamentoEntregaInline(novoValor);
+    setStatusCompleto((prev) =>
+      prev
+        ? {
+            ...prev,
+            lojaSnapshot: { ...prev.lojaSnapshot, aceita_pagamento_na_entrega: novoValor },
+          }
+        : prev
+    );
+
+    try {
+      await atualizarConfiguracaoDiretaLoja(loja.id, {
+        aceita_pagamento_na_entrega: novoValor,
+      });
+      await recarregarDadosLoja();
+      exibirSucessoTemporario(
+        novoValor
+          ? 'Pagamento na entrega ativado para o Catálogo Online.'
+          : 'Pagamento na entrega desativado (entregas apenas via Pix, Mercado Pago ou Caderneta).'
+      );
+    } catch (err) {
+      setAceitaPagamentoEntregaInline(valorAnterior);
+      setStatusCompleto((prev) =>
+        prev
+          ? {
+              ...prev,
+              lojaSnapshot: { ...prev.lojaSnapshot, aceita_pagamento_na_entrega: valorAnterior },
+            }
+          : prev
+      );
+      setErroMensagem(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível salvar a preferência de pagamento na entrega.'
+      );
+    } finally {
+      setSalvandoChaveInline(null);
+    }
+  };
+
   const handleConcluirQuestionario = async () => {
     if (!loja?.id) {
       onClose();
@@ -648,10 +701,16 @@ export const ModalQuestionarioOnboarding: React.FC<ModalQuestionarioOnboardingPr
     try {
       setSalvandoConclusao(true);
       setErroMensagem(null);
+      if (statusCompleto) {
+        await atualizarConfiguracaoDiretaLoja(loja.id, {
+          aceita_pagamento_na_entrega: aceitaPagamentoEntregaInline,
+        });
+      }
       await salvarRespostasOnboarding(loja.id, {
         questionario_respondido: true,
         respondido_em: new Date().toISOString(),
       });
+      await recarregarDadosLoja();
       await carregarProgresso();
       onConcluirQuestionario?.();
       onClose();
@@ -1620,6 +1679,63 @@ export const ModalQuestionarioOnboarding: React.FC<ModalQuestionarioOnboardingPr
                         </div>
                       </div>
                       {renderBadgeStatus(Boolean(etapaPagamentos?.concluido))}
+                    </div>
+
+                    <div
+                      className={`mt-4 p-3.5 rounded-xl border ${
+                        isDark
+                          ? 'bg-slate-950/70 border-slate-800'
+                          : 'bg-slate-50 border-slate-200'
+                      }`}
+                    >
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <span
+                          className={`text-sm font-bold ${isDark ? 'text-white' : 'text-black'}`}
+                        >
+                          Você aceita pagamento na entrega?
+                        </span>
+                        <div className="inline-flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            disabled={salvandoChaveInline === 'aceita_pagamento_na_entrega'}
+                            onClick={() => handleDefinirAceitaPagamentoEntrega(true)}
+                            aria-pressed={aceitaPagamentoEntregaInline}
+                            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer disabled:opacity-50 ${
+                              aceitaPagamentoEntregaInline
+                                ? 'bg-emerald-500 border-emerald-500 text-white dark:bg-emerald-600 dark:border-emerald-500'
+                                : isDark
+                                ? 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                                : 'bg-white border-slate-300 text-slate-700 hover:border-slate-400'
+                            }`}
+                          >
+                            Sim
+                          </button>
+                          <button
+                            type="button"
+                            disabled={salvandoChaveInline === 'aceita_pagamento_na_entrega'}
+                            onClick={() => handleDefinirAceitaPagamentoEntrega(false)}
+                            aria-pressed={!aceitaPagamentoEntregaInline}
+                            className={`px-3.5 py-1.5 rounded-lg text-xs font-bold border transition cursor-pointer disabled:opacity-50 ${
+                              !aceitaPagamentoEntregaInline
+                                ? isDark
+                                  ? 'bg-slate-700 border-slate-500 text-white'
+                                  : 'bg-slate-800 border-slate-800 text-white'
+                                : isDark
+                                ? 'bg-slate-900 border-slate-700 text-slate-300 hover:border-slate-500'
+                                : 'bg-white border-slate-300 text-slate-700 hover:border-slate-400'
+                            }`}
+                          >
+                            Não
+                          </button>
+                        </div>
+                      </div>
+                      <p
+                        className={`mt-2 text-xs sm:text-[13px] leading-relaxed font-normal ${
+                          isDark ? 'text-slate-300' : 'text-slate-700'
+                        }`}
+                      >
+                        Quando ligado, pedidos de entrega no Catálogo Online permitem Dinheiro, Cartão de Débito e Cartão de Crédito na maquininha. Quando desligado, entregas aceitam apenas Pix, Mercado Pago ou Caderneta — mas no balcão (PDV/retirada) todas as formas ativas continuam disponíveis normalmente.
+                      </p>
                     </div>
 
                     <div className="mt-4 flex flex-wrap items-center gap-2.5">
