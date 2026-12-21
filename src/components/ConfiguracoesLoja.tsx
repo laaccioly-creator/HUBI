@@ -52,7 +52,8 @@ import {
   Bot,
   Home,
   Eye,
-  EyeOff
+  EyeOff,
+  FileCheck2
 } from 'lucide-react';
 import { MoneyInput } from './ui/MoneyInput';
 import { supabase } from '../lib/supabase';
@@ -85,6 +86,7 @@ import { ImportarExportarProdutos } from './ImportarExportarProdutos';
 import { CentralImportarExportar } from './CentralImportarExportar';
 import { ConfiguracoesMetas } from './configuracoes/ConfiguracoesMetas';
 import { ConfiguracoesWhatsAppIA } from './configuracoes/ConfiguracoesWhatsAppIA';
+import { ConfiguracoesFiscal } from './fiscal/ConfiguracoesFiscal';
 import { MobileHeader } from './layout/MobileHeader';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
@@ -115,6 +117,7 @@ type SubTelaConfig =
   | 'catalogo'
   | 'recibo'
   | 'pagamentos'
+  | 'fiscal'
   | 'pagamentos-automaticos'
   | 'prazos-taxas'
   | 'pedidos-vendas'
@@ -2623,6 +2626,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
     ...(podeGerenciarMetas ? [{ id: 'metas', label: 'Metas da Loja', icon: Target }] : []),
     { id: 'whatsapp-ia', label: 'WhatsApp com IA', icon: Bot },
     { id: 'pagamentos', label: 'Opções de Pagamento', icon: CreditCard },
+    { id: 'fiscal', label: 'Módulo Fiscal', icon: FileCheck2 },
     { id: 'importar-exportar', label: 'Importar / Exportar', icon: FileSpreadsheet },
     { id: 'dados-loja', label: 'Dados da Loja', icon: Store },
     { id: 'catalogo', label: 'Catálogo Online', icon: Globe },
@@ -2652,6 +2656,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
             subTela === 'metas' ? 'Metas da Loja' :
             subTela === 'whatsapp-ia' ? 'WhatsApp com IA' :
             subTela === 'pagamentos' ? 'Opções de Pagamento' :
+            subTela === 'fiscal' ? 'Módulo Fiscal' :
             subTela === 'dados-loja' ? 'Dados da Loja' :
             subTela === 'recibo' ? 'Meu Recibo' :
             subTela === 'pedidos-vendas' ? 'Pedidos e Vendas' :
@@ -2715,7 +2720,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                   <span>Salvar Alterações</span>
                 )}
               </button>
-            ) : subTela !== 'menu' && !['metas', 'exportar', 'importar-exportar', 'importar-exportar-produtos'].includes(subTela) ? (
+            ) : subTela !== 'menu' && !['metas', 'exportar', 'importar-exportar', 'importar-exportar-produtos', 'fiscal'].includes(subTela) ? (
               <button
                 type="button"
                 onClick={handleSalvarTodasConfiguracoes}
@@ -4355,6 +4360,21 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
             />
           )}
 
+          {/* SUBTELA MÓDULO FISCAL MOBILE */}
+          {subTela === 'fiscal' && loja && (
+            <ConfiguracoesFiscal
+              loja={loja}
+              usuarioId={usuario?.id}
+              aoAtualizarLoja={(parcial) => {
+                if (parcial) {
+                  setLoja({ ...loja, ...parcial });
+                }
+                void recarregarDadosLoja();
+              }}
+              onIrParaDadosLoja={() => setSubTela('dados-loja')}
+            />
+          )}
+
           {/* SUBTELA TIPOS DE VENDA MOBILE */}
           {subTela === 'tipos-venda' && (
             <div className="space-y-4">
@@ -4812,7 +4832,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
           )}
 
           {/* DEMAIS SUBTELAS */}
-          {subTela !== 'menu' && subTela !== 'geral' && subTela !== 'tipos-venda' && subTela !== 'dados-loja' && subTela !== 'recibo' && subTela !== 'exportar' && subTela !== 'pagamentos' && subTela !== 'metas' && subTela !== 'whatsapp-ia' && subTela !== 'parceiros' && (
+          {subTela !== 'menu' && subTela !== 'geral' && subTela !== 'tipos-venda' && subTela !== 'dados-loja' && subTela !== 'recibo' && subTela !== 'exportar' && subTela !== 'pagamentos' && subTela !== 'fiscal' && subTela !== 'metas' && subTela !== 'whatsapp-ia' && subTela !== 'parceiros' && (
             <div className="bg-white border border-slate-200 rounded-2xl p-4 shadow-xs space-y-3">
               <h3 className="font-bold text-base text-black">Configurações desta seção</h3>
               <p className="text-sm leading-relaxed text-black">
@@ -4935,7 +4955,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                 </>
               )}
             </button>
-          ) : subTela !== 'menu' && !['metas', 'exportar', 'importar-exportar', 'importar-exportar-produtos'].includes(subTela) ? (
+          ) : subTela !== 'menu' && !['metas', 'exportar', 'importar-exportar', 'importar-exportar-produtos', 'fiscal'].includes(subTela) ? (
             <button
               type="button"
               onClick={handleSalvarTodasConfiguracoes}
@@ -7859,6 +7879,23 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
             saveRef={whatsappIaRef}
             onSalvandoChange={setSalvandoWhatsAppIA}
             onDirtyChange={setWhatsappIaDirty}
+          />
+        )}
+
+        {/* ========================================================================= */}
+        {/* SUBTELA: MÓDULO FISCAL INTELIGENTE (NFC-e & NF-e + CARTEIRA PRÉ-PAGA) */}
+        {/* ========================================================================= */}
+        {subTela === 'fiscal' && loja && (
+          <ConfiguracoesFiscal
+            loja={loja}
+            usuarioId={usuario?.id}
+            aoAtualizarLoja={(parcial) => {
+              if (parcial) {
+                setLoja({ ...loja, ...parcial });
+              }
+              void recarregarDadosLoja();
+            }}
+            onIrParaDadosLoja={() => setSubTela('dados-loja')}
           />
         )}
 

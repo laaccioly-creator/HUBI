@@ -32,8 +32,10 @@ import {
   EstagioComercialLoja,
   LojaAreaHubi,
   MetasAreaHubi,
+  MonitorFiscalAreaHubi,
   PayloadCockpitAreaHubi
 } from '../services/areaHubiService';
+import { CardMonitorFiscalAreaHubi } from '../components/fiscal/CardMonitorFiscalAreaHubi';
 import { DrawerComercialAreaHubi } from '../components/areaHubi/DrawerComercialAreaHubi';
 import { ModalConfigurarMetasHubi } from '../components/areaHubi/ModalConfigurarMetasHubi';
 import { ModalEditarLojaSuperAdmin } from '../components/areaHubi/ModalEditarLojaSuperAdmin';
@@ -70,6 +72,7 @@ export const AreaHubiCockpit: React.FC = () => {
   const [sessaoAuthAusente, setSessaoAuthAusente] = useState<boolean>(false);
   const [renovandoSessao, setRenovandoSessao] = useState<boolean>(false);
   const [payload, setPayload] = useState<PayloadCockpitAreaHubi | null>(null);
+  const [monitorFiscal, setMonitorFiscal] = useState<MonitorFiscalAreaHubi | null>(null);
 
   // Overlays / Drawer / Modais
   const [drawerAberto, setDrawerAberto] = useState<boolean>(false);
@@ -106,11 +109,17 @@ export const AreaHubiCockpit: React.FC = () => {
       }
 
       setSessaoAuthAusente(false);
-      const dados = await areaHubiService.obterDadosCockpit(
-        infoIntervalo.dataInicioIso,
-        infoIntervalo.dataFimIso
-      );
+      const [dados, dadosMonitorFiscal] = await Promise.all([
+        areaHubiService.obterDadosCockpit(
+          infoIntervalo.dataInicioIso,
+          infoIntervalo.dataFimIso
+        ),
+        areaHubiService.obterMonitorFiscalMensal().catch(() => null),
+      ]);
       setPayload(dados);
+      if (dadosMonitorFiscal) {
+        setMonitorFiscal(dadosMonitorFiscal);
+      }
     } catch (err: unknown) {
       const rawMsg =
         err instanceof Error
@@ -555,6 +564,12 @@ export const AreaHubiCockpit: React.FC = () => {
             }
           />
         </div>
+
+        {/* Monitor de Consumo Fiscal Mensal */}
+        <CardMonitorFiscalAreaHubi
+          monitor={monitorFiscal}
+          carregando={carregando && !monitorFiscal}
+        />
 
         {/* Atalhos Rápidos dos 4 Estágios Comerciais */}
         <div

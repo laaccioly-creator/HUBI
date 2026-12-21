@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect, useRef, useCallback } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { SecaoFiscalProduto } from './fiscal/SecaoFiscalProduto';
 import {
   Search,
   Plus,
@@ -897,6 +898,12 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     alturaCm?: string;
     larguraCm?: string;
     comprimentoCm?: string;
+    ncm?: string;
+    cest?: string;
+    origemMercadoria?: number;
+    cfopPadrao?: string;
+    csosnPadrao?: string;
+    unidadeTributavel?: string;
     ehCombo?: boolean;
     exclusivoCombo?: boolean;
     itensCombo?: ItemComboInput[];
@@ -946,6 +953,12 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     alturaCm: '',
     larguraCm: '',
     comprimentoCm: '',
+    ncm: '',
+    cest: '',
+    origemMercadoria: 0,
+    cfopPadrao: '5102',
+    csosnPadrao: '102',
+    unidadeTributavel: 'UN',
     ehCombo: false,
     exclusivoCombo: false,
     itensCombo: [],
@@ -1566,6 +1579,12 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       alturaCm: '',
       larguraCm: '',
       comprimentoCm: '',
+      ncm: '',
+      cest: '',
+      origemMercadoria: 0,
+      cfopPadrao: '5102',
+      csosnPadrao: '102',
+      unidadeTributavel: 'UN',
       ehCombo: false,
       exclusivoCombo: false,
       itensCombo: [] as ItemComboInput[],
@@ -2203,6 +2222,12 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       alturaCm: (p as any).altura_cm != null ? String((p as any).altura_cm) : '',
       larguraCm: (p as any).largura_cm != null ? String((p as any).largura_cm) : '',
       comprimentoCm: (p as any).comprimento_cm != null ? String((p as any).comprimento_cm) : '',
+      ncm: (p as any).ncm || '',
+      cest: (p as any).cest || '',
+      origemMercadoria: Number((p as any).origem_mercadoria ?? 0),
+      cfopPadrao: (p as any).cfop_padrao || '5102',
+      csosnPadrao: (p as any).csosn_padrao || '102',
+      unidadeTributavel: (p as any).unidade_tributavel || 'UN',
       ehCombo: Boolean((p as any).eh_combo),
       exclusivoCombo: Boolean((p as any).exclusivo_combo),
       itensCombo: [],
@@ -2459,6 +2484,12 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         altura_cm: (!isServico && formData.alturaCm) ? Number(formData.alturaCm.replace(',', '.')) : null,
         largura_cm: (!isServico && formData.larguraCm) ? Number(formData.larguraCm.replace(',', '.')) : null,
         comprimento_cm: (!isServico && formData.comprimentoCm) ? Number(formData.comprimentoCm.replace(',', '.')) : null,
+        ncm: isServico ? null : ((formData.ncm || '').trim() || null),
+        cest: isServico ? null : ((formData.cest || '').trim() || null),
+        origem_mercadoria: Number(formData.origemMercadoria ?? 0),
+        cfop_padrao: (formData.cfopPadrao || '5102').trim() || '5102',
+        csosn_padrao: (formData.csosnPadrao || '102').trim() || '102',
+        unidade_tributavel: (formData.unidadeTributavel || 'UN').trim() || 'UN',
         requer_agendamento: isServico ? (formData.ehCombo ? true : Boolean(formData.requerAgendamento)) : false,
         modo_atendimento: isServico && formData.ehCombo ? 'equipe' : 'individual',
         permite_escalonamento_gerencia: isServico && formData.ehCombo ? formData.permiteEscalonamentoGerencia !== false : true,
@@ -7076,6 +7107,36 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                 </div>
               )}
             </div>
+
+            {formData.tipoItem !== 'servico' && (
+              <SecaoFiscalProduto
+                lojaId={loja?.id}
+                nomeProduto={formData.nome}
+                descricaoProduto={formData.descricao}
+                codigoBarras={formData.codigoBarras}
+                unidadeMedida={formData.unidadeMedida || formData.tipoUnidade}
+                dados={{
+                  ncm: formData.ncm || '',
+                  cest: formData.cest || '',
+                  origem_mercadoria: Number(formData.origemMercadoria ?? 0),
+                  cfop_padrao: formData.cfopPadrao || '5102',
+                  csosn_padrao: formData.csosnPadrao || '102',
+                  unidade_tributavel: formData.unidadeTributavel || 'UN',
+                }}
+                onChange={(novos) =>
+                  setFormData((prev) => ({
+                    ...prev,
+                    ncm: novos.ncm,
+                    cest: novos.cest,
+                    origemMercadoria: novos.origem_mercadoria,
+                    cfopPadrao: novos.cfop_padrao,
+                    csosnPadrao: novos.csosn_padrao,
+                    unidadeTributavel: novos.unidade_tributavel,
+                  }))
+                }
+                isDark={temaCores.bgCard !== '#FFFFFF' && temaCores.bgCard !== '#ffffff'}
+              />
+            )}
 
             {/* VISIBILIDADE NO CATÁLOGO & EXCLUSIVO PARA COMBO (PRODUTOS E SERVIÇOS) */}
             <div

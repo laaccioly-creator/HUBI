@@ -175,6 +175,17 @@ import {
   type PayloadBase64IA
 } from '../utils/imageCompressor';
 import { ModalCameraCapturaMobile } from './ui/ModalCameraCapturaMobile';
+import { SecaoFiscalProduto } from './fiscal/SecaoFiscalProduto';
+import { DadosFiscaisProdutoForm } from '../services/fiscal/fiscalTypes';
+
+const DADOS_FISCAIS_PRODUTO_PADRAO: DadosFiscaisProdutoForm = {
+  ncm: '',
+  cest: '',
+  origem_mercadoria: 0,
+  cfop_padrao: '5102',
+  csosn_padrao: '102',
+  unidade_tributavel: 'UN',
+};
 
 export interface PrecoConcorrente {
   loja: string;
@@ -1135,6 +1146,7 @@ export const ProdutoCadastro: React.FC = () => {
   const [alturaCm, setAlturaCm] = useState<string>(() => rascunhoSalvo?.alturaCm || '');
   const [larguraCm, setLarguraCm] = useState<string>(() => rascunhoSalvo?.larguraCm || '');
   const [comprimentoCm, setComprimentoCm] = useState<string>(() => rascunhoSalvo?.comprimentoCm || '');
+  const [dadosFiscais, setDadosFiscais] = useState<DadosFiscaisProdutoForm>(DADOS_FISCAIS_PRODUTO_PADRAO);
   const [detectandoDimensoes, setDetectandoDimensoes] = useState<boolean>(false);
   const [melhorandoDescricaoIA, setMelhorandoDescricaoIA] = useState<boolean>(false);
   const [modalEditorDescricaoAberto, setModalEditorDescricaoAberto] = useState<boolean>(false);
@@ -1318,7 +1330,8 @@ export const ProdutoCadastro: React.FC = () => {
           imagemUrl: imgs[0] || '',
           imagensUrls: imgs
         };
-      })
+      }),
+      dadosFiscais: dados.dadosFiscais || DADOS_FISCAIS_PRODUTO_PADRAO
     });
   }, []);
 
@@ -1362,7 +1375,8 @@ export const ProdutoCadastro: React.FC = () => {
       nomeTipoVariacao,
       temSegundoNivelVariacao,
       nomeTipoVariacao2,
-      opcoesVariacao
+      opcoesVariacao,
+      dadosFiscais
     });
   }, [
     gerarSnapshotProduto,
@@ -1404,7 +1418,8 @@ export const ProdutoCadastro: React.FC = () => {
     nomeTipoVariacao,
     temSegundoNivelVariacao,
     nomeTipoVariacao2,
-    opcoesVariacao
+    opcoesVariacao,
+    dadosFiscais
   ]);
 
   useEffect(() => {
@@ -1483,6 +1498,7 @@ export const ProdutoCadastro: React.FC = () => {
     setAlturaCm('');
     setLarguraCm('');
     setComprimentoCm('');
+    setDadosFiscais(DADOS_FISCAIS_PRODUTO_PADRAO);
     setDetectandoDimensoes(false);
     setMelhorandoDescricaoIA(false);
     setPrecoCusto('0.00');
@@ -2257,6 +2273,15 @@ export const ProdutoCadastro: React.FC = () => {
           setAlturaCm((prod as any).altura_cm !== null && (prod as any).altura_cm !== undefined ? String((prod as any).altura_cm) : '');
           setLarguraCm((prod as any).largura_cm !== null && (prod as any).largura_cm !== undefined ? String((prod as any).largura_cm) : '');
           setComprimentoCm((prod as any).comprimento_cm !== null && (prod as any).comprimento_cm !== undefined ? String((prod as any).comprimento_cm) : '');
+          const fiscaisCarregados: DadosFiscaisProdutoForm = {
+            ncm: (prod as any).ncm || '',
+            cest: (prod as any).cest || '',
+            origem_mercadoria: Number((prod as any).origem_mercadoria ?? 0),
+            cfop_padrao: (prod as any).cfop_padrao || '5102',
+            csosn_padrao: (prod as any).csosn_padrao || '102',
+            unidade_tributavel: (prod as any).unidade_tributavel || 'UN',
+          };
+          setDadosFiscais(fiscaisCarregados);
 
           const fotosDb = Array.isArray(prod.fotos_urls)
             ? prod.fotos_urls.map((f: any) => String(f || '').trim()).filter(Boolean)
@@ -2371,7 +2396,8 @@ export const ProdutoCadastro: React.FC = () => {
             nomeTipoVariacao: prod.rotulo_variacao_1 || 'Opção',
             temSegundoNivelVariacao: temNivel2Carregado,
             nomeTipoVariacao2: prod.rotulo_variacao_2 || '',
-            opcoesVariacao: variacoesFormatadasLoad
+            opcoesVariacao: variacoesFormatadasLoad,
+            dadosFiscais: fiscaisCarregados
           });
           setSnapshotInicial(snapStr);
           setTemAlteracoesNaoSalvas(false);
@@ -2447,6 +2473,15 @@ export const ProdutoCadastro: React.FC = () => {
         setAlturaCm((prod as any).altura_cm != null ? String((prod as any).altura_cm) : '');
         setLarguraCm((prod as any).largura_cm != null ? String((prod as any).largura_cm) : '');
         setComprimentoCm((prod as any).comprimento_cm != null ? String((prod as any).comprimento_cm) : '');
+        const fiscaisDuplicados: DadosFiscaisProdutoForm = {
+          ncm: (prod as any).ncm || '',
+          cest: (prod as any).cest || '',
+          origem_mercadoria: Number((prod as any).origem_mercadoria ?? 0),
+          cfop_padrao: (prod as any).cfop_padrao || '5102',
+          csosn_padrao: (prod as any).csosn_padrao || '102',
+          unidade_tributavel: (prod as any).unidade_tributavel || 'UN',
+        };
+        setDadosFiscais(fiscaisDuplicados);
 
         setPrecoCusto(prod.preco_custo ? Number(prod.preco_custo).toFixed(2) : '0.00');
         setPrecoVendaVarejo(prod.preco_venda_varejo ? Number(prod.preco_venda_varejo).toFixed(2) : '');
@@ -2653,7 +2688,8 @@ export const ProdutoCadastro: React.FC = () => {
           nomeTipoVariacao: prod.rotulo_variacao_1 || 'Opção',
           temSegundoNivelVariacao: variacoesClonadas.length > 0 && temNivel2Clone,
           nomeTipoVariacao2: variacoesClonadas.length > 0 ? (prod.rotulo_variacao_2 || '') : '',
-          opcoesVariacao: variacoesClonadas
+          opcoesVariacao: variacoesClonadas,
+          dadosFiscais: fiscaisDuplicados
         });
         setSnapshotInicial(snapStr);
         setTemAlteracoesNaoSalvas(false);
@@ -4064,6 +4100,12 @@ export const ProdutoCadastro: React.FC = () => {
         altura_cm: alturaCm.trim() ? Number(alturaCm.replace(',', '.')) : null,
         largura_cm: larguraCm.trim() ? Number(larguraCm.replace(',', '.')) : null,
         comprimento_cm: comprimentoCm.trim() ? Number(comprimentoCm.replace(',', '.')) : null,
+        ncm: tipoItem === 'servico' ? null : (dadosFiscais.ncm.trim() || null),
+        cest: tipoItem === 'servico' ? null : (dadosFiscais.cest.trim() || null),
+        origem_mercadoria: Number(dadosFiscais.origem_mercadoria ?? 0),
+        cfop_padrao: dadosFiscais.cfop_padrao.trim() || '5102',
+        csosn_padrao: dadosFiscais.csosn_padrao.trim() || '102',
+        unidade_tributavel: dadosFiscais.unidade_tributavel.trim() || 'UN',
         requer_agendamento: tipoItem === 'servico' ? (ehCombo ? true : requerAgendamento) : false,
         modo_atendimento: tipoItem === 'servico' && ehCombo ? 'equipe' : 'individual',
         permite_escalonamento_gerencia: tipoItem === 'servico' && ehCombo ? permiteEscalonamentoGerencia : true,
@@ -6752,6 +6794,19 @@ export const ProdutoCadastro: React.FC = () => {
                 </div>
               </div>
             </div>
+          )}
+
+          {tipoItem !== 'servico' && (
+            <SecaoFiscalProduto
+              lojaId={loja?.id}
+              nomeProduto={nome}
+              descricaoProduto={descricao}
+              categoriaNome={contextoTaxonomia?.categoriaNome}
+              codigoBarras={codigoBarras}
+              unidadeMedida={tipoUnidade}
+              dados={dadosFiscais}
+              onChange={setDadosFiscais}
+            />
           )}
 
           {/* SEÇÃO 7: CATÁLOGO ONLINE E DESTAQUE */}

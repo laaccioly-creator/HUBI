@@ -23,6 +23,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { formatarDataHoraLocal } from '../../utils/dateTime';
 import { ResultadoDisparoHibrido, whatsappWalletService } from '../../services/whatsappWalletService';
+import { BotaoEmitirNfce } from '../fiscal/BotaoEmitirNfce';
 
 export interface ReciboPedidoModalProps {
   isOpen: boolean;
@@ -880,6 +881,11 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
               <span>✓ Recibo enviado automaticamente no WhatsApp</span>
             </div>
           </div>
+        )}
+
+        {/* BOTÃO FISCAL NFC-e (SOMENTE QUANDO modulo_fiscal_ativo === true) */}
+        {loja?.modulo_fiscal_ativo === true && (
+          <BotaoEmitirNfce pedido={pedidoComAgendamentos || pedido} loja={loja} />
         )}
 
         {/* BOTÕES DE AÇÃO NO RODAPÉ DO MODAL (EXATAMENTE 4 BOTÕES HORIZONTAIS COMPACTOS ALINHADOS) */}

@@ -24,6 +24,7 @@ import { usePermissions } from '../hooks/usePermissions';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import { Cliente, CicloCaderneta, TabelaPreco } from '../types';
+import { SecaoFiscalCliente } from './fiscal/SecaoFiscalCliente';
 import { ShippingOrchestrator } from '../services/shippingOrchestrator';
 import { formatarMoeda, formatarValorBRL, normalizarTelefoneComDDI } from '../utils/formatters';
 import {
@@ -250,6 +251,8 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
   const [estado, setEstado] = useState('');
   const [geoLat, setGeoLat] = useState<number | null>(null);
   const [geoLng, setGeoLng] = useState<number | null>(null);
+  const [inscricaoEstadual, setInscricaoEstadual] = useState('');
+  const [indicadorIe, setIndicadorIe] = useState<1 | 2 | 9>(9);
 
   // Estados de Controle de UI
   const [carregandoCep, setCarregandoCep] = useState(false);
@@ -352,6 +355,11 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
         setBairro(finalBairro);
         setCidade(finalCidade);
         setEstado(finalEstado);
+        const ieCli = clienteEditar.inscricao_estadual || '';
+        const indRaw = Number(clienteEditar.indicador_ie ?? 9);
+        const indCli: 1 | 2 | 9 = indRaw === 1 || indRaw === 2 || indRaw === 9 ? indRaw : 9;
+        setInscricaoEstadual(ieCli);
+        setIndicadorIe(indCli);
 
         snapObj = {
           ativo: ativ,
@@ -378,7 +386,9 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
           complemento: finalComplemento,
           bairro: finalBairro,
           cidade: finalCidade,
-          estado: finalEstado
+          estado: finalEstado,
+          inscricaoEstadual: ieCli,
+          indicadorIe: indCli
         };
       } else {
         setAtivo(true);
@@ -409,6 +419,8 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
         setEstado('');
         setGeoLat(null);
         setGeoLng(null);
+        setInscricaoEstadual('');
+        setIndicadorIe(9);
 
         snapObj = {
           ativo: true,
@@ -435,7 +447,9 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
           complemento: '',
           bairro: '',
           cidade: '',
-          estado: ''
+          estado: '',
+          inscricaoEstadual: '',
+          indicadorIe: 9
         };
       }
       setSnapshotInicial(JSON.stringify(snapObj));
@@ -468,7 +482,9 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
     complemento,
     bairro,
     cidade,
-    estado
+    estado,
+    inscricaoEstadual,
+    indicadorIe
   });
 
   const isDirty = Boolean(snapshotInicial && snapshotAtual !== snapshotInicial);
@@ -741,6 +757,8 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
       endereco_cidade: cidade.trim() || null,
       endereco_estado: estado.trim() || null,
       endereco_principal: enderecoPrincipalFormatado || null,
+      inscricao_estadual: inscricaoEstadual.trim() || null,
+      indicador_ie: indicadorIe,
       ativo: ativo
     };
 
@@ -1748,6 +1766,38 @@ export const ModalNovoCliente: React.FC<ModalNovoClienteProps> = ({
               </div>
             </div>
           </div>
+
+          <SecaoFiscalCliente
+            lojaId={loja?.id}
+            nomeCliente={nome}
+            cpfCnpj={cpfCnpj}
+            cep={cep}
+            rua={rua}
+            numero={numero}
+            complemento={complemento}
+            bairro={bairro}
+            cidade={cidade}
+            estado={estado}
+            inscricaoEstadual={inscricaoEstadual}
+            indicadorIe={indicadorIe}
+            onChangeFiscal={(patch) => {
+              if (patch.inscricaoEstadual !== undefined) setInscricaoEstadual(patch.inscricaoEstadual);
+              if (patch.indicadorIe !== undefined) setIndicadorIe(patch.indicadorIe);
+            }}
+            onAplicarSugestao={(patch) => {
+              if (patch.cpfCnpj !== undefined) setCpfCnpj(patch.cpfCnpj);
+              if (patch.inscricaoEstadual !== undefined) setInscricaoEstadual(patch.inscricaoEstadual);
+              if (patch.indicadorIe !== undefined) setIndicadorIe(patch.indicadorIe);
+              if (patch.cep !== undefined) setCep(patch.cep);
+              if (patch.rua !== undefined) setRua(patch.rua);
+              if (patch.numero !== undefined) setNumero(patch.numero);
+              if (patch.complemento !== undefined) setComplemento(patch.complemento);
+              if (patch.bairro !== undefined) setBairro(patch.bairro);
+              if (patch.cidade !== undefined) setCidade(patch.cidade);
+              if (patch.estado !== undefined) setEstado(patch.estado);
+            }}
+            isDark={isDark}
+          />
 
           {/* SEÇÃO 5: OBSERVAÇÕES */}
           <div className={`rounded-2xl p-4 sm:p-5 space-y-2.5 border shadow-xs ${

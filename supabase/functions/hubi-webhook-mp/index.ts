@@ -233,6 +233,96 @@ serve(async (req: Request) => {
       );
     }
 
+    // 1.6. Fluxo de Recarga de Carteira Fiscal Pré-Paga (external_reference fiscal_wallet:<loja_id>:<transacao_id>)
+    const isFiscalWallet =
+      externalRefStr.startsWith("fiscal_wallet:") ||
+      payment.metadata?.tipo_cobranca === "fiscal_wallet";
+
+    if (isFiscalWallet) {
+      let fiscalLojaId = "";
+      let fiscalTransacaoId: string | null = null;
+
+      if (externalRefStr.startsWith("fiscal_wallet:")) {
+        const partes = externalRefStr.split(":");
+        fiscalLojaId = partes[1] || "";
+        fiscalTransacaoId = partes[2] || null;
+      }
+      if (!fiscalLojaId) {
+        fiscalLojaId = String(payment.metadata?.loja_id || "");
+      }
+      if (!fiscalTransacaoId && payment.metadata?.transacao_id) {
+        fiscalTransacaoId = String(payment.metadata.transacao_id);
+      }
+
+      const valorRecargaFiscal = Number(payment.transaction_amount || 0);
+      const mpPaymentIdStr = String(payment.id);
+
+      if (!fiscalLojaId) {
+        return new Response(
+          JSON.stringify({ received: true, warning: "fiscal_wallet_loja_id_missing" }),
+          { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      if (statusPagamento === "approved") {
+        const { data: resultadoRpc, error: erroRpc } = await supabaseAdmin.rpc(
+          "creditar_recarga_fiscal_atomico",
+          {
+            p_loja_id: fiscalLojaId,
+            p_valor_recarga: valorRecargaFiscal,
+            p_mp_payment_id: mpPaymentIdStr,
+            p_transacao_id: fiscalTransacaoId,
+          }
+        );
+
+        if (erroRpc) {
+          console.error("[hubi-webhook-mp] Erro ao creditar recarga fiscal:", erroRpc.message);
+          return new Response(
+            JSON.stringify({ error: "Falha ao creditar recarga na carteira fiscal." }),
+            { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+          );
+        }
+
+        const linhaRpc = Array.isArray(resultadoRpc) ? resultadoRpc[0] : resultadoRpc;
+        return new Response(
+          JSON.stringify({
+            received: true,
+            type: "fiscal_wallet",
+            status: statusPagamento,
+            loja_id: fiscalLojaId,
+            transacao_id: linhaRpc?.transacao_id || fiscalTransacaoId,
+            saldo_posterior: linhaRpc?.saldo_posterior,
+            ja_processado: Boolean(linhaRpc?.ja_processado),
+          }),
+          { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
+
+      if (statusPagamento === "rejected" || statusPagamento === "cancelled") {
+        if (fiscalTransacaoId) {
+          await supabaseAdmin
+            .from("loja_fiscal_transacoes")
+            .update({
+              status_pagamento: "cancelado",
+              mp_payment_id: mpPaymentIdStr,
+            })
+            .eq("id", fiscalTransacaoId)
+            .eq("loja_id", fiscalLojaId)
+            .neq("status_pagamento", "concluido");
+        }
+      }
+
+      return new Response(
+        JSON.stringify({
+          received: true,
+          type: "fiscal_wallet",
+          status: statusPagamento,
+          loja_id: fiscalLojaId,
+        }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     // 2. Se o pagamento foi aprovado, renova ou ativa a anuidade da loja com trava estrita de idempotência
     if (statusPagamento === "approved") {
       const mpPaymentIdStr = String(payment.id);

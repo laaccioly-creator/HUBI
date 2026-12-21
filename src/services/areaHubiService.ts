@@ -81,6 +81,16 @@ export interface PayloadCockpitAreaHubi {
   lojas: LojaAreaHubi[];
 }
 
+export interface MonitorFiscalAreaHubi {
+  notas_autorizadas_mes: number;
+  franquia_notas_mensal: number;
+  receita_recargas_mes: number;
+  lojas_fiscal_ativo: number;
+  custo_emissao_nota_fiscal: number;
+  fiscal_ambiente: string;
+  fiscal_provedor: string;
+}
+
 export interface AtualizarDadosLojaAdminInput {
   loja_id: string;
   nome_fantasia: string;
@@ -309,5 +319,24 @@ export const areaHubiService = {
         sanitizarErroRpc(error, 'Não foi possível registrar a ativação manual da assinatura.')
       );
     }
+  },
+
+  async obterMonitorFiscalMensal(): Promise<MonitorFiscalAreaHubi> {
+    const { data, error } = await supabase.rpc('obter_monitor_fiscal_area_hubi');
+    if (error) {
+      throw new Error(
+        sanitizarErroRpc(error, 'Não foi possível carregar o monitor fiscal mensal.')
+      );
+    }
+    const row = Array.isArray(data) ? data[0] : data;
+    return {
+      notas_autorizadas_mes: Math.round(toNum(row?.notas_autorizadas_mes, 0)),
+      franquia_notas_mensal: Math.max(1, Math.round(toNum(row?.franquia_notas_mensal, 400))),
+      receita_recargas_mes: toNum(row?.receita_recargas_mes, 0),
+      lojas_fiscal_ativo: Math.round(toNum(row?.lojas_fiscal_ativo, 0)),
+      custo_emissao_nota_fiscal: toNum(row?.custo_emissao_nota_fiscal, 0.1),
+      fiscal_ambiente: String(row?.fiscal_ambiente || 'homologacao'),
+      fiscal_provedor: String(row?.fiscal_provedor || 'inotafiscal'),
+    };
   },
 };
