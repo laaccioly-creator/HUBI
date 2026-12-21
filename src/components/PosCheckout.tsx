@@ -4203,11 +4203,12 @@ export const PosCheckout: React.FC = () => {
 
       {/* MODAL DE FECHAMENTO DE VENDA */}
       {modalFechamento && (
-        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in">
+        <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-2.5 sm:p-4 z-50 animate-in fade-in">
           <div className={`${
             isDark ? 'bg-[#08131A] border-2 border-slate-400 text-white' : 'bg-slate-100 border-2 border-slate-300 text-black'
-          } rounded-3xl w-full max-w-lg p-5 sm:p-6 space-y-4 shadow-2xl animate-in zoom-in-95 duration-150 max-h-[92vh] overflow-y-auto`}>
-            <div className={`flex items-center justify-between border-b ${isDark ? 'border-slate-800' : 'border-slate-300'} pb-3`}>
+          } rounded-3xl w-full max-w-lg md:max-w-3xl lg:max-w-4xl p-4 sm:p-5 flex flex-col gap-2.5 shadow-2xl animate-in zoom-in-95 duration-150 max-h-[94vh] overflow-hidden`}>
+            {/* Header compacto */}
+            <div className={`flex items-center justify-between border-b shrink-0 ${isDark ? 'border-slate-800' : 'border-slate-300'} pb-2.5`}>
               <h3 className={`font-bold text-base flex items-center gap-2 ${isDark ? 'text-white' : 'text-black'}`}>
                 <CreditCard className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
                 <span>Pagamento & Fechamento</span>
@@ -4224,583 +4225,590 @@ export const PosCheckout: React.FC = () => {
               </button>
             </div>
 
-            <div className={`${
-              isDark ? 'bg-[#000000] border border-slate-700' : 'bg-white border-2 border-slate-300'
-            } p-3.5 rounded-2xl text-center space-y-0.5`}>
-              <span className={`text-xs block font-bold ${isDark ? 'text-emerald-400' : 'text-black'}`}>Valor Total da Venda</span>
-              <span className="text-3xl font-black text-emerald-600 dark:text-emerald-400">
-                {formatarMoeda(valorDescontoCupom > 0 ? Math.max(0, total - valorDescontoCupom) : total)}
-              </span>
-              {valorDescontoCupom > 0 && (
-                <div className="flex items-center justify-center gap-2 pt-1 text-xs">
-                  <span className="text-slate-400 line-through">{formatarMoeda(total)}</span>
-                  <span className="text-emerald-500 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
-                    Cupom {cupomAplicado?.codigo}: -{formatarMoeda(valorDescontoCupom)}
+            {/* Corpo em Grid de 2 colunas no desktop (empilhado no mobile) */}
+            <div className="flex-1 min-h-0 overflow-y-auto lg:overflow-hidden grid grid-cols-1 lg:grid-cols-12 gap-3.5 items-start">
+              {/* COLUNA ESQUERDA: Meios de Pagamento */}
+              <div className="order-2 lg:order-1 lg:col-span-7 space-y-2 lg:max-h-[calc(94vh-148px)] lg:overflow-y-auto lg:pr-1">
+                <div className="flex items-center justify-between gap-2">
+                  <span className={`text-xs font-bold ${isDark ? 'text-white' : 'text-black'}`}>
+                    Meios de Pagamento ({(linhasPagamento || []).length}):
+                  </span>
+                  <span className={`text-[11px] font-semibold ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                    Permite dividir o total em vários meios
                   </span>
                 </div>
-              )}
-            </div>
 
-            {/* Inclusão de Cupom de Desconto */}
-            <div className={`p-3 rounded-2xl border space-y-2 ${
-              isDark ? 'bg-[#000000] border-slate-700' : 'bg-white border-2 border-slate-300'
-            }`}>
-              <div className="flex items-center justify-between">
-                <span className={`text-xs font-bold flex items-center gap-1.5 ${isDark ? 'text-white' : 'text-slate-800'}`}>
-                  <Ticket className="w-3.5 h-3.5 text-emerald-500" />
-                  <span>Cupom de Desconto</span>
-                </span>
-                {cupomAplicado && (
-                  <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/30">
-                    Ativo: {cupomAplicado.codigo}
-                  </span>
-                )}
-              </div>
+                {linhasPagamento.map((linha, idx) => {
+                  const formaSelecionada = formasPagamentoDisponiveis.find(f => f.id === linha.forma_pagamento_id || f.tipo === linha.forma_tipo);
+                  const maxParcelas = formaSelecionada?.maximo_parcelas || 12;
 
-              {!cupomAplicado ? (
-                <div className="space-y-1.5">
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={codigoCupomInput}
-                      onChange={(e) => setCodigoCupomInput(e.target.value.toUpperCase())}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleAplicarCupom();
-                        }
-                      }}
-                      placeholder="CÓDIGO DO CUPOM"
-                      className={`flex-1 rounded-xl px-3 py-1.5 text-xs uppercase font-bold focus:outline-none focus:border-emerald-500 ${
-                        isDark
-                          ? 'bg-[#08131A] border border-slate-700 text-white placeholder:text-slate-500'
-                          : 'bg-slate-50 border border-slate-300 text-black placeholder:text-slate-400'
-                      }`}
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAplicarCupom}
-                      disabled={validandoCupom || !codigoCupomInput.trim()}
-                      className="hubi-btn-cta px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer"
-                    >
-                      {validandoCupom ? 'Validando...' : 'Aplicar'}
-                    </button>
-                  </div>
-                  {mensagemCupom && (
-                    <p className={`text-[11px] font-medium ${mensagemCupom.tipo === 'sucesso' ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {mensagemCupom.texto}
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <div className="flex items-center justify-between p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
-                  <div className="flex items-center gap-2">
-                    <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
-                    <span className="text-xs font-bold text-emerald-400">
-                      Cupom {cupomAplicado.codigo} (-{formatarMoeda(valorDescontoCupom)})
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={handleRemoverCupom}
-                    className="text-xs text-rose-400 hover:text-rose-300 underline font-semibold cursor-pointer"
-                  >
-                    Remover
-                  </button>
-                </div>
-              )}
-            </div>
-
-            {/* Linhas de Pagamento (Múltiplas formas de pagamento) */}
-            <div className="space-y-3">
-              <div className="flex items-center justify-between">
-                <span className={`text-xs font-bold ${isDark ? 'text-white' : 'text-black'}`}>
-                  Meios de Pagamento ({(linhasPagamento || []).length}):
-                </span>
-                <span className={`text-[11px] font-semibold ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                  Permite dividir o total em vários meios
-                </span>
-              </div>
-
-              {linhasPagamento.map((linha, idx) => {
-                const formaSelecionada = formasPagamentoDisponiveis.find(f => f.id === linha.forma_pagamento_id || f.tipo === linha.forma_tipo);
-                const maxParcelas = formaSelecionada?.maximo_parcelas || 12;
-
-                return (
-                  <div key={linha.id} className={`p-3 rounded-2xl space-y-2.5 shadow-xs ${
-                    isDark ? 'bg-[#000000] border border-slate-700' : 'bg-white border-2 border-slate-300'
-                  }`}>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
-                        <span className="w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-950 border border-emerald-300 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400 flex items-center justify-center text-[10px] font-black">
-                          {idx + 1}
-                        </span>
-                        Pagamento #{idx + 1}
-                      </span>
-                      {(linhasPagamento?.length || 0) > 1 && (
-                        <button
-                          type="button"
-                          onClick={() => handleRemoverLinhaPagamento(linha.id)}
-                          className={`p-1.5 rounded-xl transition cursor-pointer ${
-                            isDark
-                              ? 'text-slate-400 hover:text-rose-400 hover:bg-slate-900 border border-slate-700'
-                              : 'text-slate-700 hover:text-rose-600 hover:bg-slate-100 border border-slate-200'
-                          }`}
-                          title="Remover este pagamento"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      )}
-                    </div>
-
-                    {/* Seleção da Forma de Pagamento */}
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                      {formasPagamentoDisponiveis.map((fp) => {
-                        const estaSelecionado = linha.forma_pagamento_id === fp.id || (!linha.forma_pagamento_id && linha.forma_tipo === fp.tipo);
-                        return (
-                          <button
-                            key={fp.id}
-                            type="button"
-                            onClick={() => handleAlterarFormaLinha(linha.id, fp)}
-                            className={`p-2 rounded-xl text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer active:scale-95 ${
-                              estaSelecionado
-                                ? isDark
-                                  ? 'border border-emerald-500 bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-xs'
-                                  : 'border-2 border-emerald-600 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-600/40 shadow-xs'
-                                : isDark
-                                ? 'border border-slate-700 bg-[#08131A] text-slate-200 hover:bg-slate-900 hover:border-slate-500'
-                                : 'border-2 border-slate-300 bg-slate-50 text-black hover:bg-slate-100 hover:border-slate-400'
-                            }`}
-                          >
-                            {fp.tipo === 'dinheiro' && <Banknote className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />}
-                            {fp.tipo === 'pix' && <Zap className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />}
-                            {fp.tipo === 'cartao_debito' && <CreditCard className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />}
-                            {fp.tipo === 'cartao_credito' && <CreditCard className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />}
-                            {fp.tipo === 'fiado' && <FileText className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />}
-                            {fp.tipo !== 'dinheiro' && fp.tipo !== 'pix' && fp.tipo !== 'cartao_debito' && fp.tipo !== 'cartao_credito' && fp.tipo !== 'fiado' && (
-                              <CreditCard className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                            )}
-                            <span className="truncate">{fp.nome}</span>
-                          </button>
-                        );
-                      })}
-                    </div>
-
-                    {/* Valor deste pagamento */}
-                    <div className={`flex items-center justify-between gap-2 pt-1 border-t ${
-                      isDark ? 'border-slate-800' : 'border-slate-200'
+                  return (
+                    <div key={linha.id} className={`p-2.5 sm:p-3 rounded-2xl space-y-2 shadow-xs ${
+                      isDark ? 'bg-[#000000] border border-slate-700' : 'bg-white border-2 border-slate-300'
                     }`}>
-                      <div className="flex items-center gap-1.5">
-                        <span className={`text-xs font-bold ${isDark ? 'text-slate-200' : 'text-black'}`}>Valor a pagar:</span>
-                        {diferencaPagamento > 0 && (
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 flex items-center gap-1.5">
+                          <span className="w-5 h-5 rounded-full bg-emerald-100 dark:bg-emerald-950 border border-emerald-300 dark:border-emerald-500/30 text-emerald-700 dark:text-emerald-400 flex items-center justify-center text-[10px] font-black">
+                            {idx + 1}
+                          </span>
+                          Pagamento #{idx + 1}
+                        </span>
+                        {(linhasPagamento?.length || 0) > 1 && (
                           <button
                             type="button"
-                            onClick={() => handlePreencherRestanteLinha(linha.id)}
-                            className="text-[10px] font-bold text-emerald-400 hover:text-emerald-300 underline cursor-pointer"
-                            title="Preencher com o saldo restante da venda"
+                            onClick={() => handleRemoverLinhaPagamento(linha.id)}
+                            className={`p-1 rounded-xl transition cursor-pointer ${
+                              isDark
+                                ? 'text-slate-400 hover:text-rose-400 hover:bg-slate-900 border border-slate-700'
+                                : 'text-slate-700 hover:text-rose-600 hover:bg-slate-100 border border-slate-200'
+                            }`}
+                            title="Remover este pagamento"
                           >
-                            + Restante
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
                         )}
                       </div>
-                      <div className={`flex items-center gap-1 border-2 rounded-xl px-2.5 py-1.5 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20 ${
-                        isDark ? 'bg-[#08131A] border-slate-700' : 'bg-slate-50 border-slate-300'
-                      }`}>
-                        <span className="text-xs text-emerald-600 dark:text-emerald-400 font-bold">R$</span>
-                        <MoneyInput
-                          autoFocus={idx === 0}
-                          valor={linha.valor}
-                          onChange={(novoValor) => handleAlterarValorLinha(linha.id, novoValor)}
-                          placeholder="0,00"
-                          className={`w-28 bg-transparent text-right text-xs font-semibold focus:outline-none placeholder:text-slate-400 ${
-                            isDark ? 'text-white' : 'text-black'
-                          }`}
-                        />
-                      </div>
-                    </div>
 
-                    {/* Dinheiro: Valor Entregue e Troco para QUALQUER meio em dinheiro */}
-                    {linha.forma_tipo === 'dinheiro' && (
-                      <div className={`space-y-1.5 pt-1.5 border-t text-xs ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={`font-bold ${isDark ? 'text-slate-200' : 'text-black'}`}>Valor Entregue pelo Cliente:</span>
+                      {/* Seleção da Forma de Pagamento sem truncar no desktop */}
+                      <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5">
+                        {formasPagamentoDisponiveis.map((fp) => {
+                          const estaSelecionado = linha.forma_pagamento_id === fp.id || (!linha.forma_pagamento_id && linha.forma_tipo === fp.tipo);
+                          return (
+                            <button
+                              key={fp.id}
+                              type="button"
+                              onClick={() => handleAlterarFormaLinha(linha.id, fp)}
+                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95 whitespace-nowrap shrink-0 ${
+                                estaSelecionado
+                                  ? isDark
+                                    ? 'border border-emerald-500 bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-xs'
+                                    : 'border-2 border-emerald-600 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-600/40 shadow-xs'
+                                  : isDark
+                                  ? 'border border-slate-700 bg-[#08131A] text-slate-200 hover:bg-slate-900 hover:border-slate-500'
+                                  : 'border-2 border-slate-300 bg-slate-50 text-black hover:bg-slate-100 hover:border-slate-400'
+                              }`}
+                            >
+                              {fp.tipo === 'dinheiro' && <Banknote className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />}
+                              {fp.tipo === 'pix' && <Zap className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />}
+                              {fp.tipo === 'cartao_debito' && <CreditCard className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />}
+                              {fp.tipo === 'cartao_credito' && <CreditCard className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />}
+                              {fp.tipo === 'fiado' && <FileText className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />}
+                              {fp.tipo !== 'dinheiro' && fp.tipo !== 'pix' && fp.tipo !== 'cartao_debito' && fp.tipo !== 'cartao_credito' && fp.tipo !== 'fiado' && (
+                                <CreditCard className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                              )}
+                              <span>{fp.nome}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Valor a pagar (+ Valor Entregue ou Parcelas lado a lado) */}
+                      <div className={`grid ${linha.forma_tipo === 'dinheiro' || linha.forma_tipo === 'cartao_credito' ? 'grid-cols-1 sm:grid-cols-2' : 'grid-cols-1'} gap-2.5 pt-1.5 border-t ${
+                        isDark ? 'border-slate-800' : 'border-slate-200'
+                      }`}>
+                        <div className="space-y-1">
+                          <div className="flex items-center justify-between gap-1.5">
+                            <span className={`text-xs font-bold ${isDark ? 'text-slate-200' : 'text-black'}`}>Valor a pagar:</span>
+                            {diferencaPagamento > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => handlePreencherRestanteLinha(linha.id)}
+                                className="text-[10px] font-bold text-emerald-500 hover:text-emerald-400 underline cursor-pointer"
+                                title="Preencher com o saldo restante da venda"
+                              >
+                                + Restante
+                              </button>
+                            )}
+                          </div>
                           <div className={`flex items-center gap-1 border-2 rounded-xl px-2.5 py-1.5 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20 ${
                             isDark ? 'bg-[#08131A] border-slate-700' : 'bg-slate-50 border-slate-300'
                           }`}>
                             <span className="text-xs text-emerald-600 dark:text-emerald-400 font-bold">R$</span>
                             <MoneyInput
-                              valor={linha.valor_entregue != null && linha.valor_entregue > 0 ? linha.valor_entregue : 0}
-                              onChange={(novoValor) => handleAlterarEntregueLinha(linha.id, novoValor)}
+                              autoFocus={idx === 0}
+                              valor={linha.valor}
+                              onChange={(novoValor) => handleAlterarValorLinha(linha.id, novoValor)}
                               placeholder="0,00"
-                              className={`w-28 bg-transparent text-right text-xs font-semibold focus:outline-none placeholder:text-slate-400 ${
+                              className={`w-full bg-transparent text-right text-xs font-semibold focus:outline-none placeholder:text-slate-400 ${
                                 isDark ? 'text-white' : 'text-black'
                               }`}
                             />
                           </div>
                         </div>
 
-                        {/* Cálculo Explicito do Troco para Qualquer Meio em Dinheiro */}
-                        {linha.valor_entregue != null && linha.valor_entregue > 0 && (
-                          linha.valor_entregue >= linha.valor ? (
-                            <div className={`flex items-center justify-between gap-2 pt-1 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-                              <span className={`font-bold ${isDark ? 'text-slate-200' : 'text-black'}`}>Troco a devolver:</span>
-                              <div className={`flex items-center gap-1 border-2 rounded-xl px-2.5 py-1.5 ${
-                                isDark ? 'bg-[#08131A] border-emerald-500/40' : 'bg-emerald-50 border-emerald-300'
-                              }`}>
-                                <span className="w-28 text-right text-xs font-black text-emerald-600 dark:text-emerald-400">
-                                  {formatarMoeda(Math.max(0, Number(linha.valor_entregue - linha.valor)))}
+                        {/* Dinheiro: Valor Entregue lado a lado */}
+                        {linha.forma_tipo === 'dinheiro' && (
+                          <div className="space-y-1">
+                            <span className={`text-xs font-bold block ${isDark ? 'text-slate-200' : 'text-black'}`}>Valor Entregue pelo Cliente:</span>
+                            <div className={`flex items-center gap-1 border-2 rounded-xl px-2.5 py-1.5 focus-within:border-emerald-500 focus-within:ring-2 focus-within:ring-emerald-500/20 ${
+                              isDark ? 'bg-[#08131A] border-slate-700' : 'bg-slate-50 border-slate-300'
+                            }`}>
+                              <span className="text-xs text-emerald-600 dark:text-emerald-400 font-bold">R$</span>
+                              <MoneyInput
+                                valor={linha.valor_entregue != null && linha.valor_entregue > 0 ? linha.valor_entregue : 0}
+                                onChange={(novoValor) => handleAlterarEntregueLinha(linha.id, novoValor)}
+                                placeholder="0,00"
+                                className={`w-full bg-transparent text-right text-xs font-semibold focus:outline-none placeholder:text-slate-400 ${
+                                  isDark ? 'text-white' : 'text-black'
+                                }`}
+                              />
+                            </div>
+                          </div>
+                        )}
+
+                        {/* Cartão de Crédito: Parcelas lado a lado */}
+                        {linha.forma_tipo === 'cartao_credito' && (
+                          <div className="space-y-1">
+                            <span className={`text-xs block ${isDark ? 'text-slate-300' : 'text-black font-bold'}`}>Número de Parcelas:</span>
+                            <select
+                              value={linha.parcelas || 1}
+                              onChange={(e) => handleAlterarParcelasLinha(linha.id, parseInt(e.target.value) || 1)}
+                              className={`w-full border-2 rounded-xl px-2.5 py-1.5 text-xs font-bold focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 focus:outline-none cursor-pointer ${
+                                isDark
+                                  ? 'bg-[#08131A] border-slate-700 text-white'
+                                  : 'bg-slate-50 border-slate-300 text-black'
+                              }`}
+                            >
+                              {Array.from({ length: Math.min(12, maxParcelas) }, (_, i) => i + 1).map(num => (
+                                <option key={num} value={num} className="text-slate-900 dark:text-white bg-white dark:bg-slate-900">
+                                  {num}x {linha.valor > 0 ? `de ${formatarMoeda(linha.valor / num)}` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Cálculo Explicito do Troco para Qualquer Meio em Dinheiro */}
+                      {linha.forma_tipo === 'dinheiro' && linha.valor_entregue != null && linha.valor_entregue > 0 && (
+                        linha.valor_entregue >= linha.valor ? (
+                          <div className={`flex items-center justify-between gap-2 pt-1.5 border-t text-xs ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+                            <span className={`font-bold ${isDark ? 'text-slate-200' : 'text-black'}`}>Troco a devolver:</span>
+                            <div className={`flex items-center gap-1 border-2 rounded-xl px-2.5 py-1 ${
+                              isDark ? 'bg-[#08131A] border-emerald-500/40' : 'bg-emerald-50 border-emerald-300'
+                            }`}>
+                              <span className="text-right text-xs font-black text-emerald-600 dark:text-emerald-400">
+                                {formatarMoeda(Math.max(0, Number(linha.valor_entregue - linha.valor)))}
+                              </span>
+                            </div>
+                          </div>
+                        ) : (
+                          <div className={`flex items-center justify-between gap-2 pt-1.5 border-t text-[11px] ${
+                            isDark ? 'border-slate-800 text-amber-400' : 'border-slate-200 text-amber-700'
+                          }`}>
+                            <span>Faltam {formatarMoeda(linha.valor - linha.valor_entregue)} nesta forma.</span>
+                            <button
+                              type="button"
+                              onClick={() => handleUsarEntregueComoValorLinha(linha.id)}
+                              className="hubi-btn-neutral px-2 py-0.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-500 dark:text-emerald-400 border border-emerald-500/40 text-[10px] font-bold transition cursor-pointer"
+                              title="Definir o valor entregue como o montante pago nesta forma"
+                            >
+                              Pagar {formatarMoeda(linha.valor_entregue)} nesta forma
+                            </button>
+                          </div>
+                        )
+                      )}
+
+                      {/* Fiado: Informações do Cliente e Limite */}
+                      {linha.forma_tipo === 'fiado' && (
+                        <div className="p-2.5 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-500/30 rounded-xl space-y-2 text-xs text-amber-900 dark:text-amber-200">
+                          <div className="flex items-center justify-between">
+                            <span className="font-bold text-amber-700 dark:text-amber-400">Cliente Fiado:</span>
+                            <span className="text-slate-800 dark:text-slate-200 font-semibold truncate max-w-[200px]">
+                              {clienteSelecionado ? clienteSelecionado.nome : 'Nenhum selecionado'}
+                            </span>
+                          </div>
+                          {clienteSelecionado && (
+                            <div className={`flex justify-between text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-900'}`}>
+                              <span>Limite de Crédito Disponível:</span>
+                              <span className="font-bold text-emerald-700 dark:text-emerald-400">
+                                {formatarMoeda(Number(clienteSelecionado.limite_credito || 0))}
+                              </span>
+                            </div>
+                          )}
+                          {linha.valor > Number(clienteSelecionado?.limite_credito || 0) && (
+                            <p className="text-[11px] text-rose-600 dark:text-rose-400 font-bold">
+                              ⚠️ Valor informado excede o limite disponível de {formatarMoeda(Number(clienteSelecionado?.limite_credito || 0))}.
+                            </p>
+                          )}
+
+                          {/* Fase 4: Análise Preditiva de Risco de Crédito (TypeSafe Jev) */}
+                          {avaliandoRiscoFiado ? (
+                            <div className={`flex items-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] animate-pulse ${
+                              isDark ? 'bg-slate-900/60 text-slate-400' : 'bg-slate-100 text-slate-900'
+                            }`}>
+                              <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500 dark:text-amber-400" />
+                              <span>Analisando comportamento financeiro com IA...</span>
+                            </div>
+                          ) : avaliacaoRiscoFiado ? (
+                            <div className={`p-2 rounded-xl border space-y-1 transition text-xs ${
+                              avaliacaoRiscoFiado.badgeCor === 'emerald'
+                                ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-500/40 text-emerald-900 dark:text-emerald-200'
+                                : avaliacaoRiscoFiado.badgeCor === 'amber'
+                                ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-500/40 text-amber-900 dark:text-amber-200'
+                                : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-500/40 text-rose-900 dark:text-rose-200'
+                            }`}>
+                              <div className="flex items-center justify-between">
+                                <div className="flex items-center gap-1.5 font-bold">
+                                  {avaliacaoRiscoFiado.badgeCor === 'emerald' && <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />}
+                                  {avaliacaoRiscoFiado.badgeCor === 'amber' && <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />}
+                                  {avaliacaoRiscoFiado.badgeCor === 'rose' && <AlertOctagon className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />}
+                                  <span className="text-[11px] uppercase tracking-wide font-black">{avaliacaoRiscoFiado.titulo}</span>
+                                </div>
+                                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-200 dark:bg-black/40 text-slate-700 dark:text-slate-300 flex items-center gap-1">
+                                  <Sparkles className="w-2.5 h-2.5 text-amber-500 dark:text-amber-400" /> Jev AI
+                                </span>
+                              </div>
+                              <p className="text-[11px] leading-tight text-slate-700 dark:text-slate-300">
+                                {avaliacaoRiscoFiado.recomendacao}
+                              </p>
+                              {avaliacaoRiscoFiado.totalFiadosQuitados > 0 && (
+                                <span className="text-[10px] text-slate-500 dark:text-slate-400 block">
+                                  • {avaliacaoRiscoFiado.totalFiadosQuitados} compras fiado quitadas anteriormente
+                                </span>
+                              )}
+                            </div>
+                          ) : null}
+                        </div>
+                      )}
+
+                      {/* Caderneta de Mercadinho: Informações do Cliente, Limite e Dia de Vencimento */}
+                      {linha.forma_tipo === 'caderneta' && (
+                        <div className={`p-3 rounded-2xl space-y-1.5 text-xs ${
+                          isDark ? 'bg-[#000000] border border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'
+                        }`}>
+                          <div className={`flex items-center justify-between ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
+                            <span className="font-semibold flex items-center gap-1.5">
+                              <FileText className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                              <span>Caderneta Mensal:</span>
+                            </span>
+                            <span className={`font-bold truncate max-w-[200px] ${isDark ? 'text-slate-100' : 'text-black'}`}>
+                              {clienteSelecionado ? clienteSelecionado.nome : 'Nenhum selecionado'}
+                            </span>
+                          </div>
+                          {clienteSelecionado && (
+                            <div className="space-y-1.5">
+                              <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
+                                <span className="font-semibold">Saldo Devedor Atual:</span>
+                                <span className={`font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
+                                  {formatarMoeda(Number(clienteSelecionado.saldo_devedor_caderneta || 0))}
+                                </span>
+                              </div>
+                              <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
+                                <span className="font-semibold">Limite Disponível na Caderneta:</span>
+                                <span className={`font-bold ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                                  {formatarMoeda(Math.max(0, Number(clienteSelecionado.limite_caderneta || 0) - Number(clienteSelecionado.saldo_devedor_caderneta || 0)))}
+                                </span>
+                              </div>
+                              <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
+                                <span className="font-semibold">Ciclo de Acerto / Vencimento:</span>
+                                <span className={`font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
+                                  Todo dia {clienteSelecionado.dia_vencimento_caderneta || loja?.dia_vencimento_padrao_caderneta || 10}
                                 </span>
                               </div>
                             </div>
-                          ) : (
-                            <div className={`flex items-center justify-between gap-2 pt-1.5 border-t text-[11px] ${
-                              isDark ? 'border-slate-800 text-amber-400' : 'border-slate-200 text-amber-700'
-                            }`}>
-                              <span>Faltam {formatarMoeda(linha.valor - linha.valor_entregue)} nesta forma.</span>
-                              <button
-                                type="button"
-                                onClick={() => handleUsarEntregueComoValorLinha(linha.id)}
-                                className="hubi-btn-neutral px-2 py-0.5 rounded-lg bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-400 border border-emerald-500/40 text-[10px] font-bold transition cursor-pointer"
-                                title="Definir o valor entregue como o montante pago nesta forma"
-                              >
-                                Pagar {formatarMoeda(linha.valor_entregue)} nesta forma
-                              </button>
-                            </div>
-                          )
-                        )}
-                      </div>
-                    )}
-
-                    {/* Cartão de Crédito: Parcelas */}
-                    {linha.forma_tipo === 'cartao_credito' && (
-                      <div className={`flex items-center justify-between gap-2 pt-1.5 border-t text-xs ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
-                        <span className={isDark ? 'text-slate-300' : 'text-black font-semibold'}>Número de Parcelas:</span>
-                        <select
-                          value={linha.parcelas || 1}
-                          onChange={(e) => handleAlterarParcelasLinha(linha.id, parseInt(e.target.value) || 1)}
-                          className={`border-2 rounded-xl px-2.5 py-1 text-xs font-bold focus:border-emerald-500 focus:ring-2 focus:ring-emerald-500/20 focus:outline-none cursor-pointer ${
-                            isDark
-                              ? 'bg-[#08131A] border-slate-700 text-white'
-                              : 'bg-slate-50 border-slate-300 text-black'
-                          }`}
-                        >
-                          {Array.from({ length: Math.min(12, maxParcelas) }, (_, i) => i + 1).map(num => (
-                            <option key={num} value={num} className="text-slate-900 dark:text-white bg-white dark:bg-slate-900">
-                              {num}x {linha.valor > 0 ? `de ${formatarMoeda(linha.valor / num)}` : ''}
-                            </option>
-                          ))}
-                        </select>
-                      </div>
-                    )}
-
-                    {/* Fiado: Informações do Cliente e Limite */}
-                    {linha.forma_tipo === 'fiado' && (
-                      <div className="p-2.5 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-500/30 rounded-xl space-y-2 text-xs text-amber-900 dark:text-amber-200">
-                        <div className="flex items-center justify-between">
-                          <span className="font-bold text-amber-700 dark:text-amber-400">Cliente Fiado:</span>
-                          <span className="text-slate-800 dark:text-slate-200 font-semibold truncate max-w-[200px]">
-                            {clienteSelecionado ? clienteSelecionado.nome : 'Nenhum selecionado'}
-                          </span>
-                        </div>
-                        {clienteSelecionado && (
-                          <div className={`flex justify-between text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-900'}`}>
-                            <span>Limite de Crédito Disponível:</span>
-                            <span className="font-bold text-emerald-700 dark:text-emerald-400">
-                              {formatarMoeda(Number(clienteSelecionado.limite_credito || 0))}
-                            </span>
-                          </div>
-                        )}
-                        {linha.valor > Number(clienteSelecionado?.limite_credito || 0) && (
-                          <p className="text-[11px] text-rose-600 dark:text-rose-400 font-bold">
-                            ⚠️ Valor informado excede o limite disponível de {formatarMoeda(Number(clienteSelecionado?.limite_credito || 0))}.
-                          </p>
-                        )}
-
-                        {/* Fase 4: Análise Preditiva de Risco de Crédito (TypeSafe Jev) */}
-                        {avaliandoRiscoFiado ? (
-                          <div className={`flex items-center gap-1.5 py-1.5 px-2 rounded-lg text-[11px] animate-pulse ${
-                            isDark ? 'bg-slate-900/60 text-slate-400' : 'bg-slate-100 text-slate-900'
-                          }`}>
-                            <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500 dark:text-amber-400" />
-                            <span>Analisando comportamento financeiro com IA...</span>
-                          </div>
-                        ) : avaliacaoRiscoFiado ? (
-                          <div className={`p-2 rounded-xl border space-y-1 transition text-xs ${
-                            avaliacaoRiscoFiado.badgeCor === 'emerald'
-                              ? 'bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-500/40 text-emerald-900 dark:text-emerald-200'
-                              : avaliacaoRiscoFiado.badgeCor === 'amber'
-                              ? 'bg-amber-50 dark:bg-amber-950/40 border-amber-200 dark:border-amber-500/40 text-amber-900 dark:text-amber-200'
-                              : 'bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-500/40 text-rose-900 dark:text-rose-200'
-                          }`}>
-                            <div className="flex items-center justify-between">
-                              <div className="flex items-center gap-1.5 font-bold">
-                                {avaliacaoRiscoFiado.badgeCor === 'emerald' && <ShieldCheck className="w-4 h-4 text-emerald-600 dark:text-emerald-400 shrink-0" />}
-                                {avaliacaoRiscoFiado.badgeCor === 'amber' && <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />}
-                                {avaliacaoRiscoFiado.badgeCor === 'rose' && <AlertOctagon className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />}
-                                <span className="text-[11px] uppercase tracking-wide font-black">{avaliacaoRiscoFiado.titulo}</span>
-                              </div>
-                              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full bg-slate-200 dark:bg-black/40 text-slate-700 dark:text-slate-300 flex items-center gap-1">
-                                <Sparkles className="w-2.5 h-2.5 text-amber-500 dark:text-amber-400" /> Jev AI
-                              </span>
-                            </div>
-                            <p className="text-[11px] leading-tight text-slate-700 dark:text-slate-300">
-                              {avaliacaoRiscoFiado.recomendacao}
+                          )}
+                          {clienteSelecionado && linha.valor > Math.max(0, Number(clienteSelecionado.limite_caderneta || 0) - Number(clienteSelecionado.saldo_devedor_caderneta || 0)) && (
+                            <p className="text-[11px] text-rose-600 dark:text-rose-400 font-bold pt-1 border-t border-rose-300 dark:border-rose-900/50">
+                              ⚠️ Valor informado excede o limite disponível na caderneta ({formatarMoeda(Math.max(0, Number(clienteSelecionado.limite_caderneta || 0) - Number(clienteSelecionado.saldo_devedor_caderneta || 0)))}).
                             </p>
-                            {avaliacaoRiscoFiado.totalFiadosQuitados > 0 && (
-                              <span className="text-[10px] text-slate-500 dark:text-slate-400 block">
-                                • {avaliacaoRiscoFiado.totalFiadosQuitados} compras fiado quitadas anteriormente
-                              </span>
-                            )}
-                          </div>
-                        ) : null}
-                      </div>
-                    )}
-
-                    {/* Caderneta de Mercadinho: Informações do Cliente, Limite e Dia de Vencimento */}
-                    {linha.forma_tipo === 'caderneta' && (
-                      <div className={`p-3.5 rounded-2xl space-y-2 text-xs ${
-                        isDark ? 'bg-[#000000] border border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'
-                      }`}>
-                        <div className={`flex items-center justify-between ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
-                          <span className="font-semibold flex items-center gap-1.5">
-                            <FileText className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                            <span>Caderneta Mensal:</span>
-                          </span>
-                          <span className={`font-bold truncate max-w-[200px] ${isDark ? 'text-slate-100' : 'text-black'}`}>
-                            {clienteSelecionado ? clienteSelecionado.nome : 'Nenhum selecionado'}
-                          </span>
+                          )}
                         </div>
-                        {clienteSelecionado && (
-                          <div className="space-y-2">
-                            <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
-                              <span className="font-semibold">Saldo Devedor Atual:</span>
-                              <span className={`font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
-                                {formatarMoeda(Number(clienteSelecionado.saldo_devedor_caderneta || 0))}
-                              </span>
-                            </div>
-                            <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
-                              <span className="font-semibold">Limite Disponível na Caderneta:</span>
-                              <span className={`font-bold ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
-                                {formatarMoeda(Math.max(0, Number(clienteSelecionado.limite_caderneta || 0) - Number(clienteSelecionado.saldo_devedor_caderneta || 0)))}
-                              </span>
-                            </div>
-                            <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
-                              <span className="font-semibold">Ciclo de Acerto / Vencimento:</span>
-                              <span className={`font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
-                                Todo dia {clienteSelecionado.dia_vencimento_caderneta || loja?.dia_vencimento_padrao_caderneta || 10}
-                              </span>
-                            </div>
-                          </div>
-                        )}
-                        {clienteSelecionado && linha.valor > Math.max(0, Number(clienteSelecionado.limite_caderneta || 0) - Number(clienteSelecionado.saldo_devedor_caderneta || 0)) && (
-                          <p className="text-[11px] text-rose-600 dark:text-rose-400 font-bold pt-1 border-t border-rose-300 dark:border-rose-900/50">
-                            ⚠️ Valor informado excede o limite disponível na caderneta ({formatarMoeda(Math.max(0, Number(clienteSelecionado.limite_caderneta || 0) - Number(clienteSelecionado.saldo_devedor_caderneta || 0)))}).
-                          </p>
-                        )}
-                      </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* Botão Adicionar Outro Meio de Pagamento */}
+                <button
+                  type="button"
+                  onClick={handleAdicionarLinhaPagamento}
+                  className={`w-full py-2 px-3 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-98 ${
+                    isDark
+                      ? 'border border-slate-700 bg-[#000000] hover:bg-slate-900 text-emerald-400'
+                      : 'border-2 border-slate-300 bg-white hover:bg-slate-50 text-black shadow-xs'
+                  }`}
+                >
+                  <Plus className="w-4 h-4" />
+                  <span>
+                    Adicionar outro meio de pagamento {diferencaPagamento > 0 ? `(Faltam ${formatarMoeda(diferencaPagamento)})` : ''}
+                  </span>
+                </button>
+              </div>
+
+              {/* COLUNA DIREITA: Total, Cupom e Resumo Financeiro */}
+              <div className="order-1 lg:order-2 lg:col-span-5 space-y-2.5">
+                <div className={`${
+                  isDark ? 'bg-[#000000] border border-slate-700' : 'bg-white border-2 border-slate-300'
+                } py-2.5 px-3.5 rounded-2xl text-center space-y-0.5`}>
+                  <span className={`text-xs block font-bold ${isDark ? 'text-emerald-400' : 'text-black'}`}>Valor Total da Venda</span>
+                  <span className="text-2xl sm:text-3xl font-black text-emerald-600 dark:text-emerald-400 leading-tight block">
+                    {formatarMoeda(valorDescontoCupom > 0 ? Math.max(0, total - valorDescontoCupom) : total)}
+                  </span>
+                  {valorDescontoCupom > 0 && (
+                    <div className="flex items-center justify-center gap-2 pt-0.5 text-xs">
+                      <span className="text-slate-400 line-through">{formatarMoeda(total)}</span>
+                      <span className="text-emerald-500 font-bold bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/20">
+                        Cupom {cupomAplicado?.codigo}: -{formatarMoeda(valorDescontoCupom)}
+                      </span>
+                    </div>
+                  )}
+                </div>
+
+                {/* Inclusão de Cupom de Desconto */}
+                <div className={`p-2.5 rounded-2xl border space-y-1.5 ${
+                  isDark ? 'bg-[#000000] border-slate-700' : 'bg-white border-2 border-slate-300'
+                }`}>
+                  <div className="flex items-center justify-between">
+                    <span className={`text-xs font-bold flex items-center gap-1.5 ${isDark ? 'text-white' : 'text-slate-800'}`}>
+                      <Ticket className="w-3.5 h-3.5 text-emerald-500" />
+                      <span>Cupom de Desconto</span>
+                    </span>
+                    {cupomAplicado && (
+                      <span className="text-[10px] font-bold text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded-full border border-emerald-500/30">
+                        Ativo: {cupomAplicado.codigo}
+                      </span>
                     )}
                   </div>
-                );
-              })}
 
-              {/* Botão Adicionar Outro Meio de Pagamento */}
-              <button
-                type="button"
-                onClick={handleAdicionarLinhaPagamento}
-                className={`w-full py-2.5 px-3 rounded-2xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-98 ${
-                  isDark
-                    ? 'border border-slate-700 bg-[#000000] hover:bg-slate-900 text-emerald-400'
-                    : 'border-2 border-slate-300 bg-white hover:bg-slate-50 text-black shadow-xs'
-                }`}
-              >
-                <Plus className="w-4 h-4" />
-                <span>
-                  Adicionar outro meio de pagamento {diferencaPagamento > 0 ? `(Faltam ${formatarMoeda(diferencaPagamento)})` : ''}
-                </span>
-              </button>
-            </div>
-
-            {/* Resumo de Conferência dos Valores com Discriminação de Frete */}
-            {(() => {
-              const isCartItemServico = (it: (typeof itens)[number]): boolean =>
-                String(it.produto?.tipo_item || '').toLowerCase() === 'servico' ||
-                Boolean(it.agendamento);
-              const itensProdutosResumo = itens.filter((it) => !isCartItemServico(it));
-              const itensServicosResumo = itens.filter((it) => isCartItemServico(it));
-              const temProdutosResumo = itensProdutosResumo.length > 0;
-              const temServicosResumo = itensServicosResumo.length > 0;
-              const subtotalProdutosResumo = Number(
-                itensProdutosResumo.reduce((acc, it) => acc + Number(it.subtotal || 0), 0).toFixed(2)
-              );
-              const subtotalServicosResumo = Number(
-                itensServicosResumo.reduce((acc, it) => acc + Number(it.subtotal || 0), 0).toFixed(2)
-              );
-
-              return (
-            <div className={`p-3.5 rounded-2xl space-y-2 text-xs ${
-              isDark ? 'bg-[#000000] border border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'
-            }`}>
-              {(temProdutosResumo || !temServicosResumo) && (
-                <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
-                  <span className="font-semibold">Subtotal dos Produtos:</span>
-                  <span className={`font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
-                    {formatarMoeda(temProdutosResumo ? subtotalProdutosResumo : subtotal)}
-                  </span>
+                  {!cupomAplicado ? (
+                    <div className="space-y-1">
+                      <div className="flex gap-2">
+                        <input
+                          type="text"
+                          value={codigoCupomInput}
+                          onChange={(e) => setCodigoCupomInput(e.target.value.toUpperCase())}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') {
+                              e.preventDefault();
+                              handleAplicarCupom();
+                            }
+                          }}
+                          placeholder="CÓDIGO DO CUPOM"
+                          className={`flex-1 min-w-0 rounded-xl px-3 py-1.5 text-xs uppercase font-bold focus:outline-none focus:border-emerald-500 ${
+                            isDark
+                              ? 'bg-[#08131A] border border-slate-700 text-white placeholder:text-slate-500'
+                              : 'bg-slate-50 border border-slate-300 text-black placeholder:text-slate-400'
+                          }`}
+                        />
+                        <button
+                          type="button"
+                          onClick={handleAplicarCupom}
+                          disabled={validandoCupom || !codigoCupomInput.trim()}
+                          className="hubi-btn-cta px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold transition disabled:opacity-50 cursor-pointer shrink-0"
+                        >
+                          {validandoCupom ? 'Validando...' : 'Aplicar'}
+                        </button>
+                      </div>
+                      {mensagemCupom && (
+                        <p className={`text-[11px] font-medium ${mensagemCupom.tipo === 'sucesso' ? 'text-emerald-400' : 'text-rose-400'}`}>
+                          {mensagemCupom.texto}
+                        </p>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="flex items-center justify-between p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/30">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0" />
+                        <span className="text-xs font-bold text-emerald-600 dark:text-emerald-400 truncate">
+                          Cupom {cupomAplicado.codigo} (-{formatarMoeda(valorDescontoCupom)})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleRemoverCupom}
+                        className="text-xs text-rose-500 dark:text-rose-400 hover:text-rose-300 underline font-semibold cursor-pointer shrink-0"
+                      >
+                        Remover
+                      </button>
+                    </div>
+                  )}
                 </div>
-              )}
 
-              {temServicosResumo && (
-                <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
-                  <span className="font-semibold">Subtotal dos Serviços:</span>
-                  <span className={`font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
-                    {formatarMoeda(temProdutosResumo ? subtotalServicosResumo : (subtotalServicosResumo || subtotal))}
-                  </span>
-                </div>
-              )}
+                {/* Resumo de Conferência dos Valores com Discriminação de Frete */}
+                {(() => {
+                  const isCartItemServico = (it: (typeof itens)[number]): boolean =>
+                    String(it.produto?.tipo_item || '').toLowerCase() === 'servico' ||
+                    Boolean(it.agendamento);
+                  const itensProdutosResumo = itens.filter((it) => !isCartItemServico(it));
+                  const itensServicosResumo = itens.filter((it) => isCartItemServico(it));
+                  const temProdutosResumo = itensProdutosResumo.length > 0;
+                  const temServicosResumo = itensServicosResumo.length > 0;
+                  const subtotalProdutosResumo = Number(
+                    itensProdutosResumo.reduce((acc, it) => acc + Number(it.subtotal || 0), 0).toFixed(2)
+                  );
+                  const subtotalServicosResumo = Number(
+                    itensServicosResumo.reduce((acc, it) => acc + Number(it.subtotal || 0), 0).toFixed(2)
+                  );
 
-              {desconto > 0 && (
-                <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
-                  <span className="font-semibold">Desconto {tipoDesconto === 'percentual' ? `(${descontoPercentual}%)` : ''}:</span>
-                  <span className="font-bold text-rose-600 dark:text-rose-400">- {formatarMoeda(desconto)}</span>
-                </div>
-              )}
-
-              {valorDescontoCupom > 0 && (
-                <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
-                  <span className="font-semibold">Desconto (Cupom: {cupomAplicado?.codigo || 'Ativo'}):</span>
-                  <span className="font-bold text-rose-600 dark:text-rose-400">- {formatarMoeda(valorDescontoCupom)}</span>
-                </div>
-              )}
-
-              {/* Discriminação explícita do Frete / Retirada (somente se houver produtos físicos) */}
-              {temProdutosResumo && (
-              <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
-                <span className="flex items-center gap-1.5 font-semibold">
-                  <Truck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
-                  <span>
-                    {(() => {
-                      if (pedidoEntrega?.tipo_atendimento === 'retirada') {
-                        return 'Retirada no Balcão:';
-                      }
-                      const transp = pedidoEntrega?.transportadora_nome || '';
-                      const serv = (pedidoEntrega?.servico_codigo || '').toLowerCase();
-                      let servicoNome = pedidoEntrega?.servico_codigo || '';
-                      if (serv === '1' || serv.includes('sedex')) servicoNome = 'SEDEX';
-                      else if (serv === '2' || serv.includes('pac')) servicoNome = 'PAC';
-
-                      if (transp && servicoNome && !transp.toLowerCase().includes(servicoNome.toLowerCase())) {
-                        return `Frete (${transp} - ${servicoNome}):`;
-                      } else if (transp) {
-                        return `Frete (${transp}):`;
-                      } else if (servicoNome) {
-                        return `Frete (${servicoNome}):`;
-                      }
-                      return 'Taxa de Entrega / Frete:';
-                    })()}
-                  </span>
-                </span>
-                {ehEnvio && !isFreteConfirmado ? (
-                  <button
-                    type="button"
-                    onClick={() => setModalDefinirEnvioAberto(true)}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-bold bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 hover:bg-amber-500/25 transition cursor-pointer active:scale-95 shadow-2xs"
-                    title="Definir frete agora"
-                  >
-                    <span>A definir</span>
-                    <span className="text-[11px]">✏️</span>
-                  </button>
-                ) : (
-                  <span className={`font-bold ${isDark ? 'text-white' : 'text-black'}`}>
-                    {ehCupomFreteGratis ? (
-                      <span className="inline-flex items-center gap-1.5">
-                        {taxaEntrega > 0 && <span className="line-through text-slate-400 text-[11px]">{formatarMoeda(taxaEntrega)}</span>}
-                        <span className="text-emerald-500 font-black">Grátis (Cupom)</span>
+                  return (
+                <div className={`p-3 rounded-2xl space-y-1.5 text-xs ${
+                  isDark ? 'bg-[#000000] border border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'
+                }`}>
+                  {(temProdutosResumo || !temServicosResumo) && (
+                    <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
+                      <span className="font-semibold">Subtotal dos Produtos:</span>
+                      <span className={`font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
+                        {formatarMoeda(temProdutosResumo ? subtotalProdutosResumo : subtotal)}
                       </span>
-                    ) : isPedidoHibrido && levarProdutoNoAtendimento ? (
-                      <span className="text-emerald-500 font-bold">
-                        {temServicoDomicilio ? 'Grátis — Levar na visita técnica' : 'Grátis — Retirar no atendimento'}
+                    </div>
+                  )}
+
+                  {temServicosResumo && (
+                    <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
+                      <span className="font-semibold">Subtotal dos Serviços:</span>
+                      <span className={`font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
+                        {formatarMoeda(temProdutosResumo ? subtotalServicosResumo : (subtotalServicosResumo || subtotal))}
                       </span>
-                    ) : taxaEntrega > 0 ? (
-                      formatarMoeda(taxaEntrega)
-                    ) : pedidoEntrega?.tipo_atendimento === 'retirada' ? (
-                      'Grátis (Balcão)'
-                    ) : pedidoEntrega?.is_frete_gratis ? (
-                      'Grátis'
+                    </div>
+                  )}
+
+                  {desconto > 0 && (
+                    <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
+                      <span className="font-semibold">Desconto {tipoDesconto === 'percentual' ? `(${descontoPercentual}%)` : ''}:</span>
+                      <span className="font-bold text-rose-600 dark:text-rose-400">- {formatarMoeda(desconto)}</span>
+                    </div>
+                  )}
+
+                  {valorDescontoCupom > 0 && (
+                    <div className={`flex justify-between items-center ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
+                      <span className="font-semibold">Desconto (Cupom: {cupomAplicado?.codigo || 'Ativo'}):</span>
+                      <span className="font-bold text-rose-600 dark:text-rose-400">- {formatarMoeda(valorDescontoCupom)}</span>
+                    </div>
+                  )}
+
+                  {/* Discriminação explícita do Frete / Retirada (somente se houver produtos físicos) */}
+                  {temProdutosResumo && (
+                  <div className={`flex justify-between items-center gap-2 ${isDark ? 'text-slate-300' : 'text-black font-semibold'}`}>
+                    <span className="flex items-center gap-1.5 font-semibold min-w-0">
+                      <Truck className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      <span className="truncate">
+                        {(() => {
+                          if (pedidoEntrega?.tipo_atendimento === 'retirada') {
+                            return 'Retirada no Balcão:';
+                          }
+                          const transp = pedidoEntrega?.transportadora_nome || '';
+                          const serv = (pedidoEntrega?.servico_codigo || '').toLowerCase();
+                          let servicoNome = pedidoEntrega?.servico_codigo || '';
+                          if (serv === '1' || serv.includes('sedex')) servicoNome = 'SEDEX';
+                          else if (serv === '2' || serv.includes('pac')) servicoNome = 'PAC';
+
+                          if (transp && servicoNome && !transp.toLowerCase().includes(servicoNome.toLowerCase())) {
+                            return `Frete (${transp} - ${servicoNome}):`;
+                          } else if (transp) {
+                            return `Frete (${transp}):`;
+                          } else if (servicoNome) {
+                            return `Frete (${servicoNome}):`;
+                          }
+                          return 'Taxa de Entrega / Frete:';
+                        })()}
+                      </span>
+                    </span>
+                    {ehEnvio && !isFreteConfirmado ? (
+                      <button
+                        type="button"
+                        onClick={() => setModalDefinirEnvioAberto(true)}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-xl text-xs font-bold bg-amber-500/15 text-amber-700 dark:text-amber-400 border border-amber-500/30 hover:bg-amber-500/25 transition cursor-pointer active:scale-95 shadow-2xs shrink-0"
+                        title="Definir frete agora"
+                      >
+                        <span>A definir</span>
+                        <span className="text-[11px]">✏️</span>
+                      </button>
                     ) : (
-                      formatarMoeda(0)
+                      <span className={`font-bold shrink-0 ${isDark ? 'text-white' : 'text-black'}`}>
+                        {ehCupomFreteGratis ? (
+                          <span className="inline-flex items-center gap-1.5">
+                            {taxaEntrega > 0 && <span className="line-through text-slate-400 text-[11px]">{formatarMoeda(taxaEntrega)}</span>}
+                            <span className="text-emerald-500 font-black">Grátis (Cupom)</span>
+                          </span>
+                        ) : isPedidoHibrido && levarProdutoNoAtendimento ? (
+                          <span className="text-emerald-500 font-bold">
+                            {temServicoDomicilio ? 'Grátis — Levar na visita técnica' : 'Grátis — Retirar no atendimento'}
+                          </span>
+                        ) : taxaEntrega > 0 ? (
+                          formatarMoeda(taxaEntrega)
+                        ) : pedidoEntrega?.tipo_atendimento === 'retirada' ? (
+                          'Grátis (Balcão)'
+                        ) : pedidoEntrega?.is_frete_gratis ? (
+                          'Grátis'
+                        ) : (
+                          formatarMoeda(0)
+                        )}
+                      </span>
                     )}
-                  </span>
+                  </div>
+                  )}
+
+                  {valorTaxaDomicilio > 0 && (
+                    <div className="flex justify-between items-center text-xs">
+                      <span className={isDark ? 'text-slate-400' : 'text-slate-900 font-medium'}>Taxa de Visita (Domicílio):</span>
+                      <span className={`font-bold ${isDark ? 'text-emerald-400' : 'text-emerald-800'}`}>+ {formatarMoeda(valorTaxaDomicilio)}</span>
+                    </div>
+                  )}
+
+                  {/* Alerta de Frete a Definir no Modal de Fechamento */}
+                  {temProdutosResumo && ehEnvio && !isFreteConfirmado && (
+                    <div className="p-2 bg-amber-500/10 border border-amber-500/30 rounded-xl flex items-center gap-2 text-[11px] text-amber-700 dark:text-amber-300">
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+                      <span>Para efetuar o pagamento, primeiro é necessário definir a opção de frete.</span>
+                    </div>
+                  )}
+
+                  {/* TOTAL DA VENDA (EM DESTAQUE) */}
+                  <div className={`pt-1.5 border-t flex justify-between items-center font-bold text-sm ${
+                    isDark ? 'border-slate-800 text-white' : 'border-slate-200 text-black'
+                  }`}>
+                    <span>Total da Venda:</span>
+                    <span className="text-emerald-600 dark:text-emerald-400 font-black text-base">{formatarMoeda(totalComCupom)}</span>
+                  </div>
+
+                  {/* Total dos Meios Informados */}
+                  <div className={`flex justify-between items-center pt-1 border-t border-dashed ${
+                    isDark ? 'border-slate-800 text-slate-300' : 'border-slate-200 text-black font-semibold'
+                  }`}>
+                    <span className="font-semibold">Total dos Meios Informados:</span>
+                    <span className={`font-bold ${isDark ? 'text-white' : 'text-black'}`}>{formatarMoeda(totalLinhasPagamento)}</span>
+                  </div>
+
+                  {/* Total Conferido / Diferença */}
+                  <div className={`flex justify-between items-center font-semibold pt-1 border-t ${
+                    isDark ? 'border-slate-800/80 text-slate-300' : 'border-slate-200 text-black'
+                  }`}>
+                    {Math.abs(diferencaPagamento) < 0.01 ? (
+                      <>
+                        <span className="flex items-center gap-1 font-bold text-emerald-600 dark:text-emerald-400">
+                          <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Total Conferido (100%):
+                        </span>
+                        <span className={`font-bold ${isDark ? 'text-white' : 'text-black'}`}>R$ 0,00</span>
+                      </>
+                    ) : diferencaPagamento > 0 ? (
+                      <>
+                        <span className="text-amber-700 dark:text-amber-400 font-bold">Restante a Definir:</span>
+                        <span className="font-bold text-amber-700 dark:text-amber-400">{formatarMoeda(diferencaPagamento)}</span>
+                      </>
+                    ) : null}
+                  </div>
+                </div>
+                  );
+                })()}
+
+                {temItemAguardandoGerenciaAgenda && (
+                  <div className="p-2.5 rounded-xl border border-amber-300 bg-amber-50 text-black text-xs font-medium flex items-start gap-2">
+                    <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                    <span>
+                      Agenda pendente de confirmação da gerência antes do pagamento. Clique em <strong>Salvar</strong> para registrar o pedido.
+                    </span>
+                  </div>
                 )}
               </div>
-              )}
-
-              {valorTaxaDomicilio > 0 && (
-                <div className="flex justify-between items-center text-xs">
-                  <span className={isDark ? 'text-slate-400' : 'text-slate-900 font-medium'}>Taxa de Visita (Domicílio):</span>
-                  <span className={`font-bold ${isDark ? 'text-emerald-400' : 'text-emerald-800'}`}>+ {formatarMoeda(valorTaxaDomicilio)}</span>
-                </div>
-              )}
-
-              {/* Alerta de Frete a Definir no Modal de Fechamento */}
-              {temProdutosResumo && ehEnvio && !isFreteConfirmado && (
-                <div className="p-3 bg-amber-500/10 border border-amber-500/30 rounded-2xl flex items-center gap-2 text-xs text-amber-700 dark:text-amber-300">
-                  <AlertCircle className="w-4 h-4 text-amber-600 dark:text-amber-400 shrink-0" />
-                  <span>Para efetuar o pagamento, primeiro é necessário definir a opção de frete.</span>
-                </div>
-              )}
-
-              {/* TOTAL DA VENDA (EM DESTAQUE) */}
-              <div className={`pt-2 border-t flex justify-between items-center font-bold text-sm ${
-                isDark ? 'border-slate-800 text-white' : 'border-slate-200 text-black'
-              }`}>
-                <span>Total da Venda:</span>
-                <span className="text-emerald-600 dark:text-emerald-400 font-black text-base">{formatarMoeda(totalComCupom)}</span>
-              </div>
-
-              {/* Total dos Meios Informados */}
-              <div className={`flex justify-between items-center pt-1 border-t border-dashed ${
-                isDark ? 'border-slate-800 text-slate-300' : 'border-slate-200 text-black font-semibold'
-              }`}>
-                <span className="font-semibold">Total dos Meios Informados:</span>
-                <span className={`font-bold ${isDark ? 'text-white' : 'text-black'}`}>{formatarMoeda(totalLinhasPagamento)}</span>
-              </div>
-
-              {/* Total Conferido / Diferença */}
-              <div className={`flex justify-between items-center font-semibold pt-1 border-t ${
-                isDark ? 'border-slate-800/80 text-slate-300' : 'border-slate-200 text-black'
-              }`}>
-                {Math.abs(diferencaPagamento) < 0.01 ? (
-                  <>
-                    <span className="flex items-center gap-1 font-bold text-emerald-600 dark:text-emerald-400">
-                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" /> Total Conferido (100%):
-                    </span>
-                    <span className={`font-bold ${isDark ? 'text-white' : 'text-black'}`}>R$ 0,00</span>
-                  </>
-                ) : diferencaPagamento > 0 ? (
-                  <>
-                    <span className="text-amber-700 dark:text-amber-400 font-bold">Restante a Definir:</span>
-                    <span className="font-bold text-amber-700 dark:text-amber-400">{formatarMoeda(diferencaPagamento)}</span>
-                  </>
-                ) : null}
-              </div>
             </div>
-              );
-            })()}
 
-            {temItemAguardandoGerenciaAgenda && (
-              <div className="p-3 rounded-xl border border-amber-300 bg-amber-50 text-black text-sm font-medium flex items-start gap-2">
-                <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
-                <span>
-                  Agenda pendente de confirmação da gerência antes do pagamento. Clique em <strong>Salvar</strong> para registrar o pedido.
-                </span>
-              </div>
-            )}
-
-            <div className="flex items-center gap-2 pt-1">
+            {/* Rodapé compacto */}
+            <div className={`flex items-center gap-2 pt-2.5 border-t shrink-0 ${isDark ? 'border-slate-800' : 'border-slate-300'}`}>
               <button
                 type="button"
                 onClick={() => setModalFechamento(false)}
-                className={`py-3 px-3 rounded-2xl text-xs transition cursor-pointer shadow-xs ${
+                className={`py-2.5 px-3.5 rounded-2xl text-xs transition cursor-pointer shadow-xs ${
                   isDark
                     ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-slate-200 font-bold'
                     : 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black font-semibold'
@@ -4813,7 +4821,7 @@ export const PosCheckout: React.FC = () => {
                 type="button"
                 disabled={salvandoPendente || finalizandoVenda}
                 onClick={handleSalvarComFormaPagamento}
-                className={`flex-1 py-3 px-3 rounded-2xl text-xs shadow-xs flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+                className={`flex-1 py-2.5 px-3 rounded-2xl text-xs shadow-xs flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
                   temItemAguardandoGerenciaAgenda
                     ? isDark
                       ? 'bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white font-bold'
@@ -4845,7 +4853,7 @@ export const PosCheckout: React.FC = () => {
                   linhasPagamento.some(l => l.forma_tipo === 'caderneta' && l.valor > (Math.max(0, Number(clienteSelecionado?.limite_caderneta || 0) - Number(clienteSelecionado?.saldo_devedor_caderneta || 0)) + 0.01))
                 }
                 onClick={handleFinalizarVenda}
-                className={`flex-[2] py-3 px-3 rounded-2xl text-xs shadow-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer active:scale-98 ${
+                className={`flex-[2] py-2.5 px-3 rounded-2xl text-xs shadow-xs flex items-center justify-center gap-1.5 transition disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer active:scale-98 ${
                   isDark
                     ? 'bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white font-black shadow-md'
                     : 'bg-emerald-300 hover:bg-emerald-400 border border-emerald-400 text-black font-bold'
