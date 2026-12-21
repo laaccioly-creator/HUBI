@@ -438,35 +438,11 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
     Boolean(pedAtivo?.endereco_entrega)
   );
 
-  const provedorFrete = (rawPe?.provedor || (pedAtivo as any)?.provedor_frete || '').toLowerCase();
-  const transpNomeFrete = (rawPe?.transportadora_nome || pedAtivo?.nome_transportadora || '').toLowerCase();
-  const servicoCorreiosFrete = (rawPe?.servico_correios || pedAtivo?.servico_correios || '').toLowerCase();
-  const ehOperadoraExternaFrete = 
-    provedorFrete === 'melhor_envio' ||
-    provedorFrete === 'correios' ||
-    Boolean(servicoCorreiosFrete) ||
-    transpNomeFrete.includes('correios') ||
-    transpNomeFrete.includes('sedex') ||
-    transpNomeFrete.includes('pac') ||
-    transpNomeFrete.includes('jadlog') ||
-    transpNomeFrete.includes('azul cargo') ||
-    transpNomeFrete.includes('loggi') ||
-    transpNomeFrete.includes('latam');
-
-  const presencialPermitido = ehRetirada || !ehOperadoraExternaFrete;
-
   const formasDisponiveis: FormaPagamento[] = useMemo(() => {
     const lista = formasPagamento.length > 0 ? formasPagamento : FORMAS_PADRAO;
     return lista
       .filter((fp: FormaPagamento) => {
         if (!fp.ativo) return false;
-
-        // Se a modalidade de envio não aceitar pagamento presencial (ex: frete externo Correios/transportadora), ocultar da lista
-        if (!presencialPermitido) {
-          if (fp.tipo === 'dinheiro' || fp.tipo === 'cartao_debito' || fp.tipo === 'cartao_credito') {
-            return false;
-          }
-        }
 
         if (fp.tipo === 'fiado') {
           const linhaJaUsaFiado = linhasPagamento.some(l => l.forma_tipo === 'fiado' || l.forma_pagamento_id === fp.id);
@@ -498,7 +474,7 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
           nome: nomeLimpo
         };
       });
-  }, [formasPagamento, clienteAptoFiado, clienteAptoCaderneta, linhasPagamento, presencialPermitido]);
+  }, [formasPagamento, clienteAptoFiado, clienteAptoCaderneta, linhasPagamento]);
 
   const pedRaw = pedidoLocal || pedido;
 
