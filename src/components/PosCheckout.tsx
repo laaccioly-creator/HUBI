@@ -4269,37 +4269,60 @@ export const PosCheckout: React.FC = () => {
                         )}
                       </div>
 
-                      {/* Seleção da Forma de Pagamento sem truncar no desktop */}
-                      <div className="grid grid-cols-2 sm:flex sm:flex-wrap gap-1.5">
-                        {formasPagamentoDisponiveis.map((fp) => {
-                          const estaSelecionado = linha.forma_pagamento_id === fp.id || (!linha.forma_pagamento_id && linha.forma_tipo === fp.tipo);
-                          return (
-                            <button
-                              key={fp.id}
-                              type="button"
-                              onClick={() => handleAlterarFormaLinha(linha.id, fp)}
-                              className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95 whitespace-nowrap shrink-0 ${
-                                estaSelecionado
-                                  ? isDark
-                                    ? 'border border-emerald-500 bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-xs'
-                                    : 'border-2 border-emerald-600 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-600/40 shadow-xs'
-                                  : isDark
-                                  ? 'border border-slate-700 bg-[#08131A] text-slate-200 hover:bg-slate-900 hover:border-slate-500'
-                                  : 'border-2 border-slate-300 bg-slate-50 text-black hover:bg-slate-100 hover:border-slate-400'
-                              }`}
-                            >
-                              {fp.tipo === 'dinheiro' && <Banknote className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />}
-                              {fp.tipo === 'pix' && <Zap className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />}
-                              {fp.tipo === 'cartao_debito' && <CreditCard className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />}
-                              {fp.tipo === 'cartao_credito' && <CreditCard className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />}
-                              {fp.tipo === 'fiado' && <FileText className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />}
-                              {fp.tipo !== 'dinheiro' && fp.tipo !== 'pix' && fp.tipo !== 'cartao_debito' && fp.tipo !== 'cartao_credito' && fp.tipo !== 'fiado' && (
-                                <CreditCard className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-                              )}
-                              <span>{fp.nome}</span>
-                            </button>
-                          );
-                        })}
+                      {/* Seleção da Forma de Pagamento em grid 2x2 alinhado */}
+                      <div className="grid grid-cols-2 gap-2.5">
+                        {[...formasPagamentoDisponiveis]
+                          .sort((a, b) => {
+                            const ordem: Record<string, number> = {
+                              dinheiro: 0,
+                              pix: 1,
+                              cartao_debito: 2,
+                              cartao_credito: 3,
+                            };
+                            return (ordem[a.tipo] ?? 99) - (ordem[b.tipo] ?? 99);
+                          })
+                          .map((fp) => {
+                            const estaSelecionado = linha.forma_pagamento_id === fp.id || (!linha.forma_pagamento_id && linha.forma_tipo === fp.tipo);
+                            const labelForma =
+                              fp.tipo === 'pix'
+                                ? 'Pix'
+                                : fp.tipo === 'cartao_credito'
+                                ? (fp.nome || 'Cartão de Crédito')
+                                    .replace(/(?:\s*[-–—]\s*|\s+)\(?\b1x\b\)?/gi, '')
+                                    .replace(/\s*\([Ii]mediato\)/g, '')
+                                    .replace(/\s{2,}/g, ' ')
+                                    .trim() || 'Cartão de Crédito'
+                                : (fp.nome || '')
+                                    .replace(/\s*\([Ii]mediato\)/g, '')
+                                    .replace(/\s{2,}/g, ' ')
+                                    .trim();
+                            return (
+                              <button
+                                key={fp.id}
+                                type="button"
+                                onClick={() => handleAlterarFormaLinha(linha.id, fp)}
+                                className={`w-full px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95 ${
+                                  estaSelecionado
+                                    ? isDark
+                                      ? 'border border-emerald-500 bg-emerald-500/20 text-emerald-300 ring-1 ring-emerald-500/40 shadow-xs'
+                                      : 'border-2 border-emerald-600 bg-emerald-50 text-emerald-800 ring-1 ring-emerald-600/40 shadow-xs'
+                                    : isDark
+                                    ? 'border border-slate-700 bg-[#08131A] text-slate-200 hover:bg-slate-900 hover:border-slate-500'
+                                    : 'border-2 border-slate-300 bg-slate-50 text-black hover:bg-slate-100 hover:border-slate-400'
+                                }`}
+                              >
+                                {fp.tipo === 'dinheiro' && <Banknote className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />}
+                                {fp.tipo === 'pix' && <Zap className="w-3.5 h-3.5 text-cyan-600 dark:text-cyan-400 shrink-0" />}
+                                {fp.tipo === 'cartao_debito' && <CreditCard className="w-3.5 h-3.5 text-blue-600 dark:text-blue-400 shrink-0" />}
+                                {fp.tipo === 'cartao_credito' && <CreditCard className="w-3.5 h-3.5 text-purple-600 dark:text-purple-400 shrink-0" />}
+                                {fp.tipo === 'fiado' && <FileText className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400 shrink-0" />}
+                                {fp.tipo !== 'dinheiro' && fp.tipo !== 'pix' && fp.tipo !== 'cartao_debito' && fp.tipo !== 'cartao_credito' && fp.tipo !== 'fiado' && (
+                                  <CreditCard className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                                )}
+                                <span className="whitespace-nowrap">{labelForma}</span>
+                              </button>
+                            );
+                          })}
                       </div>
 
                       {/* Valor a pagar (+ Valor Entregue ou Parcelas lado a lado) */}
