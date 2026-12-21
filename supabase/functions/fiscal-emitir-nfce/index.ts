@@ -21,7 +21,7 @@ interface EmitirNfceRequest {
 }
 
 interface ResultadoProvedorFiscal {
-  status: "autorizada" | "rejeitada" | "erro";
+  status: "processando" | "autorizada" | "rejeitada" | "erro";
   codigo_status_sefaz: string;
   motivo_status: string;
   chave_acesso: string | null;
@@ -29,6 +29,8 @@ interface ResultadoProvedorFiscal {
   xml_url: string | null;
   danfe_pdf_url: string | null;
   qrcode_url: string | null;
+  numero_retorno?: number | null;
+  serie_retorno?: number | null;
 }
 
 interface AdaptadorProvedorFiscal {
@@ -70,23 +72,38 @@ function gerarChaveAcessoHomologacao(cnpjLimpo: string, serie: number, numero: n
   return `${base43}${dv}`;
 }
 
-function mapearPagamentoSefaz(tipo?: string | null): string {
+function mapearPagamentoINotaFiscal(tipo?: string | null): string {
   switch (String(tipo || "").toLowerCase()) {
     case "dinheiro":
-      return "01";
+      return "dinheiro";
     case "cartao_credito":
-      return "03";
+      return "cartao_credito";
     case "cartao_debito":
-      return "04";
+      return "cartao_debito";
     case "pix":
-      return "17";
+      return "pix";
     case "fiado":
     case "caderneta":
-      return "05";
+      return "pagamento_posterior";
     default:
-      return "99";
+      return "outros";
   }
 }
+
+function normalizarGtin(raw: unknown): string | null {
+  const digitos = somenteDigitos(raw);
+  if (
+    digitos.length === 8 ||
+    digitos.length === 12 ||
+    digitos.length === 13 ||
+    digitos.length === 14
+  ) {
+    return digitos;
+  }
+  return null;
+}
+
+const CSOSN_VALIDOS_INOTAFISCAL = new Set(["102", "103", "300", "400", "500"]);
 
 const adaptadorINotaFiscal: AdaptadorProvedorFiscal = {
   nome: "inotafiscal",
@@ -140,66 +157,77 @@ const adaptadorINotaFiscal: AdaptadorProvedorFiscal = {
       };
     }
 
-    const payloadProvedor = {
-      referencia: pedido.id,
-      modelo: "65",
-      ambiente: config.ambiente,
-      serie,
-      numero,
-      emitente: {
-        cnpj_cpf: cnpjEmitente,
-        razao_social: loja.razao_social || loja.nome_fantasia,
-        nome_fantasia: loja.nome_fantasia,
-        inscricao_estadual: somenteDigitos(loja.inscricao_estadual) || "ISENTO",
-        regime_tributario: loja.regime_tributario || "simples_nacional",
-        csc_token_id: loja.csc_token_id || null,
-        csc_codigo: loja.csc_codigo || null,
-        endereco: {
-          logradouro: loja.endereco_logradouro || "",
-          numero: loja.endereco_numero || "S/N",
-          bairro: loja.endereco_bairro || "",
-          cidade: loja.endereco_cidade || "",
-          uf: String(loja.endereco_estado || "").toUpperCase().slice(0, 2),
-          cep: somenteDigitos(loja.endereco_cep),
-        },
-      },
-      destinatario: pedido.cliente
+    // Contrato oficial iNotaFiscal NFC-e (POST /v1/nfce — dinheiro em centavos, additionalProperties: false)
+    const docCliente = pedido.cliente ? somenteDigitos(pedido.cliente.numero_documento) : "";
+    const nomeClienteLimpo = String(pedido.cliente?.nome || "").trim().slice(0, 60);
+    const consumidor =
+      docCliente.length === 11
         ? {
-            nome: pedido.cliente.nome,
-            cpf_cnpj: somenteDigitos(pedido.cliente.numero_documento),
+            cpf: docCliente,
+            ...(nomeClienteLimpo.length >= 2 ? { nome: nomeClienteLimpo } : {}),
           }
-        : null,
-      itens: itens.map((it, idx) => ({
-        numero_item: idx + 1,
-        codigo: it.produto_id || String(idx + 1),
-        descricao: it.nome_produto || it.produto?.nome || "Item",
-        ncm: somenteDigitos(it.produto?.ncm) || "00000000",
-        cest: somenteDigitos(it.produto?.cest) || undefined,
-        cfop: somenteDigitos(it.produto?.cfop_padrao) || "5102",
-        csosn: somenteDigitos(it.produto?.csosn_padrao) || "102",
-        origem: Number(it.produto?.origem_mercadoria ?? 0),
-        unidade: it.produto?.unidade_tributavel || "UN",
-        quantidade: Number(it.quantidade || 1),
-        valor_unitario: Number(it.preco_unitario || 0),
-        valor_total: Number(it.subtotal || 0),
-      })),
+        : docCliente.length === 14
+        ? {
+            cnpj: docCliente,
+            ...(nomeClienteLimpo.length >= 2 ? { nome: nomeClienteLimpo } : {}),
+          }
+        : undefined;
+
+    const payloadProvedor: Record<string, unknown> = {
+      cnpj_emitente: cnpjEmitente,
+      referencia: String(pedido.numero_pedido ? `pedido-${pedido.numero_pedido}` : pedido.id).slice(
+        0,
+        64
+      ),
+      itens: itens.map((it, idx) => {
+        const cestDigitos = somenteDigitos(it.produto?.cest);
+        const csosnRaw = somenteDigitos(it.produto?.csosn_padrao) || "102";
+        const csosn = CSOSN_VALIDOS_INOTAFISCAL.has(csosnRaw) ? csosnRaw : "102";
+        const origemNum = Number(it.produto?.origem_mercadoria ?? 0);
+        const origem =
+          Number.isInteger(origemNum) && origemNum >= 0 && origemNum <= 8
+            ? String(origemNum)
+            : "0";
+        const ncmRaw = somenteDigitos(it.produto?.ncm);
+        const cfopRaw = somenteDigitos(it.produto?.cfop_padrao);
+        const unitCentavos = Math.max(0, Math.round(Number(it.preco_unitario || 0) * 100));
+
+        return {
+          codigo: String(it.produto_id || idx + 1).slice(0, 60),
+          descricao: String(it.nome_produto || it.produto?.nome || "Item").trim().slice(0, 120),
+          gtin: normalizarGtin(it.produto?.codigo_barras),
+          ncm: ncmRaw.length === 8 ? ncmRaw : "00000000",
+          ...(cestDigitos.length === 7 ? { cest: cestDigitos } : {}),
+          cfop: cfopRaw.length === 4 ? cfopRaw : "5102",
+          csosn,
+          origem,
+          unidade: String(it.produto?.unidade_tributavel || "UN").trim().toUpperCase().slice(0, 6) || "UN",
+          quantidade: String(Number(it.quantidade || 1)),
+          valor_unitario_centavos: unitCentavos,
+        };
+      }),
       pagamentos:
         pagamentos.length > 0
           ? pagamentos.map((p) => ({
-              meio: mapearPagamentoSefaz(p.forma_pagamento?.tipo),
-              valor: Number(p.valor || 0),
+              forma: mapearPagamentoINotaFiscal(p.forma_pagamento?.tipo),
+              valor_centavos: Math.max(0, Math.round(Number(p.valor || 0) * 100)),
             }))
-          : [{ meio: "99", valor: Number(pedido.valor_total || 0) }],
-      valor_total: Number(pedido.valor_total || 0),
+          : [
+              {
+                forma: "outros",
+                valor_centavos: Math.max(0, Math.round(Number(pedido.valor_total || 0) * 100)),
+              },
+            ],
+      ...(consumidor ? { consumidor } : {}),
     };
 
+    const idempotencyKey = `hubi-nfce-${pedido.id}`.slice(0, 255);
     const headers: Record<string, string> = {
       "Content-Type": "application/json",
       Authorization: `Bearer ${config.apiKey}`,
+      "Idempotency-Key": idempotencyKey,
+      Prefer: "wait=20",
     };
-    if (config.apiSecret) {
-      headers["X-Api-Secret"] = config.apiSecret;
-    }
 
     const resp = await fetch(`${config.apiBaseUrl}/nfce`, {
       method: "POST",
@@ -208,34 +236,98 @@ const adaptadorINotaFiscal: AdaptadorProvedorFiscal = {
     });
 
     const data = await resp.json().catch(() => ({}));
-    const statusRaw = String(data?.status || "").toLowerCase();
-    const autorizada =
-      resp.ok && (statusRaw === "autorizada" || statusRaw === "authorized" || data?.codigo_sefaz === "100");
+    const situacao = String(data?.situacao || data?.status || "").toLowerCase();
+    const docIdRemoto = typeof data?.id === "string" && data.id.trim() ? data.id.trim() : null;
+    const xmlUrl =
+      data?.xml_url || (docIdRemoto ? `${config.apiBaseUrl}/nfce/${docIdRemoto}/xml` : null);
+    const danfePdfUrl =
+      data?.danfe_pdf_url ||
+      data?.pdf_url ||
+      (docIdRemoto ? `${config.apiBaseUrl}/nfce/${docIdRemoto}/pdf` : null);
+    const qrcodeUrl = data?.qrcode || data?.qrcode_url || data?.url_consulta || null;
+    const chaveAcesso = data?.chave_acesso ? String(data.chave_acesso).slice(0, 44) : null;
+    const protocolo = data?.protocolo ? String(data.protocolo) : null;
+    const numeroRetorno =
+      data?.numero != null && Number.isFinite(Number(data.numero)) ? Number(data.numero) : null;
+    const serieRetorno =
+      data?.serie != null && Number.isFinite(Number(data.serie)) ? Number(data.serie) : null;
 
-    if (!autorizada) {
+    // 202 Accepted ou situação em processamento assíncrono
+    if (
+      resp.status === 202 ||
+      situacao === "em_emissao" ||
+      situacao === "em_conferencia" ||
+      situacao === "processando"
+    ) {
       return {
-        status: resp.status >= 400 && resp.status < 500 ? "rejeitada" : "erro",
-        codigo_status_sefaz: String(data?.codigo_sefaz || resp.status || "ERR"),
-        motivo_status: String(
-          data?.mensagem || data?.motivo || data?.error || "Nota rejeitada pelo provedor fiscal."
-        ),
-        chave_acesso: data?.chave_acesso ? String(data.chave_acesso).slice(0, 44) : null,
-        protocolo_autorizacao: data?.protocolo ? String(data.protocolo) : null,
-        xml_url: data?.xml_url || null,
-        danfe_pdf_url: data?.danfe_pdf_url || data?.pdf_url || null,
-        qrcode_url: data?.qrcode_url || null,
+        status: "processando",
+        codigo_status_sefaz: String(resp.status || 202),
+        motivo_status:
+          "NFC-e recebida pela iNotaFiscal e aguardando processamento da SEFAZ.",
+        chave_acesso: chaveAcesso,
+        protocolo_autorizacao: protocolo,
+        xml_url: xmlUrl,
+        danfe_pdf_url: danfePdfUrl,
+        qrcode_url: qrcodeUrl,
+        numero_retorno: numeroRetorno,
+        serie_retorno: serieRetorno,
       };
     }
 
+    // 200 (replay idempotente) / 201 (síncrono concluído) com autorização
+    const autorizada =
+      (resp.status === 200 || resp.status === 201) &&
+      (situacao === "autorizada" ||
+        situacao === "emitida_em_contingencia" ||
+        data?.codigo_sefaz === "100");
+
+    if (autorizada) {
+      return {
+        status: "autorizada",
+        codigo_status_sefaz: String(data?.codigo_sefaz || "100"),
+        motivo_status:
+          situacao === "emitida_em_contingencia"
+            ? "NFC-e emitida em contingência off-line."
+            : "Autorizado o uso da NFC-e",
+        chave_acesso: chaveAcesso,
+        protocolo_autorizacao: protocolo,
+        xml_url: xmlUrl,
+        danfe_pdf_url: danfePdfUrl,
+        qrcode_url: qrcodeUrl,
+        numero_retorno: numeroRetorno,
+        serie_retorno: serieRetorno,
+      };
+    }
+
+    // 201 recusada pela SEFAZ ou erros 4xx/5xx (formato { erro: { codigo, mensagem, o_que_fazer } })
+    const erroObj = data?.erro && typeof data.erro === "object" ? data.erro : null;
+    const recusaObj = data?.recusa && typeof data.recusa === "object" ? data.recusa : null;
+    const motivoErro = String(
+      recusaObj?.mensagem ||
+        erroObj?.mensagem ||
+        data?.mensagem ||
+        data?.motivo ||
+        data?.error ||
+        "Nota recusada pelo provedor fiscal."
+    );
+    const codigoErro = String(
+      recusaObj?.codigo || erroObj?.codigo || data?.codigo_sefaz || resp.status || "ERR"
+    ).slice(0, 10);
+
     return {
-      status: "autorizada",
-      codigo_status_sefaz: String(data?.codigo_sefaz || "100"),
-      motivo_status: String(data?.mensagem || "Autorizado o uso da NFC-e"),
-      chave_acesso: data?.chave_acesso ? String(data.chave_acesso).slice(0, 44) : null,
-      protocolo_autorizacao: data?.protocolo ? String(data.protocolo) : null,
-      xml_url: data?.xml_url || null,
-      danfe_pdf_url: data?.danfe_pdf_url || data?.pdf_url || null,
-      qrcode_url: data?.qrcode_url || null,
+      status:
+        situacao === "recusada" || (resp.status >= 400 && resp.status < 500)
+          ? "rejeitada"
+          : "erro",
+      codigo_status_sefaz: codigoErro,
+      motivo_status: motivoErro,
+      chave_acesso: chaveAcesso,
+      protocolo_autorizacao: protocolo,
+      xml_url: xmlUrl,
+      danfe_pdf_url: danfePdfUrl,
+      qrcode_url: qrcodeUrl,
+      numero_retorno: numeroRetorno,
+      serie_retorno: serieRetorno,
     };
   },
 };
@@ -334,7 +426,7 @@ serve(async (req: Request) => {
       supabaseAdmin
         .from("pedidos")
         .select(
-          "id, loja_id, numero_pedido, valor_total, cliente:clientes(id, nome, numero_documento, inscricao_estadual, indicador_ie), itens:itens_pedido(*, produto:produtos(id, nome, ncm, cest, origem_mercadoria, cfop_padrao, csosn_padrao, unidade_tributavel)), pagamentos:pagamentos_pedido(*, forma_pagamento:formas_pagamento(tipo, nome))"
+          "id, loja_id, numero_pedido, valor_total, cliente:clientes(id, nome, numero_documento, inscricao_estadual, indicador_ie), itens:itens_pedido(*, produto:produtos(id, nome, codigo_barras, ncm, cest, origem_mercadoria, cfop_padrao, csosn_padrao, unidade_tributavel)), pagamentos:pagamentos_pedido(*, forma_pagamento:formas_pagamento(tipo, nome))"
         )
         .eq("id", pedidoId)
         .eq("loja_id", lojaId)
@@ -390,6 +482,8 @@ serve(async (req: Request) => {
       serie,
     });
 
+    const numeroGravado = retornoProvedor.numero_retorno ?? proximoNumero;
+    const serieGravada = retornoProvedor.serie_retorno ?? serie;
     const agoraIso = new Date().toISOString();
     const { data: documentoSalvo, error: erroDoc } = await supabaseAdmin
       .from("documentos_fiscais")
@@ -398,8 +492,8 @@ serve(async (req: Request) => {
         pedido_id: pedidoId,
         tipo_documento: "NFCE",
         ambiente: configFiscal.ambiente,
-        numero: proximoNumero,
-        serie,
+        numero: numeroGravado,
+        serie: serieGravada,
         chave_acesso: retornoProvedor.chave_acesso,
         protocolo_autorizacao: retornoProvedor.protocolo_autorizacao,
         codigo_status_sefaz: retornoProvedor.codigo_status_sefaz,
@@ -421,11 +515,15 @@ serve(async (req: Request) => {
       );
     }
 
-    // Atualiza numeração sequencial quando autorizado ou rejeitado pela SEFAZ
-    if (retornoProvedor.status === "autorizada" || retornoProvedor.status === "rejeitada") {
+    // Atualiza numeração sequencial quando autorizado, processando ou rejeitado pela SEFAZ
+    if (
+      retornoProvedor.status === "autorizada" ||
+      retornoProvedor.status === "processando" ||
+      retornoProvedor.status === "rejeitada"
+    ) {
       await supabaseAdmin
         .from("lojas")
-        .update({ ultimo_numero_nfce: proximoNumero })
+        .update({ ultimo_numero_nfce: numeroGravado })
         .eq("id", lojaId);
     }
 
@@ -440,7 +538,7 @@ serve(async (req: Request) => {
         p_loja_id: lojaId,
         p_valor_tarifa: configFiscal.custoEmissaoNota,
         p_tipo: "consumo_nfce",
-        p_descricao: `Emissão NFC-e #${proximoNumero} (Pedido #${pedido.numero_pedido})`,
+        p_descricao: `Emissão NFC-e #${numeroGravado} (Pedido #${pedido.numero_pedido})`,
         p_documento_fiscal_id: documentoSalvo.id,
         p_usuario_id: usuarioVinculo.id,
       });
@@ -448,6 +546,19 @@ serve(async (req: Request) => {
       if (linhaDebito?.saldo_posterior != null) {
         saldoRestante = Number(linhaDebito.saldo_posterior);
       }
+    }
+
+    if (retornoProvedor.status === "processando") {
+      return new Response(
+        JSON.stringify({
+          sucesso: true,
+          processando: true,
+          documento: documentoSalvo,
+          saldo_restante: saldoRestante,
+          mensagem: retornoProvedor.motivo_status,
+        }),
+        { status: 202, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
     }
 
     if (retornoProvedor.status !== "autorizada") {
