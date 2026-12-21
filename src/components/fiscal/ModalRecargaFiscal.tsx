@@ -1,11 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Check,
   CheckCircle2,
-  Copy,
+  CreditCard,
   ExternalLink,
   Loader2,
-  QrCode,
   RefreshCw,
   ShieldCheck,
   X,
@@ -44,17 +42,17 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
   const [modoPersonalizado, setModoPersonalizado] = useState<boolean>(false);
   const [gerandoPix, setGerandoPix] = useState<boolean>(false);
   const [verificandoPagamento, setVerificandoPagamento] = useState<boolean>(false);
-  const [dadosPix, setDadosPix] = useState<RespostaRecargaPixFiscal | null>(null);
-  const [copiado, setCopiado] = useState<boolean>(false);
+  const [dadosCheckout, setDadosCheckout] = useState<RespostaRecargaPixFiscal | null>(null);
+  const [popupBloqueado, setPopupBloqueado] = useState<boolean>(false);
   const [pagamentoConfirmado, setPagamentoConfirmado] = useState<boolean>(false);
   const [erro, setErro] = useState<string | null>(null);
 
   useEffect(() => {
     if (!aberto) {
-      setDadosPix(null);
+      setDadosCheckout(null);
+      setPopupBloqueado(false);
       setPagamentoConfirmado(false);
       setErro(null);
-      setCopiado(false);
     }
   }, [aberto]);
 
@@ -65,10 +63,10 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
 
   // Escuta via Supabase Realtime a confirmação da recarga na tabela loja_fiscal_transacoes
   useEffect(() => {
-    if (!aberto || !dadosPix?.transacaoId || pagamentoConfirmado) return;
+    if (!aberto || !dadosCheckout?.transacaoId || pagamentoConfirmado) return;
 
     const sufixo = Math.random().toString(36).substring(2, 9);
-    const nomeCanal = `recarga_fiscal_${dadosPix.transacaoId}_${sufixo}`;
+    const nomeCanal = `recarga_fiscal_${dadosCheckout.transacaoId}_${sufixo}`;
     let canal: ReturnType<typeof supabase.channel> | null = null;
 
     try {
@@ -80,7 +78,7 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
             event: 'UPDATE',
             schema: 'public',
             table: 'loja_fiscal_transacoes',
-            filter: `id=eq.${dadosPix.transacaoId}`,
+            filter: `id=eq.${dadosCheckout.transacaoId}`,
           },
           (payload: { new: Record<string, unknown> }) => {
             const novo = payload.new as {
@@ -91,7 +89,7 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
               setPagamentoConfirmado(true);
               const novoSaldo = Number(
                 novo.saldo_posterior ??
-                  Number(loja.fiscal_saldo ?? 0) + dadosPix.valor
+                  Number(loja.fiscal_saldo ?? 0) + dadosCheckout.valor
               );
               aoConcluirRecargaRef.current?.(novoSaldo);
             }
@@ -107,7 +105,7 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
         supabase.removeChannel(canal).catch(() => {});
       }
     };
-  }, [aberto, dadosPix?.transacaoId, dadosPix?.valor, pagamentoConfirmado, loja.fiscal_saldo]);
+  }, [aberto, dadosCheckout?.transacaoId, dadosCheckout?.valor, pagamentoConfirmado, loja.fiscal_saldo]);
 
   if (!aberto) return null;
 
@@ -118,8 +116,16 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
   const notasEstimadas =
     custoEmissaoNota > 0 ? Math.floor(valorEfetivo / custoEmissaoNota) : 0;
 
-  const handleGerarPix = async () => {
+  const resolverUrlCheckout = (res: RespostaRecargaPixFiscal | null): string | undefined => {
+    if (!res) return undefined;
+    return res.modo === 'sandbox' && res.sandboxInitPoint
+      ? res.sandboxInitPoint
+      : res.checkoutUrl || res.ticketUrl;
+  };
+
+  const handleIniciarCheckoutMp = async () => {
     setErro(null);
+    setPopupBloqueado(false);
     if (!Number.isFinite(valorEfetivo) || valorEfetivo < valorMinimoRecarga) {
       setErro(
         `O valor mínimo para recarga da carteira fiscal é de ${formatCurrency(valorMinimoRecarga)}.`
@@ -134,43 +140,41 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
         valorEfetivo,
         usuarioId
       );
-      setDadosPix(resposta);
+      const urlCheckout = resolverUrlCheckout(resposta);
+      if (!urlCheckout) {
+        throw new Error('Link de pagamento do Mercado Pago não foi retornado.');
+      }
+
+      setDadosCheckout(resposta);
+      const aba = window.open(urlCheckout, '_blank', 'noopener,noreferrer');
+      if (!aba) {
+        setPopupBloqueado(true);
+      }
     } catch (e) {
       setErro(
         e instanceof Error
           ? e.message
-          : 'Não foi possível gerar a cobrança Pix. Tente novamente.'
+          : 'Não foi possível iniciar o Checkout Pro do Mercado Pago. Tente novamente.'
       );
     } finally {
       setGerandoPix(false);
     }
   };
 
-  const handleCopiarPix = async () => {
-    if (!dadosPix?.qrCode) return;
-    try {
-      await navigator.clipboard.writeText(dadosPix.qrCode);
-      setCopiado(true);
-      setTimeout(() => setCopiado(false), 3000);
-    } catch {
-      // Ignora erro de clipboard
-    }
-  };
-
   const handleVerificarPagamento = async () => {
-    if (!dadosPix) return;
+    if (!dadosCheckout) return;
     setVerificandoPagamento(true);
     setErro(null);
     try {
       const statusRes = await fiscalWalletService.verificarStatusTransacao(
         loja.id,
-        dadosPix.transacaoId
+        dadosCheckout.transacaoId
       );
       if (statusRes.concluido) {
         setPagamentoConfirmado(true);
         aoConcluirRecarga?.(statusRes.saldoPosterior);
       } else {
-        setErro('Pagamento ainda aguardando compensação do Pix pelo Mercado Pago.');
+        setErro('Pagamento ainda aguardando confirmação do Mercado Pago.');
       }
     } catch (e) {
       setErro(
@@ -183,10 +187,7 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
     }
   };
 
-  const urlCheckoutAlternativa =
-    dadosPix?.modo === 'sandbox' && dadosPix?.sandboxInitPoint
-      ? dadosPix.sandboxInitPoint
-      : dadosPix?.checkoutUrl || dadosPix?.ticketUrl;
+  const urlCheckoutMercadoPago = resolverUrlCheckout(dadosCheckout);
 
   return (
     <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/75 backdrop-blur-sm p-4 animate-fade-in">
@@ -203,15 +204,15 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
           }`}
         >
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center">
-              <QrCode className="w-5 h-5" />
+            <div className="w-9 h-9 rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center">
+              <CreditCard className="w-5 h-5" />
             </div>
             <div>
               <h3 className={`text-base font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
                 Recarregar Carteira Fiscal
               </h3>
               <p className={`text-sm ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
-                Pagamento exclusivo via Mercado Pago (Pix) • {formatCurrency(custoEmissaoNota)} por nota em produção
+                Pagamento exclusivo via Mercado Pago Checkout Pro • {formatCurrency(custoEmissaoNota)} por nota em produção
               </p>
             </div>
           </div>
@@ -231,20 +232,20 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
                 <CheckCircle2 className="w-8 h-8" />
               </div>
               <h4 className="text-base font-black">Recarga Confirmada!</h4>
-              <p className="text-xs text-slate-500 dark:text-slate-400">
-                O valor de {formatCurrency(dadosPix?.valor ?? valorEfetivo)} já foi creditado na carteira fiscal da loja.
+              <p className={`text-sm ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
+                O valor de {formatCurrency(dadosCheckout?.valor ?? valorEfetivo)} já foi creditado na carteira fiscal da loja.
               </p>
               <button
                 type="button"
                 onClick={aoFechar}
-                className="w-full py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold transition cursor-pointer"
+                className="w-full py-2.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-sm font-semibold transition cursor-pointer"
               >
                 Concluir
               </button>
             </div>
-          ) : dadosPix ? (
+          ) : dadosCheckout && urlCheckoutMercadoPago ? (
             <div className="space-y-4">
-              <div className="text-center space-y-1">
+              <div className="text-center space-y-2 py-2">
                 <span
                   className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border text-xs font-bold ${
                     isDark
@@ -253,68 +254,27 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
                   }`}
                 >
                   <ShieldCheck className="w-3.5 h-3.5" />
-                  Aguardando pagamento Mercado Pago — Pix ({formatCurrency(dadosPix.valor)})
+                  Checkout Pro aberto — {formatCurrency(dadosCheckout.valor)}
                 </span>
                 <p className={`text-sm ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
-                  Escaneie o QR Code ou copie o código Pix abaixo. O saldo é liberado automaticamente via Mercado Pago.
+                  {popupBloqueado
+                    ? 'Seu navegador bloqueou a abertura automática. Clique no botão abaixo para concluir o pagamento no Mercado Pago.'
+                    : 'Conclua o pagamento na aba do Mercado Pago. O saldo será liberado automaticamente assim que for aprovado.'}
                 </p>
               </div>
 
-              {dadosPix.qrCodeBase64 ? (
-                <div className="flex flex-col items-center gap-2 p-4 rounded-2xl bg-white border border-slate-400">
-                  <img
-                    src={`data:image/png;base64,${dadosPix.qrCodeBase64}`}
-                    alt="QR Code Pix Mercado Pago Recarga Fiscal"
-                    className="w-44 h-44 object-contain"
-                  />
-                  <span className="text-sm font-black text-black">
-                    {formatCurrency(dadosPix.valor)}
-                  </span>
-                </div>
-              ) : null}
-
-              {dadosPix.qrCode ? (
-                <div className="space-y-1.5">
-                  <label className="text-[11px] font-bold text-slate-500 dark:text-slate-400 block">
-                    Pix Copia e Cola
-                  </label>
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="text"
-                      readOnly
-                      value={dadosPix.qrCode}
-                      className={`flex-1 rounded-xl px-3 py-2 text-[11px] font-mono border ${
-                        isDark
-                          ? 'bg-slate-950 border-slate-800 text-slate-300'
-                          : 'bg-slate-50 border-slate-200 text-slate-700'
-                      }`}
-                    />
-                    <button
-                      type="button"
-                      onClick={handleCopiarPix}
-                      className="px-3 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-white text-xs font-bold inline-flex items-center gap-1 transition cursor-pointer shrink-0"
-                    >
-                      {copiado ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiado ? 'Copiado' : 'Copiar'}</span>
-                    </button>
-                  </div>
-                </div>
-              ) : null}
-
-              {urlCheckoutAlternativa ? (
-                <a
-                  href={urlCheckoutAlternativa}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="w-full py-2.5 rounded-xl bg-sky-600 hover:bg-sky-700 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition"
-                >
-                  <ExternalLink className="w-3.5 h-3.5" />
-                  <span>Abrir Checkout Pix Mercado Pago</span>
-                </a>
-              ) : null}
+              <a
+                href={urlCheckoutMercadoPago}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="w-full py-3 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-sm font-semibold flex items-center justify-center gap-2 transition cursor-pointer"
+              >
+                <ExternalLink className="w-4 h-4" />
+                <span>Abrir Checkout Mercado Pago</span>
+              </a>
 
               {erro && (
-                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-300 text-xs font-medium">
+                <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 text-amber-800 dark:text-amber-300 text-sm font-medium">
                   {erro}
                 </div>
               )}
@@ -324,25 +284,30 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
                   type="button"
                   disabled={verificandoPagamento}
                   onClick={handleVerificarPagamento}
-                  className="flex-1 py-2.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-bold inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                  className={`flex-1 py-2.5 rounded-xl text-sm font-semibold border inline-flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+                    isDark
+                      ? 'border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                      : 'border-slate-400 bg-white text-black hover:bg-slate-100'
+                  }`}
                 >
                   {verificandoPagamento ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <Loader2 className="w-4 h-4 animate-spin" />
                   ) : (
-                    <RefreshCw className="w-3.5 h-3.5" />
+                    <RefreshCw className="w-4 h-4" />
                   )}
                   <span>Já paguei, verificar</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => {
-                    setDadosPix(null);
+                    setDadosCheckout(null);
+                    setPopupBloqueado(false);
                     setErro(null);
                   }}
-                  className={`px-3.5 py-2.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  className={`px-3.5 py-2.5 rounded-xl text-sm font-semibold border transition cursor-pointer ${
                     isDark
-                      ? 'border-slate-700 bg-slate-800 text-slate-200'
-                      : 'border-slate-300 bg-slate-100 text-slate-800'
+                      ? 'border-slate-600 bg-slate-800 text-slate-100 hover:bg-slate-700'
+                      : 'border-slate-400 bg-slate-100 text-black hover:bg-slate-200'
                   }`}
                 >
                   Alterar valor
@@ -424,7 +389,7 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
               <button
                 type="button"
                 disabled={gerandoPix}
-                onClick={handleGerarPix}
+                onClick={handleIniciarCheckoutMp}
                 className="w-full py-3 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-sm font-semibold flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50"
               >
                 {gerandoPix ? (
@@ -434,7 +399,7 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
                   </>
                 ) : (
                   <>
-                    <QrCode className="w-4 h-4" />
+                    <CreditCard className="w-4 h-4" />
                     <span>Pagar {formatCurrency(valorEfetivo)} com Mercado Pago</span>
                   </>
                 )}

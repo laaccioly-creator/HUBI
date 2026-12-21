@@ -15,14 +15,17 @@ export type ModoEnvioWhatsappHibrido =
   | 'manual_link';
 
 /**
- * Helper canônico: retorna true somente quando a loja possui ambas as credenciais
- * próprias da API Oficial da Meta preenchidas (`meta_phone_number_id` e `meta_access_token`).
+ * Helper canônico: retorna true somente quando a conexão própria da API Oficial
+ * da Meta está ATIVA (`whatsapp_ia_receptiva_ativa === true`) e possui ambas as
+ * credenciais preenchidas (`meta_phone_number_id` e `meta_access_token`).
  */
 export function possuiCredenciaisMetaProprias(
   loja: Partial<Loja> | null | undefined
 ): boolean {
   return Boolean(
-    loja?.meta_phone_number_id?.trim() && loja?.meta_access_token?.trim()
+    loja?.whatsapp_ia_receptiva_ativa &&
+      loja?.meta_phone_number_id?.trim() &&
+      loja?.meta_access_token?.trim()
   );
 }
 
@@ -458,7 +461,7 @@ export const whatsappWalletService = {
         supabase
           .from('lojas')
           .select(
-            'id, whatsapp_auto_ativo, whatsapp_saldo, whatsapp_bonus_expira_em, meta_phone_number_id, meta_access_token, wpp_auto_pedido_confirmado, wpp_auto_pesagem_concluida, wpp_auto_status_separacao, wpp_auto_pronto_retirada, wpp_auto_despacho_rastreio, wpp_auto_pedido_entregue, wpp_auto_recibo_venda, wpp_auto_comprovante_fiado, wpp_auto_vencimento_caderneta, wpp_auto_vencimento_fiado, wpp_auto_agendamento_criado, wpp_auto_lembrete_agendamento'
+            'id, whatsapp_auto_ativo, whatsapp_saldo, whatsapp_bonus_expira_em, whatsapp_ia_receptiva_ativa, meta_phone_number_id, meta_access_token, wpp_auto_pedido_confirmado, wpp_auto_pesagem_concluida, wpp_auto_status_separacao, wpp_auto_pronto_retirada, wpp_auto_despacho_rastreio, wpp_auto_pedido_entregue, wpp_auto_recibo_venda, wpp_auto_comprovante_fiado, wpp_auto_vencimento_caderneta, wpp_auto_vencimento_fiado, wpp_auto_agendamento_criado, wpp_auto_lembrete_agendamento'
           )
           .eq('id', params.lojaId)
           .maybeSingle(),
@@ -475,7 +478,7 @@ export const whatsappWalletService = {
         const resLojaLegada = await supabase
           .from('lojas')
           .select(
-            'id, whatsapp_auto_ativo, whatsapp_saldo, whatsapp_bonus_expira_em, meta_phone_number_id, meta_access_token, wpp_auto_pedido_confirmado, wpp_auto_pesagem_concluida, wpp_auto_status_separacao, wpp_auto_pronto_retirada, wpp_auto_despacho_rastreio, wpp_auto_pedido_entregue, wpp_auto_recibo_venda, wpp_auto_comprovante_fiado'
+            'id, whatsapp_auto_ativo, whatsapp_saldo, whatsapp_bonus_expira_em, whatsapp_ia_receptiva_ativa, meta_phone_number_id, meta_access_token, wpp_auto_pedido_confirmado, wpp_auto_pesagem_concluida, wpp_auto_status_separacao, wpp_auto_pronto_retirada, wpp_auto_despacho_rastreio, wpp_auto_pedido_entregue, wpp_auto_recibo_venda, wpp_auto_comprovante_fiado'
           )
           .eq('id', params.lojaId)
           .maybeSingle();

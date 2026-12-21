@@ -119,75 +119,19 @@ serve(async (req: Request) => {
       ? `${supabaseUrl.replace(/\/+$/, "")}/functions/v1/hubi-webhook-mp`
       : undefined;
 
-    // Tenta criar Pix dinâmico direto (/v1/payments) para exibir QR Code no modal sem sair da tela
-    const emailPagador =
-      loja.email && String(loja.email).includes("@")
-        ? String(loja.email).trim()
-        : `fiscal_${loja.id.slice(0, 8)}@rubi.ia.br`;
-
-    const pixPayload: Record<string, unknown> = {
-      transaction_amount: valorLimpo,
-      description: `Rubi - Recarga Carteira Fiscal`,
-      payment_method_id: "pix",
-      external_reference: externalReference,
-      metadata: {
-        tipo_cobranca: "fiscal_wallet",
-        loja_id: loja.id,
-        transacao_id: transacaoCriada.id,
-      },
-      payer: {
-        email: emailPagador,
-        first_name: String(loja.nome_fantasia || "Lojista").slice(0, 40),
-      },
-      ...(notificationUrl ? { notification_url: notificationUrl } : {}),
-    };
-
-    const mpPixRes = await fetch("https://api.mercadopago.com/v1/payments", {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${tokenFinal}`,
-        "X-Idempotency-Key": `fiscal-${transacaoCriada.id}`,
-      },
-      body: JSON.stringify(pixPayload),
-    });
-
-    const pixData = await mpPixRes.json().catch(() => ({}));
-    const qrCode = pixData?.point_of_interaction?.transaction_data?.qr_code || null;
-    const qrCodeBase64 =
-      pixData?.point_of_interaction?.transaction_data?.qr_code_base64 || null;
-    const ticketUrl =
-      pixData?.point_of_interaction?.transaction_data?.ticket_url || null;
-
-    if (mpPixRes.ok && pixData?.id && (qrCode || qrCodeBase64)) {
-      await supabaseAdmin
-        .from("loja_fiscal_transacoes")
-        .update({ mp_payment_id: String(pixData.id) })
-        .eq("id", transacaoCriada.id);
-
-      return new Response(
-        JSON.stringify({
-          sucesso: true,
-          transacao_id: transacaoCriada.id,
-          mp_payment_id: String(pixData.id),
-          qr_code: qrCode,
-          qr_code_base64: qrCodeBase64,
-          ticket_url: ticketUrl,
-          modo: configMp.mpAmbiente,
-          valor: valorLimpo,
-          external_reference: externalReference,
-        }),
-        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
-
-    // Fallback seguro: Checkout Pro preference caso /v1/payments Pix não retorne QR Code no ambiente atual
+    // Cria preferência oficial do Mercado Pago Checkout Pro (redirecionamento direto, sem QR intermediário)
     const appUrlPadrao = configMp.urlPublicaSistema || "https://rubi.ia.br";
     const backUrlBase = String(body?.back_url || `${appUrlPadrao}/config?tab=fiscal`)
       .trim()
       .replace(/\/+$/, "");
+    const separadorQuery = backUrlBase.includes("?") ? "&" : "?";
 
-    const prefPayload = {
+    const emailPagador =
+      loja.email && String(loja.email).includes("@")
+        ? String(loja.email).trim()
+        : undefined;
+
+    const prefPayload: Record<string, unknown> = {
       items: [
         {
           title: "Rubi - Recarga Carteira Fiscal",
@@ -202,10 +146,11 @@ serve(async (req: Request) => {
         loja_id: loja.id,
         transacao_id: transacaoCriada.id,
       },
+      ...(emailPagador ? { payer: { email: emailPagador } } : {}),
       back_urls: {
-        success: `${backUrlBase}&status=aprovado&transacao_id=${transacaoCriada.id}`,
-        failure: `${backUrlBase}&status=falha&transacao_id=${transacaoCriada.id}`,
-        pending: `${backUrlBase}&status=pendente&transacao_id=${transacaoCriada.id}`,
+        success: `${backUrlBase}${separadorQuery}status=aprovado&transacao_id=${transacaoCriada.id}`,
+        failure: `${backUrlBase}${separadorQuery}status=falha&transacao_id=${transacaoCriada.id}`,
+        pending: `${backUrlBase}${separadorQuery}status=pendente&transacao_id=${transacaoCriada.id}`,
       },
       auto_return: "approved",
       ...(notificationUrl ? { notification_url: notificationUrl } : {}),
@@ -226,8 +171,7 @@ serve(async (req: Request) => {
         JSON.stringify({
           error:
             prefData?.message ||
-            pixData?.message ||
-            "Falha ao gerar cobrança Pix no Mercado Pago.",
+            "Falha ao gerar o link de pagamento no Mercado Pago.",
         }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );

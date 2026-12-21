@@ -413,14 +413,7 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
         </div>
       )}
 
-      {/* Painel de Controle de Disparos Automáticos */}
-      <PainelGatilhosWhatsapp
-        loja={loja}
-        autoAtivoGeral={autoAtivo}
-        aoAtualizarLoja={aoAtualizarLoja}
-      />
-
-      {/* CARTEIRA PRÉ-PAGA E EXTRATO: Sempre visíveis quando a loja não usa API própria da Meta */}
+      {/* CARTEIRA PRÉ-PAGA E EXTRATO: Exibidos logo no topo quando a conexão própria da Meta não está ativa */}
       {!temMetaPropria && (
         <>
           {/* Cards de Métricas da Carteira */}
@@ -463,7 +456,7 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
                 }`}
               >
                 <PlusCircle size={15} />
-                Recarregar via Pix
+                Recarregar via Mercado Pago
               </button>
             </div>
 
@@ -691,6 +684,13 @@ export const CardCarteiraWhatsapp: React.FC<CardCarteiraWhatsappProps> = ({
       </div>
         </>
       )}
+
+      {/* Painel de Controle de Disparos Automáticos */}
+      <PainelGatilhosWhatsapp
+        loja={loja}
+        autoAtivoGeral={autoAtivo}
+        aoAtualizarLoja={aoAtualizarLoja}
+      />
 
       {/* Modal de Recarga via Pix (apenas sem Meta própria) */}
       {!temMetaPropria && (
