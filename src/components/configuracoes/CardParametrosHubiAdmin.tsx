@@ -35,6 +35,7 @@ import { supabase } from '../../lib/supabase';
 import { configuracoesPlataformaService } from '../../services/configuracoesPlataformaService';
 import { testarConexaoMeta, salvarConfiguracoesWhatsApp } from '../../services/whatsappIaService';
 import { ConfiguracoesPlataformaHubi, CredenciaisPrivadasPlataforma } from '../../types';
+import { CardConfigFiscalSuperAdmin } from '../fiscal/CardConfigFiscalSuperAdmin';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useFeedbackModal } from '../../contexts/FeedbackContext';
@@ -2291,6 +2292,8 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
           </div>
         </div>
       </form>
+
+      {ehSuperAdmin && <CardConfigFiscalSuperAdmin />}
     </div>
   );
 };
