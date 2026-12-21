@@ -6098,6 +6098,17 @@ export const PedidosLista: React.FC = () => {
           setPedidoReceberModal(null);
           setConcluirAposReceber(false);
           if (pedidoAtualizado) {
+            // Atualização imediata em memória na lista de /orders (sem esperar refetch completo)
+            setPedidos((prev) => {
+              const atualizados = prev.map((p) =>
+                p.id === pedidoAtualizado.id ? { ...p, ...pedidoAtualizado } : p
+              );
+              pedidosRef.current = atualizados;
+              return atualizados;
+            });
+            if (pedidoSelecionado?.id === pedidoAtualizado.id) {
+              setPedidoSelecionado((prev) => (prev ? { ...prev, ...pedidoAtualizado } : pedidoAtualizado));
+            }
             if (pedidoAtualizado.status === 'pendente') {
               let peAtual = (pedidoAtualizado as any).pedido_entregas || pedidoAtualizado.pedido_entrega || null;
               if (!peAtual) {
@@ -6115,26 +6126,10 @@ export const PedidosLista: React.FC = () => {
                 ? resolverStatusPosPagamentoRetirada(loja)
                 : 'aguardando_envio';
               await atualizarStatus(pedidoAtualizado.id, proxStatus);
-            } else if (
-              loja?.id &&
-              STATUS_QUE_BAIXAM_ESTOQUE.includes(pedidoAtualizado.status) &&
-              pedidoAtualizado.estoque_baixado !== true
-            ) {
-              const resBaixa = await EstoquePedidoService.baixarEstoquePedido({
-                pedidoId: pedidoAtualizado.id,
-                lojaId: loja.id,
-                usuarioId: usuario?.id || null,
-                itens: pedidoAtualizado.itens || pedidoAtualizado.itens_pedido
-              });
-              if (resBaixa.estoqueBaixado) {
-                pedidoAtualizado.estoque_baixado = true;
-              }
-            }
-            if (pedidoSelecionado?.id === pedidoAtualizado.id) {
-              setPedidoSelecionado(pedidoAtualizado);
             }
           }
-          carregarPedidos();
+          // Refresh completo silencioso em segundo plano (sem ativar spinner global na tabela)
+          void carregarPedidos(false, true);
         }}
       />
 

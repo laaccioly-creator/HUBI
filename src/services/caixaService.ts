@@ -541,12 +541,16 @@ export const caixaService = {
     usuarioId?: string;
     terminalId?: string;
     dataPagamentoIso?: string;
+    sessaoAtiva?: SessaoCaixa | null;
   }): Promise<MovimentacaoCaixa[]> {
     const { lojaId, pedido, pagamentos, usuarioId, terminalId, dataPagamentoIso } = params;
 
-    // Localiza a sessão aberta (pelo terminal específico ou qualquer sessão ativa da loja)
-    let sessaoAtiva: SessaoCaixa | null = null;
-    if (terminalId) {
+    // Localiza a sessão aberta (reaproveita sessão fornecida se válida ou consulta no banco)
+    let sessaoAtiva: SessaoCaixa | null =
+      params.sessaoAtiva && params.sessaoAtiva.status === 'ABERTO' && params.sessaoAtiva.loja_id === lojaId
+        ? params.sessaoAtiva
+        : null;
+    if (!sessaoAtiva && terminalId) {
       sessaoAtiva = await this.obterSessaoAtiva(lojaId, terminalId);
     }
     if (!sessaoAtiva) {
@@ -558,65 +562,106 @@ export const caixaService = {
       return [];
     }
 
-    // 1. Evitar duplicação: verifica se já existem movimentações registradas para este pedido nesta sessão
-    if (pedido.id) {
-      const { data: movsExistentes } = await supabase
-        .from('movimentacoes_caixa')
-        .select('id')
-        .eq('sessao_caixa_id', sessaoAtiva.id)
-        .eq('pedido_id', pedido.id);
+    // 1. Validar sessão aberta e evitar duplicação em paralelo
+    const [sessaoCheckRes, movsExistentesRes] = await Promise.all([
+      supabase
+        .from('sessoes_caixa')
+        .select('id, status')
+        .eq('loja_id', lojaId)
+        .eq('id', sessaoAtiva.id)
+        .eq('status', 'ABERTO')
+        .maybeSingle(),
+      pedido.id
+        ? supabase
+            .from('movimentacoes_caixa')
+            .select('id')
+            .eq('sessao_caixa_id', sessaoAtiva.id)
+            .eq('pedido_id', pedido.id)
+            .limit(1)
+        : Promise.resolve({ data: null, error: null })
+    ]);
 
-      if (movsExistentes && movsExistentes.length > 0) {
-        return [];
-      }
+    if (sessaoCheckRes.error) {
+      throw new Error('Não foi possível validar o status do caixa para esta movimentação.');
+    }
+    if (!sessaoCheckRes.data) {
+      throw new Error('Caixa Fechado: A sessão informada não está aberta para registrar movimentações.');
+    }
+    if (movsExistentesRes.data && movsExistentesRes.data.length > 0) {
+      return [];
     }
 
     const usuarioEfetivoId = usuarioId || sessaoAtiva.aberto_por_usuario_id || '00000000-0000-0000-0000-000000000000';
     const numPedidoStr = pedido.numero_pedido ? `#${pedido.numero_pedido}` : pedido.id.slice(0, 8);
     const dataCriacaoIso = dataPagamentoIso || pedido.data_pagamento || obterDataOperacaoISO();
     const descOrigem = pedido.origem === 'catalogo_online' ? 'Catálogo' : 'Venda';
-    const movsCriadas: MovimentacaoCaixa[] = [];
+
+    const payloads: Array<{
+      loja_id: string;
+      sessao_caixa_id: string;
+      pedido_id: string | null;
+      tipo: 'VENDA';
+      metodo_pagamento: MetodoPagamentoCaixa;
+      valor: number;
+      descricao: string;
+      criado_por_usuario_id: string;
+      criado_em: string;
+    }> = [];
 
     // Se temos pagamentos divididos especificados
     if (pagamentos && pagamentos.length > 0) {
       for (const pag of pagamentos) {
         const val = Number(pag.valor);
-        if (val <= 0) continue;
+        if (isNaN(val) || val <= 0) continue;
         const metodo = this.mapearMetodoPagamento(pag.forma_nome || pag.forma_tipo);
-        const mov = await this.registrarMovimentacao({
-          lojaId,
-          sessaoId: sessaoAtiva.id,
+        payloads.push({
+          loja_id: lojaId,
+          sessao_caixa_id: sessaoAtiva.id,
+          pedido_id: pedido.id || null,
           tipo: 'VENDA',
-          metodoPagamento: metodo,
+          metodo_pagamento: metodo,
           valor: val,
           descricao: `${descOrigem} ${numPedidoStr} (${pag.forma_nome || metodo})`,
-          usuarioId: usuarioEfetivoId,
-          pedidoId: pedido.id,
-          criadoEm: dataCriacaoIso
+          criado_por_usuario_id: usuarioEfetivoId,
+          criado_em: dataCriacaoIso
         });
-        movsCriadas.push(mov);
       }
     } else {
       // Pagamento único usando o valor total pago do pedido
       const valTotal = Number(pedido.valor_pago || pedido.valor_total || 0);
-      if (valTotal > 0) {
+      if (!isNaN(valTotal) && valTotal > 0) {
         const metodo = this.mapearMetodoPagamento((pedido as any).forma_pagamento_padrao || (pedido as any).forma_pagamento || (pedido.origem === 'catalogo_online' ? 'CARTAO_CREDITO' : 'DINHEIRO'));
-        const mov = await this.registrarMovimentacao({
-          lojaId,
-          sessaoId: sessaoAtiva.id,
+        payloads.push({
+          loja_id: lojaId,
+          sessao_caixa_id: sessaoAtiva.id,
+          pedido_id: pedido.id || null,
           tipo: 'VENDA',
-          metodoPagamento: metodo,
+          metodo_pagamento: metodo,
           valor: valTotal,
           descricao: `${descOrigem} ${numPedidoStr}`,
-          usuarioId: usuarioEfetivoId,
-          pedidoId: pedido.id,
-          criadoEm: dataCriacaoIso
+          criado_por_usuario_id: usuarioEfetivoId,
+          criado_em: dataCriacaoIso
         });
-        movsCriadas.push(mov);
       }
     }
 
-    return movsCriadas;
+    if (payloads.length === 0) return [];
+
+    const { data, error } = await supabase
+      .from('movimentacoes_caixa')
+      .insert(payloads)
+      .select('*');
+
+    if (error) {
+      if (error.message?.includes('movimentacoes_caixa') || error.message?.includes('schema cache')) {
+        throw new Error(
+          'A tabela "movimentacoes_caixa" ainda não foi criada no banco de dados Supabase. Execute o script "scripts/sql_criar_modulo_sessoes_caixa.sql" no SQL Editor do Supabase.'
+        );
+      }
+      throw error;
+    }
+
+    return (data || []) as MovimentacaoCaixa[];
   },
 
   /**

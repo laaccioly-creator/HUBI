@@ -162,7 +162,7 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
   const [modalDefinirEnvioAberto, setModalDefinirEnvioAberto] = useState<boolean>(false);
   const [agendaPendenteGerenciaDb, setAgendaPendenteGerenciaDb] = useState<boolean>(false);
   const [modalCaixaFechadoAberto, setModalCaixaFechadoAberto] = useState<boolean>(false);
-  const { temCaixaAberto, recarregar: recarregarStatusCaixa } = useStatusCaixaAtivo();
+  const { temCaixaAberto, sessaoAtiva: sessaoCaixaAtiva, recarregar: recarregarStatusCaixa } = useStatusCaixaAtivo();
   const inputPrimeiroValorRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -789,12 +789,14 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
       }
     }
 
+    let sessaoCaixaEfetiva = sessaoCaixaAtiva;
     if (loja?.id && !temCaixaAberto) {
       const sessaoAtual = await caixaService.obterQualquerSessaoAtiva(loja.id);
       if (!sessaoAtual) {
         setModalCaixaFechadoAberto(true);
         return;
       }
+      sessaoCaixaEfetiva = sessaoAtual;
       void recarregarStatusCaixa();
     }
 
@@ -865,62 +867,60 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
         dataVencimentoCalculada = `${ano}-${mes}-${dia}`;
       }
 
-      // 1. Gravar pagamentos em lote na tabela pagamentos_pedido
-      const pagamentosParaDb = await Promise.all(linhasAtivas.map(async (linha) => {
-        let fpRealId = linha.forma_pagamento_id;
-        if (!fpRealId || !SyncService.isUuidValido(fpRealId) || String(fpRealId).startsWith('fp_')) {
-          fpRealId = await SyncService.resolverFormaPagamentoId(loja?.id || '', linha.forma_pagamento_id, linha.forma_tipo);
-        }
-        const fpRef = formasDisponiveis.find((f: FormaPagamento) => f.id === linha.forma_pagamento_id || f.tipo === linha.forma_tipo);
-        const taxaPerc = Number(fpRef?.taxa_percentual || 0);
-        const taxaValor = Number(((linha.valor * taxaPerc) / 100).toFixed(2));
-        const valorLiquido = Number((linha.valor - taxaValor).toFixed(2));
+      // Reaproveita pedido_entregas já carregado em memória quando disponível
+      const temRelacaoPeCarregada =
+        Array.isArray((pedido as any).pedido_entregas) || Boolean((pedido as any).pedido_entrega);
+      const rawPeMem = (pedido as any).pedido_entregas || (pedido as any).pedido_entrega;
+      const peMem = Array.isArray(rawPeMem) ? (rawPeMem[0] || null) : (rawPeMem || null);
 
-        const ehLinhaFiado = linha.forma_tipo === 'fiado' || (linha.forma_nome || '').toLowerCase().includes('fiado');
-        const ehLinhaCaderneta = linha.forma_tipo === 'caderneta' || (linha.forma_nome || '').toLowerCase().includes('caderneta');
-
-        return {
-          loja_id: loja?.id,
-          pedido_id: pedido.id,
-          forma_pagamento_id: fpRealId,
-          valor: linha.valor,
-          parcelas: linha.parcelas || 1,
-          valor_taxa: taxaValor,
-          valor_liquido: valorLiquido,
-          data_pagamento: (ehLinhaFiado || ehLinhaCaderneta) ? null : dataIso,
-          eh_pagamento_fiado: ehLinhaFiado,
-          eh_pagamento_caderneta: ehLinhaCaderneta
-        };
-      }));
-
-      const { data: pagsInseridos, error: erroPag } = await supabase
-        .from('pagamentos_pedido')
-        .insert(pagamentosParaDb)
-        .select('id, eh_pagamento_caderneta, valor');
-
-      if (erroPag) throw erroPag;
-
-      // Se for Caderneta, lança no livro razão e incrementa saldo devedor do cliente em background
-      if (pedido.cliente_id && loja?.id && pagsInseridos) {
-        const pagsCaderneta = pagsInseridos.filter((p: any) => p.eh_pagamento_caderneta);
-        for (const pCad of pagsCaderneta) {
-          try {
-            await CadernetaService.registrarCompraCaderneta({
-              lojaId: loja.id,
-              clienteId: pedido.cliente_id,
-              pedidoId: pedido.id,
-              pagamentoPedidoId: pCad.id,
-              valor: Number(pCad.valor || 0),
-              usuarioId: usuario?.id,
-              numeroPedido: pedido.numero_pedido
-            });
-          } catch (errCad) {
-            console.error('Erro ao registrar lançamento de caderneta:', errCad);
+      const prepararPagamentosPromise = Promise.all(
+        linhasAtivas.map(async (linha) => {
+          let fpRealId = linha.forma_pagamento_id;
+          if (!fpRealId || !SyncService.isUuidValido(fpRealId) || String(fpRealId).startsWith('fp_')) {
+            fpRealId = await SyncService.resolverFormaPagamentoId(loja?.id || '', linha.forma_pagamento_id, linha.forma_tipo);
           }
-        }
-      }
+          const fpRef = formasDisponiveis.find((f: FormaPagamento) => f.id === linha.forma_pagamento_id || f.tipo === linha.forma_tipo);
+          const taxaPerc = Number(fpRef?.taxa_percentual || 0);
+          const taxaValor = Number(((linha.valor * taxaPerc) / 100).toFixed(2));
+          const valorLiquido = Number((linha.valor - taxaValor).toFixed(2));
 
-      // 2. Atualizar status e valores do pedido
+          const ehLinhaFiado = linha.forma_tipo === 'fiado' || (linha.forma_nome || '').toLowerCase().includes('fiado');
+          const ehLinhaCaderneta = linha.forma_tipo === 'caderneta' || (linha.forma_nome || '').toLowerCase().includes('caderneta');
+
+          return {
+            loja_id: loja?.id,
+            pedido_id: pedido.id,
+            forma_pagamento_id: fpRealId,
+            valor: linha.valor,
+            parcelas: linha.parcelas || 1,
+            valor_taxa: taxaValor,
+            valor_liquido: valorLiquido,
+            data_pagamento: (ehLinhaFiado || ehLinhaCaderneta) ? null : dataIso,
+            eh_pagamento_fiado: ehLinhaFiado,
+            eh_pagamento_caderneta: ehLinhaCaderneta
+          };
+        })
+      );
+
+      const buscarPeSeNecessarioPromise = temRelacaoPeCarregada
+        ? Promise.resolve(peMem)
+        : Promise.resolve(
+            supabase
+              .from('pedido_entregas')
+              .select('id, pedido_id, tipo_atendimento, provedor, transportadora_nome, status_envio, valor_frete')
+              .eq('pedido_id', pedido.id)
+              .limit(1)
+              .maybeSingle()
+          )
+            .then(({ data }) => data || null)
+            .catch(() => null);
+
+      const [pagamentosParaDb, peEfetivo] = await Promise.all([
+        prepararPagamentosPromise,
+        buscarPeSeNecessarioPromise
+      ]);
+
+      // Monta atualização de status e valores do pedido
       const payloadUpdate: any = {
         status_pagamento: novoStatusPagamento,
         valor_pago: novoValorPago,
@@ -939,24 +939,6 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
       if (temFiado && dataVencimentoCalculada) {
         payloadUpdate.data_vencimento_fiado = dataVencimentoCalculada;
       }
-
-      // Consulta explícita em pedido_entregas antes de decidir a transição pós-pagamento
-      let peBanco: any = null;
-      try {
-        const { data: peRow } = await supabase
-          .from('pedido_entregas')
-          .select('id, pedido_id, tipo_atendimento, provedor, transportadora_nome, status_envio, valor_frete')
-          .eq('pedido_id', pedido.id)
-          .limit(1)
-          .maybeSingle();
-        peBanco = peRow || null;
-      } catch {
-        peBanco = null;
-      }
-
-      const rawPeMem = (pedido as any).pedido_entregas || (pedido as any).pedido_entrega;
-      const peMem = Array.isArray(rawPeMem) ? (rawPeMem[0] || null) : (rawPeMem || null);
-      const peEfetivo = peBanco || peMem;
 
       // Se o pedido estava pendente e teve pagamento registrado (ou se foi quitado), transiciona automaticamente
       const ehExclusivoServico = ehPedidoExclusivoServico(pedido.itens || pedido.itens_pedido);
@@ -999,41 +981,75 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
       }
 
       const lojaIdEfetivo = loja?.id || pedido.loja_id;
-      const { data: pedUpd, error: erroUpd } = await supabase
-        .from('pedidos')
-        .update(payloadUpdate)
-        .eq('id', pedido.id)
-        .eq('loja_id', lojaIdEfetivo)
-        .select(`
-          *,
-          cliente:clientes(*),
-          vendedor:usuarios_loja!pedidos_vendedor_id_fkey(*),
-          itens:itens_pedido(*, produto:produtos(tipo_item)),
-          pagamentos:pagamentos_pedido(*),
-          pedido_entregas(*)
-        `)
-        .single();
 
-      if (erroUpd) throw erroUpd;
+      // 1 e 2. Grava pagamentos_pedido e atualiza pedidos em paralelo (select enxuto sem JOINs pesados)
+      const [resInsertPag, resUpdatePed] = await Promise.all([
+        supabase
+          .from('pagamentos_pedido')
+          .insert(pagamentosParaDb)
+          .select('id, forma_pagamento_id, valor, parcelas, valor_taxa, valor_liquido, data_pagamento, eh_pagamento_fiado, eh_pagamento_caderneta'),
+        supabase
+          .from('pedidos')
+          .update(payloadUpdate)
+          .eq('id', pedido.id)
+          .eq('loja_id', lojaIdEfetivo)
+          .select('id, status, status_pagamento, valor_pago, saldo_devedor, fiado_quitado, data_pagamento, data_vencimento_fiado, estoque_baixado, atualizado_em, atualizado_por')
+          .single()
+      ]);
+
+      if (resInsertPag.error) throw resInsertPag.error;
+      if (resUpdatePed.error) throw resUpdatePed.error;
+
+      const pagsInseridos = resInsertPag.data || [];
+      const pedUpd = resUpdatePed.data;
 
       const statusEfetivo = String(pedUpd?.status || payloadUpdate.status || pedido.status || '');
-      if (lojaIdEfetivo && STATUS_QUE_BAIXAM_ESTOQUE.includes(statusEfetivo) && pedUpd?.estoque_baixado !== true) {
-        try {
-          const resBaixa = await EstoquePedidoService.baixarEstoquePedido({
-            pedidoId: pedido.id,
-            lojaId: lojaIdEfetivo,
-            usuarioId: usuario?.id || null,
-            itens: (pedUpd as any)?.itens || pedido.itens || pedido.itens_pedido
-          });
-          if (resBaixa.estoqueBaixado && pedUpd) {
-            (pedUpd as any).estoque_baixado = true;
-          }
-        } catch (errBaixaEst) {
-          console.warn('Aviso ao baixar estoque no recebimento do pedido:', errBaixaEst);
+      let estoqueBaixadoConfirmado = pedUpd?.estoque_baixado === true;
+
+      // 3 e 4. Operações financeiras/operacionais independentes executadas em paralelo
+      const tarefasFinanceirasSecundarias: Promise<unknown>[] = [];
+
+      // Caderneta: lança no livro razão e incrementa saldo devedor do cliente
+      if (pedido.cliente_id && loja?.id && pagsInseridos.length > 0) {
+        const pagsCaderneta = pagsInseridos.filter((p: any) => p.eh_pagamento_caderneta);
+        for (const pCad of pagsCaderneta) {
+          tarefasFinanceirasSecundarias.push(
+            CadernetaService.registrarCompraCaderneta({
+              lojaId: loja.id,
+              clienteId: pedido.cliente_id,
+              pedidoId: pedido.id,
+              pagamentoPedidoId: pCad.id,
+              valor: Number(pCad.valor || 0),
+              usuarioId: usuario?.id,
+              numeroPedido: pedido.numero_pedido
+            }).catch((errCad) => {
+              console.error('Erro ao registrar lançamento de caderneta:', errCad);
+            })
+          );
         }
       }
 
-      // 3. Atualizar saldo devedor do cliente e auditoria contábil
+      // Baixa de estoque (idempotente, aproveita itens em memória)
+      if (lojaIdEfetivo && STATUS_QUE_BAIXAM_ESTOQUE.includes(statusEfetivo) && pedUpd?.estoque_baixado !== true) {
+        tarefasFinanceirasSecundarias.push(
+          EstoquePedidoService.baixarEstoquePedido({
+            pedidoId: pedido.id,
+            lojaId: lojaIdEfetivo,
+            usuarioId: usuario?.id || null,
+            itens: pedido.itens || pedido.itens_pedido
+          })
+            .then((resBaixa) => {
+              if (resBaixa.estoqueBaixado) {
+                estoqueBaixadoConfirmado = true;
+              }
+            })
+            .catch((errBaixaEst) => {
+              console.warn('Aviso ao baixar estoque no recebimento do pedido:', errBaixaEst);
+            })
+        );
+      }
+
+      // Saldo devedor do cliente e auditoria contábil (Fiado)
       const totalAbatimentoFiado = linhasAtivas
         .filter(l => l.forma_tipo !== 'fiado' && l.forma_tipo !== 'caderneta')
         .reduce((acc, l) => acc + Number(l.valor || 0), 0);
@@ -1045,105 +1061,125 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
 
       // Caso A: Se recebeu/faturou em Fiado nesta operação -> DEBITA a conta do cliente e registra movimentação
       if (pedido.cliente_id && valorFiadoRecebimento > 0 && loja?.id) {
-        try {
-          const { data: clienteAtual } = await supabase
-            .from('clientes')
-            .select('saldo_devedor_fiado, limite_credito')
-            .eq('id', pedido.cliente_id)
-            .eq('loja_id', loja.id)
-            .single();
+        const clienteId = pedido.cliente_id;
+        const lojaIdCli = loja.id;
+        tarefasFinanceirasSecundarias.push(
+          (async () => {
+            try {
+              const { data: clienteAtual } = await supabase
+                .from('clientes')
+                .select('saldo_devedor_fiado, limite_credito')
+                .eq('id', clienteId)
+                .eq('loja_id', lojaIdCli)
+                .single();
 
-          const saldoAnterior = Number(clienteAtual?.saldo_devedor_fiado || 0);
-          const limiteAnterior = Number(clienteAtual?.limite_credito || 0);
-          const novoSaldo = Number((saldoAnterior + valorFiadoRecebimento).toFixed(2));
-          const novoLimite = Math.max(0, Number((limiteAnterior - valorFiadoRecebimento).toFixed(2)));
+              const saldoAnterior = Number(clienteAtual?.saldo_devedor_fiado || 0);
+              const limiteAnterior = Number(clienteAtual?.limite_credito || 0);
+              const novoSaldo = Number((saldoAnterior + valorFiadoRecebimento).toFixed(2));
+              const novoLimite = Math.max(0, Number((limiteAnterior - valorFiadoRecebimento).toFixed(2)));
 
-          await supabase
-            .from('clientes')
-            .update({
-              saldo_devedor_fiado: novoSaldo,
-              limite_credito: novoLimite
-            })
-            .eq('id', pedido.cliente_id)
-            .eq('loja_id', loja.id);
-
-          await supabase
-            .from('movimentacoes_saldo_cliente')
-            .insert([{
-              loja_id: loja.id,
-              cliente_id: pedido.cliente_id,
-              tipo: 'debito_venda',
-              valor: valorFiadoRecebimento,
-              saldo_anterior: saldoAnterior,
-              saldo_posterior: novoSaldo,
-              observacao: `Faturamento Fiado via Recebimento Pedido #${pedido.numero_pedido}`,
-              usuario_id: usuario?.id || null
-            }]);
-        } catch (errFiadoCli) {
-          console.error('Erro ao debitar saldo fiado do cliente:', errFiadoCli);
-        }
+              await Promise.all([
+                supabase
+                  .from('clientes')
+                  .update({
+                    saldo_devedor_fiado: novoSaldo,
+                    limite_credito: novoLimite
+                  })
+                  .eq('id', clienteId)
+                  .eq('loja_id', lojaIdCli),
+                supabase
+                  .from('movimentacoes_saldo_cliente')
+                  .insert([{
+                    loja_id: lojaIdCli,
+                    cliente_id: clienteId,
+                    tipo: 'debito_venda',
+                    valor: valorFiadoRecebimento,
+                    saldo_anterior: saldoAnterior,
+                    saldo_posterior: novoSaldo,
+                    observacao: `Faturamento Fiado via Recebimento Pedido #${pedido.numero_pedido}`,
+                    usuario_id: usuario?.id || null
+                  }])
+              ]);
+            } catch (errFiadoCli) {
+              console.error('Erro ao debitar saldo fiado do cliente:', errFiadoCli);
+            }
+          })()
+        );
       }
       // Caso B: Se for quitação com numerário real de um pedido que era originalmente fiado -> ABATE a dívida e devolve limite
       else if (pedido.cliente_id && totalAbatimentoFiado > 0 && ehVendaOriginalmenteFiado && !temFiado && loja?.id) {
-        try {
-          const { data: cliData } = await supabase
-            .from('clientes')
-            .select('saldo_devedor_fiado, limite_credito')
-            .eq('id', pedido.cliente_id)
-            .eq('loja_id', loja.id)
-            .single();
+        const clienteId = pedido.cliente_id;
+        const lojaIdCli = loja.id;
+        tarefasFinanceirasSecundarias.push(
+          (async () => {
+            try {
+              const { data: cliData } = await supabase
+                .from('clientes')
+                .select('saldo_devedor_fiado, limite_credito')
+                .eq('id', clienteId)
+                .eq('loja_id', lojaIdCli)
+                .single();
 
-          if (cliData) {
-            const debitoCli = Number(cliData.saldo_devedor_fiado || 0);
-            const novoDebitoCli = Math.max(0, Number((debitoCli - totalAbatimentoFiado).toFixed(2)));
-            const limiteAtual = Number(cliData.limite_credito || 0);
-            const novoLimite = Number((limiteAtual + totalAbatimentoFiado).toFixed(2));
+              if (cliData) {
+                const debitoCli = Number(cliData.saldo_devedor_fiado || 0);
+                const novoDebitoCli = Math.max(0, Number((debitoCli - totalAbatimentoFiado).toFixed(2)));
+                const limiteAtual = Number(cliData.limite_credito || 0);
+                const novoLimite = Number((limiteAtual + totalAbatimentoFiado).toFixed(2));
 
-            await supabase
-              .from('clientes')
-              .update({
-                saldo_devedor_fiado: novoDebitoCli,
-                limite_credito: novoLimite
-              })
-              .eq('id', pedido.cliente_id)
-              .eq('loja_id', loja.id);
-
-            await supabase
-              .from('movimentacoes_saldo_cliente')
-              .insert([{
-                loja_id: loja.id,
-                cliente_id: pedido.cliente_id,
-                tipo: 'credito_pagamento',
-                valor: totalAbatimentoFiado,
-                saldo_anterior: debitoCli,
-                saldo_posterior: novoDebitoCli,
-                observacao: `Quitação Fiado via Recebimento Pedido #${pedido.numero_pedido}`,
-                usuario_id: usuario?.id || null
-              }]);
-          }
-        } catch (cliErr) {
-          console.warn('Aviso ao abater fiado do cliente e devolver limite:', cliErr);
-        }
+                await Promise.all([
+                  supabase
+                    .from('clientes')
+                    .update({
+                      saldo_devedor_fiado: novoDebitoCli,
+                      limite_credito: novoLimite
+                    })
+                    .eq('id', clienteId)
+                    .eq('loja_id', lojaIdCli),
+                  supabase
+                    .from('movimentacoes_saldo_cliente')
+                    .insert([{
+                      loja_id: lojaIdCli,
+                      cliente_id: clienteId,
+                      tipo: 'credito_pagamento',
+                      valor: totalAbatimentoFiado,
+                      saldo_anterior: debitoCli,
+                      saldo_posterior: novoDebitoCli,
+                      observacao: `Quitação Fiado via Recebimento Pedido #${pedido.numero_pedido}`,
+                      usuario_id: usuario?.id || null
+                    }])
+                ]);
+              }
+            } catch (cliErr) {
+              console.warn('Aviso ao abater fiado do cliente e devolver limite:', cliErr);
+            }
+          })()
+        );
       }
 
-      // 4. Registrar na sessão de caixa ativa para formas reais (exclui fiado e caderneta)
+      // Registro na sessão de caixa ativa para formas reais (exclui fiado e caderneta)
       const pagamentosCaixa = linhasAtivas.filter(l => l.forma_tipo !== 'fiado' && l.forma_tipo !== 'caderneta' && Number(l.valor) > 0);
       if (loja?.id && pagamentosCaixa.length > 0) {
-        try {
-          await caixaService.registrarVendaPedido({
+        const pedidoParaCaixa = { ...pedido, ...pedUpd } as Pedido;
+        tarefasFinanceirasSecundarias.push(
+          caixaService.registrarVendaPedido({
             lojaId: loja.id,
-            pedido: pedUpd || pedido,
+            pedido: pedidoParaCaixa,
             pagamentos: pagamentosCaixa.map(l => ({
               forma_nome: l.forma_nome,
               forma_tipo: l.forma_tipo,
               valor: l.valor
             })),
             usuarioId: usuario?.id || '',
-            dataPagamentoIso: dataIso
-          });
-        } catch (errCaixa) {
-          console.warn('Aviso ao registrar recebimento no caixa:', errCaixa);
-        }
+            dataPagamentoIso: dataIso,
+            sessaoAtiva: sessaoCaixaEfetiva
+          }).catch((errCaixa) => {
+            console.warn('Aviso ao registrar recebimento no caixa:', errCaixa);
+          })
+        );
+      }
+
+      if (tarefasFinanceirasSecundarias.length > 0) {
+        await Promise.all(tarefasFinanceirasSecundarias);
       }
 
       // 5. Registrar evento financeiro de quitação/recebimento no histórico do pedido em background assíncrono
@@ -1178,7 +1214,26 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
       } catch {}
 
       audioService.playNewOrderSound();
-      const objAtualizado = (pedUpd as unknown as Pedido) || { ...pedido, ...payloadUpdate };
+
+      // Reconstrói o pedido atualizado em memória reaproveitando relações já carregadas
+      const pagamentosComForma = pagsInseridos.map((p: any) => {
+        const fpRef = formasDisponiveis.find((f: FormaPagamento) => f.id === p.forma_pagamento_id);
+        return {
+          ...p,
+          loja_id: lojaIdEfetivo,
+          pedido_id: pedido.id,
+          ...(fpRef ? { forma_pagamento: fpRef } : {})
+        };
+      });
+      const objAtualizado: Pedido = {
+        ...pedido,
+        ...payloadUpdate,
+        ...(pedUpd || {}),
+        estoque_baixado: estoqueBaixadoConfirmado,
+        pagamentos: [...(pedido.pagamentos || []), ...pagamentosComForma],
+        ...(peEfetivo ? { pedido_entrega: peEfetivo, pedido_entregas: [peEfetivo] } : {})
+      } as Pedido;
+
       setPedidoAtualizado(objAtualizado);
       setSucessoModal(true);
       onPagamentoConcluido(objAtualizado);
