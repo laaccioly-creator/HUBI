@@ -75,6 +75,13 @@ export const ModalEscolhaPagamento: React.FC<ModalEscolhaPagamentoProps> = ({
       return { permitido: true, motivo: '' };
     }
 
+    if (loja?.aceita_pagamento_na_entrega === false) {
+      return {
+        permitido: false,
+        motivo: 'Esta loja não aceita pagamento presencial na entrega.'
+      };
+    }
+
     const provedor = (pe?.provedor || (pedido as any)?.provedor_frete || '').toLowerCase();
     const transpNome = (pe?.transportadora_nome || pedido?.nome_transportadora || '').toLowerCase();
     const servicoCorreios = (pe?.servico_correios || pedido?.servico_correios || '').toLowerCase();

@@ -433,6 +433,7 @@ export interface Loja {
   valor_minimo_padrao_autoatacado?: number | null;
   serper_api_key?: string | null;
   retirada_loja_ativa?: boolean;
+  aceita_pagamento_na_entrega?: boolean;
   caderneta_ativa?: boolean;
   ciclo_padrao_caderneta?: CicloCaderneta | null;
   dia_vencimento_padrao_caderneta?: number;

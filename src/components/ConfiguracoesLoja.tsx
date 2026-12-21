@@ -285,6 +285,7 @@ const gerarSnapshotConfig = (dados: any) => {
     stripeSecretKey: (dados.stripeSecretKey || '').trim(),
     picpayToken: (dados.picpayToken || '').trim(),
     picpaySellerToken: (dados.picpaySellerToken || '').trim(),
+    aceitaPagamentoNaEntrega: dados.aceitaPagamentoNaEntrega !== false,
     pixAtivo: Boolean(dados.pixAtivo),
     pixChave: (dados.pixChave || '').trim(),
     pixOrientacoes: (dados.pixOrientacoes || '').trim(),
@@ -1103,6 +1104,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
   };
 
   // Meios Manuais / Presenciais
+  const [aceitaPagamentoNaEntrega, setAceitaPagamentoNaEntrega] = useState<boolean>(loja?.aceita_pagamento_na_entrega !== false);
   const [pixAtivo, setPixAtivo] = useState<boolean>(true);
   const [pixChave, setPixChave] = useState<string>('');
   const [pixOrientacoes, setPixOrientacoes] = useState<string>('');
@@ -1334,6 +1336,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
       setPicpaySellerToken(picpay.seller_token || '');
 
       // Pagamentos Manuais
+      setAceitaPagamentoNaEntrega(loja.aceita_pagamento_na_entrega !== false);
       setPixAtivo(pagManuais.pix_ativo ?? true);
       setPixChave(pagManuais.pix_chave || loja.whatsapp || '');
       setPixOrientacoes(pagManuais.pix_orientacoes || '');
@@ -1557,6 +1560,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
           stripeSecretKey: stripe.secret_key || '',
           picpayToken: picpay.token || '',
           picpaySellerToken: picpay.seller_token || '',
+          aceitaPagamentoNaEntrega: loja.aceita_pagamento_na_entrega !== false,
           pixAtivo: pagManuais.pix_ativo ?? true,
           pixChave: pagManuais.pix_chave || loja.whatsapp || '',
           pixOrientacoes: pagManuais.pix_orientacoes || '',
@@ -1844,6 +1848,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
           gemini_api_key: geminiApiKey.trim(),
           serper_api_key: serpApiKey.trim() || null,
           retirada_loja_ativa: Boolean(trabalhoComRetirada),
+          aceita_pagamento_na_entrega: Boolean(aceitaPagamentoNaEntrega),
           exigir_pesagem_previa_pagamento: Boolean(exigirPesagemPreviaPagamento),
           frete_gratis_ativo: Boolean(freteGratisAtivo),
           frete_gratis_valor_minimo: typeof freteGratisValorMinimo === 'number'
@@ -1904,6 +1909,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
               gemini_api_key: geminiApiKey.trim(),
               serper_api_key: serpApiKey.trim() || null,
               retirada_loja_ativa: Boolean(trabalhoComRetirada),
+              aceita_pagamento_na_entrega: Boolean(aceitaPagamentoNaEntrega),
               exigir_pesagem_previa_pagamento: Boolean(exigirPesagemPreviaPagamento),
               frete_gratis_ativo: Boolean(freteGratisAtivo),
               frete_gratis_valor_minimo: typeof freteGratisValorMinimo === 'number'
@@ -2087,6 +2093,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
         url_logo: urlLogo,
         gemini_api_key: geminiApiKey.trim() || null,
         serper_api_key: serpApiKey.trim() || null,
+        aceita_pagamento_na_entrega: Boolean(aceitaPagamentoNaEntrega),
         caderneta_ativa: Boolean(cadernetaAtiva),
         ciclo_padrao_caderneta: cicloPadraoCaderneta,
         dia_vencimento_padrao_caderneta: Number(diaVencimentoPadraoCaderneta || 10),
@@ -2306,6 +2313,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
       stripeSecretKey,
       picpayToken,
       picpaySellerToken,
+      aceitaPagamentoNaEntrega,
       pixAtivo,
       pixChave,
       pixOrientacoes,
@@ -2415,6 +2423,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
     stripeSecretKey,
     picpayToken,
     picpaySellerToken,
+    aceitaPagamentoNaEntrega,
     pixAtivo,
     pixChave,
     pixOrientacoes,
@@ -4000,6 +4009,20 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                   Meios de Pagamento Aceitos
                 </span>
                 <div className="space-y-2">
+                  <label className="flex items-start justify-between gap-3 p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200 cursor-pointer">
+                    <div>
+                      <span className="text-sm font-bold text-black block">Aceitar pagamento na entrega</span>
+                      <span className="text-xs text-slate-700 leading-snug block">
+                        Controla se Dinheiro, Cartão de Débito e Cartão de Crédito na maquininha aparecem para entregas no Catálogo Online.
+                      </span>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={aceitaPagamentoNaEntrega}
+                      onChange={(e) => setAceitaPagamentoNaEntrega(e.target.checked)}
+                      className="rounded text-emerald-600 focus:ring-emerald-500 mt-0.5 shrink-0"
+                    />
+                  </label>
                   <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-100 cursor-pointer">
                     <span className="text-sm font-bold text-black">Pix (Manual / Chave)</span>
                     <input
@@ -4019,7 +4042,12 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                     />
                   )}
                   <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-100 cursor-pointer">
-                    <span className="text-sm font-bold text-black">Dinheiro</span>
+                    <div>
+                      <span className="text-sm font-bold text-black block">Dinheiro</span>
+                      <span className="text-xs text-slate-600 block">
+                        {aceitaPagamentoNaEntrega ? 'Na entrega ou balcão' : 'No balcão (retirada/PDV)'}
+                      </span>
+                    </div>
                     <input
                       type="checkbox"
                       checked={dinheiroAtivo}
@@ -4028,7 +4056,12 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                     />
                   </label>
                   <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-100 cursor-pointer">
-                    <span className="text-sm font-bold text-black">Cartão de Débito</span>
+                    <div>
+                      <span className="text-sm font-bold text-black block">Cartão de Débito</span>
+                      <span className="text-xs text-slate-600 block">
+                        {aceitaPagamentoNaEntrega ? 'Na entrega ou balcão' : 'No balcão (retirada/PDV)'}
+                      </span>
+                    </div>
                     <input
                       type="checkbox"
                       checked={debitoAtivo}
@@ -4037,7 +4070,12 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                     />
                   </label>
                   <label className="flex items-center justify-between p-2.5 rounded-xl bg-slate-50 border border-slate-100 cursor-pointer">
-                    <span className="text-sm font-bold text-black">Cartão de Crédito</span>
+                    <div>
+                      <span className="text-sm font-bold text-black block">Cartão de Crédito</span>
+                      <span className="text-xs text-slate-600 block">
+                        {aceitaPagamentoNaEntrega ? 'Na entrega ou balcão' : 'No balcão (retirada/PDV)'}
+                      </span>
+                    </div>
                     <input
                       type="checkbox"
                       checked={creditoAtivo}
@@ -6781,6 +6819,28 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                 OPÇÕES DE PAGAMENTO (CATÁLOGO E PDV)
               </span>
 
+              {/* TOGGLE ACEITAR PAGAMENTO NA ENTREGA */}
+              <div className="p-4 sm:p-5 rounded-2xl bg-emerald-50/70 dark:bg-emerald-950/20 border border-emerald-200 dark:border-emerald-800/60 flex items-center justify-between gap-4 shadow-xs">
+                <div className="flex items-center gap-3">
+                  <Truck className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                  <div>
+                    <span className="font-bold text-base text-slate-900 dark:text-white block">Aceitar pagamento na entrega</span>
+                    <span className="text-sm text-slate-700 dark:text-slate-300 font-medium">
+                      Controla se Dinheiro, Cartão de Débito e Cartão de Crédito na maquininha aparecem para entregas no Catálogo Online. Quando desligado, pedidos de entrega aceitam apenas Pix, Mercado Pago ou Caderneta.
+                    </span>
+                  </div>
+                </div>
+                <label className="relative inline-flex items-center cursor-pointer shrink-0">
+                  <input
+                    type="checkbox"
+                    checked={aceitaPagamentoNaEntrega}
+                    onChange={(e) => setAceitaPagamentoNaEntrega(e.target.checked)}
+                    className="sr-only peer"
+                  />
+                  <div className="w-11 h-6 bg-slate-300 dark:bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-slate-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
+                </label>
+              </div>
+
               {/* PIX */}
               <div className="p-4 sm:p-5 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-3 shadow-xs">
                 <div className="flex items-center justify-between">
@@ -6827,7 +6887,9 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                   <DollarSign className="w-5 h-5 text-emerald-500" />
                   <div>
                     <span className="font-bold text-base text-slate-900 dark:text-white block">Dinheiro</span>
-                    <span className="text-sm text-slate-700 dark:text-slate-300 font-medium">Pagamento em espécie na entrega ou balcão</span>
+                    <span className="text-sm text-slate-700 dark:text-slate-300 font-medium">
+                      {aceitaPagamentoNaEntrega ? 'Pagamento em espécie na entrega ou balcão' : 'No balcão (retirada/PDV)'}
+                    </span>
                   </div>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer">
@@ -6847,7 +6909,9 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                   <CreditCard className="w-5 h-5 text-indigo-500" />
                   <div>
                     <span className="font-bold text-base text-slate-900 dark:text-white block">Cartão de Débito</span>
-                    <span className="text-sm text-slate-700 dark:text-slate-300 font-medium">Maquininha de cartão no local da entrega ou balcão</span>
+                    <span className="text-sm text-slate-700 dark:text-slate-300 font-medium">
+                      {aceitaPagamentoNaEntrega ? 'Maquininha de cartão no local da entrega ou balcão' : 'No balcão (retirada/PDV)'}
+                    </span>
                   </div>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer">
@@ -6867,7 +6931,9 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                   <CreditCard className="w-5 h-5 text-amber-500" />
                   <div>
                     <span className="font-bold text-base text-slate-900 dark:text-white block">Cartão de Crédito</span>
-                    <span className="text-sm text-slate-700 dark:text-slate-300 font-medium">Parcelamento ou à vista na maquininha</span>
+                    <span className="text-sm text-slate-700 dark:text-slate-300 font-medium">
+                      {aceitaPagamentoNaEntrega ? 'Parcelamento ou à vista na maquininha (na entrega ou balcão)' : 'No balcão (retirada/PDV)'}
+                    </span>
                   </div>
                 </div>
                 <label className="relative inline-flex items-center cursor-pointer">

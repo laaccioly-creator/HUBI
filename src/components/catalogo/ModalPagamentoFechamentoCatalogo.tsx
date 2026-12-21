@@ -468,8 +468,9 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
 
   // Pagamento presencial (dinheiro/cartão na entrega) é permitido exclusivamente se NÃO for liquidação de caderneta e:
   // 1) For retirada na loja (balcão); ou
-  // 2) For entrega própria da loja (NÃO terceirizada por Uber/Correios/Jadlog/Melhor Envio)
-  const presencialPermitido = !ehModoCaderneta && (ehRetirada || (!ehFreteTerceirizado && ehEnvio));
+  // 2) For entrega própria da loja (NÃO terceirizada por Uber/Correios/Jadlog/Melhor Envio) com pagamento na entrega habilitado na loja
+  const aceitaPagamentoNaEntrega = loja?.aceita_pagamento_na_entrega !== false;
+  const presencialPermitido = !ehModoCaderneta && (ehRetirada || (!ehFreteTerceirizado && ehEnvio && aceitaPagamentoNaEntrega));
 
   const limiteDisponivelCaderneta = useMemo(() => {
     if (!clientePedidoMemo) return 0;
@@ -1009,7 +1010,11 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
     }
 
     if (!presencialPermitido && linhasAtivas.some(l => l.forma_tipo === 'dinheiro' || l.forma_tipo === 'cartao_debito' || l.forma_tipo === 'cartao_credito')) {
-      setErroMsg('Para entregas terceirizadas (Uber Direct, Correios, etc.), os meios presenciais na entrega não estão disponíveis. Selecione um meio digital.');
+      setErroMsg(
+        !aceitaPagamentoNaEntrega && ehEnvio && !ehFreteTerceirizado
+          ? 'Esta loja não aceita pagamento presencial na entrega. Selecione Pix ou Mercado Pago.'
+          : 'Para entregas terceirizadas (Uber Direct, Correios, etc.), os meios presenciais na entrega não estão disponíveis. Selecione um meio digital.'
+      );
       return;
     }
 
