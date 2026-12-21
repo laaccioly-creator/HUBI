@@ -1,5 +1,5 @@
-import React, { useState } from 'react';
-import { ChevronDown, ChevronUp, FileText, Loader2, Sparkles } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { ChevronDown, ChevronUp, FileText, Loader2 } from 'lucide-react';
 import { useTheme } from '../../contexts/ThemeContext';
 import { fiscalAiService } from '../../services/fiscal/fiscalAiService';
 import { DadosFiscaisProdutoForm } from '../../services/fiscal/fiscalTypes';
@@ -15,6 +15,8 @@ interface SecaoFiscalProdutoProps {
   onChange: (novos: DadosFiscaisProdutoForm) => void;
   isDark?: boolean;
 }
+
+const DEBOUNCE_SUGESTAO_MS = 700;
 
 const OPCOES_ORIGEM = [
   { valor: 0, label: '0 - Nacional (exceto códigos 3, 4, 5 e 8)' },
@@ -54,48 +56,116 @@ export const SecaoFiscalProduto: React.FC<SecaoFiscalProdutoProps> = ({
   const [consultandoIa, setConsultandoIa] = useState(false);
   const [feedback, setFeedback] = useState<{ tipo: 'ok' | 'erro'; texto: string } | null>(null);
 
+  const editadoManualmenteRef = useRef(false);
+  const emConsultaRef = useRef(false);
+  const ultimaChaveConsultadaRef = useRef('');
+  const dadosRef = useRef(dados);
+  const onChangeRef = useRef(onChange);
+
+  useEffect(() => {
+    dadosRef.current = dados;
+  }, [dados]);
+
+  useEffect(() => {
+    onChangeRef.current = onChange;
+  }, [onChange]);
+
   const atualizarCampo = <K extends keyof DadosFiscaisProdutoForm>(
     campo: K,
     valor: DadosFiscaisProdutoForm[K]
   ) => {
+    editadoManualmenteRef.current = true;
     onChange({ ...dados, [campo]: valor });
   };
 
-  const handlePreencherComIa = async () => {
-    setFeedback(null);
-    setConsultandoIa(true);
-    try {
-      const sugestao = await fiscalAiService.sugerirDadosFiscaisProduto({
-        lojaId,
-        nome: nomeProduto,
-        descricao: descricaoProduto,
-        categoriaNome,
-        codigoBarras,
-        unidadeMedida,
-      });
-
-      onChange({
-        ncm: sugestao.ncm || dados.ncm,
-        cest: sugestao.cest,
-        origem_mercadoria: sugestao.origem_mercadoria,
-        cfop_padrao: sugestao.cfop_padrao,
-        csosn_padrao: sugestao.csosn_padrao,
-        unidade_tributavel: sugestao.unidade_tributavel,
-      });
-
-      setFeedback({ tipo: 'ok', texto: sugestao.justificativa });
-    } catch (err) {
-      setFeedback({
-        tipo: 'erro',
-        texto:
-          err instanceof Error
-            ? err.message
-            : 'Não foi possível preencher os dados fiscais com IA.',
-      });
-    } finally {
-      setConsultandoIa(false);
+  // Disparo automático com debounce quando o NCM está vazio (sem sobrescrever edição manual)
+  useEffect(() => {
+    const nomeLimpo = (nomeProduto || '').trim();
+    const ncmAtual = (dados.ncm || '').trim();
+    if (editadoManualmenteRef.current || ncmAtual || nomeLimpo.length < 3) {
+      return;
     }
-  };
+
+    const chave = `${nomeLimpo.toLowerCase()}|${(categoriaNome || '').trim().toLowerCase()}`;
+    if (chave === ultimaChaveConsultadaRef.current || emConsultaRef.current) {
+      return;
+    }
+
+    let cancelado = false;
+    const timer = window.setTimeout(async () => {
+      if (
+        cancelado ||
+        editadoManualmenteRef.current ||
+        (dadosRef.current.ncm || '').trim() ||
+        emConsultaRef.current
+      ) {
+        return;
+      }
+
+      emConsultaRef.current = true;
+      ultimaChaveConsultadaRef.current = chave;
+      setConsultandoIa(true);
+      setFeedback(null);
+
+      try {
+        const sugestao = await fiscalAiService.sugerirDadosFiscaisProduto({
+          lojaId,
+          nome: nomeLimpo,
+          descricao: descricaoProduto,
+          categoriaNome,
+          codigoBarras,
+          unidadeMedida,
+        });
+
+        if (
+          cancelado ||
+          editadoManualmenteRef.current ||
+          (dadosRef.current.ncm || '').trim()
+        ) {
+          return;
+        }
+
+        onChangeRef.current({
+          ncm: sugestao.ncm || dadosRef.current.ncm,
+          cest: sugestao.cest,
+          origem_mercadoria: sugestao.origem_mercadoria,
+          cfop_padrao: sugestao.cfop_padrao,
+          csosn_padrao: sugestao.csosn_padrao,
+          unidade_tributavel: sugestao.unidade_tributavel,
+        });
+
+        setFeedback({ tipo: 'ok', texto: sugestao.justificativa });
+      } catch (err) {
+        if (!cancelado) {
+          setFeedback({
+            tipo: 'erro',
+            texto:
+              err instanceof Error
+                ? err.message
+                : 'Não foi possível sugerir os dados fiscais automaticamente.',
+          });
+        }
+      } finally {
+        emConsultaRef.current = false;
+        if (!cancelado) {
+          setConsultandoIa(false);
+        }
+      }
+    }, DEBOUNCE_SUGESTAO_MS);
+
+    return () => {
+      cancelado = true;
+      window.clearTimeout(timer);
+    };
+  }, [
+    lojaId,
+    nomeProduto,
+    categoriaNome,
+    descricaoProduto,
+    codigoBarras,
+    unidadeMedida,
+    dados.ncm,
+  ]);
 
   const inputClass = `w-full rounded-xl px-3 py-2 text-xs font-medium border outline-none transition ${
     isDark
@@ -122,16 +192,22 @@ export const SecaoFiscalProduto: React.FC<SecaoFiscalProdutoProps> = ({
       >
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-xl bg-emerald-500/15 text-emerald-500 flex items-center justify-center shrink-0">
-            <FileText className="w-4 h-4" />
+            {consultandoIa ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : (
+              <FileText className="w-4 h-4" />
+            )}
           </div>
           <div className="min-w-0">
             <span className={`block text-xs font-black ${isDark ? 'text-white' : 'text-slate-900'}`}>
               Dados Fiscais (NFC-e / NF-e)
             </span>
             <span className={`block text-[11px] truncate ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-              {dados.ncm
+              {consultandoIa
+                ? 'Sugerindo dados fiscais...'
+                : dados.ncm
                 ? `NCM ${dados.ncm} • CFOP ${dados.cfop_padrao || '5102'} • CSOSN ${dados.csosn_padrao || '102'}`
-                : 'Opcional — preencha manualmente ou em 1 clique com IA'}
+                : 'Preenchimento automático com IA ao informar nome/categoria'}
             </span>
           </div>
         </div>
@@ -146,21 +222,14 @@ export const SecaoFiscalProduto: React.FC<SecaoFiscalProdutoProps> = ({
         <div className="px-4 pb-4 pt-2 border-t border-slate-200/80 dark:border-slate-800 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <p className={`text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-              Campos usados na emissão de NFC-e e NF-e quando o Módulo Fiscal estiver ativo.
+              Campos preenchidos automaticamente pela IA para revisão antes de salvar.
             </p>
-            <button
-              type="button"
-              disabled={consultandoIa}
-              onClick={handlePreencherComIa}
-              className="px-3 py-1.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
-            >
-              {consultandoIa ? (
+            {consultandoIa && (
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-bold text-emerald-600 dark:text-emerald-400">
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Sparkles className="w-3.5 h-3.5" />
-              )}
-              <span>{consultandoIa ? 'Classificando...' : 'Preencher com IA'}</span>
-            </button>
+                <span>Sugerindo dados fiscais...</span>
+              </span>
+            )}
           </div>
 
           {feedback && (
