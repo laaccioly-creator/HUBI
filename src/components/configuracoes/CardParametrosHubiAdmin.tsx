@@ -272,10 +272,21 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
     }
   }, [precisaCapturarSnapshotPriv, snapshotPrivAtual]);
 
+  useEffect(() => {
+    if (!snapshotPubInicial) {
+      setSnapshotPubInicial(snapshotPubAtual);
+    }
+  }, [snapshotPubInicial, snapshotPubAtual]);
+
+  useEffect(() => {
+    if (ehSuperAdmin && !snapshotPrivInicial) {
+      setSnapshotPrivInicial(snapshotPrivAtual);
+    }
+  }, [ehSuperAdmin, snapshotPrivInicial, snapshotPrivAtual]);
+
   const isDirty = Boolean(
-    snapshotPubInicial &&
-      (snapshotPubAtual !== snapshotPubInicial ||
-        (ehSuperAdmin && snapshotPrivInicial && snapshotPrivAtual !== snapshotPrivInicial))
+    (snapshotPubInicial && snapshotPubAtual !== snapshotPubInicial) ||
+      (ehSuperAdmin && snapshotPrivInicial && snapshotPrivAtual !== snapshotPrivInicial)
   );
 
   // URLs dos Webhooks dinamicamente montadas com o host do Supabase
@@ -398,7 +409,17 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
         aplicarParametrosNoFormulario(parametrosGlobais);
       }
       void carregarCredenciaisPrivadas();
-      return;
+      const { data: { subscription } } = supabase.auth.onAuthStateChange((event, novaSessao) => {
+        if (
+          novaSessao?.user &&
+          (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION')
+        ) {
+          void carregarCredenciaisPrivadas();
+        }
+      });
+      return () => {
+        subscription.unsubscribe();
+      };
     }
 
     void carregarParametros();
@@ -641,9 +662,9 @@ export const CardParametrosHubiAdmin: React.FC<CardParametrosHubiAdminProps> = (
           <button
             type="submit"
             form="form-parametros-globais-hubi"
-            disabled={!isDirty || salvando || origemAtual !== 'banco'}
+            disabled={!isDirty || salvando}
             className={`px-4 py-2 rounded-lg flex items-center justify-center gap-2 transition text-xs font-bold border ${
-              !isDirty || salvando || origemAtual !== 'banco'
+              !isDirty || salvando
                 ? 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
                 : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400 cursor-pointer shadow-sm'
             }`}

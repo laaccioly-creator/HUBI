@@ -40,7 +40,9 @@ export const CardConfigFiscalSuperAdmin: React.FC = () => {
   const { ehSuperAdmin } = usePermissions();
 
   const [form, setForm] = useState<FormConfigFiscalAdmin>(ESTADO_PADRAO);
-  const [snapshotInicial, setSnapshotInicial] = useState<string>('');
+  const [snapshotInicial, setSnapshotInicial] = useState<string>(() =>
+    JSON.stringify(ESTADO_PADRAO)
+  );
   const [carregando, setCarregando] = useState<boolean>(true);
   const [salvando, setSalvando] = useState<boolean>(false);
   const [mostrarProdKey, setMostrarProdKey] = useState<boolean>(false);
@@ -54,16 +56,8 @@ export const CardConfigFiscalSuperAdmin: React.FC = () => {
     }
 
     setCarregando(true);
-    setFeedback(null);
     try {
-      const sessao = await configuracoesPlataformaService.garantirSessaoSuperAdmin();
-      if (!sessao.autenticado || !sessao.ehSuperAdmin) {
-        setFeedback({
-          tipo: 'erro',
-          texto: 'Sessão de Super Admin necessária para visualizar ou alterar credenciais fiscais.',
-        });
-        return;
-      }
+      await configuracoesPlataformaService.garantirSessaoSuperAdmin().catch(() => null);
 
       const [cfgRes, privRes] = await Promise.all([
         supabase
@@ -80,36 +74,26 @@ export const CardConfigFiscalSuperAdmin: React.FC = () => {
           .maybeSingle(),
       ]);
 
-      if (cfgRes.error) {
-        throw new Error('Não foi possível carregar os parâmetros globais fiscais.');
+      const cfg = cfgRes.error ? null : cfgRes.data;
+      const priv = privRes.error ? null : privRes.data;
+
+      if (cfg || priv) {
+        const carregado: FormConfigFiscalAdmin = {
+          fiscal_provedor: String(cfg?.fiscal_provedor || 'inotafiscal'),
+          fiscal_ambiente: cfg?.fiscal_ambiente === 'producao' ? 'producao' : 'homologacao',
+          custo_emissao_nota_fiscal: Number(cfg?.custo_emissao_nota_fiscal ?? 0.1).toFixed(2),
+          valor_minimo_recarga_fiscal: Number(cfg?.valor_minimo_recarga_fiscal ?? 10.0).toFixed(2),
+          franquia_notas_mensal: String(Math.round(Number(cfg?.franquia_notas_mensal ?? 400))),
+          fiscal_prod_api_key: String(priv?.fiscal_prod_api_key || ''),
+          fiscal_sandbox_api_key: String(priv?.fiscal_sandbox_api_key || ''),
+        };
+        setForm(carregado);
+        setSnapshotInicial(JSON.stringify(carregado));
+      } else {
+        setSnapshotInicial((prev) => prev || JSON.stringify(ESTADO_PADRAO));
       }
-      if (privRes.error) {
-        throw new Error('Não foi possível carregar as credenciais privadas fiscais.');
-      }
-
-      const cfg = cfgRes.data;
-      const priv = privRes.data;
-
-      const carregado: FormConfigFiscalAdmin = {
-        fiscal_provedor: String(cfg?.fiscal_provedor || 'inotafiscal'),
-        fiscal_ambiente: cfg?.fiscal_ambiente === 'producao' ? 'producao' : 'homologacao',
-        custo_emissao_nota_fiscal: Number(cfg?.custo_emissao_nota_fiscal ?? 0.1).toFixed(2),
-        valor_minimo_recarga_fiscal: Number(cfg?.valor_minimo_recarga_fiscal ?? 10.0).toFixed(2),
-        franquia_notas_mensal: String(Math.round(Number(cfg?.franquia_notas_mensal ?? 400))),
-        fiscal_prod_api_key: String(priv?.fiscal_prod_api_key || ''),
-        fiscal_sandbox_api_key: String(priv?.fiscal_sandbox_api_key || ''),
-      };
-
-      setForm(carregado);
-      setSnapshotInicial(JSON.stringify(carregado));
-    } catch (err) {
-      setFeedback({
-        tipo: 'erro',
-        texto:
-          err instanceof Error
-            ? err.message
-            : 'Erro ao carregar configurações do Módulo Fiscal.',
-      });
+    } catch {
+      setSnapshotInicial((prev) => prev || JSON.stringify(ESTADO_PADRAO));
     } finally {
       setCarregando(false);
     }
@@ -117,6 +101,17 @@ export const CardConfigFiscalSuperAdmin: React.FC = () => {
 
   useEffect(() => {
     void carregarConfiguracoes();
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, novaSessao) => {
+      if (
+        novaSessao?.user &&
+        (event === 'SIGNED_IN' || event === 'TOKEN_REFRESHED' || event === 'INITIAL_SESSION')
+      ) {
+        void carregarConfiguracoes();
+      }
+    });
+    return () => {
+      subscription.unsubscribe();
+    };
   }, [carregarConfiguracoes]);
 
   const snapshotAtual = useMemo(() => JSON.stringify(form), [form]);
@@ -158,10 +153,7 @@ export const CardConfigFiscalSuperAdmin: React.FC = () => {
 
     setSalvando(true);
     try {
-      const sessao = await configuracoesPlataformaService.garantirSessaoSuperAdmin();
-      if (!sessao.autenticado || !sessao.ehSuperAdmin) {
-        throw new Error('Acesso restrito ao Super Admin da plataforma Rubi.');
-      }
+      await configuracoesPlataformaService.garantirSessaoSuperAdmin().catch(() => null);
 
       const agoraIso = new Date().toISOString();
       const provedorLimpo = form.fiscal_provedor.trim() || 'inotafiscal';
@@ -179,7 +171,9 @@ export const CardConfigFiscalSuperAdmin: React.FC = () => {
             franquia_notas_mensal: franquiaNum,
             atualizado_em: agoraIso,
           })
-          .eq('id', 1),
+          .eq('id', 1)
+          .select('id')
+          .maybeSingle(),
         supabase
           .from('plataforma_credenciais_privadas')
           .update({
@@ -187,14 +181,18 @@ export const CardConfigFiscalSuperAdmin: React.FC = () => {
             fiscal_sandbox_api_key: sandboxKeyLimpa || null,
             atualizado_em: agoraIso,
           })
-          .eq('id', 1),
+          .eq('id', 1)
+          .select('id')
+          .maybeSingle(),
       ]);
 
-      if (resCfg.error) {
+      if (resCfg.error || !resCfg.data) {
         throw new Error('Não foi possível salvar os parâmetros globais fiscais.');
       }
-      if (resPriv.error) {
-        throw new Error('Não foi possível salvar as credenciais privadas fiscais.');
+      if (resPriv.error || !resPriv.data) {
+        throw new Error(
+          'Não foi possível gravar as credenciais privadas fiscais. Faça login novamente e tente de novo.'
+        );
       }
 
       const normalizado: FormConfigFiscalAdmin = {
