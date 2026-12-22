@@ -49,6 +49,8 @@ import { ModalFavoritosCliente } from './ModalFavoritosCliente';
 import { ModalNotificacoesCliente } from './ModalNotificacoesCliente';
 import { ModalCadernetaClienteCatalogo } from './ModalCadernetaClienteCatalogo';
 import { ModalPagamentoFechamentoCatalogo } from './catalogo/ModalPagamentoFechamentoCatalogo';
+import { ModalDecisaoPagamentoCatalogo } from './catalogo/ModalDecisaoPagamentoCatalogo';
+import { avaliarOpcoesDecisaoPagamentoCatalogo } from './catalogo/regrasDecisaoPagamentoCatalogo';
 import { ModalMeusDadosCliente } from './catalogo/ModalMeusDadosCliente';
 import { ModalAgendarServicoCatalogo } from './catalogo/ModalAgendarServicoCatalogo';
 import { ModalAgendaClienteCatalogo } from './catalogo/ModalAgendaClienteCatalogo';
@@ -837,6 +839,9 @@ export const CatalogoPublico: React.FC = () => {
   const [modalPagamentoPedidoPesadoAberto, setModalPagamentoPedidoPesadoAberto] = useState<boolean>(false);
   const [pedidoParaPagamento, setPedidoParaPagamento] = useState<any | null>(null);
   const [pedidoIdPendentePagar, setPedidoIdPendentePagar] = useState<string | null>(null);
+  const [modalDecisaoPagamentoAberto, setModalDecisaoPagamentoAberto] = useState<boolean>(false);
+  const [acaoDecisaoPagamentoCarregando, setAcaoDecisaoPagamentoCarregando] = useState<'pagar_agora' | 'acertar_na_loja' | null>(null);
+  const [erroDecisaoPagamento, setErroDecisaoPagamento] = useState<string | null>(null);
   const [formaPagamentoCatalogoEscolhida, setFormaPagamentoCatalogoEscolhida] = useState<string>('');
   const [pixCopiadoCheckout, setPixCopiadoCheckout] = useState<boolean>(false);
   const [comprovantePixCheckout, setComprovantePixCheckout] = useState<File | null>(null);
@@ -1941,11 +1946,11 @@ export const CatalogoPublico: React.FC = () => {
         setWhatsappCliente(ped.cliente_telefone_avulso);
       }
 
-      // 5. Verificar se já quitado, registrado na caderneta/fiado/entrega ou ainda em pesagem
-      const jaRegistradoOuPago = ped.status_pagamento === 'pago' ||
+      // 5. Verificar se já quitado, registrado na caderneta/fiado ou ainda em pesagem
+      const jaRegistradoOuPago =
+        ped.status_pagamento === 'pago' ||
         ped.status_pagamento === 'caderneta' ||
         ped.status_pagamento === 'fiado' ||
-        Boolean(ped.forma_pagamento_catalogo) ||
         (Array.isArray(ped.pagamentos_previstos) && ped.pagamentos_previstos.length > 0);
 
       if (jaRegistradoOuPago) {
@@ -1958,15 +1963,20 @@ export const CatalogoPublico: React.FC = () => {
 
         const lojaPhone = (loja.whatsapp || (loja as any).telefone || '').replace(/\D/g, '');
         const phoneFinal = lojaPhone.startsWith('55') ? lojaPhone : `55${lojaPhone}`;
-        const msgWhatsApp = `🛍️ *PEDIDO ONLINE #${ped.numero_pedido}*\n\nOlá, ${loja.nome_fantasia}! O pagamento/fechamento do meu pedido #${ped.numero_pedido} já se encontra registrado.\nValor Total: R$ ${Number(ped.valor_total || 0).toFixed(2)}`;
+        const msgWhatsApp = `🛍️ *PEDIDO ONLINE #${ped.numero_pedido}*\n\nOlá, ${loja.nome_fantasia}! O pedido #${ped.numero_pedido} já se encontra registrado.\nValor Total: R$ ${Number(ped.valor_total || 0).toFixed(2)}`;
         const urlWhats = lojaPhone ? `https://api.whatsapp.com/send?phone=${phoneFinal}&text=${encodeURIComponent(msgWhatsApp)}` : '';
+        const pagamentoConfirmado = ped.status_pagamento === 'pago';
 
         setPedidoConcluidoModal({
           numeroPedido: ped.numero_pedido || 0,
           whatsAppUrl: urlWhats,
           formaPagamentoEscolhida: ped.status_pagamento || ped.forma_pagamento_catalogo,
-          titulo: `Pedido #${ped.numero_pedido} com Pagamento Confirmado!`,
-          mensagem: 'A forma de pagamento deste pedido já foi registrada e está em processamento.'
+          titulo: pagamentoConfirmado
+            ? `Pedido #${ped.numero_pedido} com Pagamento Confirmado!`
+            : `Pedido #${ped.numero_pedido} Registrado!`,
+          mensagem: pagamentoConfirmado
+            ? 'O pagamento deste pedido já foi confirmado.'
+            : 'Seu pedido foi registrado e aguarda confirmação do pagamento.'
         });
         return;
       }
@@ -2240,6 +2250,22 @@ export const CatalogoPublico: React.FC = () => {
     : 0;
   const isEntregaIntegradaNaVisita =
     isPedidoHibridoCatalogo && temServicoDomicilioCatalogo && levarProdutoNoAtendimento;
+
+  const decisaoPagamentoContexto = useMemo(
+    () =>
+      avaliarOpcoesDecisaoPagamentoCatalogo({
+        temProdutoFisico: temProdutoFisicoCatalogo,
+        temServico: temServicoCatalogo,
+        isEntregaIntegradaNaVisita,
+        pedidoEntrega,
+        formaEntregaEscolhida
+      }),
+    [temProdutoFisicoCatalogo, temServicoCatalogo, isEntregaIntegradaNaVisita, pedidoEntrega, formaEntregaEscolhida]
+  );
+
+  const mercadoPagoDisponivelCatalogo = Boolean(
+    loja?.configuracoes_extras?.pagamentos_digitais?.mercado_pago?.ativo
+  );
 
   const freteGratisAtivoLoja = Boolean(configShippingLoja?.frete_gratis_ativo ?? loja?.frete_gratis_ativo ?? cartContext?.freteGratisAtivo);
   const freteGratisMinimoLoja = Number(configShippingLoja?.frete_gratis_valor_minimo ?? loja?.frete_gratis_valor_minimo ?? cartContext?.freteGratisValorMinimo ?? 0);
@@ -2764,18 +2790,31 @@ export const CatalogoPublico: React.FC = () => {
       return;
     }
 
-    // Abre obrigatoriamente o modal unificado oficial de pagamento do catálogo: "Pagamento • Pedido #..."
-    confirmarEnvioPedidoCatalogo({ abrirModalPagamento: true });
+    // Abre o modal simples de decisão de pagamento sem gravar pedido nem limpar o carrinho antecipadamente
+    setErroDecisaoPagamento(null);
+    setModalDecisaoPagamentoAberto(true);
   };
 
-  const confirmarEnvioPedidoCatalogo = async (options?: { ehPesagemPrevia?: boolean; abrirModalPagamento?: boolean }) => {
+  const confirmarEnvioPedidoCatalogo = async (options?: {
+    ehPesagemPrevia?: boolean;
+    abrirModalPagamento?: boolean;
+    decisaoPagamento?: 'pagar_agora' | 'acertar_na_loja';
+  }) => {
     if (!loja?.id || carrinho.length === 0) return;
 
     const ehPesagemPrevia = Boolean(options?.ehPesagemPrevia || exigePesagemPrevia);
     const abrirModalPagamento = Boolean(options?.abrirModalPagamento);
+    const decisaoPagamento = options?.decisaoPagamento;
+
+    if (decisaoPagamento === 'pagar_agora' && !mercadoPagoDisponivelCatalogo) {
+      setErroDecisaoPagamento(
+        'O pagamento online (Mercado Pago) não está configurado para esta loja no momento.'
+      );
+      return;
+    }
 
     let opcaoEscolhidaObj = null;
-    if (!ehPesagemPrevia && !abrirModalPagamento) {
+    if (!ehPesagemPrevia && !abrirModalPagamento && !decisaoPagamento) {
       opcaoEscolhidaObj = opcoesPagamentoCatalogoAtivas.find(
         (op) => op.id === formaPagamentoCatalogoEscolhida && !op.desabilitado
       );
@@ -2787,6 +2826,10 @@ export const CatalogoPublico: React.FC = () => {
 
     try {
       setEnviandoPedido(true);
+      if (decisaoPagamento) {
+        setErroDecisaoPagamento(null);
+        setAcaoDecisaoPagamentoCarregando(decisaoPagamento);
+      }
 
       // Dupla crítica na agenda do cliente (lote local + agendamentos ativos no banco)
       const itensAgendadosCat = carrinho.filter(
@@ -3008,6 +3051,10 @@ export const CatalogoPublico: React.FC = () => {
 
       const formaPagamentoEfetiva = ehPesagemPrevia
         ? 'aguardando_pesagem'
+        : decisaoPagamento === 'pagar_agora'
+        ? 'mercado_pago'
+        : decisaoPagamento === 'acertar_na_loja'
+        ? 'acertar_na_loja'
         : abrirModalPagamento
         ? 'a_definir'
         : formaPagamentoCatalogoEscolhida;
@@ -3392,7 +3439,7 @@ export const CatalogoPublico: React.FC = () => {
         } catch (errCad) {
           console.warn('Aviso ao registrar compra na caderneta no catálogo:', errCad);
         }
-      } else {
+      } else if (formaPagamentoEfetiva && formaPagamentoEfetiva !== 'acertar_na_loja' && formaPagamentoEfetiva !== 'a_definir' && formaPagamentoEfetiva !== 'aguardando_pesagem') {
         try {
           const { data: formasBanco } = await supabase
             .from('formas_pagamento')
@@ -3416,7 +3463,9 @@ export const CatalogoPublico: React.FC = () => {
             pedido_id: pedidoCriado.id,
             forma_pagamento_id: formaIdReal,
             forma_tipo: formaPagamentoEfetiva,
-            forma_nome: formaCorrespondente?.nome || formaPagamentoEfetiva,
+            forma_nome:
+              formaCorrespondente?.nome ||
+              (formaPagamentoEfetiva === 'mercado_pago' ? 'Mercado Pago' : formaPagamentoEfetiva),
             valor: total,
             valor_entregue: null,
             parcelas: 1
@@ -3502,6 +3551,10 @@ export const CatalogoPublico: React.FC = () => {
 
       const textoFormaPagamento = ehPesagemPrevia
         ? '⚖️ Aguardando Pesagem na Balança (estimativa)'
+        : decisaoPagamento === 'pagar_agora'
+        ? 'Pagamento Online (Mercado Pago)'
+        : decisaoPagamento === 'acertar_na_loja'
+        ? 'Acertar na loja'
         : (opcaoEscolhidaObj?.nome || (
             ehCaderneta
               ? 'Caderneta de Mercadinho'
@@ -3557,6 +3610,8 @@ Fico no aguardo da confirmação! ✨`;
         }
       }
 
+      setModalDecisaoPagamentoAberto(false);
+      setErroDecisaoPagamento(null);
       setCarrinho([]);
       setDrawerCarrinhoAberto(false);
       setPixAprovadoEmTempoReal(false);
@@ -3568,11 +3623,27 @@ Fico no aguardo da confirmação! ✨`;
         ClienteCatalogoService.limparCarrinho(loja.id, clienteSelecionado.id);
       }
 
-      // Item 1.1: Redirecionamento IMEDIATO para o Mercado Pago sem telas intermediárias (apenas quando não houver retenção por escalonamento)
+      // Redirecionamento IMEDIATO para o Mercado Pago quando o cliente escolhe "Pagar agora"
       if (!possuiEscalonamentoGerencia && formaPagamentoEfetiva === 'mercado_pago' && linkPagamentoUrl) {
         window.location.href = linkPagamentoUrl;
         return;
       }
+
+      const tituloModalPosPedido = possuiEscalonamentoGerencia
+        ? `Solicitação #${pedidoCriado.numero_pedido} Recebida!`
+        : decisaoPagamento === 'acertar_na_loja'
+        ? `Pedido #${pedidoCriado.numero_pedido} Registrado!`
+        : decisaoPagamento === 'pagar_agora'
+        ? `Pedido #${pedidoCriado.numero_pedido} Registrado!`
+        : undefined;
+
+      const mensagemModalPosPedido = possuiEscalonamentoGerencia
+        ? 'Recebemos sua solicitação para a data desejada! Nossa gerência já foi acionada para organizar a equipe e confirmar seu horário pelo WhatsApp. O pagamento ficará retido e só será liberado após a confirmação.'
+        : decisaoPagamento === 'acertar_na_loja'
+        ? 'Seu pedido foi registrado com sucesso e aguarda pagamento diretamente na loja.'
+        : decisaoPagamento === 'pagar_agora'
+        ? 'Seu pedido foi registrado como pendente de pagamento. Clique abaixo para concluir pelo Mercado Pago ou acesse Meus Pedidos.'
+        : undefined;
 
       setPedidoConcluidoModal({
         numeroPedido: pedidoCriado.numero_pedido,
@@ -3581,14 +3652,9 @@ Fico no aguardo da confirmação! ✨`;
         linkPagamento: possuiEscalonamentoGerencia ? null : linkPagamentoUrl,
         preferenceId: possuiEscalonamentoGerencia ? null : linkPreferenceId,
         formaPagamentoEscolhida: formaPagamentoEfetiva,
-        ...(possuiEscalonamentoGerencia
-          ? {
-              aguardandoConfirmacaoGerencia: true,
-              titulo: `Solicitação #${pedidoCriado.numero_pedido} Recebida!`,
-              mensagem:
-                'Recebemos sua solicitação para a data desejada! Nossa gerência já foi acionada para organizar a equipe e confirmar seu horário pelo WhatsApp. O pagamento ficará retido e só será liberado após a confirmação.'
-            }
-          : {})
+        ...(possuiEscalonamentoGerencia ? { aguardandoConfirmacaoGerencia: true } : {}),
+        ...(tituloModalPosPedido ? { titulo: tituloModalPosPedido } : {}),
+        ...(mensagemModalPosPedido ? { mensagem: mensagemModalPosPedido } : {})
       });
       setFormaPagamentoCatalogoEscolhida('');
     } catch (err: any) {
@@ -3600,8 +3666,13 @@ Fico no aguardo da confirmação! ✨`;
       } else if (msgErro && !msgErro.includes('relation') && !msgErro.includes('syntax') && !msgErro.includes('violates') && !msgErro.includes('duplicate') && !msgErro.includes('SQLSTATE')) {
         mensagemAmigavel = msgErro;
       }
-      alert(`Erro ao finalizar pedido: ${mensagemAmigavel}`);
+      if (decisaoPagamento) {
+        setErroDecisaoPagamento(mensagemAmigavel);
+      } else {
+        alert(`Erro ao finalizar pedido: ${mensagemAmigavel}`);
+      }
     } finally {
+      setAcaoDecisaoPagamentoCarregando(null);
       setEnviandoPedido(false);
     }
   };
@@ -5752,6 +5823,29 @@ Fico no aguardo da confirmação! ✨`;
         </div>
       )}
 
+      {/* MODAL SIMPLES DE DECISÃO DE PAGAMENTO DO CATÁLOGO (DESKTOP E MOBILE) */}
+      <ModalDecisaoPagamentoCatalogo
+        isOpen={modalDecisaoPagamentoAberto}
+        valorTotal={total}
+        quantidadeItens={totalItens}
+        resumoModalidade={decisaoPagamentoContexto.resumoModalidade}
+        permitirAcertarNaLoja={decisaoPagamentoContexto.permitirAcertarNaLoja}
+        mercadoPagoDisponivel={mercadoPagoDisponivelCatalogo}
+        carregandoAcao={acaoDecisaoPagamentoCarregando}
+        erroMensagem={erroDecisaoPagamento}
+        onPagarAgora={() => {
+          void confirmarEnvioPedidoCatalogo({ decisaoPagamento: 'pagar_agora' });
+        }}
+        onAcertarNaLoja={() => {
+          void confirmarEnvioPedidoCatalogo({ decisaoPagamento: 'acertar_na_loja' });
+        }}
+        onCancelar={() => {
+          if (acaoDecisaoPagamentoCarregando !== null) return;
+          setModalDecisaoPagamentoAberto(false);
+          setErroDecisaoPagamento(null);
+        }}
+      />
+
       {/* MODAL DE PAGAMENTO PARA PEDIDO (DEDICADO AO CATÁLOGO) */}
       {modalPagamentoPedidoPesadoAberto && pedidoParaPagamento && loja && (
         <ModalPagamentoFechamentoCatalogo
@@ -5776,7 +5870,11 @@ Fico no aguardo da confirmação! ✨`;
             if (pedidoIdPendentePagar) {
               pedidosProcessadosRef.current.add(pedidoIdPendentePagar);
             }
-            mostrarToast?.('Pagamento confirmado com sucesso!', 'sucesso');
+            const pagamentoConfirmado = pedFinal?.status_pagamento === 'pago';
+            mostrarToast?.(
+              pagamentoConfirmado ? 'Pagamento confirmado com sucesso!' : 'Pedido registrado com sucesso!',
+              'sucesso'
+            );
             audioService.playNewOrderSound();
             if (pedFinal) {
               dispararConfirmacaoPedidoWhatsApp({
@@ -5794,7 +5892,7 @@ Fico no aguardo da confirmação! ✨`;
               });
               const lojaPhone = (loja.whatsapp || (loja as any).telefone || '').replace(/\D/g, '');
               const phoneFinal = lojaPhone.startsWith('55') ? lojaPhone : `55${lojaPhone}`;
-              const msgWhatsApp = `🛍️ *PEDIDO ONLINE #${pedFinal.numero_pedido}*\n\nOlá, ${loja.nome_fantasia}! Acabei de confirmar o pagamento/fechamento do meu pedido #${pedFinal.numero_pedido}.\nValor Total: R$ ${Number(pedFinal.valor_total || 0).toFixed(2)}`;
+              const msgWhatsApp = `🛍️ *PEDIDO ONLINE #${pedFinal.numero_pedido}*\n\nOlá, ${loja.nome_fantasia}! Acabei de registrar a forma de pagamento do meu pedido #${pedFinal.numero_pedido}.\nValor Total: R$ ${Number(pedFinal.valor_total || 0).toFixed(2)}`;
               const urlWhats = lojaPhone ? `https://api.whatsapp.com/send?phone=${phoneFinal}&text=${encodeURIComponent(msgWhatsApp)}` : '';
               const urlComprovanteWpp = Boolean((pedFinal.comprovante_pagamento_url || '').trim())
                 ? montarLinkWhatsappComprovantePix({
@@ -5810,8 +5908,12 @@ Fico no aguardo da confirmação! ✨`;
                 whatsAppUrl: urlWhats,
                 comprovanteWhatsappUrl: urlComprovanteWpp,
                 formaPagamentoEscolhida: pedFinal.status_pagamento,
-                titulo: `Pagamento do Pedido #${pedFinal.numero_pedido} Confirmado!`,
-                mensagem: 'Sua escolha de pagamento foi registrada com sucesso.'
+                titulo: pagamentoConfirmado
+                  ? `Pagamento do Pedido #${pedFinal.numero_pedido} Confirmado!`
+                  : `Pedido #${pedFinal.numero_pedido} Registrado!`,
+                mensagem: pagamentoConfirmado
+                  ? 'Seu pagamento foi confirmado com sucesso.'
+                  : 'Seu pedido e sua escolha de pagamento foram registrados e aguardam confirmação.'
               });
             }
           }}

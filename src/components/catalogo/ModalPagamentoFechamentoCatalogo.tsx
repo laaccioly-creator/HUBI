@@ -1393,7 +1393,7 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
               </div>
               <button
                 type="button"
-                onClick={onClose}
+                onClick={handleFecharTudo}
                 className={`p-1.5 rounded-xl transition cursor-pointer ${
                   isDark ? 'text-slate-400 hover:text-slate-200 hover:bg-slate-800' : 'bg-white hover:bg-slate-100 text-slate-700 border border-slate-200'
                 }`}

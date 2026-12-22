@@ -107,8 +107,25 @@ export const SeletorCategoriasHibrido: React.FC<SeletorCategoriasHibridoProps> =
       setAberto(false);
     };
     document.addEventListener('mousedown', handleClickFora);
-    return () => document.removeEventListener('mousedown', handleClickFora);
+    return () => {
+      document.removeEventListener('mousedown', handleClickFora);
+    };
   }, [aberto]);
+
+  useEffect(() => {
+    if (!aberto || typeof document === 'undefined' || typeof window === 'undefined') {
+      return;
+    }
+    const ehViewportMobile = apenasGavetaMobile || window.innerWidth < 768;
+    if (!ehViewportMobile) {
+      return;
+    }
+    const overflowAnterior = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = overflowAnterior;
+    };
+  }, [aberto, apenasGavetaMobile]);
 
   // Sempre zera o flyout ao abrir/fechar; na gaveta mobile, expande o acordeão dos ancestrais da categoria selecionada (até 3 níveis)
   useEffect(() => {
@@ -548,41 +565,41 @@ export const SeletorCategoriasHibrido: React.FC<SeletorCategoriasHibridoProps> =
       {/* =====================================================================
           2. MOBILE: GAVETA LATERAL DESLIZANTE ESQUERDA COM ACORDEÃO VERTICAL
       ===================================================================== */}
-      {aberto && (
-        <div
-          data-gaveta-categorias-mobile="true"
-          className={`${apenasGavetaMobile ? 'block' : 'block md:hidden'} fixed inset-0 z-[999] isolate`}
-        >
-          {/* Backdrop escuro */}
+      {aberto &&
+        typeof document !== 'undefined' &&
+        createPortal(
           <div
-            onClick={() => setAberto(false)}
-            className="fixed inset-0 bg-black/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
-          />
-
-          {/* Gaveta Lateral Esquerda */}
-          <div
-            className="fixed inset-y-0 left-0 w-[80%] max-w-xs bg-white dark:bg-slate-900 shadow-2xl z-[999] flex flex-col animate-in slide-in-from-left duration-200 border-r border-slate-200 dark:border-slate-700"
+            data-gaveta-categorias-mobile="true"
+            className={`${apenasGavetaMobile ? 'block' : 'block md:hidden'} fixed inset-0 h-[100dvh] z-[999] isolate`}
           >
-            {/* Cabeçalho */}
-            <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-200 dark:border-slate-800">
-              <div className="flex items-center gap-2">
-                <Layers className="w-4 h-4 text-emerald-500" />
-                <h3 className="text-sm font-black uppercase tracking-wider text-slate-900 dark:text-white">
-                  Categorias
-                </h3>
-              </div>
-              <button
-                type="button"
-                onClick={() => setAberto(false)}
-                className="p-1.5 rounded-xl text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
-                aria-label="Fechar gaveta de categorias"
-              >
-                <X className="w-5 h-5" />
-              </button>
-            </div>
+            {/* Backdrop escuro */}
+            <div
+              onClick={() => setAberto(false)}
+              className="fixed inset-0 h-[100dvh] bg-black/60 backdrop-blur-xs transition-opacity animate-in fade-in duration-200"
+            />
 
-            {/* Lista Vertical com Acordeão */}
-            <div className="flex-1 overflow-y-auto p-3 space-y-1">
+            {/* Gaveta Lateral Esquerda */}
+            <div className="fixed inset-y-0 left-0 h-[100dvh] max-h-[100dvh] w-[80%] max-w-xs bg-white dark:bg-slate-900 shadow-2xl z-[1000] flex flex-col overflow-hidden animate-in slide-in-from-left duration-200 border-r border-slate-200 dark:border-slate-700">
+              {/* Cabeçalho */}
+              <div className="shrink-0 flex items-center justify-between px-4 py-3.5 border-b border-slate-200 dark:border-slate-800">
+                <div className="flex items-center gap-2">
+                  <Layers className="w-4 h-4 text-emerald-500" />
+                  <h3 className="text-sm font-black uppercase tracking-wider text-slate-900 dark:text-white">
+                    Categorias
+                  </h3>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAberto(false)}
+                  className="p-1.5 rounded-xl text-slate-500 hover:text-slate-900 dark:text-slate-400 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 transition cursor-pointer"
+                  aria-label="Fechar gaveta de categorias"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Lista Vertical com Acordeão */}
+              <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 pb-8 space-y-1">
               {/* Opção Fixa no Topo: Todas as Categorias */}
               <button
                 type="button"
@@ -752,8 +769,9 @@ export const SeletorCategoriasHibrido: React.FC<SeletorCategoriasHibridoProps> =
               })}
             </div>
           </div>
-        </div>
-      )}
+        </div>,
+        document.body
+        )}
     </div>
   );
 };
