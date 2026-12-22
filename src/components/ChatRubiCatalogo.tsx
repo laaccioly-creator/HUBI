@@ -24,7 +24,11 @@ import {
   Calendar
 } from 'lucide-react';
 import { audioService } from '../services/audioService';
-import { falarComGeminiTTS, pararGeminiTTS } from '../services/geminiTtsService';
+import {
+  pararGeminiTTS,
+  reproduzirAudioUrlExistente,
+  sintetizarEReproduzirGeminiTTS
+} from '../services/geminiTtsService';
 import {
   responderPerguntaClienteCatalogo,
   ContextoLojaCatalogo,
@@ -41,6 +45,10 @@ interface MensagemChat {
   data: Date;
   produtosSugeridos?: Produto[];
   adicionadoPorVoz?: boolean;
+  audioUrl?: string;
+  carregandoAudio?: boolean;
+  autoplayBloqueado?: boolean;
+  erroAudio?: string;
 }
 
 interface ChatRubiCatalogoProps {
@@ -56,6 +64,7 @@ interface ChatRubiCatalogoProps {
 }
 
 const RUBI_FAB_POS_STORAGE_KEY = 'hubi_rubi_fab_pos_v1';
+const RUBI_VOZ_ATIVA_STORAGE_KEY = 'hubi_rubi_voz_ativa_v1';
 const RUBI_FAB_MARGEM_PX = 12;
 const RUBI_FAB_DRAG_THRESHOLD_PX = 6;
 
@@ -184,13 +193,23 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     textoCapturadoRef.current = inputTexto;
   }, [inputTexto]);
 
-  // Controle de Áudio (Text-to-Speech - Rubi falando)
-  const [audioAtivo, setAudioAtivo] = useState<boolean>(true);
-  const audioAtivoRef = useRef<boolean>(true);
+  // Controle de Áudio (Text-to-Speech - Gemini Flash TTS)
+  const [audioAtivo, setAudioAtivo] = useState<boolean>(() => {
+    try {
+      return sessionStorage.getItem(RUBI_VOZ_ATIVA_STORAGE_KEY) === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const audioAtivoRef = useRef<boolean>(audioAtivo);
   const [rubiFalando, setRubiFalando] = useState<boolean>(false);
+  const [mensagemReproduzindoId, setMensagemReproduzindoId] = useState<string | null>(null);
 
   useEffect(() => {
     audioAtivoRef.current = audioAtivo;
+    try {
+      sessionStorage.setItem(RUBI_VOZ_ATIVA_STORAGE_KEY, audioAtivo ? 'true' : 'false');
+    } catch {}
   }, [audioAtivo]);
 
   // Controle de diálogo ativo vs. repouso e prevenção de eco
@@ -653,66 +672,96 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
       .trim();
   };
 
-  const falarTexto = (texto: string, forcar: boolean = false) => {
-    if (!audioAtivoRef.current && !forcar) return;
+  const retomarWakeWordPosFala = () => {
+    setRubiFalando(false);
+    rubiFalandoRef.current = false;
+    setMensagemReproduzindoId(null);
+    currentUtteranceRef.current = null;
+    ultimoMomentoInteracaoRef.current = Date.now();
+    if (abertoRef.current && modoWakeWordRef.current && recognitionRef.current) {
+      if (wakeWordTimeoutRef.current) {
+        clearTimeout(wakeWordTimeoutRef.current);
+      }
+      wakeWordTimeoutRef.current = setTimeout(() => {
+        if (abertoRef.current && modoWakeWordRef.current && !rubiFalandoRef.current && !pensandoRef.current) {
+          try {
+            recognitionRef.current.start();
+          } catch {}
+        }
+      }, 350);
+    }
+  };
 
+  const falarMensagemGemini = async (msgId: string, texto: string, audioUrlExistente?: string) => {
     try {
-      falarComGeminiTTS(texto, {
+      if (audioUrlExistente) {
+        const iniciou = await reproduzirAudioUrlExistente(audioUrlExistente, {
+          onStart: () => {
+            setRubiFalando(true);
+            rubiFalandoRef.current = true;
+            setMensagemReproduzindoId(msgId);
+            if (recognitionRef.current) {
+              try {
+                recognitionRef.current.stop();
+              } catch {}
+            }
+          },
+          onEnd: retomarWakeWordPosFala,
+          onError: retomarWakeWordPosFala
+        });
+        if (iniciou) {
+          setMensagens(prev => prev.map(m => (m.id === msgId ? { ...m, autoplayBloqueado: false } : m)));
+        }
+        return;
+      }
+
+      setMensagens(prev =>
+        prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: true, erroAudio: undefined } : m))
+      );
+
+      const res = await sintetizarEReproduzirGeminiTTS(texto, {
         loja: contexto?.loja,
-        voiceName: 'Aoede', // Voz acolhedora e fluida da Google AI
+        voiceName: 'Aoede',
         onStart: () => {
           setRubiFalando(true);
           rubiFalandoRef.current = true;
-          // Pausa temporariamente o microfone para a Rubi não escutar sua própria voz
+          setMensagemReproduzindoId(msgId);
           if (recognitionRef.current) {
             try {
               recognitionRef.current.stop();
             } catch {}
           }
         },
-        onEnd: () => {
-          setRubiFalando(false);
-          rubiFalandoRef.current = false;
-          currentUtteranceRef.current = null;
-          ultimoMomentoInteracaoRef.current = Date.now();
-          // Retoma a escuta atenta do Wake Word "Rubi..." assim que terminar de responder
-          if (abertoRef.current && modoWakeWordRef.current && recognitionRef.current) {
-            if (wakeWordTimeoutRef.current) {
-              clearTimeout(wakeWordTimeoutRef.current);
-            }
-            wakeWordTimeoutRef.current = setTimeout(() => {
-              if (abertoRef.current && modoWakeWordRef.current && !rubiFalandoRef.current && !pensandoRef.current) {
-                try {
-                  recognitionRef.current.start();
-                } catch {}
-              }
-            }, 350);
-          }
-        },
+        onEnd: retomarWakeWordPosFala,
         onError: (err) => {
-          console.warn('[ChatRubi] Falha na síntese de voz Gemini TTS:', err);
-          setRubiFalando(false);
-          rubiFalandoRef.current = false;
-          currentUtteranceRef.current = null;
-          ultimoMomentoInteracaoRef.current = Date.now();
-          if (abertoRef.current && modoWakeWordRef.current && recognitionRef.current) {
-            if (wakeWordTimeoutRef.current) {
-              clearTimeout(wakeWordTimeoutRef.current);
-            }
-            wakeWordTimeoutRef.current = setTimeout(() => {
-              if (abertoRef.current && modoWakeWordRef.current && !rubiFalandoRef.current && !pensandoRef.current) {
-                try {
-                  recognitionRef.current.start();
-                } catch {}
-              }
-            }, 350);
-          }
+          console.warn('[ChatRubi] Falha na síntese de voz Gemini Flash TTS:', err);
+          retomarWakeWordPosFala();
         }
       });
-    } catch (err) {
+
+      setMensagens(prev =>
+        prev.map(m =>
+          m.id === msgId
+            ? {
+                ...m,
+                carregandoAudio: false,
+                audioUrl: res.blobUrl || m.audioUrl,
+                autoplayBloqueado: Boolean(res.autoplayBloqueado),
+                erroAudio: res.sucesso ? undefined : res.erro
+              }
+            : m
+        )
+      );
+    } catch (err: any) {
       console.warn('Falha na síntese de voz da Rubi:', err);
-      setRubiFalando(false);
-      rubiFalandoRef.current = false;
+      retomarWakeWordPosFala();
+      setMensagens(prev =>
+        prev.map(m =>
+          m.id === msgId
+            ? { ...m, carregandoAudio: false, erroAudio: err?.message || 'Erro ao gerar áudio.' }
+            : m
+        )
+      );
     }
   };
 
@@ -723,7 +772,20 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     }
     setRubiFalando(false);
     rubiFalandoRef.current = false;
+    setMensagemReproduzindoId(null);
     currentUtteranceRef.current = null;
+  };
+
+  const alternarModoVoz = () => {
+    const proximo = !audioAtivo;
+    setAudioAtivo(proximo);
+    audioAtivoRef.current = proximo;
+    if (!proximo) {
+      pararFalaRubi();
+      mostrarToastFeedback('Respostas por voz desativadas');
+    } else {
+      mostrarToastFeedback('Respostas por voz ativadas (Gemini Flash TTS)');
+    }
   };
 
   // Função explícita de parada geral: microfone, áudio, timers e wake word
@@ -835,7 +897,8 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
         nomeClienteAtual: nomeCliente,
         ultimoProdutoSugerido: produtoAtivo || ultimoProdutoSugerido,
         produtoConsultado: produtoAtivo || undefined,
-        historicoMensagens: mensagens.slice(-6).map(m => ({
+        modoVozAtivo: audioAtivoRef.current,
+        historicoMensagens: mensagens.slice(-8).map(m => ({
           autor: m.remetente === 'user' ? 'cliente' : 'rubi',
           texto: m.texto
         })),
@@ -865,15 +928,23 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
         setUltimoProdutoSugerido(respostaRubi.produtosSugeridos[0]);
       }
 
+      const msgRubiId = (Date.now() + 1).toString();
+      const deveSintetizarVoz = audioAtivoRef.current;
+
       const msgRubi: MensagemChat = {
-        id: (Date.now() + 1).toString(),
+        id: msgRubiId,
         remetente: 'rubi',
         texto: respostaRubi.texto,
         produtosSugeridos: respostaRubi.produtosSugeridos,
+        carregandoAudio: deveSintetizarVoz,
         data: new Date()
       };
 
       setMensagens(prev => [...prev, msgRubi]);
+
+      if (deveSintetizarVoz) {
+        void falarMensagemGemini(msgRubiId, respostaRubi.texto);
+      }
     } catch (e) {
       console.error('Erro Rubi Catálogo:', e);
       const erroTexto = 'Tive um pequeno contratempo, mas estou aqui! Pode me perguntar sobre nossos produtos, atacado, entregas e como fechar o seu pedido.';
@@ -1075,8 +1146,27 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                 </div>
               </div>
 
-              {/* Botões de Ação no Header (Tela Cheia, Fechar) */}
-              <div className="flex items-center gap-1">
+              {/* Botões de Ação no Header (Voz, Tela Cheia, Fechar) */}
+              <div className="flex items-center gap-1.5">
+                {/* Botão Ativar/Desativar Respostas por Voz (Gemini Flash TTS) */}
+                <button
+                  type="button"
+                  onClick={alternarModoVoz}
+                  aria-pressed={audioAtivo}
+                  aria-label={audioAtivo ? 'Desativar respostas por voz' : 'Ativar respostas por voz'}
+                  className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                    audioAtivo
+                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500 shadow-xs'
+                      : isDark
+                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                      : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
+                  }`}
+                  title={audioAtivo ? 'Respostas por voz ativadas (clique para silenciar)' : 'Ativar respostas por voz (Gemini Flash TTS)'}
+                >
+                  {audioAtivo ? <Volume2 className="w-4 h-4 shrink-0" /> : <VolumeX className="w-4 h-4 shrink-0" />}
+                  <span>{audioAtivo ? 'Voz ativa' : 'Voz'}</span>
+                </button>
+
                 {/* Botão Tela Cheia / Restaurar */}
                 <button
                   type="button"
@@ -1136,6 +1226,61 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                           ? renderizarConteudoMensagem(msg.texto)
                           : msg.texto}
                       </div>
+
+                      {msg.remetente === 'rubi' && (
+                        <div className="flex items-center gap-2 pl-1">
+                          {msg.carregandoAudio ? (
+                            <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
+                              isDark ? 'text-emerald-400' : 'text-emerald-700'
+                            }`}>
+                              <Loader2 className="w-3 h-3 animate-spin" />
+                              <span>Gerando áudio...</span>
+                            </span>
+                          ) : mensagemReproduzindoId === msg.id && rubiFalando ? (
+                            <button
+                              type="button"
+                              onClick={pararFalaRubi}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                                isDark
+                                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300 hover:bg-emerald-900/60'
+                                  : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                              }`}
+                            >
+                              <VolumeX className="w-3 h-3" />
+                              <span>Parar voz</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                void falarMensagemGemini(msg.id, msg.texto, msg.audioUrl);
+                              }}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                                msg.autoplayBloqueado
+                                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25'
+                                  : isDark
+                                  ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:text-emerald-300 hover:border-emerald-500/40'
+                                  : 'bg-slate-100 border-slate-300 text-slate-700 hover:text-emerald-700 hover:bg-slate-200'
+                              }`}
+                              title="Ouvir resposta com Gemini Flash TTS"
+                            >
+                              <Volume2 className="w-3 h-3" />
+                              <span>
+                                {msg.autoplayBloqueado
+                                  ? 'Toque para ouvir áudio'
+                                  : msg.audioUrl
+                                    ? 'Ouvir novamente'
+                                    : 'Ouvir resposta'}
+                              </span>
+                            </button>
+                          )}
+                          {msg.erroAudio && (
+                            <span className="text-[11px] text-rose-500 dark:text-rose-400">
+                              Áudio indisponível
+                            </span>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {msg.remetente === 'user' && (

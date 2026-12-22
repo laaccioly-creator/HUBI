@@ -12,7 +12,7 @@
  * - Blindagem contra vazamento de credenciais (PII/BYOK)
  */
 
-import { supabase } from '../lib/supabase';
+import { supabase, supabaseAnonKey, supabaseFunctionsBaseUrl } from '../lib/supabase';
 import { getGeminiApiKey, obterOuBuscarGeminiApiKey } from './geminiService';
 
 export interface GeminiTtsConfig {
@@ -23,6 +23,14 @@ export interface GeminiTtsConfig {
   onEnd?: () => void;
   onError?: (erro: any) => void;
   forcarWebSpeech?: boolean;
+}
+
+export interface ResultadoReproducaoGeminiTts {
+  sucesso: boolean;
+  blobUrl?: string;
+  autoplayBloqueado?: boolean;
+  modeloUsado?: string;
+  erro?: string;
 }
 
 // Modelos isolados exclusivos para saída AUDIO (nunca misturar com modelos de texto)
@@ -48,7 +56,7 @@ export const limparTextoParaAudio = (texto: string): string => {
   if (!texto) return '';
 
   return texto
-    .replace(/\[PRODUTOS(?:_RECOMENDADOS)?:\s*[^\]]+\]/gi, '') // Remove tags internas de produtos
+    .replace(/\[PRODUTOS(?:_RECOMENDADOS)?:\s*(?:\[[^\]]*\]|[^\]]+)\]/gi, '') // Remove tags internas de produtos
     .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1') // [Texto do link](url) -> Texto do link
     .replace(/\*\*([^*]+)\*\*/g, '$1') // Remove negrito
     .replace(/\*([^*]+)\*/g, '$1') // Remove itálico
@@ -66,6 +74,51 @@ export const limparTextoParaAudio = (texto: string): string => {
     .replace(/\n/g, ', ')
     .replace(/\s{2,}/g, ' ')
     .trim();
+};
+
+/**
+ * Adapta e resume respostas textuais do chat do catálogo para leitura natural e concisa em voz:
+ * - Remove tags internas, URLs, marcações markdown e emojis.
+ * - Limita listas numeradas/bullets a no máximo 4 itens falados.
+ * - Humaniza valores monetários (R$ 80,00 -> 80 reais).
+ */
+export const prepararTextoParaVozCatalogo = (textoOriginal: string, maxChars = 420): string => {
+  if (!textoOriginal) return '';
+
+  const semTags = String(textoOriginal)
+    .replace(/\[PRODUTOS(?:_RECOMENDADOS)?:\s*(?:\[[^\]]*\]|[^\]]+)\]/gi, '')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
+    .replace(/https?:\/\/\S+/gi, '')
+    .trim();
+
+  const linhas = semTags.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+  const regexItemLista = /^(?:\d+[).]|[-•*])\s+/;
+  const indicesItens: number[] = [];
+  linhas.forEach((linha, idx) => {
+    if (regexItemLista.test(linha)) {
+      indicesItens.push(idx);
+    }
+  });
+
+  let linhasSelecionadas = linhas;
+  if (indicesItens.length > 4) {
+    const quartoIndice = indicesItens[3];
+    const cabecalhoEQuatro = linhas.slice(0, quartoIndice + 1);
+    const ultimaLinha = linhas[linhas.length - 1];
+    const ultimoEhConvite = !regexItemLista.test(ultimaLinha) && ultimaLinha.length <= 120;
+    linhasSelecionadas = ultimoEhConvite
+      ? [...cabecalhoEQuatro, ultimaLinha]
+      : [...cabecalhoEQuatro, 'Qual dessas opções você prefere?'];
+  }
+
+  let limpo = limparTextoParaAudio(linhasSelecionadas.join('\n'));
+  if (limpo.length > maxChars) {
+    const corte = limpo.slice(0, maxChars);
+    const ultimoEspaco = corte.lastIndexOf(' ');
+    limpo = `${(ultimoEspaco > 180 ? corte.slice(0, ultimoEspaco) : corte).replace(/[,:;.\s]+$/, '')}.`;
+  }
+
+  return limpo;
 };
 
 /**
@@ -195,12 +248,12 @@ const executarFallbackWebSpeech = (texto: string, config?: GeminiTtsConfig) => {
 };
 
 /**
- * Reproduz um Blob URL de áudio em HTMLAudioElement
+ * Reproduz um Blob URL de áudio em HTMLAudioElement e informa se o navegador bloqueou autoplay
  */
 const reproduzirBlobAudio = async (
   blobUrl: string,
-  config?: GeminiTtsConfig
-): Promise<void> => {
+  config?: Pick<GeminiTtsConfig, 'onStart' | 'onEnd' | 'onError'>
+): Promise<{ iniciado: boolean; autoplayBloqueado: boolean }> => {
   return new Promise((resolve) => {
     try {
       const audio = new Audio(blobUrl);
@@ -215,7 +268,7 @@ const reproduzirBlobAudio = async (
         falandoAtualmente = false;
         audioAtivo = null;
         config?.onEnd?.();
-        resolve();
+        resolve({ iniciado: true, autoplayBloqueado: false });
       };
 
       audio.onerror = (e) => {
@@ -223,24 +276,34 @@ const reproduzirBlobAudio = async (
         audioAtivo = null;
         config?.onError?.(e);
         config?.onEnd?.();
-        resolve();
+        resolve({ iniciado: false, autoplayBloqueado: false });
       };
 
-      audio.play().catch((playErr) => {
+      audio.play().catch((playErr: any) => {
         console.warn('[GeminiTTS] Autoplay bloqueado ou erro no elemento de áudio:', playErr);
         falandoAtualmente = false;
         audioAtivo = null;
         config?.onEnd?.();
-        resolve();
+        resolve({ iniciado: false, autoplayBloqueado: true });
       });
     } catch (e) {
       falandoAtualmente = false;
       audioAtivo = null;
       config?.onError?.(e);
       config?.onEnd?.();
-      resolve();
+      resolve({ iniciado: false, autoplayBloqueado: false });
     }
   });
+};
+
+export const reproduzirAudioUrlExistente = async (
+  blobUrl: string,
+  config?: Pick<GeminiTtsConfig, 'onStart' | 'onEnd' | 'onError'>
+): Promise<boolean> => {
+  if (!blobUrl) return false;
+  pararGeminiTTS();
+  const res = await reproduzirBlobAudio(blobUrl, config);
+  return res.iniciado;
 };
 
 /**
@@ -289,37 +352,181 @@ export const limparCacheGeminiTTS = (): void => {
 };
 
 /**
- * Síntese de Voz na Nuvem Desativada (Consumo ZERO de cota de áudio)
+ * Requisita áudio TTS isolado via Edge Function `gemini-proxy` (mesmo seletor TTS do whatsapp-webhook,
+ * sem expor chave de API no navegador e sem acoplar ao modelo de texto).
  */
-const requisitarAudioGemini = async (
-  _modelo: string,
-  _texto: string,
-  _voiceName: string,
-  _apiKey: string,
-  _signal: AbortSignal
-): Promise<{ base64Data: string; mimeType: string } | null> => {
-  return null;
+const requisitarAudioGeminiViaProxy = async (
+  texto: string,
+  voiceName: string,
+  lojaId: string | undefined,
+  apiKey: string | undefined,
+  signal: AbortSignal
+): Promise<{ base64Data: string; mimeType: string; modeloUsado?: string } | null> => {
+  let token = '';
+  try {
+    const { data } = await supabase.auth.getSession();
+    token = data?.session?.access_token || '';
+  } catch {
+    token = '';
+  }
+
+  const resp = await fetch(`${supabaseFunctionsBaseUrl}/gemini-proxy`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      apikey: supabaseAnonKey,
+      Authorization: `Bearer ${token || supabaseAnonKey}`
+    },
+    signal,
+    body: JSON.stringify({
+      loja_id: lojaId || undefined,
+      apiKey: apiKey || undefined,
+      model: MODELOS_GEMINI_TTS_ISOLADOS[0],
+      perfil: 'tts',
+      acao: 'tts',
+      contents: [{ role: 'user', parts: [{ text: texto }] }],
+      generationConfig: {
+        responseModalities: ['AUDIO'],
+        speechConfig: {
+          voiceConfig: {
+            prebuiltVoiceConfig: {
+              voiceName: voiceName || 'Aoede'
+            }
+          }
+        }
+      }
+    })
+  });
+
+  const data = await resp.json().catch(() => null);
+  if (!resp.ok || !data || data.error) {
+    throw new Error(data?.error || `Falha HTTP ${resp.status} ao gerar áudio TTS.`);
+  }
+
+  const parts = data?.candidates?.[0]?.content?.parts || [];
+  const audioPart = parts.find((p: any) => p?.inlineData?.data);
+  if (!audioPart?.inlineData?.data) {
+    throw new Error('A resposta de voz não retornou dados de áudio.');
+  }
+
+  return {
+    base64Data: String(audioPart.inlineData.data),
+    mimeType: String(audioPart.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000'),
+    modeloUsado: data?.modeloUsado ? String(data.modeloUsado) : MODELOS_GEMINI_TTS_ISOLADOS[0]
+  };
 };
 
 /**
- * Função Principal: Síntese de Voz Desativada por Padrão (Modo Visual Instantâneo)
- *
- * @param texto Texto a ser falado
- * @param config Configurações opcionais de voz, callbacks e contexto de loja
+ * Sintetiza resposta com Gemini Flash TTS via `gemini-proxy` e tenta reproduzir no navegador,
+ * preservando a Blob URL caso o navegador bloqueie autoplay para permitir clique manual.
+ */
+export const sintetizarEReproduzirGeminiTTS = async (
+  texto: string,
+  config?: GeminiTtsConfig
+): Promise<ResultadoReproducaoGeminiTts> => {
+  pararGeminiTTS();
+
+  const textoFalado = prepararTextoParaVozCatalogo(texto);
+  if (!textoFalado) {
+    config?.onEnd?.();
+    return { sucesso: false, erro: 'Texto vazio para áudio.' };
+  }
+
+  if (config?.forcarWebSpeech) {
+    executarFallbackWebSpeech(textoFalado, config);
+    return { sucesso: true, modeloUsado: 'web-speech' };
+  }
+
+  const voiceName = config?.voiceName || 'Aoede';
+  const lojaId = config?.loja?.id ? String(config.loja.id) : undefined;
+  const chaveCache = `${lojaId || 'anon'}::${voiceName}::${textoFalado}`;
+
+  const urlCacheada = cacheAudioUrls.get(chaveCache);
+  if (urlCacheada) {
+    const rep = await reproduzirBlobAudio(urlCacheada, config);
+    return {
+      sucesso: true,
+      blobUrl: urlCacheada,
+      autoplayBloqueado: rep.autoplayBloqueado,
+      modeloUsado: MODELOS_GEMINI_TTS_ISOLADOS[0]
+    };
+  }
+
+  const controller = new AbortController();
+  abortControllerAtivo = controller;
+  const timeoutId = typeof window !== 'undefined' ? window.setTimeout(() => controller.abort(), 22000) : null;
+
+  try {
+    let apiKeyFallback = config?.apiKey || getGeminiApiKey(config?.loja) || '';
+    if (!lojaId && !apiKeyFallback && config?.loja) {
+      apiKeyFallback = (await obterOuBuscarGeminiApiKey(config.loja)) || '';
+    }
+
+    const resAudio = await requisitarAudioGeminiViaProxy(
+      textoFalado,
+      voiceName,
+      lojaId,
+      apiKeyFallback || undefined,
+      controller.signal
+    );
+
+    if (!resAudio || controller.signal.aborted) {
+      config?.onEnd?.();
+      return { sucesso: false, erro: 'Síntese cancelada ou sem retorno de áudio.' };
+    }
+
+    const blobUrl = base64AudioToBlobUrl(resAudio.base64Data, resAudio.mimeType);
+    if (cacheAudioUrls.size >= LIMITE_MAX_CACHE) {
+      const primeiraChave = cacheAudioUrls.keys().next().value;
+      if (primeiraChave) {
+        const urlAntiga = cacheAudioUrls.get(primeiraChave);
+        if (urlAntiga) {
+          try { URL.revokeObjectURL(urlAntiga); } catch {}
+        }
+        cacheAudioUrls.delete(primeiraChave);
+      }
+    }
+    cacheAudioUrls.set(chaveCache, blobUrl);
+
+    if (controller.signal.aborted) {
+      return { sucesso: true, blobUrl, autoplayBloqueado: true, modeloUsado: resAudio.modeloUsado };
+    }
+
+    const rep = await reproduzirBlobAudio(blobUrl, config);
+    return {
+      sucesso: true,
+      blobUrl,
+      autoplayBloqueado: rep.autoplayBloqueado,
+      modeloUsado: resAudio.modeloUsado
+    };
+  } catch (err: any) {
+    if (err?.name === 'AbortError') {
+      config?.onEnd?.();
+      return { sucesso: false, erro: 'Reprodução interrompida.' };
+    }
+    console.warn('[GeminiTTS] Falha ao sintetizar via Gemini Flash TTS:', err?.message || err);
+    config?.onError?.(err);
+    config?.onEnd?.();
+    return {
+      sucesso: false,
+      erro: err?.message || 'Não foi possível gerar o áudio com Gemini Flash TTS.'
+    };
+  } finally {
+    if (timeoutId !== null && typeof window !== 'undefined') {
+      window.clearTimeout(timeoutId);
+    }
+    if (abortControllerAtivo === controller) {
+      abortControllerAtivo = null;
+    }
+  }
+};
+
+/**
+ * Síntese de Voz padrão usando Gemini Flash TTS (com controle de playback via sintetizarEReproduzirGeminiTTS).
  */
 export const falarComGeminiTTS = async (
   texto: string,
   config?: GeminiTtsConfig
 ): Promise<void> => {
-  pararGeminiTTS();
-
-  if (config?.forcarWebSpeech) {
-    const textoLimpo = limparTextoParaAudio(texto);
-    if (textoLimpo) {
-      executarFallbackWebSpeech(textoLimpo, config);
-      return;
-    }
-  }
-
-  config?.onEnd?.();
+  await sintetizarEReproduzirGeminiTTS(texto, config);
 };

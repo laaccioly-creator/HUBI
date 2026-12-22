@@ -20,6 +20,7 @@ export interface ContextoLojaCatalogo {
   historicoMensagens?: Array<{ autor: 'rubi' | 'cliente'; texto: string }>;
   produtosJaSugeridosIds?: string[];
   configShippingLoja?: LojaShippingConfig | null;
+  modoVozAtivo?: boolean;
   resumoCarrinho?: {
     itens: Array<{ nome: string; quantidade: number }>;
     total: number;
@@ -308,6 +309,151 @@ export const buscarProdutosPorIntencao = (
 
   // Sem fallback de produtos aleatórios quando o termo buscado não existir na loja
   return ehBuscaGenericaDestaque ? produtosDisponiveis.slice(0, limite) : [];
+};
+
+const STOPWORDS_AGENDAMENTO = new Set([
+  'oi', 'ola', 'rubi', 'ruby', 'bom', 'boa', 'dia', 'tarde', 'noite', 'eu', 'queria', 'quero',
+  'gostaria', 'preciso', 'precisava', 'desejo', 'marcar', 'agendar', 'reservar', 'fazer',
+  'horario', 'horarios', 'hora', 'vaga', 'vagas', 'atendimento', 'servico', 'servicos',
+  'procedimento', 'procedimentos', 'hoje', 'amanha', 'depois', 'para', 'pra', 'por', 'favor',
+  'com', 'uma', 'uns', 'umas', 'algum', 'alguma', 'disponivel', 'disponiveis', 'tem', 'voce',
+  'voces', 'poderia', 'pode', 'consegue', 'saber', 'ver', 'profissional', 'profissionais'
+]);
+
+const EXPANSAO_TERMOS_SERVICO: Record<string, string[]> = {
+  cabelo: ['corte', 'escova', 'hidratacao', 'reconstrucao', 'nutricao', 'progressiva', 'coloracao', 'mechas', 'luzes', 'penteado'],
+  corte: ['corte', 'feminino', 'masculino', 'infantil', 'franja', 'bordado'],
+  unha: ['manicure', 'pedicure', 'esmalte', 'esmaltacao', 'alongamento', 'gel', 'fibra', 'cuticula'],
+  unhas: ['manicure', 'pedicure', 'esmalte', 'esmaltacao', 'alongamento', 'gel', 'fibra', 'cuticula'],
+  pe: ['pedicure', 'podologia', 'spa'],
+  mao: ['manicure', 'esmaltacao'],
+  sobrancelha: ['design', 'sobrancelha', 'sobrancelhas', 'henna', 'micropigmentacao', 'brow'],
+  sobrancelhas: ['design', 'sobrancelha', 'sobrancelhas', 'henna', 'micropigmentacao', 'brow'],
+  barba: ['barba', 'barboterapia', 'bigode', 'aparo'],
+  pele: ['limpeza', 'pele', 'peeling', 'facial', 'estetica', 'drenagem'],
+  rosto: ['limpeza', 'pele', 'design', 'maquiagem', 'facial']
+};
+
+/**
+ * Detecta se a mensagem do cliente expressa intenção de agendar, consultar serviços ou horários.
+ */
+export const detectarIntencaoAgendamentoOuServico = (
+  texto: string,
+  produtos: Produto[],
+  trabalhaComAgenda: boolean = false
+): boolean => {
+  const norm = normalizarTexto(texto || '');
+  if (!norm) return false;
+
+  const possuiServicos =
+    trabalhaComAgenda ||
+    (produtos || []).some((p) => p.ativo !== false && String(p.tipo_item || '').toLowerCase() === 'servico');
+
+  const temVerboAgendamento =
+    /\b(marcar|agendar|agendamento|reservar\s+horario|horario\s+(?:livre|disponivel)|vaga|horarios|profissional|profissionais|quem\s+atende|qual\s+profissional|atendimento\s+(?:na\s+loja|a\s+domicilio|em\s+domicilio))\b/.test(
+      norm
+    );
+
+  if (temVerboAgendamento && possuiServicos) {
+    return true;
+  }
+
+  if (!possuiServicos) return false;
+
+  return /\b(corte\s+de\s+cabelo|cortar\s+o?\s*cabelo|fazer\s+(?:a\s+)?(?:unha|unhas|sobrancelha|barba|escova|progressiva|hidratacao|coloracao|luzes|mechas|limpeza\s+de\s+pele|maquiagem|depilacao))\b/.test(
+    norm
+  );
+};
+
+/**
+ * Busca serviços reais compatíveis com a intenção natural do cliente (ex.: "Eu queria marcar um corte de cabelo."),
+ * sem exigir correspondência literal da frase inteira.
+ */
+export const buscarServicosCompativeisPorIntencao = (
+  pergunta: string,
+  produtos: Produto[],
+  limite: number = 6
+): Produto[] => {
+  const servicosAtivos = (produtos || []).filter(
+    (p) =>
+      p.ativo !== false &&
+      p.exibir_catalogo !== false &&
+      p.exclusivo_combo !== true &&
+      String(p.tipo_item || '').toLowerCase() === 'servico'
+  );
+
+  if (servicosAtivos.length === 0) return [];
+
+  const norm = normalizarTexto(pergunta || '');
+  const tokensRaw = norm
+    .split(/[\s,.;:!?\-+()\/]+/)
+    .filter((w) => w.length >= 2 && !STOPWORDS_AGENDAMENTO.has(w) && !/^\d+$/.test(w));
+
+  if (tokensRaw.length === 0) {
+    return servicosAtivos.slice(0, limite);
+  }
+
+  const tokensPrincipais = new Set<string>();
+  const tokensSecundarios = new Set<string>();
+
+  for (const t of tokensRaw) {
+    const sing = singularizarPalavra(t);
+    tokensPrincipais.add(t);
+    tokensPrincipais.add(sing);
+
+    const relacionados = EXPANSAO_TERMOS_SERVICO[t] || EXPANSAO_TERMOS_SERVICO[sing] || [];
+    for (const rel of relacionados) {
+      tokensSecundarios.add(rel);
+      tokensSecundarios.add(singularizarPalavra(rel));
+    }
+  }
+
+  const pontuados = servicosAtivos.map((serv) => {
+    const nomeNorm = normalizarTexto(serv.nome || '');
+    const catNorm = normalizarTexto(serv.categoria?.nome || '');
+    const descNorm = normalizarTexto(serv.descricao || '');
+    const palavrasNome = nomeNorm.split(/[\s,.;:!?\-+()\/]+/).filter(Boolean);
+    const palavrasNomeSing = palavrasNome.map(singularizarPalavra);
+
+    let score = 0;
+
+    for (const token of tokensPrincipais) {
+      if (palavrasNome.includes(token) || palavrasNomeSing.includes(token)) {
+        score += 65;
+        if (palavrasNomeSing[0] === token) {
+          score += 25;
+        }
+      } else if (token.length >= 4 && nomeNorm.includes(token)) {
+        score += 35;
+      } else if (token.length >= 4 && catNorm.includes(token)) {
+        score += 20;
+      } else if (token.length >= 4 && descNorm.includes(token)) {
+        score += 8;
+      }
+    }
+
+    for (const tokenSec of tokensSecundarios) {
+      if (tokensPrincipais.has(tokenSec)) continue;
+      if (palavrasNome.includes(tokenSec) || palavrasNomeSing.includes(tokenSec)) {
+        score += 18;
+      } else if (tokenSec.length >= 4 && (nomeNorm.includes(tokenSec) || catNorm.includes(tokenSec))) {
+        score += 10;
+      }
+    }
+
+    return { serv, score };
+  });
+
+  const ordenados = pontuados
+    .filter((x) => x.score > 0)
+    .sort((a, b) => b.score - a.score)
+    .map((x) => x.serv);
+
+  if (ordenados.length > 0) {
+    return ordenados.slice(0, limite);
+  }
+
+  return servicosAtivos.slice(0, limite);
 };
 
 /**
@@ -855,13 +1001,15 @@ const obterResumoDisponibilidadeServico = async (
 };
 
 /**
- * Monta uma resposta fiel ao catálogo real da loja agrupada por categoria, sem cards automáticos.
+ * Monta uma resposta fiel ao catálogo real da loja em lista numerada enxuta (sem preços/durações
+ * em excesso antes de o cliente escolher), respeitando o limite de 6 itens em texto ou 4 em voz.
  */
 const montarRespostaPortfolioReal = (
   contexto: ContextoLojaCatalogo,
   foco: 'servicos' | 'produtos' | 'geral'
 ): RespostaRubiCatalogo => {
   const nomeLoja = contexto.loja.nome_fantasia || 'nossa loja';
+  const limiteItens = contexto.modoVozAtivo ? 4 : 6;
   const itensVisiveis = (contexto.produtos || []).filter(
     (p) =>
       p.ativo !== false &&
@@ -891,51 +1039,34 @@ const montarRespostaPortfolioReal = (
     };
   }
 
-  const categoriasPorId = new Map<string, string>();
-  for (const cat of contexto.categorias || []) {
-    if (cat?.id && cat?.nome) {
-      categoriasPorId.set(cat.id, cat.nome);
-    }
-  }
-
-  const grupos = new Map<string, Produto[]>();
-  for (const item of listaAlvo) {
-    const nomeCat =
-      (item.categoria_id ? categoriasPorId.get(item.categoria_id) : undefined) ||
-      item.categoria?.nome ||
-      'Geral';
-    const arr = grupos.get(nomeCat) || [];
-    arr.push(item);
-    grupos.set(nomeCat, arr);
-  }
-
-  const linhasGrupos = Array.from(grupos.entries()).map(([catNome, itensGrupo]) => {
-    const exibidos = itensGrupo.slice(0, 8);
-    const resumoItens = exibidos
-      .map((it) => {
-        const preco = Number(it.preco_promocional || it.preco_venda_varejo || 0);
-        return preco > 0 ? `${it.nome} (R$ ${preco.toFixed(2).replace('.', ',')})` : it.nome;
-      })
-      .join(', ');
-    const restante = itensGrupo.length > 8 ? ` e mais ${itensGrupo.length - 8} opções` : '';
-    return `• **${catNome}:** ${resumoItens}${restante}`;
-  });
+  const listaGrande = listaAlvo.length > 12;
+  const exibidos = listaAlvo.slice(0, listaGrande ? Math.min(3, limiteItens) : limiteItens);
+  const linhasNumeradas = exibidos.map((it, idx) => `${idx + 1}. **${it.nome}**`);
 
   const apenasServicos = listaAlvo.every(isServicoItem);
   const cabecalho = apenasServicos
-    ? `Na **${nomeLoja}**, oferecemos os seguintes serviços e procedimentos:`
+    ? listaGrande
+      ? `Na **${nomeLoja}**, temos ${listaAlvo.length} serviços no catálogo. Aqui estão os destaques:`
+      : `Na **${nomeLoja}**, temos os seguintes serviços:`
     : foco === 'produtos' && !apenasServicos
-    ? `Na **${nomeLoja}**, temos os seguintes produtos disponíveis:`
-    : `Confira o que temos disponível na **${nomeLoja}**:`;
+    ? listaGrande
+      ? `Na **${nomeLoja}**, temos ${listaAlvo.length} produtos disponíveis. Destaques:`
+      : `Na **${nomeLoja}**, temos estes produtos:`
+    : listaGrande
+    ? `Na **${nomeLoja}**, temos ${listaAlvo.length} opções no catálogo. Destaques:`
+    : `Confira nossas principais opções na **${nomeLoja}**:`;
 
   const fechamento = apenasServicos
-    ? 'Qual desses procedimentos você gostaria de conhecer melhor ou agendar?'
-    : foco === 'produtos'
-    ? 'Qual desses produtos você gostaria de conhecer melhor?'
-    : 'Qual dessas opções você gostaria de conhecer melhor?';
+    ? listaGrande
+      ? 'Você também pode explorar todas as categorias direto no catálogo acima ou me dizer qual procedimento procura!'
+      : 'Qual desses serviços você gostaria de escolher ou agendar?'
+    : listaGrande
+    ? 'Você pode navegar pelas categorias no catálogo ou me dizer o que procura que eu encontro para você!'
+    : 'Qual dessas opções você gostaria de ver?';
 
   return {
-    texto: `${cabecalho}\n\n${linhasGrupos.join('\n')}\n\n${fechamento}`,
+    texto: `${cabecalho}\n\n${linhasNumeradas.join('\n')}\n\n${fechamento}`,
+    produtosSugeridos: exibidos.slice(0, limiteItens)
   };
 };
 
@@ -1128,31 +1259,32 @@ export const responderPerguntaClienteCatalogo = async (
     };
   }
 
-  // 2. VITRINE ASSISTIDA: BUSCA DETERMINÍSTICA DE ITEM ÚNICO OU LISTA DE COMPRAS (SEM ADIÇÃO CEGA)
-  const pedidoLista = detectarPedidoListaSacola(perguntaCorrigida, produtos, produtoAlvo || ultimoProdutoSugerido);
-  if (pedidoLista.ehIntencaoCompra) {
-    if (pedidoLista.itensEncontrados.length > 0) {
+  const modoVozAtivo = Boolean(contexto.modoVozAtivo);
+  const limiteLista = modoVozAtivo ? 4 : 6;
+  const ehIntencaoAgendamentoServico = detectarIntencaoAgendamentoOuServico(
+    perguntaCorrigida,
+    produtos,
+    Boolean(loja?.trabalha_com_agenda)
+  );
+
+  // 2. VITRINE ASSISTIDA: SOMENTE QUANDO HÁ COMANDO EXPLÍCITO DE ADICIONAR ITEM EXISTENTE NA SACOLA
+  // (Nunca responder com erro literal engessado repetindo a frase inteira do cliente.)
+  const temComandoExplicitoSacola =
+    /\b(bota|botar|bote|coloca|colocar|coloque|poe|ponha|adiciona|adicionar|adicione|inclui|incluir|separa|separar|na\s+cesta|na\s+sacola|no\s+carrinho)\b/.test(
+      pNorm
+    );
+  if (!ehIntencaoAgendamentoServico && temComandoExplicitoSacola) {
+    const pedidoLista = detectarPedidoListaSacola(perguntaCorrigida, produtos, produtoAlvo || ultimoProdutoSugerido);
+    if (pedidoLista.ehIntencaoCompra && pedidoLista.itensEncontrados.length > 0) {
       const descricoesItens = pedidoLista.itensEncontrados.map(item => `**${item.produto.nome}**`);
       const listaFormatada =
         descricoesItens.length === 1
           ? descricoesItens[0]
           : `${descricoesItens.slice(0, -1).join(', ')} e ${descricoesItens[descricoesItens.length - 1]}`;
 
-      const avisoNaoEncontrados =
-        pedidoLista.termosNaoEncontrados.length > 0
-          ? ` No momento não temos ${pedidoLista.termosNaoEncontrados.join(' e ')} disponível no catálogo.`
-          : '';
-
       return {
-        texto: `Separei ${listaFormatada} logo abaixo!${avisoNaoEncontrados} Toque em **+ Adicionar** no card para confirmar na sua cesta.`,
+        texto: `Separei ${listaFormatada} logo abaixo! Toque em **+ Adicionar** no card para confirmar na sua cesta.`,
         produtosSugeridos: pedidoLista.itensEncontrados.map(i => i.produto)
-      };
-    }
-
-    if (pedidoLista.termosNaoEncontrados.length > 0) {
-      const naoEncontradosStr = pedidoLista.termosNaoEncontrados.join(' e ');
-      return {
-        texto: `No momento não temos ${naoEncontradosStr} disponível no catálogo da **${nomeLoja}**. Gostaria de buscar outro item?`
       };
     }
   }
@@ -1194,7 +1326,7 @@ export const responderPerguntaClienteCatalogo = async (
 
   // B. Pagamentos
   const termosPagamento = ['pagamento', 'pagar', 'pix', 'cartao', 'credito', 'debito', 'dinheiro', 'parcelamento', 'mercado pago'];
-  if (termosPagamento.some(t => pNorm.includes(t)) && !pNorm.includes('comprovante')) {
+  if (!ehIntencaoAgendamentoServico && termosPagamento.some(t => pNorm.includes(t)) && !pNorm.includes('comprovante')) {
     const mpAtivo = Boolean(loja.configuracoes_extras?.pagamentos_digitais?.mercado_pago?.ativo);
     const formas: string[] = [];
     if (mpAtivo) formas.push('Pix com confirmação imediata');
@@ -1209,7 +1341,7 @@ export const responderPerguntaClienteCatalogo = async (
 
   // C. Entrega e Frete
   const termosEntrega = ['entrega', 'frete', 'entregar', 'taxa de entrega', 'retirada', 'retirar', 'buscar', 'onde fica', 'endereco'];
-  if (termosEntrega.some(t => pNorm.includes(t))) {
+  if (!ehIntencaoAgendamentoServico && termosEntrega.some(t => pNorm.includes(t))) {
     if (produtoAlvo && String(produtoAlvo.tipo_item || '').toLowerCase() === 'servico') {
       const { textoDisponibilidade, textoLocal } = await obterResumoDisponibilidadeServico(loja, produtoAlvo);
       return {
@@ -1384,10 +1516,16 @@ export const responderPerguntaClienteCatalogo = async (
     };
   }
 
-  // 7. BUSCA PRELIMINAR DE PRODUTOS RECOMENDADOS (Fallback local)
-  const produtosSugeridosPre = buscarProdutosPorIntencao(perguntaCorrigida, produtos, 3, produtosJaSugeridosIds, segmento);
+  // 7. BUSCA PRELIMINAR DE SERVIÇOS E PRODUTOS RECOMENDADOS (Fallback local)
+  const servicosCompativeis = ehIntencaoAgendamentoServico
+    ? buscarServicosCompativeisPorIntencao(perguntaCorrigida, produtos, limiteLista)
+    : [];
+  const produtosSugeridosPre =
+    servicosCompativeis.length > 0
+      ? servicosCompativeis
+      : buscarProdutosPorIntencao(perguntaCorrigida, produtos, Math.min(3, limiteLista), produtosJaSugeridosIds, segmento);
 
-  // 8. CONSULTA À IA GENERATIVA GEMINI (100% ZERO-TRUST VIA EDGE FUNCTION gemini-proxy)
+  // 8. CONSULTA À IA GENERATIVA GEMINI (100% UNIFICADA VIA EDGE FUNCTION gemini-proxy + _shared/geminiModelSelector)
   if (loja?.id) {
     try {
       const prodsRelevantes = buscarProdutosPorIntencao(perguntaCorrigida, produtos, 30, [], segmento);
@@ -1398,6 +1536,11 @@ export const responderPerguntaClienteCatalogo = async (
       }
       if (ultimoProdutoSugerido && !catalogoMap.has(ultimoProdutoSugerido.id)) {
         catalogoMap.set(ultimoProdutoSugerido.id, ultimoProdutoSugerido);
+      }
+      for (const s of servicosCompativeis) {
+        if (!catalogoMap.has(s.id)) {
+          catalogoMap.set(s.id, s);
+        }
       }
       for (const p of prodsRelevantes) {
         if (!catalogoMap.has(p.id)) {
@@ -1412,8 +1555,14 @@ export const responderPerguntaClienteCatalogo = async (
           p.exclusivo_combo !== true &&
           (!p.loja_id || p.loja_id === loja.id)
       );
+      // Garantir que todos os serviços ativos apareçam no contexto quando a loja trabalhar com agenda/serviços
       for (const p of produtosAtivos) {
-        if (catalogoMap.size >= 50) break;
+        if (String(p.tipo_item || '').toLowerCase() === 'servico' && !catalogoMap.has(p.id)) {
+          catalogoMap.set(p.id, p);
+        }
+      }
+      for (const p of produtosAtivos) {
+        if (catalogoMap.size >= 70) break;
         if (!catalogoMap.has(p.id)) {
           catalogoMap.set(p.id, p);
         }
@@ -1425,11 +1574,60 @@ export const responderPerguntaClienteCatalogo = async (
         tipo_item: p.tipo_item || 'produto',
         categoria: p.categoria?.nome || '',
         preco: Number(p.preco_promocional || p.preco_venda_varejo || 0).toFixed(2),
+        ...(String(p.tipo_item || '').toLowerCase() === 'servico'
+          ? { duracao_min: Number(p.duracao_estimada_minutos || 30) }
+          : {}),
         descricao: p.descricao ? p.descricao.slice(0, 100) : ''
       }));
 
+      // Consultar profissionais habilitados e disponibilidade real dos serviços compatíveis
+      let blocoAgendaServicos = '';
+      const consultaProfissionaisGeral = /\b(profissiona|cabeleireir|manicure|barbeir|atendente|equipe)\b/i.test(pNorm);
+      const servicosParaAgenda =
+        servicosCompativeis.length > 0
+          ? servicosCompativeis.slice(0, 4)
+          : (ehIntencaoAgendamentoServico || consultaProfissionaisGeral)
+            ? produtosAtivos.filter((p) => String(p.tipo_item || '').toLowerCase() === 'servico').slice(0, 4)
+            : [];
+
+      if (servicosParaAgenda.length > 0) {
+        const resultadosAgenda = await Promise.allSettled(
+          servicosParaAgenda.map(async (srv) => {
+            const [profs, disp] = await Promise.all([
+              agendamentoService.listarProfissionaisHabilitadosPorServico(loja.id, srv.id).catch(() => []),
+              agendamentoService
+                .buscarProximaDisponibilidadeServico(
+                  loja.id,
+                  srv.id,
+                  Number(srv.duracao_estimada_minutos || 30),
+                  14
+                )
+                .catch(() => null)
+            ]);
+            const nomesProfs = profs
+              .map((pr) => pr?.nome_completo)
+              .filter(Boolean)
+              .slice(0, 6);
+            const resumoDisp = disp?.disponivelHoje && disp.primeiroHorario
+              ? `Hoje (${disp.dataFormatada}) a partir das ${disp.primeiroHorario}${disp.horariosExemplo?.length > 1 ? ` (livres: ${disp.horariosExemplo.join(', ')})` : ''}`
+              : disp?.dataFormatada && disp.primeiroHorario
+                ? `Próxima vaga: ${disp.diaSemanaLabel} (${disp.dataFormatada}) às ${disp.primeiroHorario}`
+                : 'Consulte horários pelo botão Agendar';
+            return `- [${srv.id}] ${srv.nome} | Profissionais: ${nomesProfs.length > 0 ? nomesProfs.join(', ') : 'Equipe da loja'} | Agenda: ${resumoDisp}`;
+          })
+        );
+
+        const linhasAgenda = resultadosAgenda
+          .filter((r): r is PromiseFulfilledResult<string> => r.status === 'fulfilled')
+          .map((r) => r.value);
+
+        if (linhasAgenda.length > 0) {
+          blocoAgendaServicos = `\nSERVIÇOS COMPATÍVEIS E DISPONIBILIDADE REAL NA AGENDA:\n${linhasAgenda.join('\n')}\n`;
+        }
+      }
+
       const historicoTexto = historicoMensagens.length > 0
-        ? historicoMensagens.slice(-4).map(m => `${m.autor === 'rubi' ? 'Rubi' : 'Cliente'}: ${m.texto}`).join('\n')
+        ? historicoMensagens.slice(-8).map(m => `${m.autor === 'rubi' ? 'Rubi' : 'Cliente'}: ${m.texto}`).join('\n')
         : '';
 
       const infoCarrinhoTexto = resumoCarrinho && resumoCarrinho.itens.length > 0
@@ -1542,34 +1740,50 @@ INSTRUÇÃO CRÍTICA PARA RESPOSTA SOBRE ESTE PRODUTO:
         }
       }
 
+      const clienteLogadoResumo = clienteAtual?.id
+        ? `Autenticado (${nomeClienteEfetivo || clienteAtual.nome})`
+        : nomeClienteEfetivo
+          ? `${nomeClienteEfetivo} (Visitante)`
+          : 'Não informado';
+
       const prompt = `
-Você é a **Rubi**, consultora visual e técnica da loja **${nomeLoja}** no catálogo online.
+Você é a **Rubi**, assistente virtual e consultora oficial da loja **${nomeLoja}** no catálogo online, seguindo exatamente o mesmo padrão de atendimento humano e eficiente do WhatsApp.
 ISOLAMENTO ESTRITO DE LOJA E SEGMENTO:
 - loja_id: "${loja.id}"
 - nome_loja: "${nomeLoja}"
 - segmento: "${segmento}"
 ${especialidade ? `- especialidade: "${especialidade}"` : ''}
-PROIBIÇÃO ABSOLUTA MULTI-TENANT: Atenda estritamente como "${nomeLoja}" (segmento "${segmento}"). É terminantemente proibido mencionar itens, categorias ou nomes de outras lojas ou outros segmentos.
+PROIBIÇÃO ABSOLUTA MULTI-TENANT: Atenda estritamente como "${nomeLoja}" (segmento "${segmento}"). Nunca invente ou mencione itens, profissionais, horários ou nomes de outras lojas.
 
-CLIENTE: ${nomeClienteEfetivo ? `"${nomeClienteEfetivo}"` : 'Não informado'} | PRIMEIRA MENSAGEM DA CONVERSA: ${ehPrimeiraMensagem ? 'SIM' : 'NÃO'}
+CLIENTE: ${clienteLogadoResumo} | PRIMEIRA MENSAGEM: ${ehPrimeiraMensagem ? 'SIM' : 'NÃO'}
+CANAL ATUAL: ${modoVozAtivo ? 'MODO VOZ ATIVO (respostas ainda mais concisas e naturais para leitura falada, até 4 itens em listas)' : 'CHAT TEXTO (respostas claras, até 6 itens em listas)'}
 ${infoCarrinhoTexto}
 
 HISTÓRICO RECENTE:
 ${historicoTexto || '(Início)'}
 
 ${infoProdutoAlvo}
+${blocoAgendaServicos}
 
 CATÁLOGO REAL DA LOJA ATIVA (${nomeLoja}):
 ${JSON.stringify(catalogoResumo)}
 
-🚨 REGRAS DA CONSULTORA VISUAL:
-1. ${produtoAlvo ? 'Para dúvidas sobre o produto em foco, dê uma resposta completa, organizada em tópicos curtos quando necessário, sem cortar informações técnicas importantes.' : 'Responda de forma objetiva e direta (2 a 4 frases curtas).'}
-2. Diga saudações APENAS na primeira mensagem. A partir da segunda mensagem, vá direto ao ponto sem repetir saudações ou o nome do cliente.
-3. NUNCA diga que adicionou produtos sozinha ao carrinho. Quando o cliente buscar produtos ou recomendações, apresente os itens encontrados e oriente o cliente a tocar em "+ Adicionar" nos cards exibidos abaixo.
-4. Se algum item pedido NÃO existir em "CATÁLOGO REAL DA LOJA ATIVA", informe claramente que aquele item não está disponível no momento, sem inventar serviços ou substitutos aleatórios.
-5. OBRIGATÓRIO: Adicione na última linha isolada [PRODUTOS_RECOMENDADOS: id1, id2] SOMENTE quando o cliente pedir recomendação explícita ou buscar um item/categoria específica — NUNCA em perguntas amplas de portfólio ("quais serviços oferecem", "quais produtos têm").
+🚨 REGRAS UNIFICADAS DE ATENDIMENTO (PADRÃO WHATSAPP RUBI IA):
+1. ENTENDA A INTENÇÃO NATURAL DO CLIENTE (agendar serviço, buscar produto/serviço, tirar dúvida, consultar profissionais/pagamentos, montar pedido/carrinho). Jamais trate uma frase inteira (ex.: "Eu queria marcar um corte de cabelo") como nome literal de um produto inexistente!
+2. AGENDAMENTO DE SERVIÇOS:
+   - Se o cliente quiser marcar/agendar um serviço (ex.: corte de cabelo), localize os serviços compatíveis no catálogo real e apresente as opções em lista numerada clara (ex.: 1. Corte Feminino, 2. Corte Masculino...).
+   - OMITA preços e durações em excesso nas listagens iniciais antes de o cliente escolher o serviço específico (informe valores/durações apenas quando o cliente escolher ou perguntar explicitamente).
+   - Se houver 1 serviço exato ou quando o cliente escolher, informe os profissionais e próximos horários reais de "SERVIÇOS COMPATÍVEIS E DISPONIBILIDADE REAL NA AGENDA" e convide o cliente a tocar em **Agendar** no card abaixo ou dizer qual serviço/profissional/horário prefere.
+3. LIMITES DE LISTAGEM:
+   - Em texto: lista numerada com no máximo **6 itens** (ou **3 destaques** + orientação de que o catálogo completo está na página quando houver muitas opções).
+   - Em voz (MODO VOZ ATIVO): lista numerada com no máximo **4 itens**, frases curtas e fáceis de ouvir.
+4. PEDIDOS E CONFIRMAÇÕES:
+   - Confirme intenções de pedido/agendamento de forma clara e direta (esclarecendo que pedidos criados no catálogo ficam com status **Pendente** até o fechamento/conclusão, permitindo editar se necessário).
+   - NUNCA diga que já adicionou produtos ou concluiu o agendamento sem ação explícita do cliente nos cards/carrinho; nunca invente itens ou horários que não estejam nos dados reais acima.
+5. SAUDAÇÃO: Cumprimente apenas na primeira mensagem. A partir da segunda mensagem, vá direto ao ponto sem repetir saudações.
+6. RECOMENDAÇÃO DE CARDS: Quando apresentar opções específicas de serviços ou produtos compatíveis (até ${limiteLista} itens), adicione na última linha isolada [PRODUTOS_RECOMENDADOS: id1, id2, ...] com os IDs reais do catálogo. Em perguntas puramente gerais/institucionais sem itens específicos, não inclua a tag.
 
-PERGUNTA ATUAL DO CLIENTE:
+MENSAGEM ATUAL DO CLIENTE:
 "${perguntaCorrigida}"
 `;
 
@@ -1594,9 +1808,18 @@ PERGUNTA ATUAL DO CLIENTE:
           produtoAlvo ? [produtoAlvo] : []
         );
 
+        const sugeridosFinais =
+          prodsSincronizados.length > 0
+            ? prodsSincronizados.slice(0, limiteLista)
+            : servicosCompativeis.length > 0
+              ? servicosCompativeis.slice(0, limiteLista)
+              : produtoAlvo
+                ? [produtoAlvo]
+                : undefined;
+
         return {
           texto: textoLimpo,
-          produtosSugeridos: prodsSincronizados.length > 0 ? prodsSincronizados : (produtoAlvo ? [produtoAlvo] : undefined),
+          produtosSugeridos: sugeridosFinais,
           dadosCadastroDetectados: Object.keys(dadosCadastro).length > 0 ? dadosCadastro : undefined
         };
       }
@@ -1668,11 +1891,22 @@ PERGUNTA ATUAL DO CLIENTE:
     }
   }
 
-  // D. Produtos gerais encontrados por relevância
+  // D. Serviços compatíveis ou produtos encontrados por relevância (fallback resiliente)
+  if (servicosCompativeis.length > 0) {
+    const exibidos = servicosCompativeis.slice(0, limiteLista);
+    const listaNumerada = exibidos.map((srv, idx) => `${idx + 1}. **${srv.nome}**`).join('\n');
+    return {
+      texto: `Encontrei estas opções de atendimento na **${nomeLoja}**:\n\n${listaNumerada}\n\nQual deles você deseja agendar? Você também pode tocar em **Agendar** no card correspondente abaixo.`,
+      produtosSugeridos: exibidos,
+      dadosCadastroDetectados: Object.keys(dadosCadastro).length > 0 ? dadosCadastro : undefined
+    };
+  }
+
   if (produtosSugeridosPre.length > 0) {
+    const exibidos = produtosSugeridosPre.slice(0, limiteLista);
     return {
       texto: `Separei estas opções do catálogo logo abaixo. Quer que eu adicione alguma na sua cesta?`,
-      produtosSugeridos: produtosSugeridosPre,
+      produtosSugeridos: exibidos,
       dadosCadastroDetectados: Object.keys(dadosCadastro).length > 0 ? dadosCadastro : undefined
     };
   }

@@ -25,7 +25,9 @@ const CONTENTS_TESTE_MINIMO = [
 ];
 
 const TIMEOUT_CHAMADA_GOOGLE_MS = 7000;
+const TIMEOUT_CHAMADA_TTS_GOOGLE_MS = 18000;
 const TIMEOUT_HANDLER_GLOBAL_MS = 13500;
+const TIMEOUT_HANDLER_TTS_GLOBAL_MS = 24000;
 const TTL_CACHE_CHAVE_LOJA_MS = 300_000;
 const cacheChavesLoja = new Map<string, { chaves: string[]; expiraEm: number }>();
 
@@ -121,9 +123,16 @@ async function chamarGoogleGemini(
 ): Promise<ResultadoChamadaGoogle> {
   const googleUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:${action}?key=${encodeURIComponent(apiKey)}`;
   let payloadAtual = sanitizarPayloadParaModelo(payloadBase, modelo);
+  const ehTts = modelo.toLowerCase().includes("-tts");
   const temTools = Array.isArray(payloadAtual.tools) && payloadAtual.tools.length > 0;
   const maxOut = Number((payloadAtual.generationConfig as Record<string, unknown> | undefined)?.maxOutputTokens || 0);
-  const timeoutChamadaMs = temTools ? 9000 : maxOut >= 768 ? 8500 : TIMEOUT_CHAMADA_GOOGLE_MS;
+  const timeoutChamadaMs = ehTts
+    ? TIMEOUT_CHAMADA_TTS_GOOGLE_MS
+    : temTools
+      ? 9000
+      : maxOut >= 768
+        ? 8500
+        : TIMEOUT_CHAMADA_GOOGLE_MS;
 
   try {
     let response = await fetchComTimeout(
@@ -170,7 +179,7 @@ async function chamarGoogleGemini(
   } catch (err: unknown) {
     const isTimeout = err instanceof Error && err.name === "AbortError";
     if (isTimeout) {
-      console.warn(`[gemini-proxy] Timeout (${TIMEOUT_CHAMADA_GOOGLE_MS}ms) no modelo ${modelo}.`);
+      console.warn(`[gemini-proxy] Timeout (${timeoutChamadaMs}ms) no modelo ${modelo}.`);
       return { ok: false, status: 504, timeout: true, data: {} };
     }
     const msg = err instanceof Error ? err.message : String(err);
@@ -234,39 +243,48 @@ serve(async (req: Request) => {
 
   let etapaAtual = "inicio";
 
+  if (req.method !== "POST") {
+    return jsonResponse({ ok: false, error: "Método não permitido.", detalhe: "method_not_allowed" }, 405);
+  }
+
+  etapaAtual = "lendo_body";
+  const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
+  const {
+    contents,
+    generationConfig,
+    safetySettings,
+    systemInstruction,
+    tools,
+    model,
+    perfil,
+    acao,
+    action = "generateContent",
+    api_key,
+    apiKey,
+    loja_id,
+    lojaId,
+    requestBody,
+    forcarAtualizacao,
+  } = body;
+
+  const acaoNormalizadaPre = String(acao || action || "").trim().toLowerCase();
+  const requestedModelPre = String(model || "").replace(/^models\//i, "").trim();
+  const ehRequisicaoTts =
+    String(perfil || "").trim().toLowerCase() === "tts" ||
+    acaoNormalizadaPre === "tts" ||
+    ehModeloTtsCompativel(requestedModelPre) ||
+    requestedModelPre.toLowerCase().includes("-tts");
+  const timeoutGlobalMs = ehRequisicaoTts ? TIMEOUT_HANDLER_TTS_GLOBAL_MS : TIMEOUT_HANDLER_GLOBAL_MS;
+
   const executarHandler = async (): Promise<Response> => {
     try {
-      if (req.method !== "POST") {
-        return jsonResponse({ ok: false, error: "Método não permitido.", detalhe: "method_not_allowed" }, 405);
-      }
-
-      etapaAtual = "lendo_body";
-      const body = (await req.json().catch(() => ({}))) as Record<string, unknown>;
-      const {
-        contents,
-        generationConfig,
-        safetySettings,
-        systemInstruction,
-        tools,
-        model,
-        perfil,
-        acao,
-        action = "generateContent",
-        api_key,
-        apiKey,
-        loja_id,
-        lojaId,
-        requestBody,
-        forcarAtualizacao,
-      } = body;
-
       const lojaIdResolvido = String(lojaId || loja_id || "").trim();
       const apiKeyPayload = String(apiKey || api_key || "").trim();
-      const acaoNormalizada = String(acao || action || "").trim().toLowerCase();
+      const acaoNormalizada = acaoNormalizadaPre;
       const ehTesteChave = acaoNormalizada === "testar_chave";
       const ehListarModelos = acaoNormalizada === "listar_modelos";
 
-      const requestedModel = String(model || "").replace(/^models\//i, "").trim();
+      const requestedModel = requestedModelPre;
       const perfilResolvido: PerfilModeloGemini =
         perfil === "economico" || perfil === "principal"
           ? perfil
@@ -502,8 +520,6 @@ serve(async (req: Request) => {
 
       // 4. Iteração dinâmica com fallback imediato entre modelos descobertos e chaves candidatas
       etapaAtual = "chamando_google_gemini";
-      const ehRequisicaoTts =
-        ehModeloTtsCompativel(requestedModel) || requestedModel.toLowerCase().includes("-tts");
       const modelosLegadosFixos = new Set([
         "gemini-2.5-flash",
         "gemini-2.5-flash-lite",
@@ -669,7 +685,7 @@ serve(async (req: Request) => {
           200
         )
       );
-    }, TIMEOUT_HANDLER_GLOBAL_MS);
+    }, timeoutGlobalMs);
   });
 
   try {
