@@ -171,6 +171,24 @@ function ehItemServico(it: Record<string, any>): boolean {
   return tipo === "servico";
 }
 
+function resolverCodigoProdutoFiscal(it: Record<string, any>, idx: number): string {
+  const codigoInterno = String(it?.produto?.codigo_interno || "").trim();
+  if (codigoInterno) {
+    return codigoInterno.slice(0, 60);
+  }
+  const idBruto = String(it?.produto?.id || it?.produto_id || it?.id || "")
+    .replace(/-/g, "")
+    .trim()
+    .toUpperCase();
+  if (idBruto.length >= 8) {
+    return idBruto.slice(0, 8);
+  }
+  if (idBruto) {
+    return idBruto.slice(0, 60);
+  }
+  return String(idx + 1);
+}
+
 function obterValorUnitarioItem(it: Record<string, any>): number {
   const precoVenda = Number(it?.preco_venda_unitario);
   if (Number.isFinite(precoVenda) && precoVenda > 0) return precoVenda;
@@ -474,8 +492,7 @@ const adaptadorINotaFiscalNfe: AdaptadorProvedorNfe = {
           };
 
       return {
-        codigo:
-          String(it.produto_id || it.id || idx + 1).trim().slice(0, 60) || String(idx + 1),
+        codigo: resolverCodigoProdutoFiscal(it, idx),
         descricao:
           String(it.nome_produto || it.produto?.nome || "Item").trim().slice(0, 120) ||
           "Item",
@@ -911,7 +928,7 @@ serve(async (req: Request) => {
       supabaseAdmin
         .from("pedidos")
         .select(
-          "id, loja_id, numero_pedido, valor_total, cliente_id, cliente_nome_avulso, cliente:clientes(id, nome, numero_documento, inscricao_estadual, indicador_ie, endereco_cep, endereco_logradouro, endereco_numero, endereco_complemento, endereco_bairro, endereco_cidade, endereco_estado), itens:itens_pedido(*, produto:produtos(id, nome, tipo_item, preco_venda_varejo, codigo_barras, ncm, cest, origem_mercadoria, cfop_padrao, csosn_padrao, unidade_tributavel)), pagamentos:pagamentos_pedido(*, forma_pagamento:formas_pagamento(tipo, nome))"
+          "id, loja_id, numero_pedido, valor_total, cliente_id, cliente_nome_avulso, cliente:clientes(id, nome, numero_documento, inscricao_estadual, indicador_ie, endereco_cep, endereco_logradouro, endereco_numero, endereco_complemento, endereco_bairro, endereco_cidade, endereco_estado), itens:itens_pedido(*, produto:produtos(id, nome, tipo_item, codigo_interno, preco_venda_varejo, codigo_barras, ncm, cest, origem_mercadoria, cfop_padrao, csosn_padrao, unidade_tributavel)), pagamentos:pagamentos_pedido(*, forma_pagamento:formas_pagamento(tipo, nome))"
         )
         .eq("id", pedidoId)
         .eq("loja_id", lojaId)
@@ -968,6 +985,33 @@ serve(async (req: Request) => {
         }),
         { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
+    }
+
+    if (configFiscal.ambiente === "producao") {
+      const itensSemNcm = itensMercadoria.filter((it: Record<string, any>) => {
+        const ncmDigitos = somenteDigitos(it.produto?.ncm);
+        return ncmDigitos.length !== 8 || ncmDigitos === "00000000";
+      });
+      if (itensSemNcm.length > 0) {
+        const nomesNcm = itensSemNcm
+          .slice(0, 3)
+          .map((it: Record<string, any>) =>
+            String(it.nome_produto || it.produto?.nome || "Produto").trim()
+          )
+          .join(", ");
+        const sufixoMais =
+          itensSemNcm.length > 3 ? ` e mais ${itensSemNcm.length - 3}` : "";
+        const msgNcm = `Código NCM inválido ou ausente no cadastro do produto (${nomesNcm}${sufixoMais}). Revise o NCM (8 dígitos) no cadastro de produtos e tente novamente.`;
+        return new Response(
+          JSON.stringify({
+            sucesso: false,
+            codigo_erro: "PRODUTO_NCM_INVALIDO",
+            error: msgNcm,
+            mensagem: msgNcm,
+          }),
+          { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+        );
+      }
     }
 
     const totalMercadoriasCentavos = itensMercadoria.reduce(
