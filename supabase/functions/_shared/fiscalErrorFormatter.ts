@@ -1,5 +1,5 @@
 export const MENSAGEM_ERRO_FISCAL_GENERICA =
-  'Não foi possível emitir a nota fiscal. Revise os dados do cliente, dos produtos e da loja em Configurações → Módulo Fiscal e tente novamente.';
+  'Não foi possível emitir a nota fiscal desta venda. Revise os dados da loja e do pedido e tente novamente em instantes.';
 
 export interface EntradaErroFiscal {
   campo?: string | null;
@@ -218,9 +218,10 @@ function mapearPorCampo(campoNorm: string): string | null {
   if (
     campoNorm.includes('pagamento') ||
     campoNorm.includes('valor_centavos') ||
-    campoNorm.includes('forma')
+    campoNorm.includes('forma') ||
+    campoNorm.includes('troco')
   ) {
-    return 'Os valores ou formas de pagamento do pedido estão inconsistentes para emissão fiscal. Revise o pedido e tente novamente.';
+    return 'Os valores de pagamento não conferem com o total dos produtos da nota. Revise os valores e tente novamente.';
   }
 
   if (
@@ -301,6 +302,16 @@ function mapearPorTexto(textoLower: string, httpStatus: number | null, ehProvedo
       return 'Código CFOP de um ou mais produtos está inválido para esta operação. Revise o cadastro fiscal dos produtos e tente novamente.';
     }
 
+    if (
+      /\bibs\b/.test(textoLower) ||
+      /\bcbs\b/.test(textoLower) ||
+      textoLower.includes('cclasstrib') ||
+      textoLower.includes('rejeição 1115') ||
+      textoLower.includes('rejeicao 1115')
+    ) {
+      return 'Classificação tributária de IBS/CBS inválida ou ausente para um ou mais produtos. Revise o regime tributário da loja e os dados fiscais dos produtos em Configurações → Módulo Fiscal.';
+    }
+
     if (/\b(csosn|cst)\b/.test(textoLower)) {
       return 'CST/CSOSN ou tributação de um ou mais produtos está inválida. Revise o cadastro fiscal dos produtos e tente novamente.';
     }
@@ -342,6 +353,10 @@ function mapearPorTexto(textoLower: string, httpStatus: number | null, ehProvedo
       return 'CPF ou CNPJ do cliente inválido. Revise o documento do cliente e tente novamente.';
     }
 
+    if (textoLower.includes('troco') || textoLower.includes('pagamento')) {
+      return 'Os valores de pagamento não conferem com o total dos produtos da nota. Revise os valores e tente novamente.';
+    }
+
     if (textoLower.includes('duplicidade') || textoLower.includes('já autorizada') || textoLower.includes('ja autorizada')) {
       return 'Já existe uma nota fiscal autorizada com esta numeração. Verifique a numeração em Configurações → Módulo Fiscal.';
     }
@@ -360,6 +375,39 @@ function mapearPorTexto(textoLower: string, httpStatus: number | null, ehProvedo
 
   if (ehProvedor && httpStatus !== null && httpStatus >= 500) {
     return 'O serviço de emissão fiscal está temporariamente instável. Aguarde alguns instantes e tente novamente.';
+  }
+
+  return null;
+}
+
+function mapearPorCodigo(codigoRaw?: string | number | null): string | null {
+  const codigo = String(codigoRaw ?? '').trim().toLowerCase();
+  if (!codigo) return null;
+
+  if (codigo === 'empresa_nao_encontrada') {
+    return 'Empresa (CNPJ da loja) ainda não cadastrada no emissor fiscal. Verifique o CNPJ em Configurações → Dados da Loja ou contate o suporte.';
+  }
+
+  if (codigo === 'nfe_nao_habilitada') {
+    return 'A emissão de NF-e (Modelo 55) ainda não está habilitada para esta loja. Revise a Inscrição Estadual, a série e o certificado digital em Configurações → Módulo Fiscal e tente novamente.';
+  }
+
+  if (codigo === 'nfce_nao_habilitada') {
+    return 'A emissão de NFC-e ainda não está habilitada para esta loja. Revise a Inscrição Estadual, o Código CSC e o certificado digital em Configurações → Módulo Fiscal.';
+  }
+
+  if (
+    codigo === 'certificado_ilegivel' ||
+    codigo === 'certificado_recusado' ||
+    codigo === 'certificado_de_outro_cnpj' ||
+    codigo === 'certificado_nao_confirmado' ||
+    codigo === 'certificado_em_modo_teste'
+  ) {
+    return 'Certificado Digital A1 inválido, expirado ou incompatível com o CNPJ da loja. Reenvie o certificado em Configurações → Módulo Fiscal.';
+  }
+
+  if (codigo === 'referencia_ja_emitida' || codigo === 'referencia_em_aberto') {
+    return 'Já existe uma nota fiscal emitida ou em andamento para este pedido. Aguarde alguns instantes e atualize o pedido.';
   }
 
   return null;
@@ -394,6 +442,11 @@ export function formatarErroFiscalAmigavel(
     typeof dados.httpStatus === 'number' && Number.isFinite(dados.httpStatus)
       ? dados.httpStatus
       : null;
+
+  const porCodigo = mapearPorCodigo(dados.codigo);
+  if (porCodigo) {
+    return garantirMensagemSegura(porCodigo);
+  }
 
   const porCampo = mapearPorCampo(campoNorm);
   if (porCampo) {

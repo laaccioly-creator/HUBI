@@ -106,18 +106,109 @@ function mapearPagamentoINotaFiscal(tipo?: string | null): string {
 
 function normalizarGtin(raw: unknown): string | null {
   const digitos = somenteDigitos(raw);
-  if (
-    digitos.length === 8 ||
-    digitos.length === 12 ||
-    digitos.length === 13 ||
-    digitos.length === 14
-  ) {
+  if (digitos.length === 8 || digitos.length === 12 || digitos.length === 13) {
     return digitos;
   }
   return null;
 }
 
+function formatarQuantidadeNfce(raw: unknown): string {
+  const num = Number(raw || 1);
+  if (!Number.isFinite(num) || num <= 0) return "1";
+  const arred = Number(num.toFixed(4));
+  return String(arred);
+}
+
+function normalizarUnidadeFiscal(raw: unknown): string {
+  const limpa = String(raw || "UN")
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, "")
+    .slice(0, 6);
+  return limpa || "UN";
+}
+
+function ehItemServico(it: Record<string, any>): boolean {
+  const tipo = String(it?.tipo_item || it?.produto?.tipo_item || "produto")
+    .trim()
+    .toLowerCase();
+  return tipo === "servico";
+}
+
+function obterValorUnitarioItem(it: Record<string, any>): number {
+  const precoVenda = Number(it?.preco_venda_unitario);
+  if (Number.isFinite(precoVenda) && precoVenda > 0) return precoVenda;
+
+  const precoUnit = Number(it?.preco_unitario);
+  if (Number.isFinite(precoUnit) && precoUnit > 0) return precoUnit;
+
+  const qtd = Number(it?.quantidade);
+  const sub = Number(it?.subtotal);
+  if (Number.isFinite(qtd) && qtd > 0 && Number.isFinite(sub) && sub > 0) {
+    return sub / qtd;
+  }
+
+  const precoProd = Number(it?.produto?.preco_venda_varejo);
+  if (Number.isFinite(precoProd) && precoProd > 0) return precoProd;
+
+  return 0;
+}
+
+function ajustarPagamentosAoTotalNfce(
+  pagamentosValidados: Array<{ forma: string; valor_centavos: number }>,
+  totalItensCentavos: number
+): Array<{ forma: string; valor_centavos: number }> {
+  if (pagamentosValidados.length === 0) {
+    return [
+      {
+        forma: "outros",
+        valor_centavos: Math.max(1, totalItensCentavos),
+      },
+    ];
+  }
+
+  if (totalItensCentavos <= 0) {
+    return pagamentosValidados;
+  }
+
+  const copia = pagamentosValidados.map((p) => ({ ...p }));
+  let soma = copia.reduce((acc, p) => acc + p.valor_centavos, 0);
+
+  if (soma < totalItensCentavos) {
+    copia[0].valor_centavos += totalItensCentavos - soma;
+    return copia;
+  }
+
+  if (soma > totalItensCentavos) {
+    if (copia.length === 1 || totalItensCentavos < copia.length) {
+      return [
+        {
+          forma: copia[0].forma,
+          valor_centavos: totalItensCentavos,
+        },
+      ];
+    }
+    const fator = totalItensCentavos / soma;
+    for (let i = 0; i < copia.length; i++) {
+      copia[i].valor_centavos = Math.max(1, Math.floor(copia[i].valor_centavos * fator));
+    }
+    soma = copia.reduce((acc, p) => acc + p.valor_centavos, 0);
+    if (soma !== totalItensCentavos) {
+      const diff = totalItensCentavos - soma;
+      if (copia[0].valor_centavos + diff >= 1) {
+        copia[0].valor_centavos += diff;
+      } else {
+        return [{ forma: copia[0].forma, valor_centavos: totalItensCentavos }];
+      }
+    }
+  }
+
+  return copia;
+}
+
 const CSOSN_VALIDOS_INOTAFISCAL = new Set(["102", "103", "300", "400", "500"]);
+const CSOSN_VALIDOS_MEI = new Set(["102", "300", "400"]);
+const CST_ISENTOS_REGIME_NORMAL = new Set(["40", "41", "60"]);
 
 const adaptadorINotaFiscal: AdaptadorProvedorFiscal = {
   nome: "inotafiscal",
@@ -187,51 +278,124 @@ const adaptadorINotaFiscal: AdaptadorProvedorFiscal = {
           }
         : undefined;
 
+    const regimeLoja = String(loja.regime_tributario || "simples_nacional").toLowerCase();
+    const ehMei = regimeLoja === "mei";
+    const ehRegimeNormal =
+      regimeLoja === "lucro_presumido" ||
+      regimeLoja === "lucro_real" ||
+      regimeLoja === "regime_normal" ||
+      regimeLoja === "3";
+    const aliquotaLojaNum = Number(loja.aliquota_simples_padrao ?? 0);
+    const aliquotaIcmsPadrao =
+      Number.isFinite(aliquotaLojaNum) && aliquotaLojaNum > 0 && aliquotaLojaNum <= 100
+        ? String(Number(aliquotaLojaNum.toFixed(4)))
+        : "18";
+    const anoAtual = new Date().getFullYear();
+
+    let totalItensCentavos = 0;
+    const itensPayload = itens.map((it, idx) => {
+      const cestDigitos = somenteDigitos(it.produto?.cest);
+      const csosnRaw = somenteDigitos(it.produto?.csosn_padrao) || "102";
+      const csosnSimples = CSOSN_VALIDOS_INOTAFISCAL.has(csosnRaw) ? csosnRaw : "102";
+      const csosnFinal = ehMei
+        ? CSOSN_VALIDOS_MEI.has(csosnSimples)
+          ? csosnSimples
+          : "102"
+        : csosnSimples;
+
+      const origemNum = Number(it.produto?.origem_mercadoria ?? 0);
+      const origem =
+        Number.isInteger(origemNum) && origemNum >= 0 && origemNum <= 8
+          ? String(origemNum)
+          : "0";
+      const ncmRaw = somenteDigitos(it.produto?.ncm);
+      let cfopRaw = somenteDigitos(it.produto?.cfop_padrao);
+      if (cfopRaw.length !== 4) cfopRaw = "5102";
+      if (ehMei && csosnFinal === "102") {
+        cfopRaw = "5102";
+      }
+
+      const qtdStr = formatarQuantidadeNfce(it.quantidade);
+      const valorUnitario = obterValorUnitarioItem(it);
+      const unitCentavos = Math.max(0, Math.round(valorUnitario * 100));
+      totalItensCentavos += Math.round(Number(qtdStr) * unitCentavos);
+
+      const blocoTributacao: Record<string, unknown> = ehRegimeNormal
+        ? {
+            icms: CST_ISENTOS_REGIME_NORMAL.has(csosnRaw)
+              ? { cst: csosnRaw }
+              : { cst: "00", aliquota: aliquotaIcmsPadrao },
+            ibs_cbs: {
+              cst: "000",
+              classificacao: "000001",
+            },
+            ...(anoAtual < 2027
+              ? {
+                  cst_pis_cofins: "01",
+                  pis_cofins:
+                    regimeLoja === "lucro_real"
+                      ? { aliquota_pis: "1.65", aliquota_cofins: "7.6" }
+                      : { aliquota_pis: "0.65", aliquota_cofins: "3" },
+                }
+              : {}),
+          }
+        : {
+            csosn: csosnFinal,
+            cst_pis_cofins: "49",
+          };
+
+      return {
+        codigo:
+          String(it.produto_id || it.id || idx + 1).trim().slice(0, 60) || String(idx + 1),
+        descricao:
+          String(it.nome_produto || it.produto?.nome || "Item").trim().slice(0, 120) ||
+          "Item",
+        gtin: normalizarGtin(it.produto?.codigo_barras),
+        ncm: ncmRaw.length === 8 ? ncmRaw : "00000000",
+        ...(cestDigitos.length === 7 ? { cest: cestDigitos } : {}),
+        cfop: cfopRaw,
+        origem,
+        ...blocoTributacao,
+        unidade: normalizarUnidadeFiscal(it.produto?.unidade_tributavel),
+        quantidade: qtdStr,
+        valor_unitario_centavos: unitCentavos,
+      };
+    });
+
+    if (totalItensCentavos <= 0) {
+      return {
+        status: "rejeitada",
+        codigo_status_sefaz: "ERR_VALOR",
+        motivo_status:
+          "Os valores de pagamento não conferem com o total dos produtos da nota. Revise os valores e tente novamente.",
+        chave_acesso: null,
+        protocolo_autorizacao: null,
+        xml_url: null,
+        danfe_pdf_url: null,
+        qrcode_url: null,
+      };
+    }
+
+    const pagamentosValidos = pagamentos
+      .map((p) => ({
+        forma: mapearPagamentoINotaFiscal(p.forma_pagamento?.tipo),
+        valor_centavos: Math.round(Number(p.valor || 0) * 100),
+      }))
+      .filter((p) => p.valor_centavos >= 1);
+
+    const pagamentosPayload = ajustarPagamentosAoTotalNfce(
+      pagamentosValidos,
+      totalItensCentavos
+    );
+
     const payloadProvedor: Record<string, unknown> = {
       cnpj_emitente: cnpjEmitente,
       referencia: String(pedido.numero_pedido ? `pedido-${pedido.numero_pedido}` : pedido.id).slice(
         0,
         64
       ),
-      itens: itens.map((it, idx) => {
-        const cestDigitos = somenteDigitos(it.produto?.cest);
-        const csosnRaw = somenteDigitos(it.produto?.csosn_padrao) || "102";
-        const csosn = CSOSN_VALIDOS_INOTAFISCAL.has(csosnRaw) ? csosnRaw : "102";
-        const origemNum = Number(it.produto?.origem_mercadoria ?? 0);
-        const origem =
-          Number.isInteger(origemNum) && origemNum >= 0 && origemNum <= 8
-            ? String(origemNum)
-            : "0";
-        const ncmRaw = somenteDigitos(it.produto?.ncm);
-        const cfopRaw = somenteDigitos(it.produto?.cfop_padrao);
-        const unitCentavos = Math.max(0, Math.round(Number(it.preco_unitario || 0) * 100));
-
-        return {
-          codigo: String(it.produto_id || idx + 1).slice(0, 60),
-          descricao: String(it.nome_produto || it.produto?.nome || "Item").trim().slice(0, 120),
-          gtin: normalizarGtin(it.produto?.codigo_barras),
-          ncm: ncmRaw.length === 8 ? ncmRaw : "00000000",
-          ...(cestDigitos.length === 7 ? { cest: cestDigitos } : {}),
-          cfop: cfopRaw.length === 4 ? cfopRaw : "5102",
-          csosn,
-          origem,
-          unidade: String(it.produto?.unidade_tributavel || "UN").trim().toUpperCase().slice(0, 6) || "UN",
-          quantidade: String(Number(it.quantidade || 1)),
-          valor_unitario_centavos: unitCentavos,
-        };
-      }),
-      pagamentos:
-        pagamentos.length > 0
-          ? pagamentos.map((p) => ({
-              forma: mapearPagamentoINotaFiscal(p.forma_pagamento?.tipo),
-              valor_centavos: Math.max(0, Math.round(Number(p.valor || 0) * 100)),
-            }))
-          : [
-              {
-                forma: "outros",
-                valor_centavos: Math.max(0, Math.round(Number(pedido.valor_total || 0) * 100)),
-              },
-            ],
+      itens: itensPayload,
+      pagamentos: pagamentosPayload,
       ...(consumidor ? { consumidor } : {}),
     };
 
@@ -494,7 +658,7 @@ serve(async (req: Request) => {
       supabaseAdmin
         .from("pedidos")
         .select(
-          "id, loja_id, numero_pedido, valor_total, cliente:clientes(id, nome, numero_documento, inscricao_estadual, indicador_ie), itens:itens_pedido(*, produto:produtos(id, nome, codigo_barras, ncm, cest, origem_mercadoria, cfop_padrao, csosn_padrao, unidade_tributavel)), pagamentos:pagamentos_pedido(*, forma_pagamento:formas_pagamento(tipo, nome))"
+          "id, loja_id, numero_pedido, valor_total, cliente:clientes(id, nome, numero_documento, inscricao_estadual, indicador_ie), itens:itens_pedido(*, produto:produtos(id, nome, tipo_item, preco_venda_varejo, codigo_barras, ncm, cest, origem_mercadoria, cfop_padrao, csosn_padrao, unidade_tributavel)), pagamentos:pagamentos_pedido(*, forma_pagamento:formas_pagamento(tipo, nome))"
         )
         .eq("id", pedidoId)
         .eq("loja_id", lojaId)
@@ -551,6 +715,46 @@ serve(async (req: Request) => {
       );
     }
 
+    const itensMercadoria = itensPedido.filter((it: Record<string, any>) => !ehItemServico(it));
+    if (itensMercadoria.length === 0) {
+      const msgApenasServicos =
+        "Este pedido contém apenas serviços. A NFC-e é exclusiva para venda de produtos/mercadorias; para serviços utilize NFS-e.";
+      return new Response(
+        JSON.stringify({
+          sucesso: false,
+          codigo_erro: "PEDIDO_APENAS_SERVICOS",
+          error: msgApenasServicos,
+          mensagem: msgApenasServicos,
+        }),
+        { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    const totalMercadoriasCentavos = itensMercadoria.reduce(
+      (acc: number, it: Record<string, any>) => {
+        const qtd = Number(formatarQuantidadeNfce(it.quantidade));
+        const unitCentavos = Math.max(0, Math.round(obterValorUnitarioItem(it) * 100));
+        return acc + Math.round(qtd * unitCentavos);
+      },
+      0
+    );
+
+    if (totalMercadoriasCentavos <= 0) {
+      const msgValorInvalido =
+        "Os valores de pagamento não conferem com o total dos produtos da nota. Revise os valores e tente novamente.";
+      return new Response(
+        JSON.stringify({
+          sucesso: false,
+          codigo_erro: "VALOR_PRODUTOS_INVALIDO",
+          error: msgValorInvalido,
+          mensagem: msgValorInvalido,
+        }),
+        { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    const valorTotalMercadorias = Number((totalMercadoriasCentavos / 100).toFixed(2));
+
     const pendenciasFiscais: string[] = [];
     const exigeConfigCompleta =
       configFiscal.ambiente === "producao" || Boolean(configFiscal.apiKey);
@@ -593,7 +797,7 @@ serve(async (req: Request) => {
       config: configFiscal,
       loja,
       pedido,
-      itens: itensPedido,
+      itens: itensMercadoria,
       pagamentos: Array.isArray(pedido.pagamentos) ? pedido.pagamentos : [],
       numero: proximoNumero,
       serie,
@@ -616,7 +820,7 @@ serve(async (req: Request) => {
         codigo_status_sefaz: retornoProvedor.codigo_status_sefaz,
         status: retornoProvedor.status,
         motivo_status: retornoProvedor.motivo_status,
-        valor_total: Number(pedido.valor_total || 0),
+        valor_total: valorTotalMercadorias,
         xml_url: retornoProvedor.xml_url,
         danfe_pdf_url: retornoProvedor.danfe_pdf_url,
         qrcode_url: retornoProvedor.qrcode_url,

@@ -126,6 +126,9 @@ function detectarPendenciaConfigLoja(codigoErro?: string, mensagem?: string): bo
     texto.includes('configurações do módulo fiscal') ||
     texto.includes('certificado digital a1') ||
     (texto.includes('inscrição estadual') && !ehSobreCliente) ||
+    texto.includes('regime tributário da loja') ||
+    texto.includes('cnpj da loja') ||
+    texto.includes('empresa (cnpj da loja)') ||
     texto.includes('código csc') ||
     texto.includes('módulo fiscal está desativado')
   );

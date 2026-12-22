@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  AlertCircle,
   CheckCircle2,
   FileCheck2,
   Loader2,
@@ -43,15 +42,20 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({
   const [documento, setDocumento] = useState<DocumentoFiscal | null>(null);
   const [verificando, setVerificando] = useState<boolean>(true);
   const [emitindo, setEmitindo] = useState<boolean>(false);
-  const [erroMsg, setErroMsg] = useState<string | null>(null);
   const [modalConfigPendente, setModalConfigPendente] = useState<{
     aberto: boolean;
     mensagem: string;
     pendencias?: string[];
-  }>({ aberto: false, mensagem: '' });
+    ehConfigPendente: boolean;
+  }>({ aberto: false, mensagem: '', ehConfigPendente: true });
 
   useEffect(() => {
-    setErroMsg(null);
+    setModalConfigPendente({
+      aberto: false,
+      mensagem: '',
+      pendencias: undefined,
+      ehConfigPendente: true,
+    });
     if (!loja?.modulo_fiscal_ativo || !loja?.id || !pedido?.id) {
       setVerificando(false);
       return;
@@ -94,9 +98,23 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({
   const reportarErro = (msg: string | null) => {
     if (onErroFiscal) {
       onErroFiscal(msg);
-    } else {
-      setErroMsg(msg);
+      return;
     }
+    if (!msg) {
+      setModalConfigPendente({
+        aberto: false,
+        mensagem: '',
+        pendencias: undefined,
+        ehConfigPendente: true,
+      });
+      return;
+    }
+    setModalConfigPendente({
+      aberto: true,
+      mensagem: msg,
+      pendencias: undefined,
+      ehConfigPendente: false,
+    });
   };
 
   const handleEmitir = async () => {
@@ -124,6 +142,7 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({
               aberto: true,
               mensagem: parsed.mensagem,
               pendencias: parsed.pendencias,
+              ehConfigPendente: true,
             });
           }
           return;
@@ -152,7 +171,15 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({
       aberto={modalConfigPendente.aberto}
       mensagem={modalConfigPendente.mensagem}
       pendencias={modalConfigPendente.pendencias}
-      aoFechar={() => setModalConfigPendente((p) => ({ ...p, aberto: false }))}
+      ehConfigPendente={modalConfigPendente.ehConfigPendente}
+      aoFechar={() =>
+        setModalConfigPendente({
+          aberto: false,
+          mensagem: '',
+          pendencias: undefined,
+          ehConfigPendente: true,
+        })
+      }
       onFecharRecibo={onFecharRecibo}
     />
   ) : null;
@@ -311,12 +338,6 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({
         )}
       </div>
 
-      {!onErroFiscal && erroMsg && (
-        <div className="flex items-start gap-1.5 text-xs font-medium text-rose-700 dark:text-rose-400 break-words">
-          <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-          <span>{erroMsg}</span>
-        </div>
-      )}
       {modalConfigPendenteJsx}
     </div>
   );

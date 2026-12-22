@@ -47,7 +47,6 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
   const [documento, setDocumento] = useState<DocumentoFiscal | null>(null);
   const [verificando, setVerificando] = useState<boolean>(true);
   const [emitindo, setEmitindo] = useState<boolean>(false);
-  const [erroLocal, setErroLocal] = useState<string | null>(null);
 
   const [modalDestAberto, setModalDestAberto] = useState<boolean>(false);
   const [salvandoEEmitindo, setSalvandoEEmitindo] = useState<boolean>(false);
@@ -72,12 +71,18 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
     aberto: boolean;
     mensagem: string;
     pendencias?: string[];
-  }>({ aberto: false, mensagem: '' });
+    ehConfigPendente: boolean;
+  }>({ aberto: false, mensagem: '', ehConfigPendente: true });
 
   useEffect(() => {
-    setErroLocal(null);
     setErroModalDest(null);
     setModalDestAberto(false);
+    setModalConfigPendente({
+      aberto: false,
+      mensagem: '',
+      pendencias: undefined,
+      ehConfigPendente: true,
+    });
     if (!loja?.modulo_fiscal_ativo || !loja?.id || !pedido?.id) {
       setVerificando(false);
       return;
@@ -120,9 +125,23 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
   const reportarErro = (msg: string | null) => {
     if (onErroFiscal) {
       onErroFiscal(msg);
-    } else {
-      setErroLocal(msg);
+      return;
     }
+    if (!msg) {
+      setModalConfigPendente({
+        aberto: false,
+        mensagem: '',
+        pendencias: undefined,
+        ehConfigPendente: true,
+      });
+      return;
+    }
+    setModalConfigPendente({
+      aberto: true,
+      mensagem: msg,
+      pendencias: undefined,
+      ehConfigPendente: false,
+    });
   };
 
   const carregarDadosDestinatario = async (): Promise<DadosDestinatarioNfe> => {
@@ -214,6 +233,7 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
               aberto: true,
               mensagem: parsed.mensagem,
               pendencias: parsed.pendencias,
+              ehConfigPendente: true,
             });
           }
           return;
@@ -232,9 +252,10 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
         tipoDocumento: 'NFE',
         origem: 'interno',
       });
-      reportarErro(msg);
       if (modalDestAberto) {
         setErroModalDest(msg);
+      } else {
+        reportarErro(msg);
       }
     } finally {
       setEmitindo(false);
@@ -664,7 +685,15 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
       aberto={modalConfigPendente.aberto}
       mensagem={modalConfigPendente.mensagem}
       pendencias={modalConfigPendente.pendencias}
-      aoFechar={() => setModalConfigPendente((p) => ({ ...p, aberto: false }))}
+      ehConfigPendente={modalConfigPendente.ehConfigPendente}
+      aoFechar={() =>
+        setModalConfigPendente({
+          aberto: false,
+          mensagem: '',
+          pendencias: undefined,
+          ehConfigPendente: true,
+        })
+      }
       onFecharRecibo={onFecharRecibo}
     />
   ) : null;
@@ -836,13 +865,6 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
           </>
         )}
       </div>
-
-      {!onErroFiscal && erroLocal && (
-        <div className="flex items-start gap-1.5 text-xs font-medium text-rose-700 dark:text-rose-400 break-words">
-          <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-          <span>{erroLocal}</span>
-        </div>
-      )}
 
       {modalDestinatarioJsx}
       {modalConfigPendenteJsx}

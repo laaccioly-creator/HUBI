@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Store, Printer, Share2, Download, CheckCircle2, MessageCircle, Receipt, ReceiptText, AlertCircle, Calendar, Clock, User } from 'lucide-react';
+import { X, Store, Printer, Share2, Download, CheckCircle2, MessageCircle, Receipt, ReceiptText, Calendar, Clock, User } from 'lucide-react';
 import { Pedido } from '../../types';
 import { supabase } from '../../lib/supabase';
 import {
@@ -58,20 +58,41 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
   const [resultadoHibrido, setResultadoHibrido] = useState<ResultadoDisparoHibrido | null>(null);
   const [agendamentosCarregados, setAgendamentosCarregados] = useState<NonNullable<Pedido['agendamentos']>>([]);
   const [clienteCarregado, setClienteCarregado] = useState<Pedido['cliente'] | null>(null);
-  const [erroFiscalBarra, setErroFiscalBarra] = useState<string | null>(null);
-  const handleErroFiscalBarra = (mensagem: string | null) => {
-    setErroFiscalBarra(
-      mensagem ? formatarErroFiscalAmigavel({ mensagem, origem: 'interno' }) : null
-    );
-  };
   const [modalConfigFiscalPendente, setModalConfigFiscalPendente] = useState<{
     aberto: boolean;
     mensagem: string;
     pendencias?: string[];
-  }>({ aberto: false, mensagem: '' });
+    ehConfigPendente: boolean;
+  }>({ aberto: false, mensagem: '', ehConfigPendente: true });
+
+  const abrirModalAvisoFiscal = (
+    mensagem: string | null,
+    opcoes?: { ehConfigPendente?: boolean; pendencias?: string[] }
+  ) => {
+    if (!mensagem) {
+      setModalConfigFiscalPendente({
+        aberto: false,
+        mensagem: '',
+        pendencias: undefined,
+        ehConfigPendente: true,
+      });
+      return;
+    }
+    setModalConfigFiscalPendente({
+      aberto: true,
+      mensagem: formatarErroFiscalAmigavel({ mensagem, origem: 'interno' }),
+      pendencias: opcoes?.pendencias,
+      ehConfigPendente: opcoes?.ehConfigPendente ?? false,
+    });
+  };
 
   useEffect(() => {
-    setErroFiscalBarra(null);
+    setModalConfigFiscalPendente({
+      aberto: false,
+      mensagem: '',
+      pendencias: undefined,
+      ehConfigPendente: true,
+    });
     if (!isOpen || !pedido?.id || !loja?.id) {
       if (!isOpen) {
         setAgendamentosCarregados([]);
@@ -916,9 +937,14 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
                   loja={loja}
                   compacto
                   onFecharRecibo={onClose}
-                  onErroFiscal={handleErroFiscalBarra}
+                  onErroFiscal={(msg) =>
+                    abrirModalAvisoFiscal(msg, { ehConfigPendente: false })
+                  }
                   onConfigPendente={(mensagem, pendencias) =>
-                    setModalConfigFiscalPendente({ aberto: true, mensagem, pendencias })
+                    abrirModalAvisoFiscal(mensagem, {
+                      ehConfigPendente: true,
+                      pendencias,
+                    })
                   }
                 />
                 <BotaoEmitirNfe
@@ -926,20 +952,18 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
                   loja={loja}
                   compacto
                   onFecharRecibo={onClose}
-                  onErroFiscal={handleErroFiscalBarra}
+                  onErroFiscal={(msg) =>
+                    abrirModalAvisoFiscal(msg, { ehConfigPendente: false })
+                  }
                   onConfigPendente={(mensagem, pendencias) =>
-                    setModalConfigFiscalPendente({ aberto: true, mensagem, pendencias })
+                    abrirModalAvisoFiscal(mensagem, {
+                      ehConfigPendente: true,
+                      pendencias,
+                    })
                   }
                 />
               </div>
             </div>
-
-            {erroFiscalBarra && (
-              <div className="flex items-start gap-1.5 text-xs font-medium text-rose-700 dark:text-rose-400 break-words">
-                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                <span>{erroFiscalBarra}</span>
-              </div>
-            )}
           </div>
         )}
 
@@ -1023,8 +1047,14 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
         aberto={modalConfigFiscalPendente.aberto}
         mensagem={modalConfigFiscalPendente.mensagem}
         pendencias={modalConfigFiscalPendente.pendencias}
+        ehConfigPendente={modalConfigFiscalPendente.ehConfigPendente}
         aoFechar={() =>
-          setModalConfigFiscalPendente((prev) => ({ ...prev, aberto: false }))
+          setModalConfigFiscalPendente({
+            aberto: false,
+            mensagem: '',
+            pendencias: undefined,
+            ehConfigPendente: true,
+          })
         }
         onFecharRecibo={onClose}
       />
