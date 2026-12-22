@@ -302,14 +302,20 @@ const adaptadorINotaFiscal: AdaptadorProvedorFiscal = {
     // 201 recusada pela SEFAZ ou erros 4xx/5xx (formato { erro: { codigo, mensagem, o_que_fazer } })
     const erroObj = data?.erro && typeof data.erro === "object" ? data.erro : null;
     const recusaObj = data?.recusa && typeof data.recusa === "object" ? data.recusa : null;
-    const motivoErro = String(
+    const mensagemBase = String(
       recusaObj?.mensagem ||
         erroObj?.mensagem ||
         data?.mensagem ||
         data?.motivo ||
         data?.error ||
         "Nota recusada pelo provedor fiscal."
-    );
+    ).trim();
+    const orientacaoExtra = String(
+      recusaObj?.o_que_fazer || erroObj?.o_que_fazer || ""
+    ).trim();
+    const motivoErro = orientacaoExtra
+      ? `${mensagemBase} ${orientacaoExtra}`
+      : mensagemBase;
     const codigoErro = String(
       recusaObj?.codigo || erroObj?.codigo || data?.codigo_sefaz || resp.status || "ERR"
     ).slice(0, 10);
@@ -468,6 +474,44 @@ serve(async (req: Request) => {
       );
     }
 
+    const itensPedido = Array.isArray(pedido.itens) ? pedido.itens : [];
+    if (itensPedido.length === 0) {
+      const msgSemItens =
+        "Este pedido não possui produtos/mercadorias para emissão de NFC-e.";
+      return new Response(
+        JSON.stringify({ sucesso: false, error: msgSemItens, mensagem: msgSemItens }),
+        { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    const pendenciasFiscais: string[] = [];
+    const exigeConfigCompleta =
+      configFiscal.ambiente === "producao" || Boolean(configFiscal.apiKey);
+
+    if (exigeConfigCompleta) {
+      const cnpjEmitenteLimpo = somenteDigitos(loja.numero_documento);
+      if (cnpjEmitenteLimpo.length !== 14) {
+        pendenciasFiscais.push("CNPJ válido do emitente (em Dados da Loja)");
+      }
+      if (!loja.certificado_digital_storage_path) {
+        pendenciasFiscais.push("Certificado Digital A1 (.pfx/.p12)");
+      }
+      if (!String(loja.inscricao_estadual || "").trim()) {
+        pendenciasFiscais.push("Inscrição Estadual (IE)");
+      }
+      if (!String(loja.csc_token_id || "").trim() || !String(loja.csc_codigo || "").trim()) {
+        pendenciasFiscais.push("ID e Código CSC (token SEFAZ para NFC-e)");
+      }
+    }
+
+    if (pendenciasFiscais.length > 0) {
+      const msgPendencias = `Complete as configurações do Módulo Fiscal antes de emitir a NFC-e: ${pendenciasFiscais.join(", ")}.`;
+      return new Response(
+        JSON.stringify({ sucesso: false, error: msgPendencias, mensagem: msgPendencias }),
+        { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
     const serie = Math.max(1, Number(loja.serie_nfce ?? 1));
     const proximoNumero = Math.max(1, Number(loja.ultimo_numero_nfce ?? 0) + 1);
 
@@ -476,7 +520,7 @@ serve(async (req: Request) => {
       config: configFiscal,
       loja,
       pedido,
-      itens: Array.isArray(pedido.itens) ? pedido.itens : [],
+      itens: itensPedido,
       pagamentos: Array.isArray(pedido.pagamentos) ? pedido.pagamentos : [],
       numero: proximoNumero,
       serie,
@@ -567,7 +611,9 @@ serve(async (req: Request) => {
           sucesso: false,
           documento: documentoSalvo,
           saldo_restante: saldoRestante,
+          codigo_status_sefaz: retornoProvedor.codigo_status_sefaz,
           mensagem: retornoProvedor.motivo_status,
+          error: retornoProvedor.motivo_status,
         }),
         { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );

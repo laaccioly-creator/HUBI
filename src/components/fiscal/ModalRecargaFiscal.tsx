@@ -146,8 +146,14 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
       }
 
       setDadosCheckout(resposta);
-      const aba = window.open(urlCheckout, '_blank', 'noopener,noreferrer');
-      if (!aba) {
+      const aba = window.open(urlCheckout, '_blank');
+      if (aba) {
+        try {
+          aba.opener = null;
+        } catch {
+          // Ignora restrição cross-origin ao limpar opener
+        }
+      } else {
         setPopupBloqueado(true);
       }
     } catch (e) {
@@ -259,7 +265,7 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
                 <p className={`text-sm ${isDark ? 'text-slate-300' : 'text-slate-800'}`}>
                   {popupBloqueado
                     ? 'Seu navegador bloqueou a abertura automática. Clique no botão abaixo para concluir o pagamento no Mercado Pago.'
-                    : 'Conclua o pagamento na aba do Mercado Pago. O saldo será liberado automaticamente assim que for aprovado.'}
+                    : "Checkout Pro do Mercado Pago iniciado. Conclua o pagamento e clique em 'Já paguei, verificar' caso o saldo não atualize automaticamente."}
                 </p>
               </div>
 

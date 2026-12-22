@@ -77,7 +77,53 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({ pedido, loja }
       });
 
       if (error) {
-        throw new Error(error.message || 'Falha ao comunicar com o serviço fiscal.');
+        let mensagemReal = '';
+        const contexto = (error as { context?: Response }).context;
+        if (contexto && typeof contexto.json === 'function') {
+          try {
+            const respParaLer =
+              typeof contexto.clone === 'function' ? contexto.clone() : contexto;
+            const jsonErro = await respParaLer.json();
+            if (jsonErro && typeof jsonErro === 'object') {
+              const erroCampo = (jsonErro as Record<string, unknown>).erro;
+              const erroTexto =
+                typeof erroCampo === 'string'
+                  ? erroCampo
+                  : erroCampo &&
+                    typeof erroCampo === 'object' &&
+                    typeof (erroCampo as Record<string, unknown>).mensagem === 'string'
+                  ? String((erroCampo as Record<string, unknown>).mensagem)
+                  : '';
+              mensagemReal = String(
+                (jsonErro as Record<string, unknown>).mensagem ||
+                  (jsonErro as Record<string, unknown>).error ||
+                  erroTexto ||
+                  (jsonErro as Record<string, unknown>).message ||
+                  ''
+              ).trim();
+            }
+          } catch {
+            try {
+              const textoErro = await contexto.text();
+              if (textoErro && textoErro.trim().length < 500) {
+                mensagemReal = textoErro.trim();
+              }
+            } catch {
+              // Ignora erro de leitura do body
+            }
+          }
+        }
+
+        if (!mensagemReal && data && typeof data === 'object') {
+          const dataObj = data as Record<string, unknown>;
+          mensagemReal = String(
+            dataObj.mensagem || dataObj.error || dataObj.erro || dataObj.message || ''
+          ).trim();
+        }
+
+        throw new Error(
+          mensagemReal || error.message || 'Falha ao comunicar com o serviço fiscal.'
+        );
       }
 
       if (!data || data.error || data.sucesso === false) {
@@ -85,6 +131,7 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({ pedido, loja }
           String(
             data?.mensagem ||
               data?.error ||
+              data?.erro ||
               'Não foi possível autorizar a NFC-e para este pedido.'
           )
         );
@@ -183,7 +230,7 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({ pedido, loja }
       </div>
 
       {erroMsg && (
-        <div className="flex items-start gap-1.5 text-[11px] font-medium text-rose-600 dark:text-rose-400">
+        <div className="flex items-start gap-1.5 text-xs font-medium text-rose-700 dark:text-rose-400 break-words">
           <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
           <span>{erroMsg}</span>
         </div>
