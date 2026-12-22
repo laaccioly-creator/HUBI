@@ -209,4 +209,180 @@ export const danfeImpressaoService = {
     if (!documento.xml_url) return;
     window.open(documento.xml_url, '_blank', 'noopener,noreferrer');
   },
+
+  /**
+   * Abre o DANFE oficial em PDF (se retornado pelo provedor) ou imprime o DANFE NF-e Modelo 55 em folha A4.
+   */
+  imprimirDanfeNfe(params: {
+    documento: DocumentoFiscal;
+    pedido: Pedido;
+    loja: Loja;
+  }): void {
+    const { documento, pedido, loja } = params;
+
+    if (documento.danfe_pdf_url) {
+      window.open(documento.danfe_pdf_url, '_blank', 'noopener,noreferrer');
+      return;
+    }
+
+    const itens = pedido.itens || pedido.itens_pedido || [];
+    const pagamentos = pedido.pagamentos || [];
+    const ehHomologacao = documento.ambiente === 'homologacao';
+
+    const enderecoLoja = [
+      loja.endereco_logradouro,
+      loja.endereco_numero,
+      loja.endereco_bairro,
+      loja.endereco_cidade && loja.endereco_estado
+        ? `${loja.endereco_cidade}/${loja.endereco_estado}`
+        : loja.endereco_cidade || loja.endereco_estado,
+      loja.endereco_cep ? `CEP ${loja.endereco_cep}` : '',
+    ]
+      .filter(Boolean)
+      .join(' • ');
+
+    const cli = pedido.cliente;
+    const enderecoCli = [
+      cli?.endereco_logradouro,
+      cli?.endereco_numero,
+      cli?.endereco_bairro,
+      cli?.endereco_cidade && cli?.endereco_estado
+        ? `${cli.endereco_cidade}/${cli.endereco_estado}`
+        : cli?.endereco_cidade || cli?.endereco_estado,
+      cli?.endereco_cep ? `CEP ${cli.endereco_cep}` : '',
+    ]
+      .filter(Boolean)
+      .join(' • ');
+
+    const htmlItens = itens
+      .map((it: any, idx: number) => {
+        const nome = it.nome_produto || it.produto?.nome || `Item ${idx + 1}`;
+        const ncm = it.produto?.ncm || '00000000';
+        const cfop = it.produto?.cfop_padrao || '5102';
+        const un = it.produto?.unidade_tributavel || 'UN';
+        const qtd = Number(it.quantidade || 1);
+        const unit = Number(it.preco_unitario || 0);
+        const sub = Number(it.subtotal || qtd * unit);
+        return `
+          <tr>
+            <td>${idx + 1}</td>
+            <td><strong>${escaparHtml(nome)}</strong></td>
+            <td>${escaparHtml(ncm)}</td>
+            <td>${escaparHtml(cfop)}</td>
+            <td>${escaparHtml(un)}</td>
+            <td style="text-align:right;">${qtd}</td>
+            <td style="text-align:right;">${formatarMoedaBr(unit)}</td>
+            <td style="text-align:right;"><strong>${formatarMoedaBr(sub)}</strong></td>
+          </tr>
+        `;
+      })
+      .join('');
+
+    const htmlPagamentos =
+      pagamentos.length > 0
+        ? pagamentos
+            .map((p: any) => {
+              const nomeForma = p.forma_pagamento?.nome || p.forma_nome || 'Pagamento';
+              return `<span>${escaparHtml(nomeForma)}: <strong>${formatarMoedaBr(p.valor)}</strong></span>`;
+            })
+            .join(' &nbsp;|&nbsp; ')
+        : `<span>Total: <strong>${formatarMoedaBr(documento.valor_total)}</strong></span>`;
+
+    const dataEmissaoStr = documento.emitido_em
+      ? new Date(documento.emitido_em).toLocaleString('pt-BR')
+      : new Date(documento.criado_em).toLocaleString('pt-BR');
+
+    const htmlDocumento = `<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8" />
+  <title>DANFE NF-e #${escaparHtml(documento.numero)}</title>
+  <style>
+    @page { size: A4; margin: 10mm; }
+    body { font-family: Arial, Helvetica, sans-serif; color: #000; font-size: 11px; line-height: 1.4; margin: 0; }
+    .box { border: 1px solid #000; padding: 8px; margin-bottom: 8px; }
+    .titulo { font-size: 14px; font-weight: bold; text-align: center; }
+    .badge-homolog { border: 1px solid #000; padding: 6px; margin-bottom: 8px; font-weight: bold; text-align: center; background: #f8fafc; }
+    table { width: 100%; border-collapse: collapse; margin-top: 4px; }
+    th, td { border: 1px solid #333; padding: 4px 6px; font-size: 10px; }
+    th { background: #f1f5f9; text-align: left; }
+  </style>
+</head>
+<body>
+  <div class="box">
+    <div class="titulo">DANFE NF-e - Modelo 55 (Documento Auxiliar da Nota Fiscal Eletrônica)</div>
+    <div style="text-align:center;margin-top:4px;">
+      <strong>NF-e nº ${escaparHtml(documento.numero)} • Série ${escaparHtml(documento.serie)}</strong> • Emissão: ${escaparHtml(dataEmissaoStr)}
+    </div>
+    ${
+      documento.protocolo_autorizacao
+        ? `<div style="text-align:center;">Protocolo de Autorização: <strong>${escaparHtml(documento.protocolo_autorizacao)}</strong></div>`
+        : ''
+    }
+    <div style="text-align:center;margin-top:4px;font-family:monospace;font-size:11px;">
+      Chave de Acesso: <strong>${escaparHtml(formatarChaveAcesso(documento.chave_acesso))}</strong>
+    </div>
+  </div>
+
+  ${
+    ehHomologacao
+      ? '<div class="badge-homolog">EMITIDA EM AMBIENTE DE HOMOLOGAÇÃO - SEM VALOR FISCAL</div>'
+      : ''
+  }
+
+  <div class="box">
+    <div style="font-weight:bold;margin-bottom:2px;">EMITENTE</div>
+    <div><strong>${escaparHtml(loja.razao_social || loja.nome_fantasia)}</strong></div>
+    <div>CNPJ: ${escaparHtml(loja.numero_documento || 'Não informado')} • IE: ${escaparHtml(loja.inscricao_estadual || 'ISENTO')}</div>
+    ${enderecoLoja ? `<div>${escaparHtml(enderecoLoja)}</div>` : ''}
+  </div>
+
+  <div class="box">
+    <div style="font-weight:bold;margin-bottom:2px;">DESTINATÁRIO / REMETENTE</div>
+    <div><strong>${escaparHtml(cli?.nome || pedido.cliente_nome_avulso || 'Não informado')}</strong></div>
+    <div>CPF/CNPJ: ${escaparHtml(cli?.numero_documento || 'Não informado')} • IE: ${escaparHtml(cli?.inscricao_estadual || 'Não contribuinte')}</div>
+    ${enderecoCli ? `<div>${escaparHtml(enderecoCli)}</div>` : ''}
+  </div>
+
+  <div class="box">
+    <div style="font-weight:bold;margin-bottom:4px;">DADOS DOS PRODUTOS / SERVIÇOS</div>
+    <table>
+      <thead>
+        <tr>
+          <th>#</th>
+          <th>Descrição</th>
+          <th>NCM</th>
+          <th>CFOP</th>
+          <th>UN</th>
+          <th style="text-align:right;">Qtd</th>
+          <th style="text-align:right;">Unitário</th>
+          <th style="text-align:right;">Total</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${htmlItens}
+      </tbody>
+    </table>
+  </div>
+
+  <div class="box" style="display:flex;justify-content:space-between;align-items:center;">
+    <div>${htmlPagamentos}</div>
+    <div style="font-size:13px;"><strong>VALOR TOTAL DA NOTA: ${formatarMoedaBr(documento.valor_total)}</strong></div>
+  </div>
+
+  <script>
+    window.onload = function () {
+      window.focus();
+      window.print();
+    };
+  </script>
+</body>
+</html>`;
+
+    const janela = window.open('', '_blank', 'width=860,height=900');
+    if (!janela) return;
+    janela.document.open();
+    janela.document.write(htmlDocumento);
+    janela.document.close();
+  },
 };

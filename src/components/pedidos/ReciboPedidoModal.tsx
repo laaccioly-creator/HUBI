@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { X, Store, Printer, Share2, Download, CheckCircle2, MessageCircle, Receipt, Calendar, Clock, User } from 'lucide-react';
+import { X, Store, Printer, Share2, Download, CheckCircle2, MessageCircle, Receipt, ReceiptText, AlertCircle, Calendar, Clock, User } from 'lucide-react';
 import { Pedido } from '../../types';
 import { supabase } from '../../lib/supabase';
 import {
@@ -24,6 +24,8 @@ import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { formatarDataHoraLocal } from '../../utils/dateTime';
 import { ResultadoDisparoHibrido, whatsappWalletService } from '../../services/whatsappWalletService';
 import { BotaoEmitirNfce } from '../fiscal/BotaoEmitirNfce';
+import { BotaoEmitirNfe } from '../fiscal/BotaoEmitirNfe';
+import { ModalConfiguracaoFiscalPendente } from '../fiscal/ModalConfiguracaoFiscalPendente';
 
 export interface ReciboPedidoModalProps {
   isOpen: boolean;
@@ -55,8 +57,15 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
   const [resultadoHibrido, setResultadoHibrido] = useState<ResultadoDisparoHibrido | null>(null);
   const [agendamentosCarregados, setAgendamentosCarregados] = useState<NonNullable<Pedido['agendamentos']>>([]);
   const [clienteCarregado, setClienteCarregado] = useState<Pedido['cliente'] | null>(null);
+  const [erroFiscalBarra, setErroFiscalBarra] = useState<string | null>(null);
+  const [modalConfigFiscalPendente, setModalConfigFiscalPendente] = useState<{
+    aberto: boolean;
+    mensagem: string;
+    pendencias?: string[];
+  }>({ aberto: false, mensagem: '' });
 
   useEffect(() => {
+    setErroFiscalBarra(null);
     if (!isOpen || !pedido?.id || !loja?.id) {
       if (!isOpen) {
         setAgendamentosCarregados([]);
@@ -883,9 +892,49 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
           </div>
         )}
 
-        {/* BOTÃO FISCAL NFC-e (SOMENTE QUANDO modulo_fiscal_ativo === true) */}
+        {/* BOTÕES FISCAIS NFC-e E NF-e (SOMENTE QUANDO modulo_fiscal_ativo === true) */}
         {loja?.modulo_fiscal_ativo === true && (
-          <BotaoEmitirNfce pedido={pedidoComAgendamentos || pedido} loja={loja} />
+          <div
+            className={`px-3 py-2 border-t flex flex-col gap-1.5 shrink-0 overflow-visible ${
+              isDark ? 'border-slate-800 bg-slate-950/70' : 'border-slate-200 bg-slate-50'
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className={`flex items-center gap-1.5 text-xs font-bold min-w-0 ${isDark ? 'text-slate-200' : 'text-black'}`}>
+                <ReceiptText className="w-4 h-4 text-emerald-500 shrink-0" />
+                <span className="truncate">Documento Fiscal</span>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <BotaoEmitirNfce
+                  pedido={pedidoComAgendamentos || pedido}
+                  loja={loja}
+                  compacto
+                  onFecharRecibo={onClose}
+                  onErroFiscal={setErroFiscalBarra}
+                  onConfigPendente={(mensagem, pendencias) =>
+                    setModalConfigFiscalPendente({ aberto: true, mensagem, pendencias })
+                  }
+                />
+                <BotaoEmitirNfe
+                  pedido={pedidoComAgendamentos || pedido}
+                  loja={loja}
+                  compacto
+                  onFecharRecibo={onClose}
+                  onErroFiscal={setErroFiscalBarra}
+                  onConfigPendente={(mensagem, pendencias) =>
+                    setModalConfigFiscalPendente({ aberto: true, mensagem, pendencias })
+                  }
+                />
+              </div>
+            </div>
+
+            {erroFiscalBarra && (
+              <div className="flex items-start gap-1.5 text-xs font-medium text-rose-700 dark:text-rose-400 break-words">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                <span>{erroFiscalBarra}</span>
+              </div>
+            )}
+          </div>
         )}
 
         {/* BOTÕES DE AÇÃO NO RODAPÉ DO MODAL (EXATAMENTE 4 BOTÕES HORIZONTAIS COMPACTOS ALINHADOS) */}
@@ -963,6 +1012,16 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
           </button>
         </div>
       </div>
+
+      <ModalConfiguracaoFiscalPendente
+        aberto={modalConfigFiscalPendente.aberto}
+        mensagem={modalConfigFiscalPendente.mensagem}
+        pendencias={modalConfigFiscalPendente.pendencias}
+        aoFechar={() =>
+          setModalConfigFiscalPendente((prev) => ({ ...prev, aberto: false }))
+        }
+        onFecharRecibo={onClose}
+      />
     </div>
   );
 };

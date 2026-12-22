@@ -479,7 +479,12 @@ serve(async (req: Request) => {
       const msgSemItens =
         "Este pedido não possui produtos/mercadorias para emissão de NFC-e.";
       return new Response(
-        JSON.stringify({ sucesso: false, error: msgSemItens, mensagem: msgSemItens }),
+        JSON.stringify({
+          sucesso: false,
+          codigo_erro: "PEDIDO_SEM_PRODUTOS",
+          error: msgSemItens,
+          mensagem: msgSemItens,
+        }),
         { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
@@ -507,7 +512,13 @@ serve(async (req: Request) => {
     if (pendenciasFiscais.length > 0) {
       const msgPendencias = `Complete as configurações do Módulo Fiscal antes de emitir a NFC-e: ${pendenciasFiscais.join(", ")}.`;
       return new Response(
-        JSON.stringify({ sucesso: false, error: msgPendencias, mensagem: msgPendencias }),
+        JSON.stringify({
+          sucesso: false,
+          codigo_erro: "CONFIG_FISCAL_PENDENTE",
+          pendencias: pendenciasFiscais,
+          error: msgPendencias,
+          mensagem: msgPendencias,
+        }),
         { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }

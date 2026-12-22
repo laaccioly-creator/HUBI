@@ -11,19 +11,40 @@ import { supabase } from '../../lib/supabase';
 import { Loja, Pedido } from '../../types';
 import { DocumentoFiscal } from '../../services/fiscal/fiscalTypes';
 import { danfeImpressaoService } from '../../services/fiscal/danfeImpressaoService';
+import { extrairErroEdgeFunctionFiscal } from '../../services/fiscal/fiscalErrorParser';
 import { useTheme } from '../../contexts/ThemeContext';
+import { ModalConfiguracaoFiscalPendente } from './ModalConfiguracaoFiscalPendente';
 
 interface BotaoEmitirNfceProps {
   pedido: Pedido;
   loja: Loja;
+  compacto?: boolean;
+  onFecharRecibo?: () => void;
+  onErroFiscal?: (mensagem: string | null) => void;
+  onConfigPendente?: (mensagem: string, pendencias?: string[]) => void;
 }
 
-export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({ pedido, loja }) => {
+const TOOLTIP_NFCE =
+  'NFC-e (Cupom Fiscal Eletrônico) — ideal para consumidor final e vendas no balcão/entrega local.';
+
+export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({
+  pedido,
+  loja,
+  compacto = false,
+  onFecharRecibo,
+  onErroFiscal,
+  onConfigPendente,
+}) => {
   const { isDark } = useTheme();
   const [documento, setDocumento] = useState<DocumentoFiscal | null>(null);
   const [verificando, setVerificando] = useState<boolean>(true);
   const [emitindo, setEmitindo] = useState<boolean>(false);
   const [erroMsg, setErroMsg] = useState<string | null>(null);
+  const [modalConfigPendente, setModalConfigPendente] = useState<{
+    aberto: boolean;
+    mensagem: string;
+    pendencias?: string[];
+  }>({ aberto: false, mensagem: '' });
 
   useEffect(() => {
     if (!loja?.modulo_fiscal_ativo || !loja?.id || !pedido?.id) {
@@ -65,8 +86,16 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({ pedido, loja }
     return null;
   }
 
+  const reportarErro = (msg: string | null) => {
+    if (onErroFiscal) {
+      onErroFiscal(msg);
+    } else {
+      setErroMsg(msg);
+    }
+  };
+
   const handleEmitir = async () => {
-    setErroMsg(null);
+    reportarErro(null);
     setEmitindo(true);
     try {
       const { data, error } = await supabase.functions.invoke('fiscal-emitir-nfce', {
@@ -76,78 +105,121 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({ pedido, loja }
         },
       });
 
-      if (error) {
-        let mensagemReal = '';
-        const contexto = (error as { context?: Response }).context;
-        if (contexto && typeof contexto.json === 'function') {
-          try {
-            const respParaLer =
-              typeof contexto.clone === 'function' ? contexto.clone() : contexto;
-            const jsonErro = await respParaLer.json();
-            if (jsonErro && typeof jsonErro === 'object') {
-              const erroCampo = (jsonErro as Record<string, unknown>).erro;
-              const erroTexto =
-                typeof erroCampo === 'string'
-                  ? erroCampo
-                  : erroCampo &&
-                    typeof erroCampo === 'object' &&
-                    typeof (erroCampo as Record<string, unknown>).mensagem === 'string'
-                  ? String((erroCampo as Record<string, unknown>).mensagem)
-                  : '';
-              mensagemReal = String(
-                (jsonErro as Record<string, unknown>).mensagem ||
-                  (jsonErro as Record<string, unknown>).error ||
-                  erroTexto ||
-                  (jsonErro as Record<string, unknown>).message ||
-                  ''
-              ).trim();
-            }
-          } catch {
-            try {
-              const textoErro = await contexto.text();
-              if (textoErro && textoErro.trim().length < 500) {
-                mensagemReal = textoErro.trim();
-              }
-            } catch {
-              // Ignora erro de leitura do body
-            }
+      if (error || !data || data.error || data.sucesso === false) {
+        const parsed = await extrairErroEdgeFunctionFiscal(
+          error,
+          data,
+          'Não foi possível autorizar a NFC-e para este pedido.'
+        );
+        if (parsed.ehConfigFiscalPendente) {
+          if (onConfigPendente) {
+            onConfigPendente(parsed.mensagem, parsed.pendencias);
+          } else {
+            setModalConfigPendente({
+              aberto: true,
+              mensagem: parsed.mensagem,
+              pendencias: parsed.pendencias,
+            });
           }
+          return;
         }
-
-        if (!mensagemReal && data && typeof data === 'object') {
-          const dataObj = data as Record<string, unknown>;
-          mensagemReal = String(
-            dataObj.mensagem || dataObj.error || dataObj.erro || dataObj.message || ''
-          ).trim();
-        }
-
-        throw new Error(
-          mensagemReal || error.message || 'Falha ao comunicar com o serviço fiscal.'
-        );
-      }
-
-      if (!data || data.error || data.sucesso === false) {
-        throw new Error(
-          String(
-            data?.mensagem ||
-              data?.error ||
-              data?.erro ||
-              'Não foi possível autorizar a NFC-e para este pedido.'
-          )
-        );
+        throw new Error(parsed.mensagem);
       }
 
       if (data.documento) {
         setDocumento(data.documento as DocumentoFiscal);
       }
     } catch (err) {
-      setErroMsg(
+      reportarErro(
         err instanceof Error ? err.message : 'Erro ao emitir NFC-e. Tente novamente.'
       );
     } finally {
       setEmitindo(false);
     }
   };
+
+  const modalConfigPendenteJsx = !onConfigPendente ? (
+    <ModalConfiguracaoFiscalPendente
+      aberto={modalConfigPendente.aberto}
+      mensagem={modalConfigPendente.mensagem}
+      pendencias={modalConfigPendente.pendencias}
+      aoFechar={() => setModalConfigPendente((p) => ({ ...p, aberto: false }))}
+      onFecharRecibo={onFecharRecibo}
+    />
+  ) : null;
+
+  if (compacto) {
+    return (
+      <>
+        {verificando ? (
+          <div className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs text-slate-500 dark:text-slate-300">
+            <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-500" />
+            <span>NFC-e...</span>
+          </div>
+        ) : documento ? (
+          <div className="inline-flex items-center gap-1">
+            <span className="inline-flex items-center gap-1 text-xs font-bold text-emerald-700 dark:text-emerald-400">
+              <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+              <span>NFC-e #{documento.numero}</span>
+            </span>
+            <button
+              type="button"
+              onClick={() =>
+                danfeImpressaoService.imprimirDanfeNfce({
+                  documento,
+                  pedido,
+                  loja,
+                  largura: '80mm',
+                })
+              }
+              className="px-2.5 py-1.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+              title="Imprimir DANFE da NFC-e"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              <span>DANFE</span>
+            </button>
+            {documento.xml_url && (
+              <button
+                type="button"
+                onClick={() => danfeImpressaoService.baixarXmlFiscal(documento)}
+                className={`px-2 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                  isDark
+                    ? 'border-slate-600 bg-slate-900 text-slate-100 hover:bg-slate-800'
+                    : 'border-slate-400 bg-white text-black hover:bg-slate-100'
+                }`}
+              >
+                XML
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="relative group inline-flex">
+            <button
+              type="button"
+              disabled={emitindo}
+              onClick={() => void handleEmitir()}
+              title={TOOLTIP_NFCE}
+              className="px-3 py-1.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-semibold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 whitespace-nowrap"
+            >
+              {emitindo ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <FileCheck2 className="w-3.5 h-3.5" />
+              )}
+              <span>{emitindo ? 'Emitindo...' : 'NFC-e'}</span>
+            </button>
+            <div
+              role="tooltip"
+              className="pointer-events-none opacity-0 group-hover:opacity-100 group-focus-within:opacity-100 transition-opacity duration-150 absolute bottom-full right-0 mb-2 w-64 p-2.5 rounded-xl border border-slate-700 bg-slate-900 text-white shadow-xl text-[11px] leading-snug font-medium z-50"
+            >
+              {TOOLTIP_NFCE}
+            </div>
+          </div>
+        )}
+        {modalConfigPendenteJsx}
+      </>
+    );
+  }
 
   return (
     <div
@@ -211,6 +283,7 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({ pedido, loja }
               type="button"
               disabled={emitindo}
               onClick={handleEmitir}
+              title={TOOLTIP_NFCE}
               className="px-3.5 py-1.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50 shrink-0"
             >
               {emitindo ? (
@@ -221,7 +294,7 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({ pedido, loja }
               ) : (
                 <>
                   <FileCheck2 className="w-3.5 h-3.5" />
-                  <span>Emitir NFC-e</span>
+                  <span>NFC-e</span>
                 </>
               )}
             </button>
@@ -229,12 +302,13 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({ pedido, loja }
         )}
       </div>
 
-      {erroMsg && (
+      {!onErroFiscal && erroMsg && (
         <div className="flex items-start gap-1.5 text-xs font-medium text-rose-700 dark:text-rose-400 break-words">
           <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
           <span>{erroMsg}</span>
         </div>
       )}
+      {modalConfigPendenteJsx}
     </div>
   );
 };
