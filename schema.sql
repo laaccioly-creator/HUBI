@@ -951,6 +951,8 @@ AS $$
 DECLARE
     v_access_token TEXT;
     v_ambiente TEXT;
+    v_back_url TEXT;
+    v_success_url TEXT;
     v_response extensions.http_response;
     v_payload JSONB;
     v_body JSONB;
@@ -975,15 +977,22 @@ BEGIN
         'external_reference', 'PEDIDO_' || p_pedido_numero
     );
 
-    IF p_back_url IS NOT NULL AND trim(p_back_url) != '' THEN
-        v_payload := v_payload || jsonb_build_object(
-            'back_urls', jsonb_build_object(
-                'success', p_back_url || '?status=aprovado&pedido=' || p_pedido_numero,
-                'failure', p_back_url || '?status=falha&pedido=' || p_pedido_numero,
-                'pending', p_back_url || '?status=pendente&pedido=' || p_pedido_numero
-            ),
-            'auto_return', 'approved'
-        );
+    v_back_url := NULLIF(regexp_replace(TRIM(COALESCE(p_back_url, '')), '/+$', ''), '');
+    IF v_back_url IS NULL THEN
+        v_back_url := 'https://hubi-studio.ai.studio/order-tracking/' || p_pedido_numero;
+    END IF;
+
+    v_success_url := v_back_url || '?status=aprovado&pedido=' || p_pedido_numero;
+    v_payload := v_payload || jsonb_build_object(
+        'back_urls', jsonb_build_object(
+            'success', v_success_url,
+            'failure', v_back_url || '?status=falha&pedido=' || p_pedido_numero,
+            'pending', v_back_url || '?status=pendente&pedido=' || p_pedido_numero
+        )
+    );
+
+    IF v_success_url ~* '^https://' THEN
+        v_payload := v_payload || jsonb_build_object('auto_return', 'approved');
     END IF;
 
     v_headers := ARRAY[

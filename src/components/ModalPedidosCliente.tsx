@@ -5,6 +5,9 @@ import { ClienteCatalogoService } from '../services/clienteCatalogoService';
 import { agendamentoService } from '../services/agendamentoService';
 import { ReciboPedidoModal } from './pedidos/ReciboPedidoModal';
 import { ModalPagamentoFechamentoCatalogo } from './catalogo/ModalPagamentoFechamentoCatalogo';
+import { montarItensCheckoutOnlinePedido } from './catalogo/regrasDecisaoPagamentoCatalogo';
+import { paymentGatewayService } from '../services/paymentGatewayService';
+import { isEmailSinteticoHubi } from '../utils/reciboServicoHelper';
 import { supabase } from '../lib/supabase';
 import { formatarDataHoraLocal } from '../utils/dateTime';
 import {
@@ -42,6 +45,12 @@ function normalizarStatusParaComparacao(status?: string | null): string {
     .trim()
     .toUpperCase()
     .replace(/[\s-]+/g, '_');
+}
+
+export function lojaDeveAbrirModalMeiosPagamento(
+  loja?: Pick<Loja, 'aceita_pagamento_na_entrega'> | null
+): boolean {
+  return loja?.aceita_pagamento_na_entrega === true;
 }
 
 /**
@@ -173,6 +182,7 @@ export const ModalPedidosCliente: React.FC<ModalPedidosClienteProps> = ({
   const [linkWhatsappComprovante, setLinkWhatsappComprovante] = useState<string | null>(null);
   const [erroComprovante, setErroComprovante] = useState<string | null>(null);
   const [carregando, setCarregando] = useState<boolean>(true);
+  const [pagandoPedidoId, setPagandoPedidoId] = useState<string | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
   useEffect(() => {
@@ -240,13 +250,84 @@ export const ModalPedidosCliente: React.FC<ModalPedidosClienteProps> = ({
   };
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen) {
+      setPagandoPedidoId(null);
+      return;
+    }
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') onClose();
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
+
+  const handleClicarPagarPedido = async (ped: Pedido) => {
+    if (lojaDeveAbrirModalMeiosPagamento(loja)) {
+      if (onPagarPedido) {
+        onPagarPedido(ped);
+      } else {
+        setPedidoPagamentoModal(ped);
+      }
+      return;
+    }
+
+    if (pagandoPedidoId !== null) return;
+    setErro(null);
+
+    const mercadoPagoAtivo = Boolean(
+      (loja as any)?.configuracoes_extras?.pagamentos_digitais?.mercado_pago?.ativo
+    );
+    if (!loja || !mercadoPagoAtivo) {
+      setErro(
+        'O pagamento online (Mercado Pago) não está ativo nesta loja no momento. Entre em contato com a loja para concluir o pagamento.'
+      );
+      return;
+    }
+
+    try {
+      setPagandoPedidoId(ped.id);
+
+      const itensPedido = (ped.itens || (ped as any).itens_pedido || []) as any[];
+      const itensPreference = montarItensCheckoutOnlinePedido({
+        numeroPedido: ped.numero_pedido,
+        nomeLoja: loja.nome_fantasia,
+        valorTotal: Number(ped.valor_total || 0),
+        saldoDevedor: Number(ped.saldo_devedor || 0),
+        valorDesconto: Number(ped.valor_desconto || 0),
+        valorFrete: Number(ped.valor_frete || 0),
+        valorTaxaDomicilio: Number((ped as any).valor_taxa_domicilio || 0),
+        itens: itensPedido
+      });
+
+      const emailBruto = (ped.cliente_email_avulso || ped.cliente?.email || '').trim();
+      const emailEfetivo =
+        emailBruto && !isEmailSinteticoHubi(emailBruto) ? emailBruto : undefined;
+
+      const linkRes = await paymentGatewayService.gerarLinkMercadoPago({
+        loja,
+        itens: itensPreference,
+        pedidoNumero: ped.numero_pedido || 0,
+        pedidoId: ped.id,
+        clienteEmail: emailEfetivo
+      });
+
+      if (linkRes.sucesso && linkRes.linkPagamento) {
+        window.location.href = linkRes.linkPagamento;
+        return;
+      }
+
+      setErro(
+        'Não foi possível iniciar o pagamento online agora. Tente novamente em instantes ou fale com a loja.'
+      );
+    } catch {
+      console.warn('[ModalPedidosCliente] Falha ao iniciar pagamento online do pedido.');
+      setErro(
+        'Não foi possível iniciar o pagamento online agora. Tente novamente em instantes ou fale com a loja.'
+      );
+    } finally {
+      setPagandoPedidoId(null);
+    }
+  };
 
   useEffect(() => {
     let ativo = true;
@@ -512,22 +593,28 @@ export const ModalPedidosCliente: React.FC<ModalPedidosClienteProps> = ({
                       </button>
                     )}
 
-                    {/* Botão Pagar Pedido compacto (exibido quando ainda não escolheu Pix/presencial) */}
+                    {/* Botão Pagar Pedido compacto (condicional conforme aceita_pagamento_na_entrega da loja) */}
                     {estadoAcao === 'pagar_pedido' && (
                       <button
                         type="button"
+                        disabled={pagandoPedidoId !== null}
                         onClick={() => {
-                          if (onPagarPedido) {
-                            onPagarPedido(ped);
-                          } else {
-                            setPedidoPagamentoModal(ped);
-                          }
+                          void handleClicarPagarPedido(ped);
                         }}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] shadow-xs transition cursor-pointer active:scale-95 whitespace-nowrap"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-60 text-white font-bold text-[11px] shadow-xs transition cursor-pointer disabled:cursor-not-allowed active:scale-95 whitespace-nowrap"
                         title="Efetuar pagamento do pedido"
                       >
-                        <CreditCard className="w-3 h-3" />
-                        <span>Pagar Pedido</span>
+                        {pagandoPedidoId === ped.id ? (
+                          <>
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <span>Redirecionando...</span>
+                          </>
+                        ) : (
+                          <>
+                            <CreditCard className="w-3 h-3" />
+                            <span>Pagar Pedido</span>
+                          </>
+                        )}
                       </button>
                     )}
 

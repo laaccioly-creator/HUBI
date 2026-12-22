@@ -36,6 +36,68 @@ export interface PrevisaoRecebimentoCalculada {
   dataPrevisaoRecebimento: string; // YYYY-MM-DD
 }
 
+export interface ConfigRetornoMercadoPago {
+  baseUrl: string;
+  backUrlBase: string;
+  backUrls: {
+    success: string;
+    failure: string;
+    pending: string;
+  };
+  autoReturn?: 'approved';
+}
+
+/**
+ * Resolve automaticamente a URL base pública de retorno do Mercado Pago:
+ * 1) Usa `originAtual` (ex.: `window.location.origin`) quando for HTTPS (`https://hubi-studio.ai.studio`, `https://rubi.ia.br`, etc.).
+ * 2) Caso contrário (ex.: `http://localhost:3000`), usa `VITE_PUBLIC_APP_URL` se configurada, com fallback para `https://hubi-studio.ai.studio`.
+ */
+export function resolverUrlBaseRetornoMercadoPago(
+  originAtual?: string,
+  envPublicUrl?: string
+): string {
+  const originLimpa = String(originAtual || '').trim().replace(/\/+$/, '');
+  if (/^https:\/\//i.test(originLimpa)) {
+    return originLimpa;
+  }
+
+  const envLimpa = String(envPublicUrl || '').trim().replace(/\/+$/, '');
+  if (envLimpa) {
+    return envLimpa;
+  }
+
+  return 'https://hubi-studio.ai.studio';
+}
+
+/**
+ * Monta `back_urls` (`/order-tracking/<id>`) e ativa `auto_return: 'approved'`
+ * exclusivamente quando `back_urls.success` utiliza HTTPS.
+ */
+export function montarConfigRetornoMercadoPago(params: {
+  pedidoId?: string | number | null;
+  pedidoNumero: number;
+  originAtual?: string;
+  envPublicUrl?: string;
+}): ConfigRetornoMercadoPago {
+  const baseUrl = resolverUrlBaseRetornoMercadoPago(params.originAtual, params.envPublicUrl);
+  const identificador = String(params.pedidoId || params.pedidoNumero || '').trim();
+  const backUrlBase = `${baseUrl}/order-tracking/${identificador}`;
+  const queryBase = `pedido=${params.pedidoNumero}`;
+
+  const backUrls = {
+    success: `${backUrlBase}?status=aprovado&${queryBase}`,
+    failure: `${backUrlBase}?status=falha&${queryBase}`,
+    pending: `${backUrlBase}?status=pendente&${queryBase}`
+  };
+
+  return {
+    baseUrl,
+    backUrlBase,
+    backUrls,
+    autoReturn: /^https:\/\//i.test(backUrls.success) ? 'approved' : undefined
+  };
+}
+
 class PaymentGatewayService {
   /**
    * Gera cobrança Pix dinâmica pelo Mercado Pago
@@ -156,9 +218,10 @@ class PaymentGatewayService {
     loja: Loja;
     itens: Array<{ titulo: string; quantidade: number; precoUnitario: number }>;
     pedidoNumero: number;
+    pedidoId?: string;
     clienteEmail?: string;
   }): Promise<LinkPagamentoResponse> {
-    const { loja, itens, pedidoNumero, clienteEmail } = params;
+    const { loja, itens, pedidoNumero, pedidoId, clienteEmail } = params;
     const mpConfig = loja.configuracoes_extras?.pagamentos_digitais?.mercado_pago;
 
     if (!mpConfig?.access_token) {
@@ -167,6 +230,13 @@ class PaymentGatewayService {
         mensagem: 'Mercado Pago não está conectado com Access Token.'
       };
     }
+
+    const retornoConfig = montarConfigRetornoMercadoPago({
+      pedidoId,
+      pedidoNumero,
+      originAtual: typeof window !== 'undefined' ? window.location.origin : undefined,
+      envPublicUrl: (import.meta as any)?.env?.VITE_PUBLIC_APP_URL
+    });
 
     // Checkout Mercado Pago das lojas opera sempre em Produção com as credenciais reais da loja
 
@@ -183,7 +253,7 @@ class PaymentGatewayService {
         })),
         p_pedido_numero: pedidoNumero,
         p_cliente_email: clienteEmail || 'cliente@hubi.app',
-        p_back_url: typeof window !== 'undefined' ? `${window.location.origin}/catalog/${loja.slug_catalogo}` : undefined
+        p_back_url: retornoConfig.backUrlBase
       });
 
       if (rpcError) {
@@ -208,27 +278,28 @@ class PaymentGatewayService {
     // 2. Fallback: Chamada Direta (Exatamente como no TSB)
     try {
       console.log('🌐 [Mercado Pago Direct] Executando fetch direto para https://api.mercadopago.com/checkout/preferences...');
+      const payloadPreferencia: Record<string, any> = {
+        items: itens.map(i => ({
+          title: i.titulo,
+          quantity: i.quantidade,
+          currency_id: 'BRL',
+          unit_price: Number(i.precoUnitario.toFixed(2))
+        })),
+        external_reference: `PEDIDO_${pedidoNumero}`,
+        back_urls: retornoConfig.backUrls
+      };
+
+      if (retornoConfig.autoReturn) {
+        payloadPreferencia.auto_return = retornoConfig.autoReturn;
+      }
+
       const response = await fetch('https://api.mercadopago.com/checkout/preferences', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           'Authorization': `Bearer ${mpConfig.access_token.trim()}`
         },
-        body: JSON.stringify({
-          items: itens.map(i => ({
-            title: i.titulo,
-            quantity: i.quantidade,
-            currency_id: 'BRL',
-            unit_price: Number(i.precoUnitario.toFixed(2))
-          })),
-          external_reference: `PEDIDO_${pedidoNumero}`,
-          back_urls: typeof window !== 'undefined' ? {
-            success: `${window.location.origin}/catalog/${loja.slug_catalogo}?status=aprovado&pedido=${pedidoNumero}`,
-            failure: `${window.location.origin}/catalog/${loja.slug_catalogo}?status=falha&pedido=${pedidoNumero}`,
-            pending: `${window.location.origin}/catalog/${loja.slug_catalogo}?status=pendente&pedido=${pedidoNumero}`
-          } : undefined,
-          auto_return: 'approved'
-        })
+        body: JSON.stringify(payloadPreferencia)
       });
 
       const data = await response.json();

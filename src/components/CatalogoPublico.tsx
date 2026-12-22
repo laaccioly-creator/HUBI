@@ -3545,6 +3545,7 @@ export const CatalogoPublico: React.FC = () => {
             loja,
             itens: itensPreference,
             pedidoNumero: pedidoCriado.numero_pedido,
+            pedidoId: pedidoCriado.id,
             clienteEmail: emailEfetivo
           });
 

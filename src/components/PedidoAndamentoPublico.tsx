@@ -393,6 +393,7 @@ export const PedidoAndamentoPublico: React.FC = () => {
         loja,
         itens: itensPreference,
         pedidoNumero: pedido.numero_pedido || 0,
+        pedidoId: pedido.id,
         clienteEmail: emailEfetivo
       });
 
@@ -625,9 +626,9 @@ export const PedidoAndamentoPublico: React.FC = () => {
       </div>
 
       <div className="max-w-5xl mx-auto px-4 pt-6 space-y-6">
-        <div className="flex items-center gap-2 text-xs">
-          <Package className="w-4 h-4 text-emerald-500" />
-          <span className={`font-bold ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>
+        <div className="flex items-center gap-2 text-sm sm:text-base">
+          <Package className="w-5 h-5 text-emerald-600 shrink-0" />
+          <span className={`font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
             Andamento do pedido #{pedido.numero_pedido || pedido.id.slice(0, 5)}
           </span>
         </div>
@@ -638,23 +639,23 @@ export const PedidoAndamentoPublico: React.FC = () => {
           <div className="md:col-span-6 space-y-6">
             {/* Card Status Atual */}
             <div className={`border rounded-3xl p-6 text-center space-y-4 shadow-xl ${
-              isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+              isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-gray-200 text-black'
             }`}>
               <div className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto text-xl font-bold border ${
                 ehEntregue
-                  ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                  ? 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border-emerald-500/40'
                   : ehCancelado
-                  ? 'bg-rose-500/20 text-rose-400 border-rose-500/40'
-                  : 'bg-emerald-500/20 text-emerald-400 border-emerald-500/40'
+                  ? 'bg-rose-500/20 text-rose-600 dark:text-rose-400 border-rose-500/40'
+                  : 'bg-emerald-500/20 text-emerald-600 dark:text-emerald-400 border-emerald-500/40'
               }`}>
                 {iconeStatus}
               </div>
 
               <div>
-                <h3 className={`text-xl font-black capitalize ${isDark ? 'text-slate-100' : 'text-slate-900'}`}>
+                <h3 className={`text-xl font-black capitalize ${isDark ? 'text-slate-100' : 'text-black'}`}>
                   {tituloStatus}
                 </h3>
-                <span className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                <span className={`text-sm font-medium ${isDark ? 'text-slate-300' : 'text-gray-900'}`}>
                   {formatarDataLocal(pedido.criado_em || Date.now())} às{' '}
                   {formatarHoraLocal(pedido.criado_em || Date.now(), { hour: '2-digit', minute: '2-digit' })}
                 </span>
@@ -665,16 +666,16 @@ export const PedidoAndamentoPublico: React.FC = () => {
                 <div className={`p-3.5 rounded-2xl text-left space-y-1.5 border ${
                   isDark
                     ? 'bg-slate-800/80 border-slate-700 text-slate-200'
-                    : 'bg-emerald-50/70 border-emerald-200 text-slate-800'
+                    : 'bg-emerald-50/70 border-emerald-200 text-gray-900'
                 }`}>
-                  <div className={`flex items-center gap-2 font-bold text-xs ${
-                    isDark ? 'text-emerald-400' : 'text-emerald-900'
+                  <div className={`flex items-center gap-2 font-bold text-sm ${
+                    isDark ? 'text-emerald-400' : 'text-emerald-700'
                   }`}>
                     <Scale className="w-4 h-4 shrink-0" />
                     <span>Conferência de Peso em Andamento</span>
                   </div>
-                  <p className={`text-[11px] leading-relaxed font-medium ${
-                    isDark ? 'text-slate-300' : 'text-slate-700'
+                  <p className={`text-sm leading-relaxed font-medium ${
+                    isDark ? 'text-slate-200' : 'text-gray-900'
                   }`}>
                     Seu pedido contém itens vendidos por quilo. A loja está pesando os produtos na balança para apurar o valor final exato. Assim que concluído, o botão de pagamento será liberado aqui.
                   </p>
@@ -687,9 +688,9 @@ export const PedidoAndamentoPublico: React.FC = () => {
                     <div className={`p-4 rounded-2xl border text-left space-y-1.5 shadow-sm ${
                       isDark
                         ? 'bg-amber-950/30 border-amber-800/50 text-amber-200'
-                        : 'bg-amber-50/90 border-amber-200 text-amber-900'
+                        : 'bg-amber-50/90 border-amber-200 text-gray-900'
                     }`}>
-                      <div className="flex items-center gap-2 font-black text-xs uppercase tracking-wider">
+                      <div className="flex items-center gap-2 font-black text-sm uppercase tracking-wider">
                         {infoEntrega.tipo === 'dinheiro' ? (
                           <>
                             <span className="text-base">💵</span>
@@ -707,8 +708,8 @@ export const PedidoAndamentoPublico: React.FC = () => {
                           </>
                         )}
                       </div>
-                      <p className={`text-[11px] leading-relaxed font-medium ${
-                        isDark ? 'text-amber-300/90' : 'text-amber-800/90'
+                      <p className={`text-sm leading-relaxed font-medium ${
+                        isDark ? 'text-amber-200' : 'text-gray-900'
                       }`}>
                         {ehRetiradaOuLoja ? (
                           infoEntrega.tipo === 'dinheiro'
@@ -739,15 +740,15 @@ export const PedidoAndamentoPublico: React.FC = () => {
                         ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-300'
                         : 'bg-emerald-50 border-emerald-300 text-emerald-800'
                     }`}>
-                      <div className="flex items-center justify-center gap-2 font-black text-xs">
-                        <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <div className="flex items-center justify-center gap-2 font-bold text-sm">
+                        <CheckCircle2 className="w-4 h-4 shrink-0 text-emerald-600" />
                         <span>Comprovante Enviado • Aguardando confirmação da loja</span>
                       </div>
                     </div>
                   ) : estadoAcaoPagamento === 'enviar_comprovante_pix' ? (
                     <div className="space-y-2">
-                      <p className={`text-xs font-semibold ${
-                        isDark ? 'text-cyan-300' : 'text-cyan-800'
+                      <p className={`text-sm font-semibold ${
+                        isDark ? 'text-cyan-300' : 'text-gray-900'
                       }`}>
                         Pix registrado • Aguardando comprovante/confirmação
                       </p>
@@ -760,7 +761,7 @@ export const PedidoAndamentoPublico: React.FC = () => {
                           setErroComprovante(null);
                           setModalComprovanteAberto(true);
                         }}
-                        className="w-full py-3.5 px-4 rounded-2xl bg-cyan-600 hover:bg-cyan-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-cyan-600/25 transition cursor-pointer active:scale-95 border border-cyan-500"
+                        className="w-full py-3.5 px-4 rounded-2xl bg-cyan-600 hover:bg-cyan-500 text-white font-black text-sm uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-cyan-600/25 transition cursor-pointer active:scale-95 border border-cyan-500"
                       >
                         <Paperclip className="w-4 h-4" />
                         <span>Enviar Comprovante do Pix</span>
@@ -774,7 +775,7 @@ export const PedidoAndamentoPublico: React.FC = () => {
                         onClick={() => {
                           void handleEfetuarPagamentoAgora();
                         }}
-                        className="hubi-btn-cta w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition cursor-pointer disabled:cursor-not-allowed active:scale-95 border border-emerald-500"
+                        className="hubi-btn-cta w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black text-sm uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition cursor-pointer disabled:cursor-not-allowed active:scale-95 border border-emerald-500"
                       >
                         {gerandoLinkPagamento ? (
                           <>
@@ -790,7 +791,7 @@ export const PedidoAndamentoPublico: React.FC = () => {
                       </button>
 
                       {erroPagamentoOnline && (
-                        <div className={`p-3 rounded-xl border text-xs flex items-start gap-2 text-left ${
+                        <div className={`p-3 rounded-xl border text-sm flex items-start gap-2 text-left ${
                           isDark
                             ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
                             : 'bg-rose-50 border-rose-200 text-rose-700'
@@ -811,16 +812,18 @@ export const PedidoAndamentoPublico: React.FC = () => {
                     href={linkRastreio}
                     target="_blank"
                     rel="noopener noreferrer"
-                    className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition cursor-pointer active:scale-95 border border-emerald-500"
+                    className="hubi-btn-cta w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-black text-sm uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition cursor-pointer active:scale-95 border border-emerald-500"
                   >
                     <span className="text-base">🚗</span>
                     <span>Acompanhar Motorista no Mapa ao Vivo</span>
-                    <ExternalLink className="w-3.5 h-3.5" />
+                    <ExternalLink className="w-4 h-4" />
                   </a>
                   {pinEntrega && (
-                    <div className="mt-2 text-xs text-slate-300 flex items-center justify-center gap-1.5 font-medium">
+                    <div className={`mt-2 text-sm flex items-center justify-center gap-1.5 font-medium ${
+                      isDark ? 'text-slate-200' : 'text-gray-900'
+                    }`}>
                       <span>PIN de Entrega:</span>
-                      <span className="font-mono font-black text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
+                      <span className="font-mono font-black text-emerald-600 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">
                         {pinEntrega}
                       </span>
                     </div>
@@ -829,32 +832,44 @@ export const PedidoAndamentoPublico: React.FC = () => {
               )}
 
               {/* Linha do Tempo / Histórico Real do Pedido */}
-              <div className="pt-4 border-t border-slate-800 text-left space-y-3">
-                <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider block">
+              <div className={`pt-4 border-t text-left space-y-3 ${
+                isDark ? 'border-slate-800' : 'border-gray-200'
+              }`}>
+                <span className={`text-sm font-bold uppercase tracking-wider block ${
+                  isDark ? 'text-slate-200' : 'text-black'
+                }`}>
                   Histórico do Pedido
                 </span>
 
-                <div className="space-y-3">
+                <div className="space-y-3.5">
                   {timelineItens.map((item, idx) => (
                     <div key={idx} className="flex items-start gap-2.5">
                       <div
-                        className={`w-2.5 h-2.5 rounded-full mt-1 shrink-0 ${
+                        className={`w-2.5 h-2.5 rounded-full mt-1.5 shrink-0 ${
                           item.destaque
-                            ? 'bg-emerald-400 ring-4 ring-emerald-400/20'
-                            : 'bg-slate-600'
+                            ? 'bg-emerald-600 ring-4 ring-emerald-500/20'
+                            : isDark ? 'bg-slate-600' : 'bg-gray-400'
                         }`}
                       />
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className={`text-xs font-bold ${item.destaque ? 'text-emerald-400' : 'text-slate-300'}`}>
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className={`text-sm font-bold ${
+                            item.destaque
+                              ? isDark ? 'text-emerald-400' : 'text-emerald-600'
+                              : isDark ? 'text-slate-100' : 'text-black'
+                          }`}>
                             {item.titulo}
                           </span>
-                          <span className="text-[10px] text-slate-500 shrink-0">
+                          <span className={`text-sm font-medium shrink-0 ${
+                            isDark ? 'text-slate-300' : 'text-gray-900'
+                          }`}>
                             {item.dataHora}
                           </span>
                         </div>
                         {item.descricao && (
-                          <p className="text-[10px] text-slate-400 mt-0.5 leading-relaxed">{item.descricao}</p>
+                          <p className={`text-sm mt-1 leading-relaxed ${
+                            isDark ? 'text-slate-300' : 'text-gray-900'
+                          }`}>{item.descricao}</p>
                         )}
                       </div>
                     </div>
@@ -865,17 +880,17 @@ export const PedidoAndamentoPublico: React.FC = () => {
 
             {/* Card Contato da Loja */}
             <div className={`border rounded-3xl p-6 space-y-4 shadow-xl ${
-              isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+              isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-gray-200 text-black'
             }`}>
-              <div className="flex items-center gap-2 font-bold text-sm">
-                <Phone className="w-4 h-4 text-emerald-500" />
-                <span className={isDark ? 'text-slate-200' : 'text-slate-900'}>Contato da Loja</span>
+              <div className="flex items-center gap-2 font-bold text-base">
+                <Phone className="w-5 h-5 text-emerald-600 shrink-0" />
+                <span className={isDark ? 'text-slate-100' : 'text-black'}>Contato da Loja</span>
               </div>
-              <p className={`text-xs ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+              <p className={`text-sm leading-relaxed ${isDark ? 'text-slate-300' : 'text-gray-900'}`}>
                 Para cancelar, editar ou falar sobre seu pedido, entre em contato direto com a loja.
               </p>
 
-              <div className="space-y-2.5 pt-2 text-xs">
+              <div className="space-y-3 pt-2 text-sm">
                 {loja?.whatsapp && (
                   <a
                     href={`https://wa.me/55${loja.whatsapp.replace(/\D/g, '')}`}
@@ -883,25 +898,25 @@ export const PedidoAndamentoPublico: React.FC = () => {
                     rel="noreferrer"
                     className="flex items-center gap-2.5 text-emerald-600 dark:text-emerald-400 hover:underline font-bold"
                   >
-                    <MessageCircle className="w-4 h-4" />
+                    <MessageCircle className="w-4 h-4 shrink-0" />
                     <span>{formatarTelefoneComDdiLimpo(loja.whatsapp)}</span>
                   </a>
                 )}
 
-                <div className={`flex items-center gap-2.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  <Instagram className="w-4 h-4 text-pink-500" />
+                <div className={`flex items-center gap-2.5 font-medium ${isDark ? 'text-slate-200' : 'text-gray-900'}`}>
+                  <Instagram className="w-4 h-4 text-pink-500 shrink-0" />
                   <span>{instagram}</span>
                 </div>
 
                 {loja?.email && !isEmailSinteticoHubi(loja.email) && (
-                  <div className={`flex items-center gap-2.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                    <Mail className="w-4 h-4 text-sky-500" />
-                    <span>{loja.email}</span>
+                  <div className={`flex items-center gap-2.5 font-medium ${isDark ? 'text-slate-200' : 'text-gray-900'}`}>
+                    <Mail className="w-4 h-4 text-sky-600 shrink-0" />
+                    <span className="break-all">{loja.email}</span>
                   </div>
                 )}
 
-                <div className={`flex items-start gap-2.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
-                  <MapPin className="w-4 h-4 text-rose-500 shrink-0 mt-0.5" />
+                <div className={`flex items-start gap-2.5 font-medium ${isDark ? 'text-slate-200' : 'text-gray-900'}`}>
+                  <MapPin className="w-4 h-4 text-rose-500 shrink-0 mt-1" />
                   <span>{enderecoLoja}</span>
                 </div>
               </div>
@@ -911,48 +926,60 @@ export const PedidoAndamentoPublico: React.FC = () => {
           {/* COLUNA DIREITA: RECIBO OFICIAL + BOTÃO NOVA COMPRA */}
           <div className="md:col-span-6 space-y-4">
             {/* Barra de Ações Rápidas do Recibo */}
-            <div className={`flex items-center justify-between gap-2 p-3 rounded-2xl shadow-xl border ${
-              isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+            <div className={`flex flex-wrap items-center justify-between gap-2 p-3.5 rounded-2xl shadow-xl border ${
+              isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-gray-200'
             }`}>
               <div className="flex items-center gap-2">
-                <div className={`w-7 h-7 rounded-xl flex items-center justify-center border ${
-                  isDark ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                <div className={`w-8 h-8 rounded-xl flex items-center justify-center border ${
+                  isDark ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-emerald-50 text-emerald-600 border-emerald-200'
                 }`}>
                   <CheckCircle2 className="w-4 h-4" />
                 </div>
-                <span className={`text-xs font-bold ${isDark ? 'text-slate-200' : 'text-slate-800'}`}>Recibo do Pedido</span>
+                <span className={`text-sm font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>Recibo do Pedido</span>
               </div>
 
               <div className="flex items-center gap-1.5">
                 <button
                   type="button"
                   onClick={() => PrintService.printReceipt(pedido, loja, '80mm')}
-                  className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition border border-slate-700 hover:border-slate-600 cursor-pointer shadow-2xs"
+                  className={`hubi-btn-neutral px-3 py-2 rounded-xl text-sm font-semibold flex items-center gap-1.5 transition border cursor-pointer shadow-2xs ${
+                    isDark
+                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
+                      : 'bg-gray-100 hover:bg-gray-200 text-gray-900 border-gray-300'
+                  }`}
                   title="Imprimir"
                 >
-                  <Printer className="w-3.5 h-3.5 text-slate-300" />
-                  <span className="hidden sm:inline text-[11px]">Imprimir</span>
+                  <Printer className="w-4 h-4" />
+                  <span className="hidden sm:inline">Imprimir</span>
                 </button>
 
                 <button
                   type="button"
                   disabled={baixandoPdf}
                   onClick={handleBaixarPdf}
-                  className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition border border-slate-700 hover:border-slate-600 cursor-pointer disabled:opacity-50 shadow-2xs"
+                  className={`hubi-btn-neutral px-3 py-2 rounded-xl text-sm font-semibold flex items-center gap-1.5 transition border cursor-pointer disabled:opacity-50 shadow-2xs ${
+                    isDark
+                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
+                      : 'bg-gray-100 hover:bg-gray-200 text-gray-900 border-gray-300'
+                  }`}
                   title="Baixar PDF"
                 >
-                  {baixandoPdf ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5 text-sky-400" />}
-                  <span className="hidden sm:inline text-[11px]">PDF</span>
+                  {baixandoPdf ? <Loader2 className="w-4 h-4 animate-spin" /> : <Download className="w-4 h-4 text-emerald-600" />}
+                  <span className="hidden sm:inline">PDF</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={handleCopiarRecibo}
-                  className="px-2.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-750 text-slate-300 hover:text-white text-xs font-semibold flex items-center gap-1.5 transition border border-slate-700 hover:border-slate-600 cursor-pointer shadow-2xs"
+                  className={`hubi-btn-neutral px-3 py-2 rounded-xl text-sm font-semibold flex items-center gap-1.5 transition border cursor-pointer shadow-2xs ${
+                    isDark
+                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-100 border-slate-700'
+                      : 'bg-gray-100 hover:bg-gray-200 text-gray-900 border-gray-300'
+                  }`}
                   title="Copiar texto do recibo"
                 >
-                  <Copy className="w-3.5 h-3.5 text-emerald-400" />
-                  <span className="text-[11px]">{copiado ? 'Copiado' : 'Copiar'}</span>
+                  <Copy className="w-4 h-4 text-emerald-600" />
+                  <span>{copiado ? 'Copiado' : 'Copiar'}</span>
                 </button>
               </div>
             </div>
@@ -960,39 +987,43 @@ export const PedidoAndamentoPublico: React.FC = () => {
             {/* Recibo Estilo Cupom Térmico */}
             <div
               ref={reciboRef}
-              className="bg-white text-slate-900 p-5 sm:p-6 rounded-3xl border border-slate-200 text-xs space-y-3 shadow-2xl font-mono"
+              data-theme="light"
+              data-recibo-root="true"
+              className="cupom-termico manter-branco bg-white text-black p-5 sm:p-6 rounded-3xl border border-gray-200 text-sm space-y-3.5 shadow-2xl font-mono"
             >
               {/* Logo e Cabeçalho */}
-              <div className="text-center border-b border-slate-200 border-dashed pb-3 space-y-1">
+              <div className="text-center border-b border-gray-300 border-dashed pb-3 space-y-1.5">
                 {logoUrl ? (
                   <img
                     src={logoUrl}
                     alt={loja?.nome_fantasia}
                     crossOrigin="anonymous"
-                    className="max-h-10 max-w-[150px] mx-auto object-contain mb-1"
+                    className="max-h-12 max-w-[160px] mx-auto object-contain mb-1"
                   />
                 ) : (
-                  <Store className="w-6 h-6 text-slate-700 mx-auto mb-1" />
+                  <Store className="w-6 h-6 text-gray-900 mx-auto mb-1" />
                 )}
-                <h4 className="font-black text-sm text-slate-950 uppercase">{loja?.nome_fantasia || 'Rubi PDV'}</h4>
-                <p className="text-[10px] text-slate-500 leading-tight">{enderecoLoja}</p>
-                <p className="text-[10px] text-slate-500">
-                  {loja?.whatsapp ? `Tel: ${formatarTelefoneComDdiLimpo(loja.whatsapp)}` : (loja?.telefone ? `Tel: ${formatarTelefoneComDdiLimpo(loja.telefone)}` : '')}
-                </p>
+                <h4 className="font-black text-base text-black uppercase">{loja?.nome_fantasia || 'Rubi PDV'}</h4>
+                <p className="text-sm text-gray-900 leading-snug">{enderecoLoja}</p>
+                {(loja?.whatsapp || loja?.telefone) && (
+                  <p className="text-sm text-gray-900 font-medium">
+                    Tel: {formatarTelefoneComDdiLimpo(loja?.whatsapp || loja?.telefone)}
+                  </p>
+                )}
               </div>
 
               {/* Número e Data */}
-              <div className="flex justify-between items-center text-[11px] text-slate-600 border-b border-slate-200 border-dashed pb-2">
-                <span className="font-bold text-slate-900">RECIBO #{pedido.numero_pedido}</span>
-                <span>{formatarDataLocal(pedido.criado_em || Date.now())} às {formatarHoraLocal(pedido.criado_em || Date.now(), { hour: '2-digit', minute: '2-digit' })}</span>
+              <div className="flex flex-wrap justify-between items-center gap-1.5 text-sm text-gray-900 border-b border-gray-300 border-dashed pb-2.5">
+                <span className="font-bold text-black">RECIBO #{pedido.numero_pedido}</span>
+                <span className="font-medium">{formatarDataLocal(pedido.criado_em || Date.now())} às {formatarHoraLocal(pedido.criado_em || Date.now(), { hour: '2-digit', minute: '2-digit' })}</span>
               </div>
 
               {/* Vendedor / Canal */}
-              <div className="space-y-0.5 text-xs text-slate-700 border-b border-slate-200 border-dashed pb-2">
-                <span className="text-slate-500 font-semibold text-[11px]">
+              <div className="space-y-0.5 text-sm text-gray-900 border-b border-gray-300 border-dashed pb-2.5">
+                <span className="text-gray-900 font-semibold block">
                   {pedido.origem === 'catalogo_online' ? 'Canal / Vendedor:' : 'Vendedor:'}
                 </span>
-                <p className="font-bold text-slate-900">
+                <p className="font-bold text-black">
                   {pedido.origem === 'catalogo_online'
                     ? 'Catálogo Online (Pedido Online)'
                     : (pedido as any).vendedor?.nome_completo || 'Caixa / Balcão'}
@@ -1000,27 +1031,27 @@ export const PedidoAndamentoPublico: React.FC = () => {
               </div>
 
               {/* Cliente */}
-              <div className="space-y-0.5 text-xs text-slate-700 border-b border-slate-200 border-dashed pb-2">
-                <span className="text-slate-500 font-semibold text-[11px]">Cliente:</span>
-                <p className="font-bold text-slate-900">{cliente?.nome || 'Cliente Avulso'}</p>
+              <div className="space-y-0.5 text-sm text-gray-900 border-b border-gray-300 border-dashed pb-2.5">
+                <span className="text-gray-900 font-semibold block">Cliente:</span>
+                <p className="font-bold text-black">{cliente?.nome || 'Cliente Avulso'}</p>
                 {(cliente?.whatsapp || cliente?.telefone) && (
-                  <p className="text-slate-500 text-[10px]">
+                  <p className="text-gray-900 font-medium">
                     Tel: {formatarTelefoneComDdiLimpo(cliente.whatsapp || cliente.telefone)}
                   </p>
                 )}
               </div>
 
               {/* Forma de Entrega / Local do Atendimento & Endereço */}
-              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 border-dashed text-[11px] space-y-1">
-                <div className="flex justify-between items-center">
-                  <span className="font-bold text-slate-700 uppercase">
+              <div className="p-3 rounded-xl bg-gray-50 border border-gray-200 border-dashed text-sm space-y-1.5">
+                <div className="flex flex-wrap justify-between items-center gap-1.5">
+                  <span className="font-bold text-black uppercase">
                     {dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido
                       ? `${dadosRecibo.rotuloLocalCabecalho}:`
                       : ehRetirada
                       ? 'Forma de Retirada:'
                       : 'Forma de Entrega:'}
                   </span>
-                  <span className={`font-black px-1.5 py-0.5 rounded text-[10px] ${
+                  <span className={`font-black px-2.5 py-0.5 rounded text-sm ${
                     dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido
                       ? 'bg-emerald-100 text-emerald-800'
                       : badgeEstilo
@@ -1030,8 +1061,8 @@ export const PedidoAndamentoPublico: React.FC = () => {
                       : formaEntregaTexto}
                   </span>
                 </div>
-                <div className="text-slate-600 pt-0.5">
-                  <strong className="text-slate-800">
+                <div className="text-gray-900 pt-0.5 leading-snug">
+                  <strong className="text-black">
                     {dadosRecibo.isSomenteServico || dadosRecibo.isPedidoHibrido
                       ? `${dadosRecibo.rotuloEndereco}:`
                       : labelEndereco}{' '}
@@ -1043,17 +1074,17 @@ export const PedidoAndamentoPublico: React.FC = () => {
                   </span>
                 </div>
                 {dadosRecibo.isPedidoHibrido && dadosRecibo.entregaProdutosDescricao && (
-                  <div className="text-slate-600 pt-1 border-t border-slate-200/80">
-                    <strong className="text-slate-800 uppercase text-[10px]">
+                  <div className="text-gray-900 pt-1.5 border-t border-gray-200">
+                    <strong className="text-black uppercase text-xs">
                       {dadosRecibo.entregaProdutosDescricao.toLowerCase().includes('retirada')
                         ? 'FORMA DE RETIRADA: '
                         : 'ENTREGA / RETIRADA DOS PRODUTOS: '}
                     </strong>
-                    <span className="font-semibold text-slate-800">{dadosRecibo.entregaProdutosDescricao}</span>
+                    <span className="font-semibold text-black">{dadosRecibo.entregaProdutosDescricao}</span>
                   </div>
                 )}
                 {pe?.codigo_rastreio && (
-                  <div className="text-emerald-700 font-bold pt-0.5 text-[10px]">
+                  <div className="text-emerald-600 font-bold pt-0.5 text-sm">
                     Rastreio: {pe.codigo_rastreio}
                   </div>
                 )}
@@ -1061,23 +1092,23 @@ export const PedidoAndamentoPublico: React.FC = () => {
 
               {/* Horários de Agendamento do Serviço */}
               {((pedido as any).agendamentos || []).length > 0 && (
-                <div className="p-2.5 rounded-xl bg-teal-50 border border-teal-200 border-dashed text-[11px] space-y-1.5">
-                  <div className="flex items-center justify-between font-black text-teal-900 uppercase">
+                <div className="p-3 rounded-xl bg-teal-50 border border-teal-200 border-dashed text-sm space-y-1.5">
+                  <div className="flex flex-wrap items-center justify-between gap-1.5 font-black text-teal-950 uppercase">
                     <span className="flex items-center gap-1.5">
-                      <Calendar className="w-3.5 h-3.5 text-teal-700" />
+                      <Calendar className="w-4 h-4 text-emerald-600" />
                       Horário(s) de Atendimento Agendado:
                     </span>
-                    <span className="text-[10px] bg-teal-200/80 text-teal-800 px-1.5 py-0.5 rounded font-bold">
+                    <span className="text-xs bg-teal-200/80 text-teal-900 px-2 py-0.5 rounded font-bold">
                       Agendamento
                     </span>
                   </div>
                   {((pedido as any).agendamentos as any[]).map((ag) => (
-                    <div key={ag.id} className="pt-1 border-t border-teal-200/60 text-slate-800 space-y-0.5">
-                      <div className="font-bold flex justify-between">
+                    <div key={ag.id} className="pt-1.5 border-t border-teal-200/60 text-black space-y-1">
+                      <div className="font-bold flex flex-wrap justify-between gap-1">
                         <span>{ag.produto?.nome || 'Serviço'}</span>
-                        <span className="text-teal-700 font-semibold">{ag.modalidade_local === 'loja' ? 'Na Loja' : 'A Domicílio'}</span>
+                        <span className="text-emerald-600 font-semibold">{ag.modalidade_local === 'loja' ? 'Na Loja' : 'A Domicílio'}</span>
                       </div>
-                      <div className="text-slate-600 text-[10px]">
+                      <div className="text-gray-900 text-sm">
                         <strong>{formatarDataPtBr(ag.data_agendamento)}</strong> às <strong>{ag.hora_inicio}</strong>
                         {ag.profissional?.nome_completo ? ` • Profissional: ${ag.profissional.nome_completo}` : ''}
                       </div>
@@ -1086,7 +1117,7 @@ export const PedidoAndamentoPublico: React.FC = () => {
                           href={`/confirmar-agendamento/${ag.token_confirmacao}`}
                           target="_blank"
                           rel="noreferrer"
-                          className="inline-block text-[10px] text-teal-700 font-bold underline hover:text-teal-900"
+                          className="inline-block text-sm text-emerald-700 font-bold underline hover:text-emerald-900"
                         >
                           Gerenciar Agendamento / Confirmar Presença ↗
                         </a>
@@ -1097,16 +1128,16 @@ export const PedidoAndamentoPublico: React.FC = () => {
               )}
 
               {/* Itens do Pedido */}
-              <div className="space-y-1.5 border-b border-slate-200 border-dashed pb-2">
-                <div className="font-bold text-slate-600 text-[10px] uppercase tracking-wider">
+              <div className="space-y-2 border-b border-gray-300 border-dashed pb-3">
+                <div className="font-bold text-black text-sm uppercase tracking-wider">
                   Itens ({itens.length})
                 </div>
                 {itens.map((item, idx) => (
-                  <div key={idx} className="flex justify-between items-start text-xs text-slate-800 py-0.5">
+                  <div key={idx} className="flex justify-between items-start gap-2 text-sm text-gray-900 py-0.5">
                     <div className="min-w-0 pr-2">
-                      <strong className="text-slate-950">{item.quantidade}x</strong> {item.nome_produto} {item.rotulo_variacao ? ` - ${item.rotulo_variacao}` : ''}
+                      <strong className="text-black">{item.quantidade}x</strong> {item.nome_produto} {item.rotulo_variacao ? ` - ${item.rotulo_variacao}` : ''}
                     </div>
-                    <span className="font-bold text-slate-900 whitespace-nowrap">
+                    <span className="font-bold text-black whitespace-nowrap">
                       R$ {Number(item.subtotal || Number(item.preco_venda_unitario) * Number(item.quantidade) || 0).toFixed(2)}
                     </span>
                   </div>
@@ -1114,27 +1145,27 @@ export const PedidoAndamentoPublico: React.FC = () => {
               </div>
 
               {/* Fechamento Financeiro */}
-              <div className="space-y-1.5 text-xs text-slate-700">
+              <div className="space-y-1.5 text-sm text-gray-900">
                 {dadosRecibo.isPedidoHibrido ? (
                   <>
-                    <div className="flex justify-between text-slate-800">
+                    <div className="flex justify-between text-gray-900">
                       <span>Subtotal dos Produtos:</span>
-                      <span className="font-semibold text-slate-900">R$ {Number(dadosRecibo.subtotalProdutos).toFixed(2)}</span>
+                      <span className="font-semibold text-black">R$ {Number(dadosRecibo.subtotalProdutos).toFixed(2)}</span>
                     </div>
-                    <div className="flex justify-between text-slate-800">
+                    <div className="flex justify-between text-gray-900">
                       <span>Subtotal dos Serviços:</span>
-                      <span className="font-semibold text-slate-900">R$ {Number(dadosRecibo.subtotalServicos).toFixed(2)}</span>
+                      <span className="font-semibold text-black">R$ {Number(dadosRecibo.subtotalServicos).toFixed(2)}</span>
                     </div>
                   </>
                 ) : dadosRecibo.isSomenteServico ? (
-                  <div className="flex justify-between text-slate-800">
+                  <div className="flex justify-between text-gray-900">
                     <span>Subtotal dos Serviços:</span>
-                    <span className="font-semibold text-slate-900">R$ {Number(dadosRecibo.subtotalServicos).toFixed(2)}</span>
+                    <span className="font-semibold text-black">R$ {Number(dadosRecibo.subtotalServicos).toFixed(2)}</span>
                   </div>
                 ) : (
-                  <div className="flex justify-between text-slate-800">
+                  <div className="flex justify-between text-gray-900">
                     <span>Subtotal dos Produtos:</span>
-                    <span className="font-semibold text-slate-900">R$ {valorSubtotal.toFixed(2)}</span>
+                    <span className="font-semibold text-black">R$ {valorSubtotal.toFixed(2)}</span>
                   </div>
                 )}
 
@@ -1146,43 +1177,43 @@ export const PedidoAndamentoPublico: React.FC = () => {
                 )}
 
                 {dadosRecibo.taxaVisitaDomicilio > 0 && (
-                  <div className="flex justify-between text-slate-800">
+                  <div className="flex justify-between text-gray-900">
                     <span>Taxa de Visita (Domicílio):</span>
-                    <span className="font-semibold text-slate-900">+ R$ {Number(dadosRecibo.taxaVisitaDomicilio).toFixed(2)}</span>
+                    <span className="font-semibold text-black">+ R$ {Number(dadosRecibo.taxaVisitaDomicilio).toFixed(2)}</span>
                   </div>
                 )}
 
                 {!dadosRecibo.isSomenteServico && (
-                  <div className="flex justify-between text-slate-800">
-                    <span>
+                  <div className="flex justify-between text-gray-900 gap-2">
+                    <span className="min-w-0">
                       {ehRetirada
                         ? 'Retirada na Loja:'
                         : `Frete${formaEntregaTexto ? ` (${formaEntregaTexto})` : ''}:`}
                     </span>
-                    <span className="font-semibold text-slate-900">
+                    <span className="font-semibold text-black whitespace-nowrap">
                       {valorFrete > 0 ? `+ R$ ${valorFrete.toFixed(2)}` : 'Grátis'}
                     </span>
                   </div>
                 )}
 
-                <div className="border-t border-dashed border-slate-300 pt-2 my-1" />
+                <div className="border-t border-dashed border-gray-300 pt-2 my-1" />
 
-                <div className="flex justify-between items-center text-sm font-black text-slate-950">
+                <div className="flex justify-between items-center text-base font-black text-black">
                   <span>TOTAL:</span>
-                  <span className="text-base text-emerald-700 font-black">R$ {valorTotal.toFixed(2)}</span>
+                  <span className="text-lg text-emerald-600 font-black">R$ {valorTotal.toFixed(2)}</span>
                 </div>
               </div>
 
               {/* Status de Pagamento & Meio */}
-              <div className="mt-2 p-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs">
-                <div className="flex justify-between items-center pb-1 border-b border-dashed border-slate-200">
-                  <span className="font-bold text-[10px] text-slate-600 uppercase">Status Pagamento:</span>
-                  <span className={`font-black text-[10px] px-2 py-0.5 rounded-full border ${
+              <div className="mt-2 p-3 rounded-xl border border-gray-200 bg-gray-50 text-sm">
+                <div className="flex flex-wrap justify-between items-center gap-1.5 pb-1.5 border-b border-dashed border-gray-300">
+                  <span className="font-bold text-sm text-black uppercase">Status Pagamento:</span>
+                  <span className={`font-black text-sm px-2.5 py-0.5 rounded-full border ${
                     pagInfo.foiPago
-                      ? 'bg-emerald-500/10 text-emerald-600 border border-emerald-500/20'
+                      ? 'bg-emerald-500/10 text-emerald-600 border-emerald-500/20'
                       : infoEntrega
-                      ? 'bg-amber-500/10 text-amber-700 border-amber-500/20'
-                      : 'bg-slate-100 text-slate-800 border-slate-300'
+                      ? 'bg-amber-500/10 text-amber-800 border-amber-500/20'
+                      : 'bg-gray-100 text-black border-gray-300'
                   }`}>
                     {pagInfo.foiPago
                       ? '✓ PAGO'
@@ -1193,21 +1224,21 @@ export const PedidoAndamentoPublico: React.FC = () => {
                       : 'AGUARDANDO PAGAMENTO'}
                   </span>
                 </div>
-                <div className="flex justify-between items-center pt-1 text-[11px] text-slate-600">
-                  <span>Forma:</span>
-                  <span className="font-bold text-slate-900">
+                <div className="flex flex-wrap justify-between items-center gap-1.5 pt-1.5 text-sm text-gray-900">
+                  <span className="font-semibold">Forma:</span>
+                  <span className="font-bold text-black">
                     {pagInfo.pagamentosDetalhados?.[0]?.forma || (infoEntrega ? (ehRetiradaOuLoja ? (infoEntrega.tipo === 'dinheiro' ? 'Dinheiro na loja' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito na loja' : 'Cartão de Crédito na loja') : (infoEntrega.tipo === 'dinheiro' ? 'Dinheiro na entrega' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito na entrega' : 'Cartão de Crédito na entrega')) : pedido.pagamentos?.[0]?.forma_pagamento?.nome || (ehPixPedido ? 'Pix (Aguardando confirmação)' : 'A Combinar'))}
                   </span>
                 </div>
                 {infoEntrega && !pagInfo.foiPago && (
-                  <div className="mt-2 pt-2 border-t border-dashed border-slate-200 text-[11px] text-amber-800 font-medium leading-relaxed">
-                    <strong>Forma de Cobrança:</strong> {ehRetiradaOuLoja
+                  <div className="mt-2 pt-2 border-t border-dashed border-gray-300 text-sm text-gray-900 font-medium leading-relaxed">
+                    <strong className="text-black">Forma de Cobrança:</strong> {ehRetiradaOuLoja
                       ? `Pagamento presencial na loja via ${infoEntrega.tipo === 'dinheiro' ? 'Dinheiro' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito' : 'Cartão de Crédito'}. Efetue o pagamento diretamente na recepção/caixa da loja.`
                       : `Pagamento presencial na entrega via ${infoEntrega.tipo === 'dinheiro' ? 'Dinheiro' : infoEntrega.tipo === 'debito' ? 'Cartão de Débito' : 'Cartão de Crédito'}. Aguarde a chegada do entregador para efetuar o pagamento.`}
                   </div>
                 )}
                 {infoEntrega && pagInfo.foiPago && (
-                  <div className="mt-2 pt-2 border-t border-dashed border-slate-200 text-[11px] text-emerald-800 font-medium text-center">
+                  <div className="mt-2 pt-2 border-t border-dashed border-gray-300 text-sm text-emerald-700 font-bold text-center">
                     {ehRetiradaOuLoja
                       ? '✓ Pagamento presencial recebido na loja com sucesso.'
                       : '✓ Pagamento presencial recebido na entrega com sucesso.'}
@@ -1221,7 +1252,7 @@ export const PedidoAndamentoPublico: React.FC = () => {
               <button
                 type="button"
                 onClick={handleIniciarNovaCompra}
-                className="inline-flex items-center justify-center gap-2 w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black uppercase tracking-wider transition shadow-lg shadow-emerald-600/25 active:scale-95 cursor-pointer border border-emerald-500/30"
+                className="hubi-btn-cta inline-flex items-center justify-center gap-2 w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-black uppercase tracking-wider transition shadow-lg shadow-emerald-600/25 active:scale-95 cursor-pointer border border-emerald-500/30"
               >
                 <ShoppingBag className="w-4 h-4" />
                 <span>Iniciar nova compra no Catálogo</span>
