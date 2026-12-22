@@ -8,6 +8,12 @@ import {
   ConfigFiscalPlataformaResolvida,
   obterConfigFiscalPlataforma,
 } from "../_shared/fiscalProviderConfig.ts";
+import {
+  MENSAGEM_ERRO_FISCAL_GENERICA,
+  extrairDetalhesErroProvedorFiscal,
+  formatarErroFiscalAmigavel,
+  sanitizarObjetoFiscalParaLog,
+} from "../_shared/fiscalErrorFormatter.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -35,6 +41,13 @@ interface EmitirNfeRequest {
   destinatario?: DestinatarioFallbackInput;
 }
 
+interface DetalheTecnicoLogFiscal {
+  http_status: number;
+  campo: string | null;
+  codigo: string | null;
+  resposta_sanitizada: unknown;
+}
+
 interface ResultadoProvedorFiscal {
   status: "processando" | "autorizada" | "rejeitada" | "erro";
   codigo_status_sefaz: string;
@@ -46,6 +59,7 @@ interface ResultadoProvedorFiscal {
   qrcode_url: string | null;
   numero_retorno?: number | null;
   serie_retorno?: number | null;
+  detalhe_tecnico_log?: DetalheTecnicoLogFiscal;
 }
 
 interface DestinatarioResolvido {
@@ -112,28 +126,73 @@ function mapearPagamentoINotaFiscal(tipo?: string | null): string {
       return "cartao_debito";
     case "pix":
       return "pix";
+    case "boleto":
+      return "boleto";
     case "fiado":
     case "caderneta":
-      return "pagamento_posterior";
+    case "duplicata_mercantil":
+      return "duplicata_mercantil";
     default:
-      return "outros";
+      return "dinheiro";
   }
 }
 
 function normalizarGtin(raw: unknown): string | null {
   const digitos = somenteDigitos(raw);
-  if (
-    digitos.length === 8 ||
-    digitos.length === 12 ||
-    digitos.length === 13 ||
-    digitos.length === 14
-  ) {
+  if (digitos.length === 8 || digitos.length === 12 || digitos.length === 13) {
     return digitos;
   }
   return null;
 }
 
+function formatarQuantidadeNfe(raw: unknown): string {
+  const num = Number(raw || 1);
+  if (!Number.isFinite(num) || num <= 0) return "1";
+  const arred = Number(num.toFixed(4));
+  return String(arred);
+}
+
+function mapearIndicadorIeNfe(indicador: 1 | 2 | 9): "contribuinte" | "isento" | "nao_contribuinte" {
+  if (indicador === 1) return "contribuinte";
+  if (indicador === 2) return "isento";
+  return "nao_contribuinte";
+}
+
+async function resolverCodigoMunicipioIbge(
+  cep: string
+): Promise<{ codigoMunicipio: string | null; municipioFallback: string | null }> {
+  const cepLimpo = somenteDigitos(cep);
+  if (cepLimpo.length !== 8) {
+    return { codigoMunicipio: null, municipioFallback: null };
+  }
+  try {
+    const resp = await fetch(`https://viacep.com.br/ws/${cepLimpo}/json/`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!resp.ok) {
+      return { codigoMunicipio: null, municipioFallback: null };
+    }
+    const json = await resp.json().catch(() => null);
+    if (!json || json.erro) {
+      return { codigoMunicipio: null, municipioFallback: null };
+    }
+    const ibge = somenteDigitos(json.ibge);
+    const municipioFallback =
+      typeof json.localidade === "string" && json.localidade.trim().length >= 2
+        ? json.localidade.trim()
+        : null;
+    return {
+      codigoMunicipio: /^\d{7}$/.test(ibge) ? ibge : null,
+      municipioFallback,
+    };
+  } catch {
+    return { codigoMunicipio: null, municipioFallback: null };
+  }
+}
+
 const CSOSN_VALIDOS_INOTAFISCAL = new Set(["102", "103", "300", "400", "500"]);
+const CSOSN_VALIDOS_MEI = new Set(["102", "300", "400"]);
+const CST_ISENTOS_REGIME_NORMAL = new Set(["40", "41", "60"]);
 
 const adaptadorINotaFiscalNfe: AdaptadorProvedorNfe = {
   nome: "inotafiscal",
@@ -186,75 +245,189 @@ const adaptadorINotaFiscalNfe: AdaptadorProvedorNfe = {
       };
     }
 
+    const { codigoMunicipio, municipioFallback } = await resolverCodigoMunicipioIbge(
+      destinatario.cep
+    );
+    if (!codigoMunicipio) {
+      return {
+        status: "rejeitada",
+        codigo_status_sefaz: "ERR_IBGE",
+        motivo_status:
+          "CEP ou código de município (IBGE) do cliente não localizado. Revise o CEP e o endereço do cliente e tente novamente.",
+        chave_acesso: null,
+        protocolo_autorizacao: null,
+        xml_url: null,
+        danfe_pdf_url: null,
+        qrcode_url: null,
+        detalhe_tecnico_log: {
+          http_status: 422,
+          campo: "destinatario.endereco.codigo_municipio",
+          codigo: "ERR_IBGE",
+          resposta_sanitizada: {
+            erro: "Falha ao resolver codigo_municipio IBGE (7 dígitos) via CEP informado.",
+            cep_tamanho: destinatario.cep.length,
+            uf: destinatario.uf,
+          },
+        },
+      };
+    }
+
+    const municipioLimpo = (destinatario.cidade || municipioFallback || "").trim().slice(0, 60);
+    const logradouroLimpo = destinatario.logradouro.trim().slice(0, 60);
+    const bairroLimpo = destinatario.bairro.trim().slice(0, 60);
+    const numeroLimpo = destinatario.numero.trim().slice(0, 60) || "S/N";
+    const indicadorIeEnum = mapearIndicadorIeNfe(destinatario.indicador_ie);
+    const ieDestLimpa = somenteDigitos(destinatario.inscricao_estadual);
+
     const destinatarioPayload: Record<string, unknown> = {
       ...(destinatario.documento.length === 14
         ? { cnpj: destinatario.documento }
         : { cpf: destinatario.documento }),
-      nome: destinatario.nome.slice(0, 60),
-      indicador_ie: destinatario.indicador_ie,
-      ...(destinatario.indicador_ie === 1 && destinatario.inscricao_estadual
-        ? { inscricao_estadual: destinatario.inscricao_estadual }
+      nome: destinatario.nome.trim().slice(0, 60),
+      indicador_ie: indicadorIeEnum,
+      ...(indicadorIeEnum === "contribuinte" && /^\d{2,14}$/.test(ieDestLimpa)
+        ? { inscricao_estadual: ieDestLimpa }
         : {}),
       endereco: {
         cep: destinatario.cep,
-        logradouro: destinatario.logradouro.slice(0, 60),
-        numero: destinatario.numero.slice(0, 60),
-        ...(destinatario.complemento
-          ? { complemento: destinatario.complemento.slice(0, 60) }
+        logradouro: logradouroLimpo.length >= 2 ? logradouroLimpo : `${logradouroLimpo} `.slice(0, 60),
+        numero: numeroLimpo,
+        ...(destinatario.complemento && destinatario.complemento.trim()
+          ? { complemento: destinatario.complemento.trim().slice(0, 60) }
           : {}),
-        bairro: destinatario.bairro.slice(0, 60),
-        cidade: destinatario.cidade.slice(0, 60),
+        bairro: bairroLimpo.length >= 2 ? bairroLimpo : `${bairroLimpo} `.slice(0, 60),
+        codigo_municipio: codigoMunicipio,
+        municipio: municipioLimpo,
         uf: destinatario.uf.slice(0, 2).toUpperCase(),
       },
     };
 
+    const ufEmitente = String(loja.endereco_estado || "").trim().toUpperCase();
+    const ufDest = destinatario.uf.slice(0, 2).toUpperCase();
+    const operacaoInterestadual =
+      ufEmitente.length === 2 && ufDest.length === 2 && ufEmitente !== ufDest;
+
+    const regimeLoja = String(loja.regime_tributario || "simples_nacional").toLowerCase();
+    const ehMei = regimeLoja === "mei";
+    const ehRegimeNormal =
+      regimeLoja === "lucro_presumido" ||
+      regimeLoja === "lucro_real" ||
+      regimeLoja === "regime_normal";
+    const aliquotaLojaNum = Number(loja.aliquota_simples_padrao ?? 0);
+    const aliquotaIcmsPadrao =
+      Number.isFinite(aliquotaLojaNum) && aliquotaLojaNum > 0 && aliquotaLojaNum <= 100
+        ? String(Number(aliquotaLojaNum.toFixed(4)))
+        : "18";
+    const anoAtual = new Date().getFullYear();
+
+    let totalItensCentavos = 0;
+    const itensPayload = itens.map((it, idx) => {
+      const cestDigitos = somenteDigitos(it.produto?.cest);
+      const csosnRaw = somenteDigitos(it.produto?.csosn_padrao) || "102";
+      const csosnSimples = CSOSN_VALIDOS_INOTAFISCAL.has(csosnRaw) ? csosnRaw : "102";
+      const csosnFinal = ehMei
+        ? CSOSN_VALIDOS_MEI.has(csosnSimples)
+          ? csosnSimples
+          : "102"
+        : csosnSimples;
+
+      const origemNum = Number(it.produto?.origem_mercadoria ?? 0);
+      const origem =
+        Number.isInteger(origemNum) && origemNum >= 0 && origemNum <= 8
+          ? String(origemNum)
+          : "0";
+      const ncmRaw = somenteDigitos(it.produto?.ncm);
+      let cfopRaw = somenteDigitos(it.produto?.cfop_padrao);
+      if (cfopRaw.length !== 4) cfopRaw = "5102";
+      if (operacaoInterestadual && cfopRaw.startsWith("5")) {
+        cfopRaw = `6${cfopRaw.slice(1)}`;
+      }
+      if (ehMei && csosnFinal === "102") {
+        cfopRaw = operacaoInterestadual ? "6102" : "5102";
+      }
+
+      const qtdStr = formatarQuantidadeNfe(it.quantidade);
+      const unitCentavos = Math.max(0, Math.round(Number(it.preco_unitario || 0) * 100));
+      totalItensCentavos += Math.round(Number(qtdStr) * unitCentavos);
+
+      const blocoTributacao: Record<string, unknown> = ehRegimeNormal
+        ? {
+            icms: CST_ISENTOS_REGIME_NORMAL.has(csosnRaw)
+              ? { cst: csosnRaw }
+              : { cst: "00", aliquota: aliquotaIcmsPadrao },
+            ...(anoAtual < 2027
+              ? {
+                  cst_pis_cofins: "01",
+                  pis_cofins:
+                    regimeLoja === "lucro_real"
+                      ? { aliquota_pis: "1.65", aliquota_cofins: "7.6" }
+                      : { aliquota_pis: "0.65", aliquota_cofins: "3" },
+                }
+              : {}),
+          }
+        : {
+            csosn: csosnFinal,
+            cst_pis_cofins: "49",
+          };
+
+      return {
+        codigo: String(it.produto_id || idx + 1).slice(0, 60),
+        descricao: String(it.nome_produto || it.produto?.nome || "Item").trim().slice(0, 120),
+        gtin: normalizarGtin(it.produto?.codigo_barras),
+        ncm: ncmRaw.length === 8 ? ncmRaw : "00000000",
+        ...(cestDigitos.length === 7 ? { cest: cestDigitos } : {}),
+        cfop: cfopRaw,
+        origem,
+        ...blocoTributacao,
+        unidade:
+          String(it.produto?.unidade_tributavel || "UN").trim().toUpperCase().slice(0, 6) ||
+          "UN",
+        quantidade: qtdStr,
+        valor_unitario_centavos: unitCentavos,
+      };
+    });
+
+    const pagamentosValidos = pagamentos
+      .map((p) => ({
+        forma: mapearPagamentoINotaFiscal(p.forma_pagamento?.tipo),
+        valor_centavos: Math.round(Number(p.valor || 0) * 100),
+      }))
+      .filter((p) => p.valor_centavos >= 1);
+
+    const pagamentosPayload =
+      pagamentosValidos.length > 0
+        ? pagamentosValidos
+        : [
+            {
+              forma: "dinheiro",
+              valor_centavos: Math.max(
+                1,
+                totalItensCentavos || Math.round(Number(pedido.valor_total || 0) * 100)
+              ),
+            },
+          ];
+
+    const somaPagamentosCentavos = pagamentosPayload.reduce(
+      (acc, p) => acc + p.valor_centavos,
+      0
+    );
+    if (totalItensCentavos > 0 && somaPagamentosCentavos < totalItensCentavos) {
+      pagamentosPayload[0].valor_centavos += totalItensCentavos - somaPagamentosCentavos;
+    }
+
     const payloadProvedor: Record<string, unknown> = {
       cnpj_emitente: cnpjEmitente,
-      referencia: String(pedido.numero_pedido ? `nfe-pedido-${pedido.numero_pedido}` : `nfe-${pedido.id}`).slice(
-        0,
-        64
-      ),
+      referencia: String(
+        pedido.numero_pedido ? `nfe-pedido-${pedido.numero_pedido}` : `nfe-${pedido.id}`
+      ).slice(0, 64),
+      operacao: "venda",
       natureza_operacao: "VENDA DE MERCADORIA",
       destinatario: destinatarioPayload,
-      itens: itens.map((it, idx) => {
-        const cestDigitos = somenteDigitos(it.produto?.cest);
-        const csosnRaw = somenteDigitos(it.produto?.csosn_padrao) || "102";
-        const csosn = CSOSN_VALIDOS_INOTAFISCAL.has(csosnRaw) ? csosnRaw : "102";
-        const origemNum = Number(it.produto?.origem_mercadoria ?? 0);
-        const origem =
-          Number.isInteger(origemNum) && origemNum >= 0 && origemNum <= 8
-            ? String(origemNum)
-            : "0";
-        const ncmRaw = somenteDigitos(it.produto?.ncm);
-        const cfopRaw = somenteDigitos(it.produto?.cfop_padrao);
-        const unitCentavos = Math.max(0, Math.round(Number(it.preco_unitario || 0) * 100));
-
-        return {
-          codigo: String(it.produto_id || idx + 1).slice(0, 60),
-          descricao: String(it.nome_produto || it.produto?.nome || "Item").trim().slice(0, 120),
-          gtin: normalizarGtin(it.produto?.codigo_barras),
-          ncm: ncmRaw.length === 8 ? ncmRaw : "00000000",
-          ...(cestDigitos.length === 7 ? { cest: cestDigitos } : {}),
-          cfop: cfopRaw.length === 4 ? cfopRaw : "5102",
-          csosn,
-          origem,
-          unidade: String(it.produto?.unidade_tributavel || "UN").trim().toUpperCase().slice(0, 6) || "UN",
-          quantidade: String(Number(it.quantidade || 1)),
-          valor_unitario_centavos: unitCentavos,
-        };
-      }),
-      pagamentos:
-        pagamentos.length > 0
-          ? pagamentos.map((p) => ({
-              forma: mapearPagamentoINotaFiscal(p.forma_pagamento?.tipo),
-              valor_centavos: Math.max(0, Math.round(Number(p.valor || 0) * 100)),
-            }))
-          : [
-              {
-                forma: "outros",
-                valor_centavos: Math.max(0, Math.round(Number(pedido.valor_total || 0) * 100)),
-              },
-            ],
+      consumidor_final: indicadorIeEnum !== "contribuinte",
+      presenca: "presencial",
+      frete: { modalidade: "sem_frete" },
+      itens: itensPayload,
+      pagamentos: pagamentosPayload,
     };
 
     const idempotencyKey = `hubi-nfe-${pedido.id}`.slice(0, 255);
@@ -271,7 +444,16 @@ const adaptadorINotaFiscalNfe: AdaptadorProvedorNfe = {
       body: JSON.stringify(payloadProvedor),
     });
 
-    const data = await resp.json().catch(() => ({}));
+    const rawText = await resp.text().catch(() => "");
+    let data: Record<string, any> = {};
+    if (rawText) {
+      try {
+        const parsed = JSON.parse(rawText);
+        data = parsed && typeof parsed === "object" ? parsed : { raw_body: rawText.slice(0, 1500) };
+      } catch {
+        data = { raw_body: rawText.slice(0, 1500) };
+      }
+    }
     const situacao = String(data?.situacao || data?.status || "").toLowerCase();
     const docIdRemoto = typeof data?.id === "string" && data.id.trim() ? data.id.trim() : null;
     const xmlUrl =
@@ -329,25 +511,17 @@ const adaptadorINotaFiscalNfe: AdaptadorProvedorNfe = {
       };
     }
 
-    const erroObj = data?.erro && typeof data.erro === "object" ? data.erro : null;
-    const recusaObj = data?.recusa && typeof data.recusa === "object" ? data.recusa : null;
-    const mensagemBase = String(
-      recusaObj?.mensagem ||
-        erroObj?.mensagem ||
-        data?.mensagem ||
-        data?.motivo ||
-        data?.error ||
-        "NF-e recusada pelo provedor fiscal."
-    ).trim();
-    const orientacaoExtra = String(
-      recusaObj?.o_que_fazer || erroObj?.o_que_fazer || ""
-    ).trim();
-    const motivoErro = orientacaoExtra
-      ? `${mensagemBase} ${orientacaoExtra}`
-      : mensagemBase;
-    const codigoErro = String(
-      recusaObj?.codigo || erroObj?.codigo || data?.codigo_sefaz || resp.status || "ERR"
-    ).slice(0, 10);
+    const detalhesErro = extrairDetalhesErroProvedorFiscal(data, resp.status);
+    const motivoAmigavel = formatarErroFiscalAmigavel({
+      campo: detalhesErro.campo,
+      mensagem: detalhesErro.mensagem,
+      oQueFazer: detalhesErro.oQueFazer,
+      codigo: detalhesErro.codigo,
+      httpStatus: resp.status,
+      tipoDocumento: "NFE",
+      origem: "provedor",
+    });
+    const codigoErro = String(detalhesErro.codigo || resp.status || "ERR").slice(0, 10);
 
     return {
       status:
@@ -355,7 +529,7 @@ const adaptadorINotaFiscalNfe: AdaptadorProvedorNfe = {
           ? "rejeitada"
           : "erro",
       codigo_status_sefaz: codigoErro,
-      motivo_status: motivoErro,
+      motivo_status: motivoAmigavel,
       chave_acesso: chaveAcesso,
       protocolo_autorizacao: protocolo,
       xml_url: xmlUrl,
@@ -363,6 +537,12 @@ const adaptadorINotaFiscalNfe: AdaptadorProvedorNfe = {
       qrcode_url: null,
       numero_retorno: numeroRetorno,
       serie_retorno: serieRetorno,
+      detalhe_tecnico_log: {
+        http_status: resp.status,
+        campo: detalhesErro.campo,
+        codigo: detalhesErro.codigo,
+        resposta_sanitizada: sanitizarObjetoFiscalParaLog(data),
+      },
     };
   },
 };
@@ -375,15 +555,54 @@ function obterAdaptadorProvedorNfe(provedor: string): AdaptadorProvedorNfe {
   }
 }
 
+async function registrarLogErroFiscalNfe(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  params: {
+    lojaId?: string | null;
+    usuarioId?: string | null;
+    pedidoId?: string | null;
+    ambiente?: string | null;
+    contexto: string;
+    codigoErro?: string | null;
+    mensagemResumo: string;
+    detalheTecnico?: Record<string, unknown>;
+  }
+): Promise<void> {
+  try {
+    await supabaseAdmin.from("sistema_logs").insert({
+      loja_id: params.lojaId || null,
+      usuario_id: params.usuarioId || null,
+      nivel: "ERROR",
+      origem: "fiscal-emitir-nfe",
+      contexto: params.contexto.slice(0, 120),
+      codigo_erro: params.codigoErro ? String(params.codigoErro).slice(0, 50) : null,
+      rota_url: "/functions/v1/fiscal-emitir-nfe",
+      mensagem: params.mensagemResumo.slice(0, 1000),
+      stack_trace: params.detalheTecnico
+        ? JSON.stringify(sanitizarObjetoFiscalParaLog(params.detalheTecnico)).slice(0, 4000)
+        : null,
+    });
+  } catch {
+    // Nunca interrompe o fluxo principal caso a gravação de auditoria falhe
+  }
+}
+
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  let lojaIdLog: string | null = null;
+  let pedidoIdLog: string | null = null;
+  let usuarioIdLog: string | null = null;
+  let supabaseAdminLog: ReturnType<typeof createClient> | null = null;
+
   try {
     const body = (await req.json().catch(() => ({}))) as Partial<EmitirNfeRequest>;
     const lojaId = String(body.loja_id || "").trim();
     const pedidoId = String(body.pedido_id || "").trim();
+    lojaIdLog = lojaId || null;
+    pedidoIdLog = pedidoId || null;
 
     if (!lojaId || !pedidoId) {
       return new Response(
@@ -401,6 +620,7 @@ serve(async (req: Request) => {
       global: { headers: { Authorization: authHeader } },
     });
     const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+    supabaseAdminLog = supabaseAdmin;
 
     const { data: userData, error: userErr } = await supabaseUser.auth.getUser();
     if (userErr || !userData?.user) {
@@ -423,6 +643,7 @@ serve(async (req: Request) => {
         { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
+    usuarioIdLog = usuarioVinculo.id;
 
     // Idempotência: retorna NF-e já autorizada para o pedido sem reemitir/cobrar
     const { data: docExistente } = await supabaseAdmin
@@ -701,6 +922,40 @@ serve(async (req: Request) => {
     }
 
     if (retornoProvedor.status !== "autorizada") {
+      const det = retornoProvedor.detalhe_tecnico_log;
+      if (det) {
+        console.error(
+          "[fiscal-emitir-nfe] Erro provedor fiscal:",
+          JSON.stringify({
+            origem: "fiscal-emitir-nfe",
+            http_status: det.http_status,
+            codigo: det.codigo,
+            campo_invalido: det.campo,
+            pedido_id: pedidoId,
+            loja_id: lojaId,
+            ambiente: configFiscal.ambiente,
+            resposta_sanitizada: det.resposta_sanitizada,
+          })
+        );
+        await registrarLogErroFiscalNfe(supabaseAdmin, {
+          lojaId,
+          usuarioId: usuarioVinculo.id,
+          pedidoId,
+          ambiente: configFiscal.ambiente,
+          contexto: "inotafiscal_erro_emissao_nfe",
+          codigoErro: det.codigo || `HTTP_${det.http_status}`,
+          mensagemResumo: `NF-e rejeitada (HTTP ${det.http_status}, campo=${det.campo || "n/a"}, pedido=${pedidoId}, ambiente=${configFiscal.ambiente}): ${retornoProvedor.motivo_status}`,
+          detalheTecnico: {
+            http_status: det.http_status,
+            campo_invalido: det.campo,
+            codigo: det.codigo,
+            ambiente: configFiscal.ambiente,
+            pedido_id: pedidoId,
+            resposta: det.resposta_sanitizada,
+          },
+        });
+      }
+
       return new Response(
         JSON.stringify({
           sucesso: false,
@@ -709,6 +964,16 @@ serve(async (req: Request) => {
           codigo_status_sefaz: retornoProvedor.codigo_status_sefaz,
           mensagem: retornoProvedor.motivo_status,
           error: retornoProvedor.motivo_status,
+          campo_invalido: det?.campo ?? null,
+          debug_campo: det?.campo ?? null,
+          detalhe_tecnico: det
+            ? {
+                http_status: det.http_status,
+                campo_invalido: det.campo,
+                codigo: det.codigo,
+                resposta: det.resposta_sanitizada,
+              }
+            : null,
         }),
         { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
@@ -729,8 +994,28 @@ serve(async (req: Request) => {
       "[fiscal-emitir-nfe] Erro interno:",
       err instanceof Error ? err.message : "Erro"
     );
+    if (supabaseAdminLog) {
+      await registrarLogErroFiscalNfe(supabaseAdminLog, {
+        lojaId: lojaIdLog,
+        usuarioId: usuarioIdLog,
+        pedidoId: pedidoIdLog,
+        contexto: "excecao_interna_nfe",
+        codigoErro: "INTERNAL_ERR",
+        mensagemResumo: `Exceção interna ao emitir NF-e (pedido=${pedidoIdLog || "n/a"}): ${
+          err instanceof Error ? err.message : "Erro desconhecido"
+        }`,
+        detalheTecnico: {
+          pedido_id: pedidoIdLog,
+          erro: err instanceof Error ? err.message : String(err),
+        },
+      });
+    }
     return new Response(
-      JSON.stringify({ error: "Não foi possível emitir a NF-e no momento. Tente novamente." }),
+      JSON.stringify({
+        sucesso: false,
+        error: MENSAGEM_ERRO_FISCAL_GENERICA,
+        mensagem: MENSAGEM_ERRO_FISCAL_GENERICA,
+      }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }

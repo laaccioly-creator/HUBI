@@ -26,6 +26,7 @@ import { ResultadoDisparoHibrido, whatsappWalletService } from '../../services/w
 import { BotaoEmitirNfce } from '../fiscal/BotaoEmitirNfce';
 import { BotaoEmitirNfe } from '../fiscal/BotaoEmitirNfe';
 import { ModalConfiguracaoFiscalPendente } from '../fiscal/ModalConfiguracaoFiscalPendente';
+import { formatarErroFiscalAmigavel } from '../../services/fiscal/fiscalErrorParser';
 
 export interface ReciboPedidoModalProps {
   isOpen: boolean;
@@ -58,6 +59,11 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
   const [agendamentosCarregados, setAgendamentosCarregados] = useState<NonNullable<Pedido['agendamentos']>>([]);
   const [clienteCarregado, setClienteCarregado] = useState<Pedido['cliente'] | null>(null);
   const [erroFiscalBarra, setErroFiscalBarra] = useState<string | null>(null);
+  const handleErroFiscalBarra = (mensagem: string | null) => {
+    setErroFiscalBarra(
+      mensagem ? formatarErroFiscalAmigavel({ mensagem, origem: 'interno' }) : null
+    );
+  };
   const [modalConfigFiscalPendente, setModalConfigFiscalPendente] = useState<{
     aberto: boolean;
     mensagem: string;
@@ -910,7 +916,7 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
                   loja={loja}
                   compacto
                   onFecharRecibo={onClose}
-                  onErroFiscal={setErroFiscalBarra}
+                  onErroFiscal={handleErroFiscalBarra}
                   onConfigPendente={(mensagem, pendencias) =>
                     setModalConfigFiscalPendente({ aberto: true, mensagem, pendencias })
                   }
@@ -920,7 +926,7 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
                   loja={loja}
                   compacto
                   onFecharRecibo={onClose}
-                  onErroFiscal={setErroFiscalBarra}
+                  onErroFiscal={handleErroFiscalBarra}
                   onConfigPendente={(mensagem, pendencias) =>
                     setModalConfigFiscalPendente({ aberto: true, mensagem, pendencias })
                   }

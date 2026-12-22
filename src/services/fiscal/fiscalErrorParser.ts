@@ -1,3 +1,10 @@
+import {
+  formatarErroFiscalAmigavel,
+  MENSAGEM_ERRO_FISCAL_GENERICA,
+} from '../../../supabase/functions/_shared/fiscalErrorFormatter';
+
+export { formatarErroFiscalAmigavel, MENSAGEM_ERRO_FISCAL_GENERICA };
+
 export interface ErroEdgeFunctionFiscal {
   mensagem: string;
   codigoErro?: string;
@@ -113,10 +120,12 @@ export function validarDestinatarioNfe(dados: Partial<DadosDestinatarioNfe>): {
 function detectarPendenciaConfigLoja(codigoErro?: string, mensagem?: string): boolean {
   if (codigoErro === 'CONFIG_FISCAL_PENDENTE') return true;
   const texto = String(mensagem || '').toLowerCase();
+  const ehSobreCliente =
+    texto.includes('cliente') || texto.includes('destinatário') || texto.includes('destinatario');
   return (
     texto.includes('configurações do módulo fiscal') ||
     texto.includes('certificado digital a1') ||
-    texto.includes('inscrição estadual') ||
+    (texto.includes('inscrição estadual') && !ehSobreCliente) ||
     texto.includes('código csc') ||
     texto.includes('módulo fiscal está desativado')
   );
@@ -125,9 +134,10 @@ function detectarPendenciaConfigLoja(codigoErro?: string, mensagem?: string): bo
 export async function extrairErroEdgeFunctionFiscal(
   error: unknown,
   data: unknown,
-  fallbackMensagem = 'Não foi possível concluir a emissão do documento fiscal.'
+  fallbackMensagem = MENSAGEM_ERRO_FISCAL_GENERICA
 ): Promise<ErroEdgeFunctionFiscal> {
   let mensagem = '';
+  let campo: string | undefined;
   let codigoErro: string | undefined;
   let pendencias: string[] | undefined;
 
@@ -141,18 +151,26 @@ export async function extrairErroEdgeFunctionFiscal(
         if (jsonErro && typeof jsonErro === 'object') {
           const obj = jsonErro as Record<string, unknown>;
           const erroCampo = obj.erro;
+          const erroObj =
+            erroCampo && typeof erroCampo === 'object'
+              ? (erroCampo as Record<string, unknown>)
+              : null;
           const erroTexto =
             typeof erroCampo === 'string'
               ? erroCampo
-              : erroCampo &&
-                typeof erroCampo === 'object' &&
-                typeof (erroCampo as Record<string, unknown>).mensagem === 'string'
-              ? String((erroCampo as Record<string, unknown>).mensagem)
+              : erroObj && typeof erroObj.mensagem === 'string'
+              ? String(erroObj.mensagem)
               : '';
 
           mensagem = String(
             obj.mensagem || obj.error || erroTexto || obj.message || ''
           ).trim();
+
+          if (typeof obj.campo === 'string' && obj.campo.trim()) {
+            campo = obj.campo.trim();
+          } else if (erroObj && typeof erroObj.campo === 'string' && erroObj.campo.trim()) {
+            campo = erroObj.campo.trim();
+          }
 
           if (typeof obj.codigo_erro === 'string' && obj.codigo_erro.trim()) {
             codigoErro = obj.codigo_erro.trim();
@@ -181,6 +199,9 @@ export async function extrairErroEdgeFunctionFiscal(
         dataObj.mensagem || dataObj.error || dataObj.erro || dataObj.message || ''
       ).trim();
     }
+    if (!campo && typeof dataObj.campo === 'string' && dataObj.campo.trim()) {
+      campo = dataObj.campo.trim();
+    }
     if (!codigoErro && typeof dataObj.codigo_erro === 'string') {
       codigoErro = dataObj.codigo_erro.trim();
     }
@@ -196,7 +217,13 @@ export async function extrairErroEdgeFunctionFiscal(
     }
   }
 
-  const mensagemFinal = mensagem || fallbackMensagem;
+  const mensagemFinal = formatarErroFiscalAmigavel({
+    campo,
+    mensagem: mensagem || fallbackMensagem,
+    codigo: codigoErro,
+    origem: 'interno',
+  });
+
   return {
     mensagem: mensagemFinal,
     codigoErro,

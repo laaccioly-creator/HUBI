@@ -15,6 +15,8 @@ import {
   CampoDestinatarioNfe,
   DadosDestinatarioNfe,
   extrairErroEdgeFunctionFiscal,
+  formatarErroFiscalAmigavel,
+  MENSAGEM_ERRO_FISCAL_GENERICA,
   somenteDigitosFiscais,
   validarDestinatarioNfe,
 } from '../../services/fiscal/fiscalErrorParser';
@@ -73,6 +75,9 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
   }>({ aberto: false, mensagem: '' });
 
   useEffect(() => {
+    setErroLocal(null);
+    setErroModalDest(null);
+    setModalDestAberto(false);
     if (!loja?.modulo_fiscal_ativo || !loja?.id || !pedido?.id) {
       setVerificando(false);
       return;
@@ -199,7 +204,7 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
         const parsed = await extrairErroEdgeFunctionFiscal(
           error,
           data,
-          'Não foi possível autorizar a NF-e para este pedido.'
+          MENSAGEM_ERRO_FISCAL_GENERICA
         );
         if (parsed.ehConfigFiscalPendente) {
           if (onConfigPendente) {
@@ -219,9 +224,14 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
       if (data.documento) {
         setDocumento(data.documento as DocumentoFiscal);
       }
+      setErroModalDest(null);
       setModalDestAberto(false);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Erro ao emitir NF-e. Tente novamente.';
+      const msg = formatarErroFiscalAmigavel({
+        mensagem: err instanceof Error ? err.message : MENSAGEM_ERRO_FISCAL_GENERICA,
+        tipoDocumento: 'NFE',
+        origem: 'interno',
+      });
       reportarErro(msg);
       if (modalDestAberto) {
         setErroModalDest(msg);
@@ -248,7 +258,12 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
       }
     } catch (err) {
       reportarErro(
-        err instanceof Error ? err.message : 'Não foi possível validar os dados do cliente.'
+        formatarErroFiscalAmigavel({
+          mensagem:
+            err instanceof Error ? err.message : 'Não foi possível validar os dados do cliente.',
+          tipoDocumento: 'NFE',
+          origem: 'interno',
+        })
       );
       setEmitindo(false);
     }
@@ -279,9 +294,16 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
     }
   };
 
+  const fecharModalDestinatario = () => {
+    if (salvandoEEmitindo) return;
+    setModalDestAberto(false);
+    setErroModalDest(null);
+  };
+
   const handleSalvarEEmitirNfe = async (e: React.FormEvent) => {
     e.preventDefault();
     setErroModalDest(null);
+    reportarErro(null);
 
     const validacao = validarDestinatarioNfe(formDest);
     if (!validacao.valido) {
@@ -352,7 +374,12 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
       });
     } catch (err) {
       setErroModalDest(
-        err instanceof Error ? err.message : 'Falha ao salvar os dados do destinatário.'
+        formatarErroFiscalAmigavel({
+          mensagem:
+            err instanceof Error ? err.message : 'Falha ao salvar os dados do destinatário.',
+          tipoDocumento: 'NFE',
+          origem: 'interno',
+        })
       );
     } finally {
       setSalvandoEEmitindo(false);
@@ -393,7 +420,7 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
   const modalDestinatarioJsx = modalDestAberto ? (
     <div
       className="fixed inset-0 z-[85] flex items-center justify-center bg-black/75 backdrop-blur-xs p-4"
-      onClick={() => !salvandoEEmitindo && setModalDestAberto(false)}
+      onClick={fecharModalDestinatario}
     >
       <div
         className={`w-full max-w-lg rounded-2xl border shadow-2xl overflow-hidden max-h-[92vh] flex flex-col ${
@@ -417,7 +444,7 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
           <button
             type="button"
             disabled={salvandoEEmitindo}
-            onClick={() => setModalDestAberto(false)}
+            onClick={fecharModalDestinatario}
             className={`p-1.5 rounded-lg transition cursor-pointer ${
               isDark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-100'
             }`}
@@ -600,7 +627,7 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
             <button
               type="button"
               disabled={salvandoEEmitindo}
-              onClick={() => setModalDestAberto(false)}
+              onClick={fecharModalDestinatario}
               className={`px-4 py-2.5 rounded-xl text-sm font-semibold border transition cursor-pointer ${
                 isDark
                   ? 'border-slate-600 bg-slate-800 hover:bg-slate-700 text-slate-100'

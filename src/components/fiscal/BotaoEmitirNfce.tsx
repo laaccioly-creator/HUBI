@@ -11,7 +11,11 @@ import { supabase } from '../../lib/supabase';
 import { Loja, Pedido } from '../../types';
 import { DocumentoFiscal } from '../../services/fiscal/fiscalTypes';
 import { danfeImpressaoService } from '../../services/fiscal/danfeImpressaoService';
-import { extrairErroEdgeFunctionFiscal } from '../../services/fiscal/fiscalErrorParser';
+import {
+  extrairErroEdgeFunctionFiscal,
+  formatarErroFiscalAmigavel,
+  MENSAGEM_ERRO_FISCAL_GENERICA,
+} from '../../services/fiscal/fiscalErrorParser';
 import { useTheme } from '../../contexts/ThemeContext';
 import { ModalConfiguracaoFiscalPendente } from './ModalConfiguracaoFiscalPendente';
 
@@ -47,6 +51,7 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({
   }>({ aberto: false, mensagem: '' });
 
   useEffect(() => {
+    setErroMsg(null);
     if (!loja?.modulo_fiscal_ativo || !loja?.id || !pedido?.id) {
       setVerificando(false);
       return;
@@ -109,7 +114,7 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({
         const parsed = await extrairErroEdgeFunctionFiscal(
           error,
           data,
-          'Não foi possível autorizar a NFC-e para este pedido.'
+          MENSAGEM_ERRO_FISCAL_GENERICA
         );
         if (parsed.ehConfigFiscalPendente) {
           if (onConfigPendente) {
@@ -131,7 +136,11 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({
       }
     } catch (err) {
       reportarErro(
-        err instanceof Error ? err.message : 'Erro ao emitir NFC-e. Tente novamente.'
+        formatarErroFiscalAmigavel({
+          mensagem: err instanceof Error ? err.message : MENSAGEM_ERRO_FISCAL_GENERICA,
+          tipoDocumento: 'NFCE',
+          origem: 'interno',
+        })
       );
     } finally {
       setEmitindo(false);

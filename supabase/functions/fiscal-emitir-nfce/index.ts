@@ -8,6 +8,12 @@ import {
   ConfigFiscalPlataformaResolvida,
   obterConfigFiscalPlataforma,
 } from "../_shared/fiscalProviderConfig.ts";
+import {
+  MENSAGEM_ERRO_FISCAL_GENERICA,
+  extrairDetalhesErroProvedorFiscal,
+  formatarErroFiscalAmigavel,
+  sanitizarObjetoFiscalParaLog,
+} from "../_shared/fiscalErrorFormatter.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -18,6 +24,13 @@ const corsHeaders = {
 interface EmitirNfceRequest {
   loja_id: string;
   pedido_id: string;
+}
+
+interface DetalheTecnicoLogFiscal {
+  http_status: number;
+  campo: string | null;
+  codigo: string | null;
+  resposta_sanitizada: unknown;
 }
 
 interface ResultadoProvedorFiscal {
@@ -31,6 +44,7 @@ interface ResultadoProvedorFiscal {
   qrcode_url: string | null;
   numero_retorno?: number | null;
   serie_retorno?: number | null;
+  detalhe_tecnico_log?: DetalheTecnicoLogFiscal;
 }
 
 interface AdaptadorProvedorFiscal {
@@ -235,7 +249,16 @@ const adaptadorINotaFiscal: AdaptadorProvedorFiscal = {
       body: JSON.stringify(payloadProvedor),
     });
 
-    const data = await resp.json().catch(() => ({}));
+    const rawText = await resp.text().catch(() => "");
+    let data: Record<string, any> = {};
+    if (rawText) {
+      try {
+        const parsed = JSON.parse(rawText);
+        data = parsed && typeof parsed === "object" ? parsed : { raw_body: rawText.slice(0, 1500) };
+      } catch {
+        data = { raw_body: rawText.slice(0, 1500) };
+      }
+    }
     const situacao = String(data?.situacao || data?.status || "").toLowerCase();
     const docIdRemoto = typeof data?.id === "string" && data.id.trim() ? data.id.trim() : null;
     const xmlUrl =
@@ -300,25 +323,17 @@ const adaptadorINotaFiscal: AdaptadorProvedorFiscal = {
     }
 
     // 201 recusada pela SEFAZ ou erros 4xx/5xx (formato { erro: { codigo, mensagem, o_que_fazer } })
-    const erroObj = data?.erro && typeof data.erro === "object" ? data.erro : null;
-    const recusaObj = data?.recusa && typeof data.recusa === "object" ? data.recusa : null;
-    const mensagemBase = String(
-      recusaObj?.mensagem ||
-        erroObj?.mensagem ||
-        data?.mensagem ||
-        data?.motivo ||
-        data?.error ||
-        "Nota recusada pelo provedor fiscal."
-    ).trim();
-    const orientacaoExtra = String(
-      recusaObj?.o_que_fazer || erroObj?.o_que_fazer || ""
-    ).trim();
-    const motivoErro = orientacaoExtra
-      ? `${mensagemBase} ${orientacaoExtra}`
-      : mensagemBase;
-    const codigoErro = String(
-      recusaObj?.codigo || erroObj?.codigo || data?.codigo_sefaz || resp.status || "ERR"
-    ).slice(0, 10);
+    const detalhesErro = extrairDetalhesErroProvedorFiscal(data, resp.status);
+    const motivoAmigavel = formatarErroFiscalAmigavel({
+      campo: detalhesErro.campo,
+      mensagem: detalhesErro.mensagem,
+      oQueFazer: detalhesErro.oQueFazer,
+      codigo: detalhesErro.codigo,
+      httpStatus: resp.status,
+      tipoDocumento: "NFCE",
+      origem: "provedor",
+    });
+    const codigoErro = String(detalhesErro.codigo || resp.status || "ERR").slice(0, 10);
 
     return {
       status:
@@ -326,7 +341,7 @@ const adaptadorINotaFiscal: AdaptadorProvedorFiscal = {
           ? "rejeitada"
           : "erro",
       codigo_status_sefaz: codigoErro,
-      motivo_status: motivoErro,
+      motivo_status: motivoAmigavel,
       chave_acesso: chaveAcesso,
       protocolo_autorizacao: protocolo,
       xml_url: xmlUrl,
@@ -334,6 +349,12 @@ const adaptadorINotaFiscal: AdaptadorProvedorFiscal = {
       qrcode_url: qrcodeUrl,
       numero_retorno: numeroRetorno,
       serie_retorno: serieRetorno,
+      detalhe_tecnico_log: {
+        http_status: resp.status,
+        campo: detalhesErro.campo,
+        codigo: detalhesErro.codigo,
+        resposta_sanitizada: sanitizarObjetoFiscalParaLog(data),
+      },
     };
   },
 };
@@ -346,15 +367,54 @@ function obterAdaptadorProvedor(provedor: string): AdaptadorProvedorFiscal {
   }
 }
 
+async function registrarLogErroFiscalNfce(
+  supabaseAdmin: ReturnType<typeof createClient>,
+  params: {
+    lojaId?: string | null;
+    usuarioId?: string | null;
+    pedidoId?: string | null;
+    ambiente?: string | null;
+    contexto: string;
+    codigoErro?: string | null;
+    mensagemResumo: string;
+    detalheTecnico?: Record<string, unknown>;
+  }
+): Promise<void> {
+  try {
+    await supabaseAdmin.from("sistema_logs").insert({
+      loja_id: params.lojaId || null,
+      usuario_id: params.usuarioId || null,
+      nivel: "ERROR",
+      origem: "fiscal-emitir-nfce",
+      contexto: params.contexto.slice(0, 120),
+      codigo_erro: params.codigoErro ? String(params.codigoErro).slice(0, 50) : null,
+      rota_url: "/functions/v1/fiscal-emitir-nfce",
+      mensagem: params.mensagemResumo.slice(0, 1000),
+      stack_trace: params.detalheTecnico
+        ? JSON.stringify(sanitizarObjetoFiscalParaLog(params.detalheTecnico)).slice(0, 4000)
+        : null,
+    });
+  } catch {
+    // Nunca interrompe o fluxo principal caso a gravação de auditoria falhe
+  }
+}
+
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  let lojaIdLog: string | null = null;
+  let pedidoIdLog: string | null = null;
+  let usuarioIdLog: string | null = null;
+  let supabaseAdminLog: ReturnType<typeof createClient> | null = null;
+
   try {
     const body = (await req.json().catch(() => ({}))) as Partial<EmitirNfceRequest>;
     const lojaId = String(body.loja_id || "").trim();
     const pedidoId = String(body.pedido_id || "").trim();
+    lojaIdLog = lojaId || null;
+    pedidoIdLog = pedidoId || null;
 
     if (!lojaId || !pedidoId) {
       return new Response(
@@ -372,6 +432,7 @@ serve(async (req: Request) => {
       global: { headers: { Authorization: authHeader } },
     });
     const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+    supabaseAdminLog = supabaseAdmin;
 
     const { data: userData, error: userErr } = await supabaseUser.auth.getUser();
     if (userErr || !userData?.user) {
@@ -395,6 +456,7 @@ serve(async (req: Request) => {
         { status: 403, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
+    usuarioIdLog = usuarioVinculo.id;
 
     // Verifica idempotência: se já existe NFC-e autorizada para o pedido, retorna sem reemitir/cobrar
     const { data: docExistente } = await supabaseAdmin
@@ -617,6 +679,40 @@ serve(async (req: Request) => {
     }
 
     if (retornoProvedor.status !== "autorizada") {
+      const det = retornoProvedor.detalhe_tecnico_log;
+      if (det) {
+        console.error(
+          "[fiscal-emitir-nfce] Erro provedor fiscal:",
+          JSON.stringify({
+            origem: "fiscal-emitir-nfce",
+            http_status: det.http_status,
+            codigo: det.codigo,
+            campo_invalido: det.campo,
+            pedido_id: pedidoId,
+            loja_id: lojaId,
+            ambiente: configFiscal.ambiente,
+            resposta_sanitizada: det.resposta_sanitizada,
+          })
+        );
+        await registrarLogErroFiscalNfce(supabaseAdmin, {
+          lojaId,
+          usuarioId: usuarioVinculo.id,
+          pedidoId,
+          ambiente: configFiscal.ambiente,
+          contexto: "inotafiscal_erro_emissao_nfce",
+          codigoErro: det.codigo || `HTTP_${det.http_status}`,
+          mensagemResumo: `NFC-e rejeitada (HTTP ${det.http_status}, campo=${det.campo || "n/a"}, pedido=${pedidoId}, ambiente=${configFiscal.ambiente}): ${retornoProvedor.motivo_status}`,
+          detalheTecnico: {
+            http_status: det.http_status,
+            campo_invalido: det.campo,
+            codigo: det.codigo,
+            ambiente: configFiscal.ambiente,
+            pedido_id: pedidoId,
+            resposta: det.resposta_sanitizada,
+          },
+        });
+      }
+
       return new Response(
         JSON.stringify({
           sucesso: false,
@@ -625,6 +721,16 @@ serve(async (req: Request) => {
           codigo_status_sefaz: retornoProvedor.codigo_status_sefaz,
           mensagem: retornoProvedor.motivo_status,
           error: retornoProvedor.motivo_status,
+          campo_invalido: det?.campo ?? null,
+          debug_campo: det?.campo ?? null,
+          detalhe_tecnico: det
+            ? {
+                http_status: det.http_status,
+                campo_invalido: det.campo,
+                codigo: det.codigo,
+                resposta: det.resposta_sanitizada,
+              }
+            : null,
         }),
         { status: 422, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
@@ -645,8 +751,28 @@ serve(async (req: Request) => {
       "[fiscal-emitir-nfce] Erro interno:",
       err instanceof Error ? err.message : "Erro"
     );
+    if (supabaseAdminLog) {
+      await registrarLogErroFiscalNfce(supabaseAdminLog, {
+        lojaId: lojaIdLog,
+        usuarioId: usuarioIdLog,
+        pedidoId: pedidoIdLog,
+        contexto: "excecao_interna_nfce",
+        codigoErro: "INTERNAL_ERR",
+        mensagemResumo: `Exceção interna ao emitir NFC-e (pedido=${pedidoIdLog || "n/a"}): ${
+          err instanceof Error ? err.message : "Erro desconhecido"
+        }`,
+        detalheTecnico: {
+          pedido_id: pedidoIdLog,
+          erro: err instanceof Error ? err.message : String(err),
+        },
+      });
+    }
     return new Response(
-      JSON.stringify({ error: "Não foi possível emitir a NFC-e no momento. Tente novamente." }),
+      JSON.stringify({
+        sucesso: false,
+        error: MENSAGEM_ERRO_FISCAL_GENERICA,
+        mensagem: MENSAGEM_ERRO_FISCAL_GENERICA,
+      }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
