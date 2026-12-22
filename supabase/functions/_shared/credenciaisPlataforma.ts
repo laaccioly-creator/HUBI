@@ -88,16 +88,16 @@ function normalizarUrlPublica(urlRaw: unknown, supabaseEnvUrl?: string): string 
     limparTexto(Deno.env.get("FRONTEND_URL")),
     limparTexto(Deno.env.get("HUBI_FRONTEND_URL")),
     limparTexto(Deno.env.get("VITE_APP_URL")),
-    "https://hubi-studio.ai.studio",
+    "https://rubi.ia.br",
   ];
 
   for (const c of candidatos) {
-    if (c && /^https?:\/\//i.test(c)) {
+    if (c && /^https?:\/\//i.test(c) && !/hubi-studio\.ai\.studio/i.test(c)) {
       return c.replace(/\/+$/, "");
     }
   }
   void supabaseEnvUrl;
-  return "https://hubi-studio.ai.studio";
+  return "https://rubi.ia.br";
 }
 
 const COLUNAS_CONFIG_PLATAFORMA =
