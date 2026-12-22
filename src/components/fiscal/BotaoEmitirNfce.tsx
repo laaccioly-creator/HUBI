@@ -42,6 +42,7 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({
   const [documento, setDocumento] = useState<DocumentoFiscal | null>(null);
   const [verificando, setVerificando] = useState<boolean>(true);
   const [emitindo, setEmitindo] = useState<boolean>(false);
+  const [baixandoTipo, setBaixandoTipo] = useState<'danfe' | 'xml' | null>(null);
   const [modalConfigPendente, setModalConfigPendente] = useState<{
     aberto: boolean;
     mensagem: string;
@@ -166,6 +167,55 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({
     }
   };
 
+  const handleAbrirDanfe = async () => {
+    if (!documento || baixandoTipo !== null) return;
+    reportarErro(null);
+    setBaixandoTipo('danfe');
+    try {
+      await danfeImpressaoService.imprimirDanfeNfce({
+        documento,
+        pedido,
+        loja,
+        largura: '80mm',
+      });
+    } catch (err) {
+      reportarErro(
+        formatarErroFiscalAmigavel({
+          mensagem:
+            err instanceof Error
+              ? err.message
+              : 'Não foi possível abrir o PDF da DANFE no momento.',
+          tipoDocumento: 'NFCE',
+          origem: 'interno',
+        })
+      );
+    } finally {
+      setBaixandoTipo(null);
+    }
+  };
+
+  const handleBaixarXml = async () => {
+    if (!documento?.xml_url || baixandoTipo !== null) return;
+    reportarErro(null);
+    setBaixandoTipo('xml');
+    try {
+      await danfeImpressaoService.baixarXmlFiscal(documento);
+    } catch (err) {
+      reportarErro(
+        formatarErroFiscalAmigavel({
+          mensagem:
+            err instanceof Error
+              ? err.message
+              : 'Não foi possível baixar o XML da NFC-e no momento.',
+          tipoDocumento: 'NFCE',
+          origem: 'interno',
+        })
+      );
+    } finally {
+      setBaixandoTipo(null);
+    }
+  };
+
   const modalConfigPendenteJsx = !onConfigPendente ? (
     <ModalConfiguracaoFiscalPendente
       aberto={modalConfigPendente.aberto}
@@ -200,31 +250,31 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({
             </span>
             <button
               type="button"
-              onClick={() =>
-                danfeImpressaoService.imprimirDanfeNfce({
-                  documento,
-                  pedido,
-                  loja,
-                  largura: '80mm',
-                })
-              }
-              className="px-2.5 py-1.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer"
+              disabled={baixandoTipo !== null}
+              onClick={() => void handleAbrirDanfe()}
+              className="px-2.5 py-1.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-semibold inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50"
               title="Imprimir DANFE da NFC-e"
             >
-              <Printer className="w-3.5 h-3.5" />
-              <span>DANFE</span>
+              {baixandoTipo === 'danfe' ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Printer className="w-3.5 h-3.5" />
+              )}
+              <span>{baixandoTipo === 'danfe' ? 'Abrindo...' : 'DANFE'}</span>
             </button>
             {documento.xml_url && (
               <button
                 type="button"
-                onClick={() => danfeImpressaoService.baixarXmlFiscal(documento)}
-                className={`px-2 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                disabled={baixandoTipo !== null}
+                onClick={() => void handleBaixarXml()}
+                className={`px-2 py-1.5 rounded-xl text-xs font-semibold border inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50 ${
                   isDark
                     ? 'border-slate-600 bg-slate-900 text-slate-100 hover:bg-slate-800'
                     : 'border-slate-400 bg-white text-black hover:bg-slate-100'
                 }`}
               >
-                XML
+                {baixandoTipo === 'xml' && <Loader2 className="w-3 h-3 animate-spin" />}
+                <span>{baixandoTipo === 'xml' ? '...' : 'XML'}</span>
               </button>
             )}
           </div>
@@ -281,30 +331,30 @@ export const BotaoEmitirNfce: React.FC<BotaoEmitirNfceProps> = ({
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
-                onClick={() =>
-                  danfeImpressaoService.imprimirDanfeNfce({
-                    documento,
-                    pedido,
-                    loja,
-                    largura: '80mm',
-                  })
-                }
-                className="px-3 py-1.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                disabled={baixandoTipo !== null}
+                onClick={() => void handleAbrirDanfe()}
+                className="px-3 py-1.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-bold inline-flex items-center gap-1.5 transition cursor-pointer disabled:opacity-50"
               >
-                <Printer className="w-3.5 h-3.5" />
-                <span>DANFE NFC-e</span>
+                {baixandoTipo === 'danfe' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Printer className="w-3.5 h-3.5" />
+                )}
+                <span>{baixandoTipo === 'danfe' ? 'Abrindo...' : 'DANFE NFC-e'}</span>
               </button>
               {documento.xml_url && (
                 <button
                   type="button"
-                  onClick={() => danfeImpressaoService.baixarXmlFiscal(documento)}
-                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  disabled={baixandoTipo !== null}
+                  onClick={() => void handleBaixarXml()}
+                  className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border inline-flex items-center gap-1 transition cursor-pointer disabled:opacity-50 ${
                     isDark
                       ? 'border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800'
                       : 'border-slate-300 bg-white text-slate-800 hover:bg-slate-100'
                   }`}
                 >
-                  XML
+                  {baixandoTipo === 'xml' && <Loader2 className="w-3 h-3 animate-spin" />}
+                  <span>{baixandoTipo === 'xml' ? '...' : 'XML'}</span>
                 </button>
               )}
             </div>

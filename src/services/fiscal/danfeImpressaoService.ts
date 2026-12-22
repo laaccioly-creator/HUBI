@@ -1,5 +1,112 @@
 import { Loja, Pedido } from '../../types';
+import {
+  supabase,
+  supabaseAnonKey,
+  supabaseFunctionsBaseUrl,
+} from '../../lib/supabase';
 import { DocumentoFiscal } from './fiscalTypes';
+
+const FALLBACK_ERRO_DOWNLOAD =
+  'Não foi possível baixar o documento fiscal no momento. Tente novamente em instantes.';
+
+function extrairNomeArquivoHeader(
+  contentDisposition: string | null,
+  fallback: string
+): string {
+  if (!contentDisposition) return fallback;
+  const match = /filename\*?=(?:UTF-8''|")?([^";\r\n"]+)/i.exec(contentDisposition);
+  if (match && match[1]) {
+    const limpo = decodeURIComponent(match[1].trim()).replace(/[/\\]/g, '');
+    if (limpo) return limpo;
+  }
+  return fallback;
+}
+
+async function baixarDocumentoViaProxy(
+  documento: DocumentoFiscal,
+  tipo: 'danfe' | 'xml'
+): Promise<{ blob: Blob; filename: string }> {
+  const {
+    data: { session },
+  } = await supabase.auth.getSession();
+
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    apikey: supabaseAnonKey,
+  };
+  if (session?.access_token) {
+    headers.Authorization = `Bearer ${session.access_token}`;
+  }
+
+  const resp = await fetch(`${supabaseFunctionsBaseUrl}/fiscal-baixar-documento`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      documento_id: documento.id,
+      tipo,
+    }),
+  });
+
+  if (!resp.ok) {
+    let msgErro = FALLBACK_ERRO_DOWNLOAD;
+    try {
+      const jsonErr = await resp.json();
+      if (jsonErr && typeof jsonErr === 'object') {
+        const bruto = String(jsonErr.error || jsonErr.mensagem || '').trim();
+        if (bruto) msgErro = bruto;
+      }
+    } catch {
+      // Usa mensagem padrão amigável
+    }
+    throw new Error(msgErro);
+  }
+
+  const blob = await resp.blob();
+  const prefixo = String(documento.tipo_documento || 'nota').toLowerCase();
+  const idArq = String(documento.chave_acesso || documento.numero || documento.id).replace(
+    /[^a-zA-Z0-9_-]/g,
+    ''
+  );
+  const ext = tipo === 'danfe' ? 'pdf' : 'xml';
+  const filename = extrairNomeArquivoHeader(
+    resp.headers.get('Content-Disposition'),
+    `${prefixo}-${idArq}.${ext}`
+  );
+
+  return { blob, filename };
+}
+
+async function abrirDanfePdfViaProxy(documento: DocumentoFiscal): Promise<void> {
+  const novaAba = window.open('', '_blank');
+  if (novaAba) {
+    novaAba.opener = null;
+  }
+
+  try {
+    const { blob } = await baixarDocumentoViaProxy(documento, 'danfe');
+    const pdfBlob = new Blob([blob], { type: 'application/pdf' });
+    const blobUrl = URL.createObjectURL(pdfBlob);
+
+    if (novaAba && !novaAba.closed) {
+      novaAba.location.href = blobUrl;
+    } else {
+      const link = document.createElement('a');
+      link.href = blobUrl;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      document.body.appendChild(link);
+      link.click();
+      document.body.removeChild(link);
+    }
+
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+  } catch (err) {
+    if (novaAba && !novaAba.closed) {
+      novaAba.close();
+    }
+    throw err;
+  }
+}
 
 function escaparHtml(raw: unknown): string {
   return String(raw ?? '')
@@ -28,16 +135,16 @@ export const danfeImpressaoService = {
   /**
    * Abre o DANFE oficial em PDF (se retornado pelo provedor) ou imprime o DANFE NFC-e Simplificado 58mm/80mm.
    */
-  imprimirDanfeNfce(params: {
+  async imprimirDanfeNfce(params: {
     documento: DocumentoFiscal;
     pedido: Pedido;
     loja: Loja;
     largura?: '80mm' | '58mm';
-  }): void {
+  }): Promise<void> {
     const { documento, pedido, loja, largura = '80mm' } = params;
 
     if (documento.danfe_pdf_url) {
-      window.open(documento.danfe_pdf_url, '_blank', 'noopener,noreferrer');
+      await abrirDanfePdfViaProxy(documento);
       return;
     }
 
@@ -62,7 +169,7 @@ export const danfeImpressaoService = {
       .map((it: any, idx: number) => {
         const nome = it.nome_produto || it.produto?.nome || `Item ${idx + 1}`;
         const qtd = Number(it.quantidade || 1);
-        const unit = Number(it.preco_unitario || 0);
+        const unit = Number(it.preco_venda_unitario ?? it.preco_unitario ?? 0);
         const sub = Number(it.subtotal || qtd * unit);
         return `
           <tr>
@@ -205,23 +312,32 @@ export const danfeImpressaoService = {
     janela.document.close();
   },
 
-  baixarXmlFiscal(documento: DocumentoFiscal): void {
+  async baixarXmlFiscal(documento: DocumentoFiscal): Promise<void> {
     if (!documento.xml_url) return;
-    window.open(documento.xml_url, '_blank', 'noopener,noreferrer');
+    const { blob, filename } = await baixarDocumentoViaProxy(documento, 'xml');
+    const xmlBlob = new Blob([blob], { type: 'application/xml' });
+    const blobUrl = URL.createObjectURL(xmlBlob);
+    const link = document.createElement('a');
+    link.href = blobUrl;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    window.setTimeout(() => URL.revokeObjectURL(blobUrl), 10_000);
   },
 
   /**
    * Abre o DANFE oficial em PDF (se retornado pelo provedor) ou imprime o DANFE NF-e Modelo 55 em folha A4.
    */
-  imprimirDanfeNfe(params: {
+  async imprimirDanfeNfe(params: {
     documento: DocumentoFiscal;
     pedido: Pedido;
     loja: Loja;
-  }): void {
+  }): Promise<void> {
     const { documento, pedido, loja } = params;
 
     if (documento.danfe_pdf_url) {
-      window.open(documento.danfe_pdf_url, '_blank', 'noopener,noreferrer');
+      await abrirDanfePdfViaProxy(documento);
       return;
     }
 
@@ -261,7 +377,7 @@ export const danfeImpressaoService = {
         const cfop = it.produto?.cfop_padrao || '5102';
         const un = it.produto?.unidade_tributavel || 'UN';
         const qtd = Number(it.quantidade || 1);
-        const unit = Number(it.preco_unitario || 0);
+        const unit = Number(it.preco_venda_unitario ?? it.preco_unitario ?? 0);
         const sub = Number(it.subtotal || qtd * unit);
         return `
           <tr>
