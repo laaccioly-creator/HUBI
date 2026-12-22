@@ -13,10 +13,10 @@ import {
 } from '../lib/publicSelects';
 import { Cliente, ClienteFavorito, ClienteNotificacao, ClienteCarrinhoItem, Pedido } from '../types';
 import {
-  extrairDigitosTelefoneNacional,
   formatarTelefone,
   formatarTelefoneInput,
-  normalizarTelefoneComDDI
+  MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO,
+  validarENormalizarCelularBrasil
 } from '../utils/formatters';
 
 /**
@@ -52,49 +52,58 @@ export interface DadosCadastroEndereco {
 export const ClienteCatalogoService = {
   /**
    * Verifica se já existe cliente cadastrado na loja para o telefone informado
-   * (independentemente de estar salvo com DDI 55, sem DDI ou com máscara).
+   * (comparando o celular normalizado de 13 dígitos e eventuais legados de 12 dígitos com mesmo DDD + últimos 8 dígitos).
    */
   async verificarClienteExistentePorTelefone(
     lojaId: string,
-    telefone: string
+    telefone: string,
+    ignorarClienteId?: string
   ): Promise<{ existe: boolean; nome?: string | null }> {
-    const telDDI = normalizarTelefoneComDDI(telefone);
-    const telSemDDI = extrairDigitosTelefoneNacional(telefone);
-    if (!lojaId || !telDDI || telSemDDI.length < 10) {
+    const validacao = validarENormalizarCelularBrasil(telefone);
+    if (!lojaId || !validacao.valido) {
       return { existe: false };
     }
 
-    try {
-      const { data: rpcRows, error: rpcErr } = await supabase.rpc(
-        'rpc_verificar_cliente_catalogo_por_telefone',
-        {
-          p_loja_id: lojaId,
-          p_telefone: telDDI
-        }
-      );
+    const { telefone13, telefoneNacional11, telefoneLegado12 } = validacao;
+    const telefoneLegado10 = telefoneLegado12 ? telefoneLegado12.slice(2) : '';
 
-      if (!rpcErr && rpcRows) {
-        const res = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
-        if (res && typeof res.existe === 'boolean') {
-          return { existe: res.existe, nome: res.primeiro_nome || null };
-        }
-      }
+    if (!ignorarClienteId) {
+      try {
+        const { data: rpcRows, error: rpcErr } = await supabase.rpc(
+          'rpc_verificar_cliente_catalogo_por_telefone',
+          {
+            p_loja_id: lojaId,
+            p_telefone: telefone13
+          }
+        );
 
-      if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
-        console.warn('Aviso na verificação RPC de cliente por telefone:', rpcErr.message);
+        if (!rpcErr && rpcRows) {
+          const res = Array.isArray(rpcRows) ? rpcRows[0] : rpcRows;
+          if (res && typeof res.existe === 'boolean') {
+            return { existe: res.existe, nome: res.primeiro_nome || null };
+          }
+        }
+
+        if (rpcErr && rpcErr.code !== 'PGRST202' && rpcErr.code !== '42883') {
+          console.warn('Aviso na verificação RPC de cliente por telefone:', rpcErr.message);
+        }
+      } catch (errRpc) {
+        console.warn('Exceção na verificação RPC de cliente:', errRpc);
       }
-    } catch (errRpc) {
-      console.warn('Exceção na verificação RPC de cliente:', errRpc);
     }
 
     try {
       const candidatos = Array.from(
         new Set(
           [
-            telDDI,
-            telSemDDI,
-            formatarTelefoneInput(telSemDDI),
-            formatarTelefone(telDDI)
+            telefone13,
+            telefoneNacional11,
+            formatarTelefoneInput(telefoneNacional11),
+            formatarTelefone(telefone13),
+            telefoneLegado12,
+            telefoneLegado10,
+            telefoneLegado10 ? formatarTelefoneInput(telefoneLegado10) : '',
+            telefoneLegado12 ? formatarTelefone(telefoneLegado12) : ''
           ].filter(Boolean)
         )
       );
@@ -103,13 +112,18 @@ export const ClienteCatalogoService = {
         .flatMap((valor) => [`telefone.eq.${valor}`, `whatsapp.eq.${valor}`])
         .join(',');
 
-      const { data: existente } = await supabase
+      let query = supabase
         .from('clientes')
         .select('id, nome')
         .eq('loja_id', lojaId)
         .or(filtroOr)
-        .limit(1)
-        .maybeSingle();
+        .limit(1);
+
+      if (ignorarClienteId) {
+        query = query.neq('id', ignorarClienteId);
+      }
+
+      const { data: existente } = await query.maybeSingle();
 
       if (existente?.id) {
         return { existe: true, nome: existente.nome || null };
@@ -130,13 +144,13 @@ export const ClienteCatalogoService = {
     senha: string
   ): Promise<{ sucesso: boolean; cliente?: Cliente; erro?: string; precisaDefinirSenha?: boolean }> {
     try {
-      const telNacional = extrairDigitosTelefoneNacional(telefone);
-      if (telNacional.length < 10) {
-        return { sucesso: false, erro: 'Informe um número de celular válido com DDD (mínimo 10 dígitos).' };
+      const validacao = validarENormalizarCelularBrasil(telefone);
+      if (!validacao.valido) {
+        return { sucesso: false, erro: validacao.erro || MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO };
       }
 
-      const telDDI = normalizarTelefoneComDDI(telNacional);
-      const telSemDDI = extrairDigitosTelefoneNacional(telDDI);
+      const telDDI = validacao.telefone13;
+      const telSemDDI = validacao.telefoneNacional11;
 
       const saltDDI = `${lojaId}:${telDDI}`;
       const saltSemDDI = `${lojaId}:${telSemDDI}`;
@@ -214,14 +228,14 @@ export const ClienteCatalogoService = {
     endereco: DadosCadastroEndereco
   ): Promise<{ sucesso: boolean; cliente?: Cliente; erro?: string; jaCadastrado?: boolean }> {
     try {
-      const telDigitos = extrairDigitosTelefoneNacional(identificacao.telefone);
+      const validacaoTel = validarENormalizarCelularBrasil(identificacao.telefone);
       const cepLimpo = endereco.cep.replace(/\D/g, '');
 
       if (!identificacao.nome.trim()) {
         return { sucesso: false, erro: 'Por favor, informe seu nome completo.' };
       }
-      if (telDigitos.length < 10) {
-        return { sucesso: false, erro: 'Celular inválido. Informe o DDD e o número completo.' };
+      if (!validacaoTel.valido) {
+        return { sucesso: false, erro: validacaoTel.erro || MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO };
       }
       if (!identificacao.senha || identificacao.senha.trim().length < 6) {
         return { sucesso: false, erro: 'A senha deve ter no mínimo 6 caracteres.' };
@@ -233,7 +247,7 @@ export const ClienteCatalogoService = {
         return { sucesso: false, erro: 'Por favor, preencha todos os campos obrigatórios do endereço.' };
       }
 
-      const telDDI = normalizarTelefoneComDDI(telDigitos);
+      const telDDI = validacaoTel.telefone13;
 
       // 1. Regra de Chave Única: Bloquear tentativas de cadastro com número já existente
       const verificacaoExistente = await this.verificarClienteExistentePorTelefone(lojaId, telDDI);

@@ -26,6 +26,48 @@ interface ModalPedidosClienteProps {
   onAbrirMinhaAgenda?: () => void;
 }
 
+const STATUS_ENCERRADOS_PEDIDO = new Set([
+  'CONCLUIDO',
+  'FINALIZADO',
+  'ENTREGUE',
+  'CANCELADO',
+  'ENCERRADO',
+  'ESTORNADO'
+]);
+
+function normalizarStatusParaComparacao(status?: string | null): string {
+  return String(status || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .trim()
+    .toUpperCase()
+    .replace(/[\s-]+/g, '_');
+}
+
+/**
+ * Determina se o botão "Ver Minha Agenda" deve aparecer no card do pedido em "Meus Pedidos".
+ * Exibe apenas quando há serviço/agendamento vinculado E o pedido ainda está em aberto/pendente.
+ */
+export function deveExibirBotaoVerMinhaAgendaPedido(params: {
+  statusPedido?: string | null;
+  statusEnvio?: string | null;
+  possuiServicoOuAgendamento: boolean;
+}): boolean {
+  if (!params.possuiServicoOuAgendamento) return false;
+
+  const statusPedidoNorm = normalizarStatusParaComparacao(params.statusPedido);
+  if (!statusPedidoNorm || STATUS_ENCERRADOS_PEDIDO.has(statusPedidoNorm)) {
+    return false;
+  }
+
+  const statusEnvioNorm = normalizarStatusParaComparacao(params.statusEnvio);
+  if (statusEnvioNorm && STATUS_ENCERRADOS_PEDIDO.has(statusEnvioNorm)) {
+    return false;
+  }
+
+  return true;
+}
+
 function obterInfoPagamentoEntregaCliente(ped: Pedido): { ehPresencial: boolean; tipo: 'credito' | 'debito' | 'dinheiro' | null; label: string } {
   // Se já concluído, pago ou cancelado, não se aplica
   if (ped.status === 'cancelado' || ped.status_pagamento === 'pago') {
@@ -389,6 +431,26 @@ export const ModalPedidosCliente: React.FC<ModalPedidosClienteProps> = ({
                 Boolean((ped.comprovante_pagamento_url || '').trim()) &&
                 ped.status_pagamento !== 'pago' &&
                 ped.status !== 'cancelado';
+              const possuiServicoOuAgendamento =
+                pedidoIdsComAgendamento.has(ped.id) ||
+                Boolean(
+                  (ped as any).itens?.some(
+                    (it: any) =>
+                      String(it.tipo_item || it.produto?.tipo_item || '').toLowerCase() === 'servico'
+                  )
+                );
+              const entregaRaw = (ped as any).pedido_entrega;
+              const statusEnvioPedido =
+                (Array.isArray(entregaRaw) ? entregaRaw[0]?.status_envio : entregaRaw?.status_envio) ||
+                (ped as any).pedido_entregas?.[0]?.status_envio ||
+                null;
+              const exibirVerMinhaAgenda =
+                Boolean(onAbrirMinhaAgenda) &&
+                deveExibirBotaoVerMinhaAgendaPedido({
+                  statusPedido: ped.status,
+                  statusEnvio: statusEnvioPedido,
+                  possuiServicoOuAgendamento
+                });
 
               return (
               <div
@@ -497,22 +559,20 @@ export const ModalPedidosCliente: React.FC<ModalPedidosClienteProps> = ({
                       <span>Recibo</span>
                     </button>
 
-                    {onAbrirMinhaAgenda &&
-                      (pedidoIdsComAgendamento.has(ped.id) ||
-                        (ped as any).itens?.some((it: any) => it.produto?.tipo_item === 'servico')) && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            onClose();
-                            onAbrirMinhaAgenda();
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black font-bold text-[11px] border border-emerald-400 transition cursor-pointer shadow-xs whitespace-nowrap"
-                          title="Abrir Minha Agenda de Serviços"
-                        >
-                          <Calendar className="w-3 h-3" />
-                          <span>Ver Minha Agenda</span>
-                        </button>
-                      )}
+                    {exibirVerMinhaAgenda && onAbrirMinhaAgenda && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onAbrirMinhaAgenda();
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black font-bold text-[11px] border border-emerald-400 transition cursor-pointer shadow-xs whitespace-nowrap"
+                        title="Abrir Minha Agenda de Serviços"
+                      >
+                        <Calendar className="w-3 h-3" />
+                        <span>Ver Minha Agenda</span>
+                      </button>
+                    )}
 
                     <a
                       href={`/order-tracking/${ped.id || ped.numero_pedido}`}

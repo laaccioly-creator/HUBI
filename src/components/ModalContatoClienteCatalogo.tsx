@@ -1,6 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { X, User, Phone, Mail, Calendar, FileText, Check, MessageCircle } from 'lucide-react';
-import { extrairDigitosTelefoneNacional, formatarTelefoneInput } from '../utils/formatters';
+import {
+  formatarTelefoneInput,
+  MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO,
+  validarENormalizarCelularBrasil
+} from '../utils/formatters';
 
 export interface DadosContatoCliente {
   nome: string;
@@ -71,16 +75,24 @@ export const ModalContatoClienteCatalogo: React.FC<ModalContatoClienteCatalogoPr
       setErro('Por favor, informe seu nome completo.');
       return;
     }
-    if (!telefone.trim() || extrairDigitosTelefoneNacional(telefone).length < 10) {
-      setErro('Por favor, informe um telefone válido com DDD (mínimo 10 dígitos).');
+    const validacaoTel1 = validarENormalizarCelularBrasil(telefone);
+    if (!validacaoTel1.valido) {
+      setErro(validacaoTel1.erro || MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO);
       return;
+    }
+    if (telefone2.trim()) {
+      const validacaoTel2 = validarENormalizarCelularBrasil(telefone2);
+      if (!validacaoTel2.valido) {
+        setErro(validacaoTel2.erro || MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO);
+        return;
+      }
     }
 
     onSalvar({
       nome: nome.trim(),
-      telefone: telefone.trim(),
+      telefone: validacaoTel1.telefone13,
       telefoneIsWhatsapp,
-      telefone2: telefone2.trim() || undefined,
+      telefone2: telefone2.trim() ? validarENormalizarCelularBrasil(telefone2).telefone13 : undefined,
       telefone2IsWhatsapp,
       cpfCnpj: cpfCnpj.trim() || undefined,
       dataAniversario: dataAniversario.trim() || undefined,

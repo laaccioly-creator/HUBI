@@ -60,7 +60,8 @@ import {
   consolidarHistoricoPedidos,
   formatarDataHoraHistorico
 } from '../utils/historicoPedidoUtils';
-import { ModalPagamentoFechamentoCatalogo } from './catalogo/ModalPagamentoFechamentoCatalogo';
+import { paymentGatewayService } from '../services/paymentGatewayService';
+import { montarItensCheckoutOnlinePedido } from './catalogo/regrasDecisaoPagamentoCatalogo';
 import {
   abrirWhatsappComprovanteDireto,
   enviarComprovantePedidoCatalogo,
@@ -78,7 +79,9 @@ export const PedidoAndamentoPublico: React.FC = () => {
   const [carregando, setCarregando] = useState<boolean>(true);
   const [copiado, setCopiado] = useState<boolean>(false);
   const [baixandoPdf, setBaixandoPdf] = useState<boolean>(false);
-  const [modalPagamentoAberto, setModalPagamentoAberto] = useState<boolean>(false);
+  const [gerandoLinkPagamento, setGerandoLinkPagamento] = useState<boolean>(false);
+  const [erroPagamentoOnline, setErroPagamentoOnline] = useState<string | null>(null);
+  const [linkCheckoutGerado, setLinkCheckoutGerado] = useState<string | null>(null);
   const [modalComprovanteAberto, setModalComprovanteAberto] = useState<boolean>(false);
   const [arquivoComprovante, setArquivoComprovante] = useState<File | null>(null);
   const [previewComprovanteUrl, setPreviewComprovanteUrl] = useState<string | null>(null);
@@ -347,6 +350,70 @@ export const PedidoAndamentoPublico: React.FC = () => {
     historico
   });
   const ehPixPedido = pedidoEhPixCatalogo(pedido, historico);
+
+  const handleEfetuarPagamentoAgora = async () => {
+    if (!pedido || !loja || gerandoLinkPagamento) return;
+
+    setErroPagamentoOnline(null);
+
+    if (linkCheckoutGerado) {
+      window.location.href = linkCheckoutGerado;
+      return;
+    }
+
+    const mercadoPagoAtivo = Boolean(
+      (loja as any)?.configuracoes_extras?.pagamentos_digitais?.mercado_pago?.ativo
+    );
+    if (!mercadoPagoAtivo) {
+      setErroPagamentoOnline(
+        'O pagamento online (Mercado Pago) não está ativo nesta loja no momento. Entre em contato com a loja para concluir o pagamento.'
+      );
+      return;
+    }
+
+    try {
+      setGerandoLinkPagamento(true);
+
+      const itensPreference = montarItensCheckoutOnlinePedido({
+        numeroPedido: pedido.numero_pedido,
+        nomeLoja: loja.nome_fantasia,
+        valorTotal: Number(pedido.valor_total || 0),
+        saldoDevedor: Number(pedido.saldo_devedor || 0),
+        valorDesconto: Number(pedido.valor_desconto || 0),
+        valorFrete: Number(pedido.valor_frete || 0),
+        valorTaxaDomicilio: Number((pedido as any).valor_taxa_domicilio || 0),
+        itens
+      });
+
+      const emailBruto = (pedido.cliente_email_avulso || pedido.cliente?.email || '').trim();
+      const emailEfetivo =
+        emailBruto && !isEmailSinteticoHubi(emailBruto) ? emailBruto : undefined;
+
+      const linkRes = await paymentGatewayService.gerarLinkMercadoPago({
+        loja,
+        itens: itensPreference,
+        pedidoNumero: pedido.numero_pedido || 0,
+        clienteEmail: emailEfetivo
+      });
+
+      if (linkRes.sucesso && linkRes.linkPagamento) {
+        setLinkCheckoutGerado(linkRes.linkPagamento);
+        window.location.href = linkRes.linkPagamento;
+        return;
+      }
+
+      setErroPagamentoOnline(
+        'Não foi possível iniciar o pagamento online agora. Tente novamente em instantes ou fale com a loja pelo WhatsApp.'
+      );
+    } catch {
+      console.warn('[PedidoAndamentoPublico] Falha ao iniciar checkout online do pedido.');
+      setErroPagamentoOnline(
+        'Não foi possível iniciar o pagamento online agora. Tente novamente em instantes ou fale com a loja pelo WhatsApp.'
+      );
+    } finally {
+      setGerandoLinkPagamento(false);
+    }
+  };
 
   const handleEnviarComprovantePix = async () => {
     if (!pedido?.id || !pedido?.loja_id || !arquivoComprovante) return;
@@ -700,14 +767,39 @@ export const PedidoAndamentoPublico: React.FC = () => {
                       </button>
                     </div>
                   ) : estadoAcaoPagamento === 'pagar_pedido' ? (
-                    <button
-                      type="button"
-                      onClick={() => setModalPagamentoAberto(true)}
-                      className="w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition cursor-pointer active:scale-95 border border-emerald-500"
-                    >
-                      <CreditCard className="w-4 h-4" />
-                      <span>Efetuar Pagamento Agora ({formatarMoeda ? formatarMoeda(valorTotal) : `R$ ${valorTotal.toFixed(2)}`})</span>
-                    </button>
+                    <div className="space-y-2">
+                      <button
+                        type="button"
+                        disabled={gerandoLinkPagamento}
+                        onClick={() => {
+                          void handleEfetuarPagamentoAgora();
+                        }}
+                        className="hubi-btn-cta w-full py-3.5 px-4 rounded-2xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 text-white font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition cursor-pointer disabled:cursor-not-allowed active:scale-95 border border-emerald-500"
+                      >
+                        {gerandoLinkPagamento ? (
+                          <>
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                            <span>Redirecionando para pagamento...</span>
+                          </>
+                        ) : (
+                          <>
+                            <CreditCard className="w-4 h-4" />
+                            <span>Efetuar Pagamento Agora ({formatarMoeda ? formatarMoeda(valorTotal) : `R$ ${valorTotal.toFixed(2)}`})</span>
+                          </>
+                        )}
+                      </button>
+
+                      {erroPagamentoOnline && (
+                        <div className={`p-3 rounded-xl border text-xs flex items-start gap-2 text-left ${
+                          isDark
+                            ? 'bg-rose-950/40 border-rose-500/40 text-rose-200'
+                            : 'bg-rose-50 border-rose-200 text-rose-700'
+                        }`}>
+                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+                          <span className="leading-relaxed">{erroPagamentoOnline}</span>
+                        </div>
+                      )}
+                    </div>
                   ) : null}
                 </div>
               )}
@@ -1138,21 +1230,6 @@ export const PedidoAndamentoPublico: React.FC = () => {
           </div>
         </div>
       </div>
-
-      {/* Modal Oficial de Pagamento Dedicado ao Catálogo */}
-      {modalPagamentoAberto && loja && pedido && (
-        <ModalPagamentoFechamentoCatalogo
-          isOpen={modalPagamentoAberto}
-          onClose={() => setModalPagamentoAberto(false)}
-          loja={loja}
-          origem="catalogo"
-          pedido={pedido}
-          onPagamentoConcluido={() => {
-            setModalPagamentoAberto(false);
-            setRefreshTrigger(prev => prev + 1);
-          }}
-        />
-      )}
 
       {/* Modal de Envio de Comprovante Pix */}
       {modalComprovanteAberto && pedido && (

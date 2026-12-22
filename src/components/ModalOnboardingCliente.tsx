@@ -19,10 +19,10 @@ import {
 import { Cliente } from '../types';
 import { ClienteCatalogoService, DadosCadastroIdentificacao, DadosCadastroEndereco } from '../services/clienteCatalogoService';
 import {
-  extrairDigitosTelefoneNacional,
   formatarTelefoneInput,
   formatarTelefone,
-  normalizarTelefoneComDDI
+  MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO,
+  validarENormalizarCelularBrasil
 } from '../utils/formatters';
 
 interface ModalOnboardingClienteProps {
@@ -227,9 +227,9 @@ export const ModalOnboardingCliente: React.FC<ModalOnboardingClienteProps> = ({
       setErro('Por favor, informe seu nome completo.');
       return;
     }
-    const telDigitos = extrairDigitosTelefoneNacional(telefone);
-    if (telDigitos.length < 10) {
-      setErro('Informe um celular válido com DDD (mínimo 10 dígitos).');
+    const validacaoTel = validarENormalizarCelularBrasil(telefone);
+    if (!validacaoTel.valido) {
+      setErro(validacaoTel.erro || MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO);
       return;
     }
     if (!senha || senha.length < 6) {
@@ -239,10 +239,13 @@ export const ModalOnboardingCliente: React.FC<ModalOnboardingClienteProps> = ({
 
     try {
       setCarregando(true);
-      const existente = await ClienteCatalogoService.verificarClienteExistentePorTelefone(lojaId, telefone);
+      const existente = await ClienteCatalogoService.verificarClienteExistentePorTelefone(
+        lojaId,
+        validacaoTel.telefone13
+      );
 
       if (existente.existe) {
-        setErro(`O celular ${formatarTelefone(normalizarTelefoneComDDI(telefone))} já possui cadastro na loja (${existente.nome || 'Cliente'}). Por favor, acesse com sua senha.`);
+        setErro(`O celular ${formatarTelefone(validacaoTel.telefone13)} já possui cadastro na loja (${existente.nome || 'Cliente'}). Por favor, acesse com sua senha.`);
         setAvisoJaCadastrado(true);
         return;
       }
@@ -261,6 +264,12 @@ export const ModalOnboardingCliente: React.FC<ModalOnboardingClienteProps> = ({
     e.preventDefault();
     setErro(null);
 
+    const validacaoTel = validarENormalizarCelularBrasil(telefone);
+    if (!validacaoTel.valido) {
+      setErro(validacaoTel.erro || MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO);
+      return;
+    }
+
     const cepLimpo = cep.replace(/\D/g, '');
     if (cepLimpo.length !== 8) {
       setErro('Informe um CEP válido com 8 dígitos.');
@@ -275,7 +284,7 @@ export const ModalOnboardingCliente: React.FC<ModalOnboardingClienteProps> = ({
       setCarregando(true);
       const dadosIdentificacao: DadosCadastroIdentificacao = {
         nome: nome.trim(),
-        telefone: normalizarTelefoneComDDI(telefone),
+        telefone: validacaoTel.telefone13,
         senha: senha.trim()
       };
 
@@ -312,9 +321,9 @@ export const ModalOnboardingCliente: React.FC<ModalOnboardingClienteProps> = ({
     e.preventDefault();
     setErro(null);
 
-    const telLimpo = extrairDigitosTelefoneNacional(loginTelefone);
-    if (telLimpo.length < 10) {
-      setErro('Informe seu número de celular com DDD.');
+    const validacaoLogin = validarENormalizarCelularBrasil(loginTelefone);
+    if (!validacaoLogin.valido) {
+      setErro(validacaoLogin.erro || MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO);
       return;
     }
     if (!loginSenha) {
@@ -326,7 +335,7 @@ export const ModalOnboardingCliente: React.FC<ModalOnboardingClienteProps> = ({
       setCarregando(true);
       const res = await ClienteCatalogoService.autenticarPorTelefone(
         lojaId,
-        normalizarTelefoneComDDI(telLimpo),
+        validacaoLogin.telefone13,
         loginSenha
       );
 

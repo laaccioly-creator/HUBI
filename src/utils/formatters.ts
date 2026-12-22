@@ -93,37 +93,108 @@ export const formatarDataHora = (dataIso?: string | null): string => {
   return formatarDataHoraLocal(dataIso);
 };
 
+export const MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO =
+  'Número de telefone inválido. Informe o celular completo com DDI + DDD + 9 dígitos (13 dígitos no total, ex.: 5585999997010).';
+
+export interface ResultadoValidacaoCelularBrasil {
+  valido: boolean;
+  telefone13: string;
+  telefoneNacional11: string;
+  telefoneLegado12: string;
+  erro?: string;
+}
+
+const REGEX_CELULAR_NACIONAL_11 = /^[1-9]{2}9\d{8}$/;
+const REGEX_CELULAR_DDI_13 = /^55[1-9]{2}9\d{8}$/;
+
 /**
- * Extrai os dígitos nacionais do telefone brasileiro (10 ou 11 dígitos),
- * removendo DDI 55 único ou duplicado (ex.: 5585999997000 -> 85999997000)
- * antes de aplicar a máscara ou truncamento em 11 dígitos.
+ * Normaliza e valida estritamente um celular brasileiro no padrão de 13 dígitos (`55` + DDD + 9 + 8 dígitos).
+ * - Remove todos os caracteres não numéricos.
+ * - Se tiver 11 dígitos nacionais (DDD + 9 + 8 dígitos), prefixa `55` automaticamente para fechar 13 dígitos.
+ * - Se tiver 13 dígitos iniciando com `55`, exige o padrão completo (`55` + DDD + 9 + 8 dígitos).
+ * - Nunca trunca nem remove o 9º dígito; rejeita 12 dígitos ou qualquer tamanho distinto de 13 após normalizar.
+ */
+export const validarENormalizarCelularBrasil = (
+  valor?: string | null
+): ResultadoValidacaoCelularBrasil => {
+  if (!valor) {
+    return {
+      valido: false,
+      telefone13: '',
+      telefoneNacional11: '',
+      telefoneLegado12: '',
+      erro: MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO
+    };
+  }
+
+  let digits = String(valor).replace(/\D/g, '');
+  while (digits.startsWith('5555') && digits.length >= 14) {
+    digits = digits.slice(2);
+  }
+
+  let telefone13 = '';
+  if (digits.length === 11 && REGEX_CELULAR_NACIONAL_11.test(digits)) {
+    telefone13 = `55${digits}`;
+  } else if (digits.length === 13 && REGEX_CELULAR_DDI_13.test(digits)) {
+    telefone13 = digits;
+  }
+
+  if (!telefone13 || telefone13.length !== 13) {
+    return {
+      valido: false,
+      telefone13: '',
+      telefoneNacional11: '',
+      telefoneLegado12: '',
+      erro: MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO
+    };
+  }
+
+  const telefoneNacional11 = telefone13.slice(2);
+  const telefoneLegado12 = `${telefone13.slice(0, 4)}${telefone13.slice(5)}`;
+
+  return {
+    valido: true,
+    telefone13,
+    telefoneNacional11,
+    telefoneLegado12
+  };
+};
+
+/**
+ * Extrai os dígitos nacionais do telefone brasileiro sem suprimir o 9º dígito.
+ * Remove DDI `55` único quando acompanhado de 10 ou 11 dígitos nacionais (total 12 ou 13).
  */
 export const extrairDigitosTelefoneNacional = (valor?: string | null): string => {
   if (!valor) return '';
   let digits = String(valor).replace(/\D/g, '');
   if (!digits) return '';
 
-  while (digits.startsWith('5555') && digits.length >= 12) {
+  while (digits.startsWith('5555') && digits.length >= 14) {
     digits = digits.slice(2);
   }
 
   if (digits.startsWith('55') && (digits.length === 12 || digits.length === 13)) {
-    digits = digits.slice(2);
+    return digits.slice(2);
   }
 
-  return digits.slice(0, 11);
+  return digits;
 };
 
 /**
- * Normaliza número de telefone armazenando apenas dígitos com DDI 55 (ex: 5585997374372)
+ * Normaliza número de telefone armazenando apenas dígitos com DDI 55 (ex: 5585997374372),
+ * preservando integralmente o 9º dígito e sem truncar números inválidos.
  */
 export const normalizarTelefoneComDDI = (tel?: string | null): string => {
   if (!tel) return '';
   let digits = String(tel).replace(/\D/g, '');
   if (!digits) return '';
 
-  while (digits.startsWith('5555') && digits.length >= 12) {
+  while (digits.startsWith('5555') && digits.length >= 14) {
     digits = digits.slice(2);
+  }
+
+  if (digits.length === 11 && REGEX_CELULAR_NACIONAL_11.test(digits)) {
+    return `55${digits}`;
   }
 
   if (digits.startsWith('55') && (digits.length === 12 || digits.length === 13)) {
@@ -140,7 +211,7 @@ export const normalizarTelefoneComDDI = (tel?: string | null): string => {
 export const formatarTelefone = (tel?: string | null): string => {
   if (!tel) return '';
   let digits = String(tel).replace(/\D/g, '');
-  while (digits.startsWith('5555') && digits.length >= 12) {
+  while (digits.startsWith('5555') && digits.length >= 14) {
     digits = digits.slice(2);
   }
   if (digits.length === 13 && digits.startsWith('55')) {
@@ -167,12 +238,33 @@ export const gerarEmailSintetico = (telefone: string): string => {
 };
 
 /**
- * Aplica máscara dinâmica de telefone/celular: (99) 99999-9999 ou (99) 9999-9999,
- * removendo DDI 55 inicial/duplicado antes de limitar aos 11 dígitos nacionais.
+ * Aplica máscara dinâmica de telefone/celular sem cortar ou remover o 9º dígito:
+ * - 1..11 dígitos: `(DD) XXXXX-XXXX` / `(DD) XXXX-XXXX`
+ * - 12 dígitos com DDI `55`: `+55 (DD) XXXX-XXXX` (preservado para bloqueio explícito na validação)
+ * - 13 dígitos com DDI `55`: `+55 (DD) XXXXX-XXXX`
+ * - Demais quantidades: mantém todos os dígitos sem truncamento silencioso
  */
 export const formatarTelefoneInput = (valor: string): string => {
-  const digits = extrairDigitosTelefoneNacional(valor);
-  if (digits.length <= 2) return digits.length > 0 ? `(${digits}` : '';
+  let digits = String(valor || '').replace(/\D/g, '');
+  if (!digits) return '';
+
+  while (digits.startsWith('5555') && digits.length >= 14) {
+    digits = digits.slice(2);
+  }
+
+  if (digits.startsWith('55') && digits.length === 13) {
+    return `+55 (${digits.slice(2, 4)}) ${digits.slice(4, 9)}-${digits.slice(9)}`;
+  }
+
+  if (digits.startsWith('55') && digits.length === 12) {
+    return `+55 (${digits.slice(2, 4)}) ${digits.slice(4, 8)}-${digits.slice(8)}`;
+  }
+
+  if (digits.length > 11) {
+    return digits;
+  }
+
+  if (digits.length <= 2) return `(${digits}`;
   if (digits.length <= 6) return `(${digits.slice(0, 2)}) ${digits.slice(2)}`;
   if (digits.length <= 10) return `(${digits.slice(0, 2)}) ${digits.slice(2, 6)}-${digits.slice(6)}`;
   return `(${digits.slice(0, 2)}) ${digits.slice(2, 7)}-${digits.slice(7)}`;

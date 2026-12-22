@@ -23,10 +23,11 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { Cliente } from '../../types';
 import { ClienteEndereco, NovoEnderecoFormInput } from '../../types/shipping';
 import { ShippingOrchestrator } from '../../services/shippingOrchestrator';
+import { ClienteCatalogoService } from '../../services/clienteCatalogoService';
 import {
-  extrairDigitosTelefoneNacional,
   formatarTelefoneInput,
-  normalizarTelefoneComDDI
+  MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO,
+  validarENormalizarCelularBrasil
 } from '../../utils/formatters';
 
 export const ESTADOS_BRASIL = [
@@ -182,8 +183,7 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
     if (!cliente?.id || !lojaId) return;
 
     const nomeTrim = nome.trim();
-    const telNacional = extrairDigitosTelefoneNacional(whatsapp);
-    const telNormalizado = normalizarTelefoneComDDI(telNacional);
+    const validacaoTel = validarENormalizarCelularBrasil(whatsapp);
     const emailTrim = email.trim();
 
     if (!nomeTrim) {
@@ -191,8 +191,8 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
       return;
     }
 
-    if (telNacional.length < 10) {
-      setErroMsg('Informe um número de WhatsApp válido com DDD (mínimo 10 dígitos).');
+    if (!validacaoTel.valido) {
+      setErroMsg(validacaoTel.erro || MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO);
       return;
     }
 
@@ -206,6 +206,19 @@ export const ModalMeusDadosCliente: React.FC<ModalMeusDadosClienteProps> = ({
     setMensagemSucessoDados(null);
 
     try {
+      const telNormalizado = validacaoTel.telefone13;
+      const existente = await ClienteCatalogoService.verificarClienteExistentePorTelefone(
+        lojaId,
+        telNormalizado,
+        cliente.id
+      );
+      if (existente.existe) {
+        setErroMsg(
+          `Este número de celular já está vinculado a outro cadastro nesta loja (${existente.nome || 'Cliente'}).`
+        );
+        return;
+      }
+
       const { data, error } = await supabase
         .from('clientes')
         .update({

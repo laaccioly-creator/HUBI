@@ -83,7 +83,9 @@ import {
   formatarLinhaCalculoItem,
   extrairDigitosTelefoneNacional,
   formatarTelefoneInput,
-  normalizarTelefoneComDDI
+  MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO,
+  normalizarTelefoneComDDI,
+  validarENormalizarCelularBrasil
 } from '../utils/formatters';
 import { filterOutCanaryItems, loadShieldConfig } from '../../packages/anti-rea-shield/src';
 import {
@@ -1599,10 +1601,11 @@ export const CatalogoPublico: React.FC = () => {
 
     if (loja?.id && (dados.nome || nomeCliente)) {
       const nomeFinal = (dados.nome || nomeCliente).trim();
-      const telFinal = normalizarTelefoneComDDI(dados.telefone || whatsappCliente || '');
+      const validacaoTelRubi = validarENormalizarCelularBrasil(dados.telefone || whatsappCliente || '');
+      const telFinal = validacaoTelRubi.valido ? validacaoTelRubi.telefone13 : '';
       const endFinal = (dados.endereco || enderecoEntrega || '').trim();
 
-      if (nomeFinal) {
+      if (nomeFinal && (telFinal || clienteSelecionado?.id)) {
         try {
           const { data: rpcCli, error: rpcCliErr } = await supabase.rpc('salvar_cliente_catalogo', {
             p_loja_id: loja.id,
@@ -1617,7 +1620,12 @@ export const CatalogoPublico: React.FC = () => {
 
           if (!rpcCliErr && rpcCli?.sucesso && rpcCli?.cliente_id) {
             if (rpcCli.cliente) setClienteSelecionado(rpcCli.cliente);
-          } else if (!clienteSelecionado?.id && telFinal) {
+          } else if (
+            !clienteSelecionado?.id &&
+            telFinal &&
+            rpcCliErr &&
+            (rpcCliErr.code === 'PGRST202' || rpcCliErr.code === '42883')
+          ) {
             const { data: novoCli } = await supabase
               .from('clientes')
               .insert([{
@@ -2711,7 +2719,7 @@ export const CatalogoPublico: React.FC = () => {
     })();
 
     let nomeEfetivo = nomeCliente.trim();
-    let telEfetivo = extrairDigitosTelefoneNacional(whatsappCliente);
+    let validacaoTelEfetivo = validarENormalizarCelularBrasil(whatsappCliente);
 
     if (clienteAtivo?.id) {
       if (!nomeEfetivo && clienteAtivo.nome) {
@@ -2719,16 +2727,20 @@ export const CatalogoPublico: React.FC = () => {
         setNomeCliente(clienteAtivo.nome);
       }
       const telCliBruto = clienteAtivo.whatsapp || clienteAtivo.telefone || clienteAtivo.telefone2 || '';
-      const telCli = extrairDigitosTelefoneNacional(telCliBruto);
-      if (!telEfetivo && telCli) {
-        telEfetivo = telCli;
-        setWhatsappCliente(formatarTelefoneInput(telCliBruto));
+      const validacaoCli = validarENormalizarCelularBrasil(telCliBruto);
+      if (!validacaoTelEfetivo.valido && validacaoCli.valido) {
+        validacaoTelEfetivo = validacaoCli;
+        setWhatsappCliente(formatarTelefoneInput(validacaoCli.telefone13));
       }
     }
 
-    if (!nomeEfetivo || telEfetivo.length < 10) {
+    if (!nomeEfetivo || !validacaoTelEfetivo.valido) {
       setModalContatoAberto(true);
-      alert('Identificação obrigatória: Por favor, informe seu Nome e um WhatsApp válido com DDD (mínimo 10 dígitos) no botão "Contato" para finalizar o pedido.');
+      alert(
+        !validacaoTelEfetivo.valido
+          ? MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO
+          : 'Identificação obrigatória: Por favor, informe seu Nome e um celular válido no botão "Contato" para finalizar o pedido.'
+      );
       return;
     }
 
@@ -2805,6 +2817,19 @@ export const CatalogoPublico: React.FC = () => {
     const ehPesagemPrevia = Boolean(options?.ehPesagemPrevia || exigePesagemPrevia);
     const abrirModalPagamento = Boolean(options?.abrirModalPagamento);
     const decisaoPagamento = options?.decisaoPagamento;
+
+    const telFallbackCliente =
+      clienteSelecionado?.whatsapp || clienteSelecionado?.telefone || clienteSelecionado?.telefone2 || '';
+    const validacaoTelCheckout = validarENormalizarCelularBrasil(whatsappCliente || telFallbackCliente);
+    if (!validacaoTelCheckout.valido) {
+      if (decisaoPagamento) {
+        setErroDecisaoPagamento(MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO);
+      } else {
+        setModalContatoAberto(true);
+        alert(MENSAGEM_ERRO_TELEFONE_CELULAR_INVALIDO);
+      }
+      return;
+    }
 
     if (decisaoPagamento === 'pagar_agora' && !mercadoPagoDisponivelCatalogo) {
       setErroDecisaoPagamento(
@@ -2968,7 +2993,7 @@ export const CatalogoPublico: React.FC = () => {
 
       // 1. Criar ou Atualizar Cliente na base de dados do HUBI
       let clienteFinalId = clienteSelecionado?.id || null;
-      const telefonePedidoDdi = normalizarTelefoneComDDI(whatsappCliente) || whatsappCliente.trim();
+      const telefonePedidoDdi = validacaoTelCheckout.telefone13;
 
       try {
         const { data: rpcCli, error: rpcCliErr } = await supabase.rpc('salvar_cliente_catalogo', {
@@ -2985,7 +3010,12 @@ export const CatalogoPublico: React.FC = () => {
         if (!rpcCliErr && rpcCli?.sucesso && rpcCli?.cliente_id) {
           clienteFinalId = rpcCli.cliente_id;
           if (rpcCli.cliente) setClienteSelecionado(rpcCli.cliente);
-        } else {
+        } else if (rpcCli && rpcCli.sucesso === false && rpcCli.erro) {
+          throw Object.assign(new Error(rpcCli.erro), { erroValidacaoCliente: true });
+        } else if (
+          rpcCliErr &&
+          (rpcCliErr.code === 'PGRST202' || rpcCliErr.code === '42883')
+        ) {
           // Fallback para operação direta na tabela caso RPC ainda não exista
           if (!clienteFinalId) {
             const { data: novoCliente, error: erroNovoCliente } = await supabase
@@ -3035,7 +3065,10 @@ export const CatalogoPublico: React.FC = () => {
             }
           }
         }
-      } catch (cliErr) {
+      } catch (cliErr: any) {
+        if (cliErr?.erroValidacaoCliente) {
+          throw cliErr;
+        }
         console.warn('Exceção ao persistir cliente no checkout:', cliErr);
       }
 

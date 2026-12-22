@@ -140,3 +140,109 @@ export function avaliarOpcoesDecisaoPagamentoCatalogo(
     resumoModalidade: tipoAtendimento === 'entrega' ? 'Entrega Local' : 'Retirada na Loja'
   };
 }
+
+export interface ItemPedidoCheckoutInput {
+  nome_produto?: string | null;
+  rotulo_variacao?: string | null;
+  quantidade?: number | null;
+  preco_venda_unitario?: number | null;
+}
+
+export interface ParamsItensCheckoutOnlinePedido {
+  numeroPedido?: number | string | null;
+  nomeLoja?: string | null;
+  valorTotal: number;
+  saldoDevedor?: number | null;
+  valorDesconto?: number | null;
+  valorFrete?: number | null;
+  valorTaxaDomicilio?: number | null;
+  itens?: ItemPedidoCheckoutInput[];
+}
+
+export interface ItemCheckoutOnlineMercadoPago {
+  titulo: string;
+  quantidade: number;
+  precoUnitario: number;
+}
+
+/**
+ * Monta os itens para criação de preferência de pagamento online (Mercado Pago)
+ * garantindo que o valor total cobrado corresponda exatamente ao valor pendente/total do pedido.
+ */
+export function montarItensCheckoutOnlinePedido(
+  params: ParamsItensCheckoutOnlinePedido
+): ItemCheckoutOnlineMercadoPago[] {
+  const valorTotalNum = Number(params.valorTotal || 0);
+  const saldoDevedorNum = Number(params.saldoDevedor || 0);
+  const valorACobrar = Number(
+    Math.max(
+      0,
+      saldoDevedorNum > 0 && saldoDevedorNum < valorTotalNum ? saldoDevedorNum : valorTotalNum
+    ).toFixed(2)
+  );
+
+  const valorDesconto = Number(params.valorDesconto || 0);
+  const valorFrete = Number(Math.max(0, Number(params.valorFrete || 0)).toFixed(2));
+  const valorTaxaDomicilio = Number(Math.max(0, Number(params.valorTaxaDomicilio || 0)).toFixed(2));
+  const itensBrutos = Array.isArray(params.itens) ? params.itens : [];
+
+  const todosItensInteirosEPositivos =
+    itensBrutos.length > 0 &&
+    itensBrutos.every((it) => {
+      const qtd = Number(it.quantidade || 0);
+      const preco = Number(it.preco_venda_unitario || 0);
+      return Number.isInteger(qtd) && qtd >= 1 && preco > 0;
+    });
+
+  if (todosItensInteirosEPositivos && valorDesconto <= 0 && valorACobrar > 0) {
+    const listaDetalhada: ItemCheckoutOnlineMercadoPago[] = itensBrutos.map((it) => {
+      const baseNome = String(it.nome_produto || 'Item').trim();
+      const rotulo = String(it.rotulo_variacao || '').trim();
+      return {
+        titulo: rotulo ? `${baseNome} (${rotulo})` : baseNome,
+        quantidade: Number(it.quantidade),
+        precoUnitario: Number(Number(it.preco_venda_unitario).toFixed(2))
+      };
+    });
+
+    const somaItens = listaDetalhada.reduce(
+      (acc, it) => acc + it.quantidade * it.precoUnitario,
+      0
+    );
+
+    if (valorFrete > 0) {
+      listaDetalhada.push({
+        titulo: 'Frete / Entrega',
+        quantidade: 1,
+        precoUnitario: valorFrete
+      });
+    }
+
+    if (valorTaxaDomicilio > 0) {
+      listaDetalhada.push({
+        titulo: 'Taxa de Atendimento em Domicílio',
+        quantidade: 1,
+        precoUnitario: valorTaxaDomicilio
+      });
+    }
+
+    const totalDetalhado = Number((somaItens + valorFrete + valorTaxaDomicilio).toFixed(2));
+    if (Math.abs(totalDetalhado - valorACobrar) <= 0.02) {
+      return listaDetalhada;
+    }
+  }
+
+  const numeroRef = params.numeroPedido ? `#${params.numeroPedido}` : '';
+  const lojaRef = String(params.nomeLoja || '').trim();
+  const tituloConsolidado = ['Pedido', numeroRef, lojaRef ? `- ${lojaRef}` : '']
+    .filter(Boolean)
+    .join(' ');
+
+  return [
+    {
+      titulo: tituloConsolidado || 'Pedido Online',
+      quantidade: 1,
+      precoUnitario: valorACobrar
+    }
+  ];
+}
