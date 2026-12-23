@@ -125,10 +125,10 @@ const MiniPlayerAudioWhatsApp: React.FC<MiniPlayerAudioWhatsAppProps> = ({
 
   return (
     <div
-      className={`mt-2 flex items-center gap-2.5 px-2.5 py-2 rounded-xl border w-full max-w-[260px] ${
+      className={`flex items-center gap-2.5 px-3 py-2.5 rounded-2xl rounded-bl-xs border w-full max-w-[270px] shadow-xs ${
         isDark
-          ? 'bg-slate-900/90 border-slate-700/90 text-slate-200'
-          : 'bg-emerald-50/70 border-emerald-200 text-slate-800'
+          ? 'bg-slate-800 border-slate-700/80 text-slate-200'
+          : 'bg-white border-slate-200 text-slate-800'
       }`}
     >
       <audio
@@ -1453,6 +1453,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                     )}
 
                     <div className="flex flex-col items-start gap-1 max-w-[85%]">
+                      {/* Bolha 1: Somente o texto da resposta */}
                       <div
                         className={`rounded-2xl p-3.5 leading-relaxed whitespace-pre-wrap ${
                           msg.remetente === 'user'
@@ -1465,27 +1466,9 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                         {msg.remetente === 'rubi'
                           ? renderizarConteudoMensagem(msg.texto)
                           : msg.texto}
-
-                        {msg.remetente === 'rubi' && audioAtivo && msg.carregandoAudio && (
-                          <div className={`mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium ${
-                            isDark ? 'text-emerald-400' : 'text-emerald-700'
-                          }`}>
-                            <Loader2 className="w-3 h-3 animate-spin" />
-                            <span>Preparando áudio...</span>
-                          </div>
-                        )}
-
-                        {msg.remetente === 'rubi' && audioAtivo && !msg.carregandoAudio && msg.audioUrl && (
-                          <MiniPlayerAudioWhatsApp
-                            audioUrl={msg.audioUrl}
-                            msgId={msg.id}
-                            isDark={isDark}
-                            onStartPlay={iniciarPlayNoPlayer}
-                            onStopPlay={pararPlayNoPlayer}
-                          />
-                        )}
                       </div>
 
+                      {/* Controle logo abaixo da bolha de texto */}
                       {msg.remetente === 'rubi' && (
                         <div className="flex flex-wrap items-center gap-2 pl-1">
                           {audioAtivo ? (
@@ -1526,6 +1509,30 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                             </span>
                           )}
                         </div>
+                      )}
+
+                      {/* Bolha 2 separada: Player de áudio estilo WhatsApp (somente quando voz ativa) */}
+                      {msg.remetente === 'rubi' && audioAtivo && msg.carregandoAudio && (
+                        <div
+                          className={`inline-flex items-center gap-2 px-3 py-2 rounded-2xl rounded-bl-xs border text-[11px] font-medium shadow-xs ${
+                            isDark
+                              ? 'bg-slate-800 border-slate-700/80 text-emerald-400'
+                              : 'bg-white border-slate-200 text-emerald-700'
+                          }`}
+                        >
+                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                          <span>Preparando áudio...</span>
+                        </div>
+                      )}
+
+                      {msg.remetente === 'rubi' && audioAtivo && !msg.carregandoAudio && msg.audioUrl && (
+                        <MiniPlayerAudioWhatsApp
+                          audioUrl={msg.audioUrl}
+                          msgId={msg.id}
+                          isDark={isDark}
+                          onStartPlay={iniciarPlayNoPlayer}
+                          onStopPlay={pararPlayNoPlayer}
+                        />
                       )}
                     </div>
 

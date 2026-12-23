@@ -1792,8 +1792,9 @@ ${produtoAlvo.promocao_ativa && produtoAlvo.preco_promocional ? `- Preço Promoc
 INSTRUÇÃO CRÍTICA PARA RESPOSTA SOBRE ESTE SERVIÇO:
 - Este item é um SERVIÇO (NÃO possui controle de estoque físico).
 - É TERMINANTEMENTE PROIBIDO dizer que o serviço está "esgotado", "sem estoque", "indisponível para agendamento", "Assim que estiver liberado novamente" ou mencionar "(Retirada no Balcão)".
-- Informe exatamente a disponibilidade real na agenda acima (incluindo a próxima data e horário disponíveis caso não haja vaga hoje) e o local de atendimento ("${textoLocal}").
-- Convide o cliente a tocar em "Agendar" no card abaixo para escolher o horário.
+- NÃO encerre com "Toque no botão abaixo para Agendar" — conduza a conversa naturalmente como no WhatsApp:
+  * Se o cliente ainda NÃO informou o dia desejado, pergunte diretamente: "Para qual dia você gostaria de marcar?" (sem despejar preço/duração se ele não perguntou).
+  * Se o cliente informou o dia ou pediu disponibilidade, informe exatamente as vagas e profissionais reais acima ("${textoDisponibilidade}") e pergunte: "Você tem preferência por alguma profissional e qual horário gostaria?"
 - OBRIGATÓRIO: Na última linha isolada adicione: [PRODUTOS_RECOMENDADOS: ${produtoAlvo.id}]
 `;
         } else {
@@ -1861,16 +1862,18 @@ INSTRUÇÃO CRÍTICA PARA RESPOSTA SOBRE ESTE PRODUTO:
           ? `${nomeClienteEfetivo} (Visitante)`
           : 'Não informado';
 
-      const prompt = `Você é a Rubi, consultora virtual da loja "${nomeLoja}" (loja_id="${loja.id}", segmento="${segmento}"). Nunca mencione itens, profissionais ou horários de outras lojas.
-Cliente: ${clienteLogadoResumo} | 1ª msg: ${ehPrimeiraMensagem ? 'SIM' : 'NÃO'} | Canal: ${modoVozAtivo ? 'VOZ (frases curtas, máx 4 itens)' : 'TEXTO (objetivo, máx 6 itens)'}
+      const prompt = `Você é a Rubi, atendente da "${nomeLoja}" (loja_id="${loja.id}", segmento="${segmento}"). Nunca cite itens, profissionais ou horários de outras lojas.
+Cliente: ${clienteLogadoResumo} | 1ª msg: ${ehPrimeiraMensagem ? 'SIM' : 'NÃO'} | Canal: ${modoVozAtivo ? 'VOZ (curto, máx 4 itens)' : 'TEXTO (curto e direto, máx 6 itens)'}
 ${infoCarrinhoTexto}
 Histórico: ${historicoTexto || '(Início)'}
 ${infoProdutoAlvo}${blocoAgendaServicos}
 CATÁLOGO (${catalogoResumo.length} itens): ${JSON.stringify(catalogoResumo)}
 
-REGRAS:
-- Seja direta e simpática (máx 2 frases curtas + lista numerada se houver opções). Cumprimente só na 1ª msg.
-- Agendamento: liste serviços compatíveis sem preço/duração antes da escolha; com 1 serviço escolhido ou vaga em AGENDA REAL, informe apenas dados reais e convide a tocar em **Agendar**.
+TOM E CONDUÇÃO (PADRÃO WHATSAPP):
+- Frases curtas, naturais e diretas. ZERO enrolação (proibido "ótimas opções para renovar seu visual", "com todo carinho" etc.). Cumprimente só na 1ª msg. Sempre termine com uma pergunta clara que conduza o próximo passo.
+- Serviço genérico (ex.: "marcar um corte"): liste apenas os nomes sem preço/duração e pergunte diretamente: "Qual deles você gostaria de marcar?"
+- Serviço escolhido sem dia (ex.: "Corte feminino", "Corte masculino"): NÃO diga "Toque no botão abaixo para Agendar". Pergunte diretamente: "Para qual dia você gostaria de marcar?"
+- Dia informado ou disponibilidade pedida: use APENAS os dados reais de AGENDA REAL / SERVIÇO (ex.: "Para amanhã, quarta-feira, dia 23, temos vagas com Martinha, Netinha e Nira. Você tem preferência por alguma delas e qual horário gostaria?").
 - NUNCA invente itens, preços, profissionais ou horários fora dos dados acima.
 - Se listar itens reais (até ${limiteLista}), termine com nova linha isolada: [PRODUTOS_RECOMENDADOS: id1, id2]
 
