@@ -193,22 +193,16 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     textoCapturadoRef.current = inputTexto;
   }, [inputTexto]);
 
-  // Controle de Áudio (Text-to-Speech - Gemini Flash TTS)
-  const [audioAtivo, setAudioAtivo] = useState<boolean>(() => {
-    try {
-      return sessionStorage.getItem(RUBI_VOZ_ATIVA_STORAGE_KEY) === 'true';
-    } catch {
-      return false;
-    }
-  });
-  const audioAtivoRef = useRef<boolean>(audioAtivo);
+  // Controle de Áudio (Text-to-Speech - Gemini Flash TTS): inicia sempre em modo texto (false)
+  const [audioAtivo, setAudioAtivo] = useState<boolean>(false);
+  const audioAtivoRef = useRef<boolean>(false);
   const [rubiFalando, setRubiFalando] = useState<boolean>(false);
   const [mensagemReproduzindoId, setMensagemReproduzindoId] = useState<string | null>(null);
 
   useEffect(() => {
     audioAtivoRef.current = audioAtivo;
     try {
-      sessionStorage.setItem(RUBI_VOZ_ATIVA_STORAGE_KEY, audioAtivo ? 'true' : 'false');
+      sessionStorage.removeItem(RUBI_VOZ_ATIVA_STORAGE_KEY);
     } catch {}
   }, [audioAtivo]);
 
@@ -693,6 +687,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   };
 
   const falarMensagemGemini = async (msgId: string, texto: string, audioUrlExistente?: string) => {
+    if (!audioAtivoRef.current) return;
     try {
       if (audioUrlExistente) {
         const iniciou = await reproduzirAudioUrlExistente(audioUrlExistente, {
@@ -700,6 +695,9 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
             setRubiFalando(true);
             rubiFalandoRef.current = true;
             setMensagemReproduzindoId(msgId);
+            setMensagens(prev =>
+              prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: false, autoplayBloqueado: false } : m))
+            );
             if (recognitionRef.current) {
               try {
                 recognitionRef.current.stop();
@@ -710,7 +708,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
           onError: retomarWakeWordPosFala
         });
         if (iniciou) {
-          setMensagens(prev => prev.map(m => (m.id === msgId ? { ...m, autoplayBloqueado: false } : m)));
+          setMensagens(prev => prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: false, autoplayBloqueado: false } : m)));
         }
         return;
       }
@@ -726,6 +724,9 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
           setRubiFalando(true);
           rubiFalandoRef.current = true;
           setMensagemReproduzindoId(msgId);
+          setMensagens(prev =>
+            prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: false, autoplayBloqueado: false } : m))
+          );
           if (recognitionRef.current) {
             try {
               recognitionRef.current.stop();
@@ -735,9 +736,15 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
         onEnd: retomarWakeWordPosFala,
         onError: (err) => {
           console.warn('[ChatRubi] Falha na síntese de voz Gemini Flash TTS:', err);
+          setMensagens(prev => prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: false } : m)));
           retomarWakeWordPosFala();
         }
       });
+
+      if (!audioAtivoRef.current) {
+        setMensagens(prev => prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: false } : m)));
+        return;
+      }
 
       setMensagens(prev =>
         prev.map(m =>
@@ -774,18 +781,25 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     rubiFalandoRef.current = false;
     setMensagemReproduzindoId(null);
     currentUtteranceRef.current = null;
+    setMensagens(prev =>
+      prev.some(m => m.carregandoAudio)
+        ? prev.map(m => (m.carregandoAudio ? { ...m, carregandoAudio: false } : m))
+        : prev
+    );
   };
 
-  const alternarModoVoz = () => {
-    const proximo = !audioAtivo;
-    setAudioAtivo(proximo);
-    audioAtivoRef.current = proximo;
-    if (!proximo) {
-      pararFalaRubi();
-      mostrarToastFeedback('Respostas por voz desativadas');
-    } else {
-      mostrarToastFeedback('Respostas por voz ativadas (Gemini Flash TTS)');
-    }
+  const ativarModoVozNaMensagem = (msg: MensagemChat) => {
+    setAudioAtivo(true);
+    audioAtivoRef.current = true;
+    mostrarToastFeedback('Modo voz ativado');
+    void falarMensagemGemini(msg.id, msg.texto, msg.audioUrl);
+  };
+
+  const voltarParaModoTexto = () => {
+    audioAtivoRef.current = false;
+    setAudioAtivo(false);
+    pararFalaRubi();
+    mostrarToastFeedback('Voltando para o modo texto');
   };
 
   // Função explícita de parada geral: microfone, áudio, timers e wake word
@@ -827,15 +841,19 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   };
 
   const handleCloseModal = () => {
+    audioAtivoRef.current = false;
+    setAudioAtivo(false);
     pararEscutaEAudio();
     setAberto(false);
     setProdutoEmFoco(null);
     if (onFecharExterno) onFecharExterno();
   };
 
-  // Parada geral ao fechar o chat
+  // Parada geral e retorno ao modo texto ao fechar o chat
   useEffect(() => {
     if (!aberto) {
+      audioAtivoRef.current = false;
+      setAudioAtivo(false);
       pararEscutaEAudio();
     }
   }, [aberto]);
@@ -1146,27 +1164,8 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                 </div>
               </div>
 
-              {/* Botões de Ação no Header (Voz, Tela Cheia, Fechar) */}
+              {/* Botões de Ação no Header (Tela Cheia, Fechar) */}
               <div className="flex items-center gap-1.5">
-                {/* Botão Ativar/Desativar Respostas por Voz (Gemini Flash TTS) */}
-                <button
-                  type="button"
-                  onClick={alternarModoVoz}
-                  aria-pressed={audioAtivo}
-                  aria-label={audioAtivo ? 'Desativar respostas por voz' : 'Ativar respostas por voz'}
-                  className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer ${
-                    audioAtivo
-                      ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500 shadow-xs'
-                      : isDark
-                      ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
-                      : 'bg-white hover:bg-slate-100 text-slate-700 border-slate-300'
-                  }`}
-                  title={audioAtivo ? 'Respostas por voz ativadas (clique para silenciar)' : 'Ativar respostas por voz (Gemini Flash TTS)'}
-                >
-                  {audioAtivo ? <Volume2 className="w-4 h-4 shrink-0" /> : <VolumeX className="w-4 h-4 shrink-0" />}
-                  <span className="whitespace-nowrap">{audioAtivo ? 'Voz ativa' : 'Ativar voz'}</span>
-                </button>
-
                 {/* Botão Tela Cheia / Restaurar */}
                 <button
                   type="button"
@@ -1228,53 +1227,62 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                       </div>
 
                       {msg.remetente === 'rubi' && (
-                        <div className="flex items-center gap-2 pl-1">
-                          {msg.carregandoAudio ? (
+                        <div className="flex flex-wrap items-center gap-2 pl-1">
+                          {audioAtivo ? (
+                            <button
+                              type="button"
+                              onClick={voltarParaModoTexto}
+                              aria-pressed={true}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                                isDark
+                                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300 hover:bg-emerald-900/60'
+                                  : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                              }`}
+                              title="Parar áudio e voltar para o modo texto"
+                            >
+                              <VolumeX className="w-3 h-3 shrink-0" />
+                              <span className="whitespace-nowrap">Voltar para texto</span>
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => ativarModoVozNaMensagem(msg)}
+                              aria-pressed={false}
+                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                                isDark
+                                  ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:text-emerald-300 hover:border-emerald-500/40'
+                                  : 'bg-slate-100 border-slate-300 text-slate-700 hover:text-emerald-700 hover:bg-slate-200'
+                              }`}
+                              title="Ativar respostas por voz"
+                            >
+                              <Volume2 className="w-3 h-3 shrink-0" />
+                              <span className="whitespace-nowrap">Ativar voz</span>
+                            </button>
+                          )}
+
+                          {audioAtivo && msg.carregandoAudio && (
                             <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
                               isDark ? 'text-emerald-400' : 'text-emerald-700'
                             }`}>
                               <Loader2 className="w-3 h-3 animate-spin" />
                               <span>Gerando áudio...</span>
                             </span>
-                          ) : mensagemReproduzindoId === msg.id && rubiFalando ? (
-                            <button
-                              type="button"
-                              onClick={pararFalaRubi}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
-                                isDark
-                                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300 hover:bg-emerald-900/60'
-                                  : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                              }`}
-                            >
-                              <VolumeX className="w-3 h-3" />
-                              <span>Parar voz</span>
-                            </button>
-                          ) : (
+                          )}
+
+                          {audioAtivo && !msg.carregandoAudio && msg.autoplayBloqueado && (
                             <button
                               type="button"
                               onClick={() => {
                                 void falarMensagemGemini(msg.id, msg.texto, msg.audioUrl);
                               }}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
-                                msg.autoplayBloqueado
-                                  ? 'bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25'
-                                  : isDark
-                                  ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:text-emerald-300 hover:border-emerald-500/40'
-                                  : 'bg-slate-100 border-slate-300 text-slate-700 hover:text-emerald-700 hover:bg-slate-200'
-                              }`}
-                              title="Ouvir resposta com Gemini Flash TTS"
+                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25"
                             >
-                              <Volume2 className="w-3 h-3" />
-                              <span>
-                                {msg.autoplayBloqueado
-                                  ? 'Toque para ouvir áudio'
-                                  : msg.audioUrl
-                                    ? 'Ouvir novamente'
-                                    : 'Ouvir resposta'}
-                              </span>
+                              <Volume2 className="w-3 h-3 shrink-0" />
+                              <span>Toque para ouvir áudio</span>
                             </button>
                           )}
-                          {msg.erroAudio && (
+
+                          {audioAtivo && msg.erroAudio && (
                             <span className="text-[11px] text-rose-500 dark:text-rose-400">
                               Áudio indisponível
                             </span>
