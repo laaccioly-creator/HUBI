@@ -836,7 +836,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in">
+    <div className="fixed inset-0 z-[70] bg-black/80 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in">
       <div className={`w-full sm:max-w-xl max-h-[92vh] sm:rounded-3xl rounded-t-3xl border flex flex-col shadow-2xl overflow-hidden transition-all animate-in slide-in-from-bottom-6 sm:zoom-in-95 duration-200 ${
         isDark ? 'bg-[#0B0F17] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
       }`}>
@@ -1589,7 +1589,7 @@ export const ModalAgendarServicoCatalogo: React.FC<ModalAgendarServicoCatalogoPr
       {/* Submodal: Confirmação de Atendimento Simultâneo */}
       {conflitoSimultaneoPendente && (
         <div
-          className="fixed inset-0 z-[70] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
+          className="fixed inset-0 z-[80] bg-black/75 backdrop-blur-xs flex items-center justify-center p-4 animate-in fade-in"
           onClick={() => setConflitoSimultaneoPendente(null)}
         >
           <div

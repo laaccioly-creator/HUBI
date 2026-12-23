@@ -5,7 +5,7 @@
 export type PerfilModeloGemini = "principal" | "economico";
 
 export const TTL_CACHE_MODELOS_MS = 60 * 60 * 1000;
-const TIMEOUT_DESCOBERTA_MODELOS_MS = 1500;
+const TIMEOUT_DESCOBERTA_MODELOS_MS = 3000;
 
 export const MODELOS_CONTINGENCIA_PRINCIPAL = [
   "gemini-2.5-flash",
@@ -273,8 +273,13 @@ export async function obterModelosGeminiTts(
 ): Promise<string[]> {
   const descoberta = await descobrirModelosNaGoogleApi(apiKey, forcarAtualizacao);
   if (descoberta && descoberta.modelosTts.length > 0) {
-    return Array.from(new Set([...descoberta.modelosTts, ...MODELOS_CONTINGENCIA_TTS]));
+    console.info("[geminiModelSelector] Modelos TTS dinâmicos selecionados:", descoberta.modelosTts);
+    return [...descoberta.modelosTts];
   }
+  console.warn(
+    "[geminiModelSelector] Descoberta dinâmica de TTS indisponível/vazia; usando contingência:",
+    MODELOS_CONTINGENCIA_TTS
+  );
   return [...MODELOS_CONTINGENCIA_TTS];
 }
 

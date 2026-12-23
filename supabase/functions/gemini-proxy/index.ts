@@ -30,9 +30,9 @@ const CONTENTS_TESTE_MINIMO = [
 ];
 
 const TIMEOUT_CHAMADA_GOOGLE_MS = 7000;
-const TIMEOUT_CHAMADA_TTS_GOOGLE_MS = 18000;
+const TIMEOUT_CHAMADA_TTS_GOOGLE_MS = 8000;
 const TIMEOUT_HANDLER_GLOBAL_MS = 13500;
-const TIMEOUT_HANDLER_TTS_GLOBAL_MS = 24000;
+const TIMEOUT_HANDLER_TTS_GLOBAL_MS = 17000;
 const TTL_CACHE_CHAVE_LOJA_MS = 300_000;
 const cacheChavesLoja = new Map<string, { chaves: string[]; identidadeBloco: string; expiraEm: number }>();
 
@@ -647,9 +647,14 @@ serve(async (req: Request) => {
 
         if (ehRequisicaoTts) {
           const modelosTts = await obterModelosGeminiTts(chaveAtual);
-          filaModelos = ehModeloTtsCompativel(requestedModel)
-            ? Array.from(new Set([requestedModel, ...modelosTts]))
-            : modelosTts;
+          // Sempre segue a ordem dinâmica descoberta pelo seletor centralizado
+          // (não força modelos antigos/preview enviados pelo cliente para o início da fila).
+          filaModelos =
+            body?.forcarModeloTeste === true &&
+            ehModeloTtsCompativel(requestedModel) &&
+            modelosTts.includes(requestedModel)
+              ? [requestedModel, ...modelosTts.filter((m) => m !== requestedModel)]
+              : modelosTts;
         } else {
           const modelosDinamicos = await obterModelosGeminiPorPerfil(chaveAtual, perfilResolvido);
           if (

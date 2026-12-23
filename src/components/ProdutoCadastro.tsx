@@ -4378,9 +4378,9 @@ export const ProdutoCadastro: React.FC = () => {
   }
 
   return (
-    <div className="flex flex-col h-full overflow-y-auto bg-slate-100 dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 p-0 sm:p-6 lg:p-8 font-sans">
+    <div className="flex flex-col h-full overflow-y-auto bg-slate-100 dark:bg-[#0B0F17] text-slate-900 dark:text-slate-100 p-0 sm:px-6 lg:px-8 sm:pb-6 lg:pb-8 sm:pt-0 font-sans">
       {/* Header Superior Mobile Unificado */}
-      <div className="block sm:hidden shrink-0">
+      <div className="block sm:hidden shrink-0 sticky top-0 z-30 bg-slate-100 dark:bg-[#0B0F17]">
         <MobileHeader
           titulo={ehEdicao ? 'Editar Produto / Serviço' : 'Cadastrar Produto / Serviço'}
           subtitulo="Preencha as informações abaixo ou tire uma foto para preenchimento automático por IA"
@@ -4413,23 +4413,23 @@ export const ProdutoCadastro: React.FC = () => {
         />
       </div>
 
-      <div className="max-w-4xl mx-auto w-full space-y-6 p-3 sm:p-0">
-        {/* Header Superior Desktop Fixo (Sticky) */}
-        <div className="hidden sm:flex sticky top-0 z-20 backdrop-blur-md bg-slate-100/95 dark:bg-[#0B0F17]/95 border-b border-slate-200 dark:border-slate-800 py-3 items-center justify-between gap-4">
-          <div className="flex items-center gap-3 min-w-0">
+      {/* Header Superior Desktop Fixo (Sticky, 100% opaco, encostado no header do AppLayout) */}
+      <div className="hidden sm:block shrink-0 sticky top-0 z-30 sm:-mx-6 lg:-mx-8 sm:px-6 lg:px-8 bg-slate-100 dark:bg-[#0B0F17] border-b border-slate-200 dark:border-slate-800 shadow-xs">
+        <div className="max-w-4xl mx-auto w-full py-2 flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
               onClick={handleVoltarParaProdutos}
-              className="p-2 rounded-xl bg-white dark:bg-[#000000] border border-slate-200 dark:border-[#1E293B] text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white transition cursor-pointer shrink-0"
+              className="p-1.5 rounded-xl bg-white dark:bg-[#000000] border border-slate-200 dark:border-[#1E293B] text-slate-700 hover:text-slate-950 dark:text-slate-300 dark:hover:text-white transition cursor-pointer shrink-0"
               title={retornoCombo ? 'Voltar para o Kit / Combo' : 'Voltar para Produtos'}
             >
-              <ArrowLeft className="w-5 h-5" />
+              <ArrowLeft className="w-4 h-4" />
             </button>
             <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl font-black text-slate-900 dark:text-slate-100 truncate">
+              <h1 className="text-lg sm:text-xl font-black text-slate-900 dark:text-slate-100 leading-tight truncate">
                 {ehEdicao ? 'Editar Produto / Serviço' : 'Cadastrar Produto / Serviço'}
               </h1>
-              <p className="text-sm leading-relaxed text-black dark:text-slate-300 mt-0.5 truncate">
+              <p className="text-xs leading-snug text-black dark:text-slate-300 mt-0.5 truncate">
                 Preencha as informações abaixo ou tire uma foto para preenchimento automático por IA
               </p>
             </div>
@@ -4439,7 +4439,7 @@ export const ProdutoCadastro: React.FC = () => {
             type="submit"
             form="form-produto-cadastro"
             disabled={!isDirty || salvando}
-            className={`px-4 py-2 rounded-xl font-bold text-xs flex items-center gap-2 border transition whitespace-nowrap shrink-0 ${
+            className={`px-3.5 py-1.5 rounded-xl font-bold text-xs flex items-center gap-2 border transition whitespace-nowrap shrink-0 ${
               isDirty && !salvando
                 ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
                 : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
@@ -4447,17 +4447,20 @@ export const ProdutoCadastro: React.FC = () => {
           >
             {salvando ? (
               <>
-                <Loader2 className="w-4 h-4 animate-spin" />
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
                 <span>Salvando...</span>
               </>
             ) : (
               <>
-                <Save className="w-4 h-4" />
+                <Save className="w-3.5 h-3.5" />
                 <span>{ehEdicao ? 'Salvar Alterações' : (tipoItem === 'servico' ? 'Salvar Serviço' : 'Salvar Produto')}</span>
               </>
             )}
           </button>
         </div>
+      </div>
+
+      <div className="max-w-4xl mx-auto w-full space-y-6 p-3 sm:px-0 sm:pb-0 sm:pt-4">
 
         {/* Banner Informativo de Edição Rápida de Item de Kit / Combo */}
         {retornoCombo && (

@@ -1260,21 +1260,31 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     }
   }, [mensagemExterna]);
 
+  const handleAbrirDetalhesProduto = (produto: Produto) => {
+    if (onAbrirModalVariacao) {
+      handleCloseModal();
+      onAbrirModalVariacao(produto);
+      return;
+    }
+    setProdutoModalDetalhe(produto);
+  };
+
   const handleAdicionarProdutoClick = (produto: Produto) => {
     const ehServico = String(produto.tipo_item || '').toLowerCase() === 'servico';
     if (produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0) {
       if (onAbrirModalVariacao) {
+        handleCloseModal();
         onAbrirModalVariacao(produto);
-        mostrarToastFeedback(`Selecione a opção desejada para "${produto.nome}"!`);
+      }
+    } else if (ehServico) {
+      handleCloseModal();
+      if (onAdicionarAoCarrinho) {
+        onAdicionarAoCarrinho(produto, null, 1);
       }
     } else {
       if (onAdicionarAoCarrinho) {
         onAdicionarAoCarrinho(produto, null, 1);
-        mostrarToastFeedback(
-          ehServico
-            ? `"${produto.nome}" selecionado para agendamento!`
-            : `"${produto.nome}" adicionado à sacola! 🛍️`
-        );
+        mostrarToastFeedback(`"${produto.nome}" adicionado à sacola! 🛍️`);
       }
     }
   };
@@ -1368,14 +1378,14 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
               handleCloseModal();
             }
           }}
-          className={`fixed inset-0 z-[60] flex items-end sm:items-center justify-center sm:justify-start ${telaCheia ? 'p-0' : 'sm:pl-6 bg-black/60 backdrop-blur-xs p-0 sm:p-4'} animate-in fade-in`}
+          className={`fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:justify-start ${telaCheia ? 'p-0' : 'sm:pl-6 bg-black/60 backdrop-blur-xs p-0 sm:p-4'} animate-in fade-in`}
         >
           <div
             className={`w-full shadow-2xl flex flex-col overflow-hidden transition-all duration-300 border ${
               isDark ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'
             } ${
               telaCheia
-                ? 'fixed inset-0 z-[60] h-full max-w-none rounded-none'
+                ? 'fixed inset-0 z-50 h-full max-w-none rounded-none'
                 : 'sm:max-w-md h-[85vh] sm:h-[650px] rounded-t-3xl sm:rounded-3xl animate-in slide-in-from-bottom-6'
             }`}
           >
@@ -1581,9 +1591,9 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                               }`}
                             >
                               <div
-                                onClick={() => setProdutoModalDetalhe(prod)}
+                                onClick={() => handleAbrirDetalhesProduto(prod)}
                                 className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer"
-                                title="Toque para ver fotos e detalhes deste produto"
+                                title={String(prod.tipo_item || '').toLowerCase() === 'servico' ? 'Toque para ver detalhes deste serviço' : 'Toque para ver fotos e detalhes deste produto'}
                               >
                                 {fotoUrl ? (
                                   <img
@@ -1627,7 +1637,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                               <div className="flex items-center gap-1.5 shrink-0">
                                 <button
                                   type="button"
-                                  onClick={() => setProdutoModalDetalhe(prod)}
+                                  onClick={() => handleAbrirDetalhesProduto(prod)}
                                   className={`w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer border shadow-xs ${
                                     isDark
                                       ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-slate-700/80'

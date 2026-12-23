@@ -5383,7 +5383,7 @@ Fico no aguardo da confirmação! ✨`;
           onClick={(e) => {
             if (e.target === e.currentTarget) setDrawerCarrinhoAberto(false);
           }}
-          className="fixed inset-0 bg-black/80 backdrop-blur-sm flex justify-end z-50 animate-in fade-in overscroll-contain cursor-pointer"
+          className="fixed inset-0 bg-black/80 backdrop-blur-sm flex justify-end z-[60] animate-in fade-in overscroll-contain cursor-pointer"
         >
           <div
             onClick={(e) => e.stopPropagation()}
@@ -6047,7 +6047,7 @@ Fico no aguardo da confirmação! ✨`;
 
       {/* MODAL DE SUCESSO / ORIENTAÇÕES PÓS-PEDIDO */}
       {pedidoConcluidoModal && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-in fade-in">
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 z-[65] animate-in fade-in">
           <div className="relative bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-md p-6 text-center space-y-4 shadow-2xl animate-in zoom-in-95 duration-150">
             {/* Botão Fechar rápido no topo superior direito */}
             <button
@@ -6193,7 +6193,7 @@ Fico no aguardo da confirmação! ✨`;
 
       {/* MODAL DE CONFIRMAÇÃO DE RETORNO DO MERCADO PAGO */}
       {modalRetornoMP && (
-        <div className="fixed inset-0 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 z-50 animate-in fade-in">
+        <div className="fixed inset-0 bg-black/85 backdrop-blur-md flex items-center justify-center p-4 z-[65] animate-in fade-in">
           <div className="bg-slate-900 border border-slate-800 rounded-3xl w-full max-w-md p-6 text-center space-y-4 shadow-2xl animate-in zoom-in-95 duration-150">
             <div
               className={`w-16 h-16 rounded-full flex items-center justify-center mx-auto shadow-lg ${
@@ -6464,7 +6464,7 @@ Fico no aguardo da confirmação! ✨`;
           mensagemExterna={mensagemRubiExterna}
           abertoExterno={rubiAbertaExterna}
           onFecharExterno={() => setRubiAbertaExterna(false)}
-          ocultarBotaoFlutuante={Boolean(produtoDetalhesModal)}
+          ocultarBotaoFlutuante={Boolean(produtoDetalhesModal || servicoParaAgendamento)}
           onExecutarAcaoCta={handleAcaoCtaRubi}
         />
       )}
@@ -6478,7 +6478,7 @@ Fico no aguardo da confirmação! ✨`;
               setModalShippingAberto(false);
             }
           }}
-          className={`fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-[60] animate-in fade-in transition-opacity duration-200 ${
+          className={`fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-[65] animate-in fade-in transition-opacity duration-200 ${
             modalEnderecoAberto ? 'opacity-0 pointer-events-none' : 'opacity-100'
           }`}
         >
@@ -6902,7 +6902,7 @@ Fico no aguardo da confirmação! ✨`;
       {/* MODAL DADOS E HORÁRIOS DA LOJA */}
       {modalDadosLojaAberto && loja && (
         <div
-          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in"
+          className="fixed inset-0 z-[65] bg-black/70 backdrop-blur-sm flex items-end sm:items-center justify-center p-0 sm:p-4 animate-in fade-in"
           onClick={() => setModalDadosLojaAberto(false)}
         >
           <div
@@ -7061,7 +7061,7 @@ Fico no aguardo da confirmação! ✨`;
       {!isStandalonePwa && modalConvitePwaAberto && loja && (() => {
         const isMobile = typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
         return (
-        <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
+        <div className="fixed inset-0 z-[65] bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
           <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-3 min-w-0">
@@ -7133,7 +7133,7 @@ Fico no aguardo da confirmação! ✨`;
             : '#';
 
         return (
-          <div className="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
+          <div className="fixed inset-0 z-[65] bg-slate-950/70 backdrop-blur-xs flex items-end sm:items-center justify-center p-4">
             <div className="w-full max-w-sm rounded-2xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 shadow-2xl p-5 space-y-4">
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">

@@ -3391,9 +3391,9 @@ async function sintetizarAudioGeminiTts(
     for (const modelo of modelosTts) {
       if (chaveInvalida) break;
 
-      for (let tentativa = 1; tentativa <= 2; tentativa++) {
+      for (let tentativa = 1; tentativa <= 1; tentativa++) {
         const controller = new AbortController();
-        const timer = setTimeout(() => controller.abort(), 20000);
+        const timer = setTimeout(() => controller.abort(), 8000);
         try {
           const url = `https://generativelanguage.googleapis.com/v1beta/models/${modelo}:generateContent?key=${encodeURIComponent(chaveAtual)}`;
           const resp = await fetch(url, {
@@ -3427,7 +3427,7 @@ async function sintetizarAudioGeminiTts(
               chaveInvalida = true;
               break;
             }
-            if ([429, 500, 502, 503, 504].includes(resp.status) && tentativa < 2) {
+            if ([429, 500, 502, 503, 504].includes(resp.status) && tentativa < 1) {
               await new Promise((r) => setTimeout(r, 400));
               continue;
             }
@@ -3447,7 +3447,7 @@ async function sintetizarAudioGeminiTts(
             const msgErro = `Resposta Gemini TTS (${modelo}#${tentativa}) sem inlineData.data (finishReason=${motivoAusencia}).`;
             errosTentativas.push(msgErro);
             console.error("[RUBI TTS ERROR]", msgErro);
-            if (tentativa < 2) {
+            if (tentativa < 1) {
               await new Promise((r) => setTimeout(r, 600));
               continue;
             }
@@ -5022,54 +5022,109 @@ async function buscarServicosCorrespondentesNoBanco(
   nomeServico?: string | null
 ): Promise<any[]> {
   const cols =
-    "id, nome, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, duracao_estimada_minutos, tipo_item, requer_agendamento, ativo, taxa_deslocamento_domicilio, local_prestacao_servico, exclusivo_combo";
+    "id, nome, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, duracao_estimada_minutos, tipo_item, requer_agendamento, ativo, exibir_catalogo, categoria_id, subcategoria_id, sub_subcategoria_id, taxa_deslocamento_domicilio, local_prestacao_servico, exclusivo_combo";
+  const colsFallback =
+    "id, nome, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, duracao_estimada_minutos, tipo_item, requer_agendamento, ativo, exibir_catalogo, categoria_id, subcategoria_id, taxa_deslocamento_domicilio, local_prestacao_servico, exclusivo_combo";
 
   if (produtoId) {
-    const { data } = await supabaseAdmin
+    let { data, error } = await supabaseAdmin
       .from("produtos")
       .select(cols)
       .eq("loja_id", lojaId)
       .eq("id", produtoId)
       .eq("ativo", true)
       .maybeSingle();
-    if (data && data.exclusivo_combo !== true) return [data];
+    if (error) {
+      const fb = await supabaseAdmin
+        .from("produtos")
+        .select(colsFallback)
+        .eq("loja_id", lojaId)
+        .eq("id", produtoId)
+        .eq("ativo", true)
+        .maybeSingle();
+      data = fb.data;
+    }
+    if (data && data.exibir_catalogo !== false && data.exclusivo_combo !== true) return [data];
   }
 
   const nomeLimpo = String(nomeServico || "").trim();
   if (!nomeLimpo) return [];
 
   const alvoNorm = normalizarTextoSimples(nomeLimpo);
-  const { data: todosServicos } = await supabaseAdmin
-    .from("produtos")
-    .select(cols)
-    .eq("loja_id", lojaId)
-    .eq("ativo", true)
-    .or("tipo_item.eq.servico,requer_agendamento.eq.true")
-    .order("nome", { ascending: true })
-    .limit(200);
+  let [{ data: todosServicos, error: errServ }, { data: categoriasRows }] = await Promise.all([
+    supabaseAdmin
+      .from("produtos")
+      .select(cols)
+      .eq("loja_id", lojaId)
+      .eq("ativo", true)
+      .or("tipo_item.eq.servico,requer_agendamento.eq.true")
+      .order("nome", { ascending: true })
+      .limit(250),
+    supabaseAdmin
+      .from("categorias")
+      .select("id, nome")
+      .eq("loja_id", lojaId)
+  ]);
 
-  const listaLimpa = (todosServicos || []).filter((p: any) => p.exclusivo_combo !== true);
+  if (errServ) {
+    const fb = await supabaseAdmin
+      .from("produtos")
+      .select(colsFallback)
+      .eq("loja_id", lojaId)
+      .eq("ativo", true)
+      .or("tipo_item.eq.servico,requer_agendamento.eq.true")
+      .order("nome", { ascending: true })
+      .limit(250);
+    todosServicos = fb.data;
+  }
+
+  const mapaCats = new Map<string, string>();
+  for (const cat of categoriasRows || []) {
+    if (cat?.id && cat?.nome) {
+      mapaCats.set(String(cat.id), normalizarTextoSimples(String(cat.nome)));
+    }
+  }
+
+  const listaLimpa = (todosServicos || []).filter(
+    (p: any) => p.ativo !== false && p.exibir_catalogo !== false && p.exclusivo_combo !== true
+  );
   if (alvoNorm) {
+    // Match exato apenas quando o cliente informou o nome completo de um serviço específico
     const exato = listaLimpa.find((p: any) => normalizarTextoSimples(p.nome || "") === alvoNorm);
     if (exato) return [exato];
 
+    // Busca em nome, categoria, subcategoria e sub-subcategoria (não para no primeiro match)
     const correspondentes = listaLimpa.filter((p: any) => {
       const pNorm = normalizarTextoSimples(p.nome || "");
-      return pNorm.includes(alvoNorm) || alvoNorm.includes(pNorm);
+      const catNorm = p.categoria_id ? (mapaCats.get(String(p.categoria_id)) || "") : "";
+      const subNorm = p.subcategoria_id ? (mapaCats.get(String(p.subcategoria_id)) || "") : "";
+      const subSubNorm = p.sub_subcategoria_id ? (mapaCats.get(String(p.sub_subcategoria_id)) || "") : "";
+      const trilha = [catNorm, subNorm, subSubNorm].filter(Boolean).join(" ");
+
+      return (
+        pNorm.includes(alvoNorm) ||
+        alvoNorm.includes(pNorm) ||
+        (catNorm && catNorm.includes(alvoNorm)) ||
+        (subNorm && subNorm.includes(alvoNorm)) ||
+        (subSubNorm && subSubNorm.includes(alvoNorm)) ||
+        (trilha && trilha.includes(alvoNorm))
+      );
     });
     if (correspondentes.length > 0) return correspondentes;
   }
 
   const { data: fallbackIlike } = await supabaseAdmin
     .from("produtos")
-    .select(cols)
+    .select(colsFallback)
     .eq("loja_id", lojaId)
     .eq("ativo", true)
     .ilike("nome", `%${nomeLimpo}%`)
     .order("nome", { ascending: true })
     .limit(50);
 
-  return (fallbackIlike || []).filter((p: any) => p.exclusivo_combo !== true);
+  return (fallbackIlike || []).filter(
+    (p: any) => p.ativo !== false && p.exibir_catalogo !== false && p.exclusivo_combo !== true
+  );
 }
 
 async function buscarServicoCatalogoNoBanco(
@@ -5569,6 +5624,40 @@ async function consultarHorariosServicoNoBanco(
       return {
         success: false,
         erro: `Não encontrei o(s) serviço(s) "${servicosNaoEncontrados.join(", ")}" ativo(s) no catálogo.`
+      };
+    }
+
+    // Se o cliente informou um termo genérico / categoria / subcategoria que retornou 2+ serviços
+    // (ex.: "depilação"), NÃO avançar para consulta de horários: listar opções e perguntar qual deseja.
+    if (
+      itensRequisitadosRaw.length === 1 &&
+      !itensRequisitadosRaw[0].produto_id &&
+      servicosEncontrados.length >= 2
+    ) {
+      const termoBuscado = String(itensRequisitadosRaw[0].nome_servico || "").trim();
+      const linhasOpcoes = servicosEncontrados.map(({ servico }, idx) => {
+        const valorSrv = Number(
+          servico?.promocao_ativa && servico?.preco_promocional && Number(servico.preco_promocional) > 0
+            ? servico.preco_promocional
+            : servico?.preco_venda_varejo || 0
+        );
+        const valorFmt = valorSrv.toFixed(2).replace(".", ",");
+        return `${idx + 1}. *${servico.nome}* — R$ ${valorFmt}`;
+      });
+      const sufixoTermo = termoBuscado ? ` de ${termoBuscado.toLowerCase()}` : "";
+      return {
+        success: false,
+        precisa_escolher_servico: true,
+        opcoes: servicosEncontrados.map(({ servico }) => ({
+          id: servico.id,
+          nome: servico.nome,
+          preco: Number(
+            servico?.promocao_ativa && servico?.preco_promocional && Number(servico.preco_promocional) > 0
+              ? servico.preco_promocional
+              : servico?.preco_venda_varejo || 0
+          )
+        })),
+        erro: `Temos ${servicosEncontrados.length} opções${sufixoTermo}:\n${linhasOpcoes.join("\n")}\nQual delas você prefere agendar?`
       };
     }
 

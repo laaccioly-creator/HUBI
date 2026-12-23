@@ -36,15 +36,16 @@ export interface ResultadoReproducaoGeminiTts {
   erro?: string;
 }
 
-// Modelos isolados exclusivos para saída AUDIO (nunca misturar com modelos de texto)
+// Referência de contingência (a seleção real de TTS é feita dinamicamente no servidor via _shared/geminiModelSelector.ts)
 export const MODELOS_GEMINI_TTS_ISOLADOS = [
   'gemini-2.5-flash-preview-tts',
   'gemini-2.5-pro-preview-tts'
 ] as const;
 
-// Orçamentos curtos de latência para evitar esperas de 15–22s (meta <= 8s no primário)
+// Orçamentos alinhados ao failover dinâmico da Edge Function gemini-proxy (8s primário / 17s global)
 export const TIMEOUT_TTS_PRIMARIO_MS = 8000;
 export const TIMEOUT_TTS_FALLBACK_MS = 6000;
+const TIMEOUT_TTS_DINAMICO_MS = 17500;
 
 // Cache em memória: chave (voice + texto sanitizado) -> Blob URL
 const cacheAudioUrls = new Map<string, string>();
@@ -386,10 +387,8 @@ const requisitarAudioGeminiViaProxy = async (
   voiceName: string,
   lojaId: string | undefined,
   apiKey: string | undefined,
-  signal: AbortSignal,
-  modelOverride?: string
+  signal: AbortSignal
 ): Promise<{ base64Data: string; mimeType: string; modeloUsado?: string } | null> => {
-  const modeloSolicitado = modelOverride || MODELOS_GEMINI_TTS_ISOLADOS[0];
   let token = '';
   try {
     const { data } = await supabase.auth.getSession();
@@ -410,7 +409,7 @@ const requisitarAudioGeminiViaProxy = async (
     body: JSON.stringify({
       loja_id: lojaId || undefined,
       apiKey: apiKey || undefined,
-      model: modeloSolicitado,
+      // Não fixa `model`: permite que gemini-proxy selecione dinamicamente o modelo TTS mais atual e rápido
       perfil: 'tts',
       acao: 'tts',
       formatoAudio: 'mp3',
@@ -443,11 +442,16 @@ const requisitarAudioGeminiViaProxy = async (
 
   const base64Data = String(audioPart.inlineData.data);
   const mimeType = String(audioPart.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000');
+  const modeloEfetivo = data?._meta?.modeloUsado
+    ? String(data._meta.modeloUsado)
+    : data?.modeloUsado
+      ? String(data.modeloUsado)
+      : 'dinamico';
 
   console.info('[GeminiTTS ⏱️]', {
     ttsMs: Date.now() - tTts0,
     voiceName: voiceName || 'Aoede',
-    modelo: data?._meta?.modeloUsado || data?.modeloUsado || modeloSolicitado,
+    modelo: modeloEfetivo,
     mimeType,
     b64Chars: base64Data.length,
     charsTexto: texto.length
@@ -456,11 +460,7 @@ const requisitarAudioGeminiViaProxy = async (
   return {
     base64Data,
     mimeType,
-    modeloUsado: data?._meta?.modeloUsado
-      ? String(data._meta.modeloUsado)
-      : data?.modeloUsado
-        ? String(data.modeloUsado)
-        : modeloSolicitado
+    modeloUsado: modeloEfetivo
   };
 };
 
@@ -483,7 +483,6 @@ const executarTentativaTtsComTimeout = async (
   voiceName: string,
   lojaId: string | undefined,
   apiKey: string | undefined,
-  modelo: string,
   timeoutMs: number,
   externalSignal?: AbortSignal
 ): Promise<{
@@ -523,8 +522,7 @@ const executarTentativaTtsComTimeout = async (
       voiceName,
       lojaId,
       apiKey,
-      controller.signal,
-      modelo
+      controller.signal
     );
     if (!resAudio) {
       return {
@@ -547,13 +545,13 @@ const executarTentativaTtsComTimeout = async (
       return {
         ok: false,
         timeoutExpirado: true,
-        erro: `Timeout de ${timeoutMs}ms no modelo ${modelo}.`,
+        erro: `Timeout de ${timeoutMs}ms ao aguardar síntese TTS dinâmica.`,
         duracaoMs: Date.now() - t0
       };
     }
     return {
       ok: false,
-      erro: err?.message || `Falha no modelo ${modelo}.`,
+      erro: err?.message || 'Falha na síntese de áudio TTS.',
       duracaoMs: Date.now() - t0
     };
   } finally {
@@ -567,8 +565,8 @@ const executarTentativaTtsComTimeout = async (
 };
 
 /**
- * Sintetiza áudio TTS via `gemini-proxy` SEM autoplay, com timeout curto no modelo primário (8s)
- * e fallback rápido no modelo secundário (6s). Ideal para exibir mini player no chat.
+ * Sintetiza áudio TTS via `gemini-proxy` SEM autoplay, delegando a escolha do modelo
+ * (e failover rápido de 8s no primário) ao seletor dinâmico `_shared/geminiModelSelector.ts`.
  */
 export const sintetizarAudioGeminiTTS = async (
   texto: string,
@@ -590,7 +588,7 @@ export const sintetizarAudioGeminiTTS = async (
       sucesso: true,
       blobUrl: urlCacheada,
       autoplayBloqueado: false,
-      modeloUsado: MODELOS_GEMINI_TTS_ISOLADOS[0],
+      modeloUsado: 'cache',
       duracaoMs: Date.now() - tTotal0
     };
   }
@@ -600,62 +598,42 @@ export const sintetizarAudioGeminiTTS = async (
     apiKeyFallback = (await obterOuBuscarGeminiApiKey(config.loja)) || '';
   }
 
-  const tentativas: Array<{ modelo: string; timeoutMs: number }> = [
-    { modelo: MODELOS_GEMINI_TTS_ISOLADOS[0], timeoutMs: TIMEOUT_TTS_PRIMARIO_MS },
-    ...(MODELOS_GEMINI_TTS_ISOLADOS[1]
-      ? [{ modelo: MODELOS_GEMINI_TTS_ISOLADOS[1], timeoutMs: TIMEOUT_TTS_FALLBACK_MS }]
-      : [])
-  ];
+  const tentativa = await executarTentativaTtsComTimeout(
+    textoFalado,
+    voiceName,
+    lojaId,
+    apiKeyFallback || undefined,
+    TIMEOUT_TTS_DINAMICO_MS,
+    config?.signal
+  );
 
-  let ultimoErro = 'Falha desconhecida ao gerar áudio TTS.';
-
-  for (let i = 0; i < tentativas.length; i++) {
-    const { modelo, timeoutMs } = tentativas[i];
-    const tentativa = await executarTentativaTtsComTimeout(
-      textoFalado,
-      voiceName,
-      lojaId,
-      apiKeyFallback || undefined,
-      modelo,
-      timeoutMs,
-      config?.signal
-    );
-
-    if (tentativa.canceladoExterno) {
-      return {
-        sucesso: false,
-        cancelado: true,
-        erro: 'Síntese cancelada.',
-        duracaoMs: Date.now() - tTotal0
-      };
-    }
-
-    if (tentativa.ok && tentativa.resAudio) {
-      const blobUrl = base64AudioToBlobUrl(tentativa.resAudio.base64Data, tentativa.resAudio.mimeType);
-      salvarAudioEmCache(chaveCache, blobUrl);
-      return {
-        sucesso: true,
-        blobUrl,
-        autoplayBloqueado: false,
-        modeloUsado: tentativa.resAudio.modeloUsado || modelo,
-        duracaoMs: Date.now() - tTotal0
-      };
-    }
-
-    ultimoErro = tentativa.erro || ultimoErro;
-    const temFallback = i < tentativas.length - 1;
-    console.warn(
-      temFallback
-        ? '[GeminiTTS] Tentativa primária falhou/expirou; acionando fallback rápido:'
-        : '[GeminiTTS] Síntese de áudio falhou após tentativas:',
-      {
-        modelo,
-        timeoutExpirado: Boolean(tentativa.timeoutExpirado),
-        duracaoMs: tentativa.duracaoMs,
-        motivo: ultimoErro
-      }
-    );
+  if (tentativa.canceladoExterno) {
+    return {
+      sucesso: false,
+      cancelado: true,
+      erro: 'Síntese cancelada.',
+      duracaoMs: Date.now() - tTotal0
+    };
   }
+
+  if (tentativa.ok && tentativa.resAudio) {
+    const blobUrl = base64AudioToBlobUrl(tentativa.resAudio.base64Data, tentativa.resAudio.mimeType);
+    salvarAudioEmCache(chaveCache, blobUrl);
+    return {
+      sucesso: true,
+      blobUrl,
+      autoplayBloqueado: false,
+      modeloUsado: tentativa.resAudio.modeloUsado || 'dinamico',
+      duracaoMs: Date.now() - tTotal0
+    };
+  }
+
+  const ultimoErro = tentativa.erro || 'Falha desconhecida ao gerar áudio TTS.';
+  console.warn('[GeminiTTS] Síntese dinâmica de áudio falhou:', {
+    timeoutExpirado: Boolean(tentativa.timeoutExpirado),
+    duracaoMs: tentativa.duracaoMs,
+    motivo: ultimoErro
+  });
 
   return {
     sucesso: false,

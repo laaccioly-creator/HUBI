@@ -24,16 +24,14 @@ const modelosIndisponiveis404 = new Set<string>([
   'gemini-1.5-flash-8b'
 ]);
 
+// Contingência alinhada ao seletor dinâmico do servidor (_shared/geminiModelSelector.ts).
+// Usada apenas caso a descoberta via `gemini-proxy` (`acao: 'listar_modelos'`) esteja indisponível.
 export const MODELOS_CONTINGENCIA_POR_PERFIL: Record<PerfilModeloGemini, string[]> = {
   principal: [
-    'gemini-3.8-flash',
-    'gemini-3.5-flash-lite',
     'gemini-2.5-flash',
     'gemini-2.5-flash-lite'
   ],
   economico: [
-    'gemini-3.5-flash-lite',
-    'gemini-3.8-flash',
     'gemini-2.5-flash-lite',
     'gemini-2.5-flash'
   ]

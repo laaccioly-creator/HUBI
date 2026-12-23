@@ -399,13 +399,45 @@ const EXPANSAO_TERMOS_SERVICO: Record<string, string[]> = {
   rosto: ['limpeza', 'pele', 'design', 'maquiagem', 'facial']
 };
 
+const criarMapaCategorias = (categorias: Categoria[] = []): Map<string, string> => {
+  const mapa = new Map<string, string>();
+  for (const cat of categorias || []) {
+    if (cat?.id && cat?.nome) {
+      mapa.set(String(cat.id), String(cat.nome));
+    }
+  }
+  return mapa;
+};
+
+const obterTrilhaCategoriaItem = (
+  item: Produto,
+  mapaCategorias: Map<string, string>
+): { cat: string; sub: string; subSub: string; combinado: string } => {
+  const cat = normalizarTexto(
+    (item.categoria_id && mapaCategorias.get(String(item.categoria_id))) || item.categoria?.nome || ''
+  );
+  const sub = normalizarTexto(
+    (item.subcategoria_id && mapaCategorias.get(String(item.subcategoria_id))) || ''
+  );
+  const subSub = normalizarTexto(
+    (item.sub_subcategoria_id && mapaCategorias.get(String(item.sub_subcategoria_id))) || ''
+  );
+  return {
+    cat,
+    sub,
+    subSub,
+    combinado: [cat, sub, subSub].filter(Boolean).join(' ')
+  };
+};
+
 /**
  * Detecta se a mensagem do cliente expressa intenção de agendar, consultar serviços ou horários.
  */
 export const detectarIntencaoAgendamentoOuServico = (
   texto: string,
   produtos: Produto[],
-  trabalhaComAgenda: boolean = false
+  trabalhaComAgenda: boolean = false,
+  categorias: Categoria[] = []
 ): boolean => {
   const norm = normalizarTexto(texto || '');
   if (!norm) return false;
@@ -426,26 +458,30 @@ export const detectarIntencaoAgendamentoOuServico = (
   if (!possuiServicos) return false;
 
   if (
-    /\b(corte|corte\s+de\s+cabelo|cortar\s+o?\s*cabelo|fazer\s+(?:a\s+)?(?:unha|unhas|sobrancelha|barba|escova|progressiva|hidratacao|coloracao|luzes|mechas|limpeza\s+de\s+pele|maquiagem|depilacao))\b/.test(
+    /\b(corte|corte\s+de\s+cabelo|cortar\s+o?\s*cabelo|depilac|fazer\s+(?:a\s+)?(?:unha|unhas|sobrancelha|barba|escova|progressiva|hidratacao|coloracao|luzes|mechas|limpeza\s+de\s+pele|maquiagem|depilacao))\b/.test(
       norm
     )
   ) {
     return true;
   }
 
+  const mapaCats = criarMapaCategorias(categorias);
+  const tokensNorm = new Set(norm.split(/[\s,.;:!?\-+()\/]+/).filter((w) => w.length >= 4 && !STOPWORDS_AGENDAMENTO.has(w)));
   const temSinalHorario = /\b(hoje|amanha|agora|horario|horarios|vaga|vagas|disponivel|disponiveis|livre|livres|proximo|mais\s+cedo)\b/.test(
     norm
   );
-  if (temSinalHorario) {
-    const tokensNorm = new Set(norm.split(/[\s,.;:!?\-+()\/]+/).filter((w) => w.length >= 4));
-    const mencionaNomeServico = (produtos || []).some((p) => {
-      if (p.ativo === false || String(p.tipo_item || '').toLowerCase() !== 'servico') return false;
+  if (tokensNorm.size > 0) {
+    const mencionaCategoriaOuNomeServico = (produtos || []).some((p) => {
+      if (p.ativo === false || p.exibir_catalogo === false || p.exclusivo_combo === true) return false;
+      if (String(p.tipo_item || '').toLowerCase() !== 'servico') return false;
+      const trilha = obterTrilhaCategoriaItem(p, mapaCats);
       const nomeNormSrv = normalizarTexto(p.nome || '');
-      return nomeNormSrv
+      const textoAlvo = temSinalHorario ? `${nomeNormSrv} ${trilha.combinado}` : trilha.combinado;
+      return textoAlvo
         .split(/[\s,.;:!?\-+()\/]+/)
         .some((tok) => tok.length >= 4 && tokensNorm.has(tok));
     });
-    if (mencionaNomeServico) {
+    if (mencionaCategoriaOuNomeServico) {
       return true;
     }
   }
@@ -454,13 +490,19 @@ export const detectarIntencaoAgendamentoOuServico = (
 };
 
 /**
- * Busca serviços reais compatíveis com a intenção natural do cliente (ex.: "Eu queria marcar um corte de cabelo."),
- * sem exigir correspondência literal da frase inteira.
+ * Busca TODOS os serviços ativos e visíveis compatíveis com a intenção/termo do cliente,
+ * pesquisando em:
+ *   1. nome do serviço,
+ *   2. categoria (categoria_id / categoria.nome),
+ *   3. subcategoria (subcategoria_id),
+ *   4. sub-subcategoria/grupo (sub_subcategoria_id).
+ * Não descarta opções de categoria/subcategoria quando outro item também bate pelo nome.
  */
 export const buscarServicosCompativeisPorIntencao = (
   pergunta: string,
   produtos: Produto[],
-  limite: number = 6
+  limite: number = 6,
+  categorias: Categoria[] = []
 ): Produto[] => {
   const servicosAtivos = (produtos || []).filter(
     (p) =>
@@ -481,6 +523,17 @@ export const buscarServicosCompativeisPorIntencao = (
     return [];
   }
 
+  // Se o cliente informou exatamente o nome completo de um serviço específico, retorna apenas ele
+  const fraseSemStopwords = tokensRaw.join(' ');
+  const matchNomeExato = servicosAtivos.find((serv) => {
+    const nServ = normalizarTexto(serv.nome || '');
+    return nServ.length >= 4 && (norm === nServ || (fraseSemStopwords.length >= 4 && fraseSemStopwords === nServ));
+  });
+  if (matchNomeExato) {
+    return [matchNomeExato];
+  }
+
+  const mapaCategorias = criarMapaCategorias(categorias);
   const tokensPrincipais = new Set<string>();
   const tokensSecundarios = new Set<string>();
 
@@ -496,30 +549,47 @@ export const buscarServicosCompativeisPorIntencao = (
     }
   }
 
+  const escaparRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
   const pontuados = servicosAtivos.map((serv) => {
     const nomeNorm = normalizarTexto(serv.nome || '');
-    const catNorm = normalizarTexto(serv.categoria?.nome || '');
+    const trilha = obterTrilhaCategoriaItem(serv, mapaCategorias);
     const descNorm = normalizarTexto(serv.descricao || '');
     const palavrasNome = nomeNorm.split(/[\s,.;:!?\-+()\/]+/).filter(Boolean);
     const palavrasNomeSing = palavrasNome.map(singularizarPalavra);
+    const palavrasCat = trilha.combinado.split(/[\s,.;:!?\-+()\/]+/).filter(Boolean);
+    const palavrasCatSing = palavrasCat.map(singularizarPalavra);
 
     let score = 0;
-    let matchPrincipalNome = false;
+    let matchPrincipal = false;
 
     for (const token of tokensPrincipais) {
-      const regexPalavraInteira = new RegExp(`\\b${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
-      if (palavrasNome.includes(token) || palavrasNomeSing.includes(token)) {
+      const regexPalavraInteira = new RegExp(`\\b${escaparRx(token)}\\b`);
+      const bateNomeExato = palavrasNome.includes(token) || palavrasNomeSing.includes(token);
+      const bateNomeSub = token.length >= 4 && regexPalavraInteira.test(nomeNorm);
+      const bateCatExato = palavrasCat.includes(token) || palavrasCatSing.includes(token);
+      const bateCatSub = token.length >= 4 && regexPalavraInteira.test(trilha.combinado);
+
+      if (bateNomeExato) {
         score += 65;
-        matchPrincipalNome = true;
+        matchPrincipal = true;
         if (palavrasNomeSing[0] === token) {
-          score += 25;
+          score += 20;
         }
-      } else if (token.length >= 4 && regexPalavraInteira.test(nomeNorm)) {
+      } else if (bateNomeSub) {
+        score += 40;
+        matchPrincipal = true;
+      }
+
+      if (bateCatExato) {
+        score += 55;
+        matchPrincipal = true;
+      } else if (bateCatSub) {
         score += 35;
-        matchPrincipalNome = true;
-      } else if (token.length >= 4 && regexPalavraInteira.test(catNorm)) {
-        score += 20;
-      } else if (token.length >= 4 && regexPalavraInteira.test(descNorm)) {
+        matchPrincipal = true;
+      }
+
+      if (!bateNomeExato && !bateNomeSub && !bateCatExato && !bateCatSub && token.length >= 4 && regexPalavraInteira.test(descNorm)) {
         score += 8;
       }
     }
@@ -528,22 +598,25 @@ export const buscarServicosCompativeisPorIntencao = (
       if (tokensPrincipais.has(tokenSec)) continue;
       if (palavrasNome.includes(tokenSec) || palavrasNomeSing.includes(tokenSec)) {
         score += 18;
-      } else if (tokenSec.length >= 4 && (nomeNorm.includes(tokenSec) || catNorm.includes(tokenSec))) {
+      } else if (palavrasCat.includes(tokenSec) || palavrasCatSing.includes(tokenSec)) {
+        score += 16;
+      } else if (tokenSec.length >= 4 && (nomeNorm.includes(tokenSec) || trilha.combinado.includes(tokenSec))) {
         score += 10;
       }
     }
 
-    return { serv, score, matchPrincipalNome };
+    return { serv, score, matchPrincipal };
   });
 
   const pontuadosPositivos = pontuados
     .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score);
+    .sort((a, b) => b.score - a.score || (a.serv.nome || '').localeCompare(b.serv.nome || '', 'pt-BR'));
 
-  const temMatchPrincipal = pontuadosPositivos.some((x) => x.matchPrincipalNome);
-  const ordenados = (temMatchPrincipal
-    ? pontuadosPositivos.filter((x) => x.matchPrincipalNome)
-    : pontuadosPositivos
+  // Preserva TODOS os itens que deram match principal em nome, categoria, subcategoria OU sub-subcategoria
+  const ordenados = (
+    pontuadosPositivos.some((x) => x.matchPrincipal)
+      ? pontuadosPositivos.filter((x) => x.matchPrincipal)
+      : pontuadosPositivos
   ).map((x) => x.serv);
 
   if (ordenados.length > 0) {
@@ -2204,7 +2277,22 @@ export const responderPerguntaClienteCatalogo = async (
       }
 
       if (melhorProd) {
-        produtoAlvo = melhorProd;
+        // Não travar em 1 único serviço quando o termo também corresponder a 2+ serviços
+        // por nome, categoria, subcategoria ou sub-subcategoria (ex.: "depilação").
+        const ehServicoMelhor = String(melhorProd.tipo_item || '').toLowerCase() === 'servico';
+        if (ehServicoMelhor) {
+          const todosServicosTermo = buscarServicosCompativeisPorIntencao(
+            perguntaCorrigida,
+            produtos,
+            20,
+            categorias
+          );
+          if (todosServicosTermo.length <= 1) {
+            produtoAlvo = melhorProd;
+          }
+        } else {
+          produtoAlvo = melhorProd;
+        }
       }
     }
   }
@@ -2249,7 +2337,8 @@ export const responderPerguntaClienteCatalogo = async (
   const ehIntencaoAgendamentoServico = detectarIntencaoAgendamentoOuServico(
     perguntaCorrigida,
     produtos,
-    Boolean(loja?.trabalha_com_agenda)
+    Boolean(loja?.trabalha_com_agenda),
+    categorias
   );
 
   // 2. VITRINE ASSISTIDA: SOMENTE QUANDO HÁ COMANDO EXPLÍCITO DE ADICIONAR ITEM EXISTENTE NA SACOLA
@@ -2924,8 +3013,55 @@ export const responderPerguntaClienteCatalogo = async (
 
   // 7. BUSCA PRELIMINAR DE SERVIÇOS E PRODUTOS RECOMENDADOS (Sem trazer serviços aleatórios em continuações)
   const servicosCompativeisRaw = ehIntencaoAgendamentoServico
-    ? buscarServicosCompativeisPorIntencao(perguntaCorrigida, produtos, limiteLista)
+    ? buscarServicosCompativeisPorIntencao(perguntaCorrigida, produtos, 20, categorias)
     : [];
+
+  // Regra quando houver 2+ serviços correspondentes (nome, categoria, subcategoria ou sub-subcategoria):
+  // NÃO consultar horários nem escolher um arbitrariamente — listar todas as opções com nome e valor + cards Agendar.
+  if (
+    !produtoAlvo &&
+    servicosCompativeisRaw.length >= 2 &&
+    !detectarPerguntaComoAgendar(pNorm) &&
+    !detectarPerguntaEquipeProfissionais(pNorm)
+  ) {
+    const tokensTermo = pNorm
+      .split(/[\s,.;:!?\-+()\/]+/)
+      .filter((w) => w.length >= 3 && !STOPWORDS_AGENDAMENTO.has(w) && !/^\d+$/.test(w));
+    const mapaCatsLocal = criarMapaCategorias(categorias);
+    let rotuloGrupo = tokensTermo.join(' ').trim();
+
+    // Se algum nome de categoria/subcategoria/sub-subcategoria bater com o termo, usa o nome oficial em minúsculo
+    const nomesCatsUnicos = new Set<string>();
+    for (const s of servicosCompativeisRaw) {
+      for (const cid of [s.categoria_id, s.subcategoria_id, s.sub_subcategoria_id]) {
+        const nomeCat = cid ? mapaCatsLocal.get(String(cid)) : undefined;
+        if (nomeCat) nomesCatsUnicos.add(nomeCat.trim());
+      }
+    }
+    for (const nomeCat of nomesCatsUnicos) {
+      const catNorm = normalizarTexto(nomeCat);
+      if (tokensTermo.some((tok) => catNorm.includes(tok) || catNorm.includes(singularizarPalavra(tok)))) {
+        rotuloGrupo = nomeCat.toLowerCase();
+        break;
+      }
+    }
+
+    const linhasOpcoes = servicosCompativeisRaw.map((srv, idx) => {
+      const precoSrv = Number(
+        srv.promocao_ativa && srv.preco_promocional && Number(srv.preco_promocional) > 0
+          ? srv.preco_promocional
+          : srv.preco_venda_varejo || 0
+      );
+      const precoFmt = precoSrv.toFixed(2).replace('.', ',');
+      return `${idx + 1}. **${srv.nome}** — R$ ${precoFmt}`;
+    });
+
+    const sufixoGrupo = rotuloGrupo ? ` de ${rotuloGrupo}` : '';
+    return {
+      texto: `Temos **${servicosCompativeisRaw.length} opções${sufixoGrupo}**:\n\n${linhasOpcoes.join('\n')}\n\nQual delas você prefere agendar?`,
+      produtosSugeridos: servicosCompativeisRaw
+    };
+  }
   const ehContinuacaoSemNovoServico =
     !produtoAlvo &&
     servicosCompativeisRaw.length === 0 &&
