@@ -554,6 +554,39 @@ const obterServicosEmFocoDoHistorico = (
   return [];
 };
 
+const deveOcultarCardsNaResposta = (
+  textoLimpo: string,
+  ehEtapaSemOpcoes: boolean
+): boolean => {
+  const tNorm = normalizarTexto(textoLimpo || '');
+  if (!tNorm) return ehEtapaSemOpcoes;
+
+  const listandoOpcoesNumeradas =
+    /(?:^|\n)\s*1\.\s+/.test(textoLimpo) && /(?:^|\n)\s*2\.\s+/.test(textoLimpo);
+  if (listandoOpcoesNumeradas) {
+    return false;
+  }
+
+  if (ehEtapaSemOpcoes) {
+    return true;
+  }
+
+  const ehPerguntaDataProfissionalOuHorario =
+    /\b(para\s+qual\s+dia|qual\s+dia|que\s+dia|qual\s+horario|que\s+horario|qual\s+profissional|preferencia\s+por\s+algum|temos\s+vagas?\s+(?:com|para)|vagas?\s+disponiveis?\s+(?:com|para|amanha|hoje))\b/.test(
+      tNorm
+    );
+  const ehPerguntaAdicaoOuConfirmacao =
+    /\b(mais\s+algum\s+(?:servico|produto|item)|incluir\s+(?:mais\s+)?algum|agendar\s+mais\s+algum|deseja\s+(?:incluir|adicionar|agendar)\s+mais|posso\s+confirmar|ja\s+posso\s+confirmar|deseja\s+confirmar|pode\s+confirmar|antes\s+de\s+(?:eu\s+)?confirmar)\b/.test(
+      tNorm
+    );
+  const ehConfirmacaoConcluida =
+    /\b(agendamento\s+confirmado|horario\s+confirmado|esta\s+confirmado|marcado\s+com\s+sucesso|agendado\s+com\s+sucesso|reserva\s+confirmada)\b/.test(
+      tNorm
+    );
+
+  return ehPerguntaDataProfissionalOuHorario || ehPerguntaAdicaoOuConfirmacao || ehConfirmacaoConcluida;
+};
+
 /**
  * Casa estritamente um termo falado pelo cliente contra os nomes dos produtos da loja ativa (produtos.nome).
  * Retorna null se não encontrar correspondência segura (evitando adicionar produto errado).
@@ -1678,9 +1711,8 @@ export const responderPerguntaClienteCatalogo = async (
   const ehContinuacaoSemNovoServico =
     !produtoAlvo &&
     servicosCompativeisRaw.length === 0 &&
-    (ehIntencaoAgendamentoServico ||
-      estavaEmAgendamentoHistorico) &&
-    /\b(hoje|amanha|agora|depois|segunda|terca|quarta|quinta|sexta|sabado|domingo|manha|tarde|noite|\d{1,2}(?::\d{2}|h)|preferencia|tanto\s+faz|qualquer|pode\s+ser|com\s+(?:a|o)\s+[a-z]|nao\s+tenho|sem\s+preferencia)\b/.test(
+    (ehIntencaoAgendamentoServico || estavaEmAgendamentoHistorico) &&
+    /\b(hoje|amanha|agora|depois|segunda|terca|quarta|quinta|sexta|sabado|domingo|manha|tarde|noite|\d{1,2}(?::\d{2}|h)|preferencia|tanto\s+faz|qualquer|pode\s+ser|com\s+(?:a|o)\s+[a-z]|nao\s+tenho|sem\s+preferencia|nao|so\s+isso|pode\s+confirmar|confirma|confirmar|sim|fechado|apenas\s+esse|apenas\s+isso|pode\s+fechar)\b/.test(
       pNorm
     );
   const servicosDoHistorico =
@@ -1880,7 +1912,7 @@ INSTRUÇÃO CRÍTICA PARA RESPOSTA SOBRE ESTE SERVIÇO:
 - NÃO encerre com "Toque no botão abaixo para Agendar" — conduza a conversa naturalmente como no WhatsApp:
   * Se o cliente ainda NÃO informou o dia desejado, pergunte diretamente: "Para qual dia você gostaria de marcar?" (sem despejar preço/duração se ele não perguntou).
   * Se o cliente informou o dia ou pediu disponibilidade, informe exatamente as vagas e profissionais reais acima ("${textoDisponibilidade}") e pergunte: "Você tem preferência por alguma profissional e qual horário gostaria?"
-- OBRIGATÓRIO: Na última linha isolada adicione: [PRODUTOS_RECOMENDADOS: ${produtoAlvo.id}]
+- NÃO inclua [PRODUTOS_RECOMENDADOS: ...] ao perguntar data, profissional, horário, adição de novos itens ou ao confirmar o agendamento.
 `;
         } else {
           const estoqueAlvoTexto =
@@ -1974,9 +2006,10 @@ TOM E CONDUÇÃO (PADRÃO WHATSAPP):
 - Serviço genérico (ex.: "marcar um corte"): liste apenas os nomes sem preço/duração e pergunte diretamente: "Qual deles você gostaria de marcar?"
 - Serviço escolhido sem dia (ex.: "Corte feminino", "Corte masculino"): NÃO diga "Toque no botão abaixo para Agendar". Pergunte diretamente: "Para qual dia você gostaria de marcar?"
 - Dia informado ou disponibilidade pedida: use APENAS os dados reais de AGENDA REAL / SERVIÇO (ex.: "Para amanhã, quarta-feira, dia 23, temos vagas com Martinha, Netinha e Nira. Você tem preferência por alguma delas e qual horário gostaria?").
-- Horário informado no agendamento (ex.: "Às 9:00."): confirme os dados reunidos no histórico (serviço, dia, profissional se informado e horário) e pergunte claramente se pode confirmar o agendamento — nunca responda com horário de funcionamento da loja nem diga que já concluiu antes da confirmação.
+- Horário informado no agendamento (ex.: "Às 9:00."): resuma serviço, dia, profissional (ou "sem preferência") e horário, e ANTES de confirmar pergunte exatamente no estilo WhatsApp: "Deseja agendar mais algum serviço ou incluir algum produto antes de confirmar?"
+- Se o cliente responder que não ("não", "só isso", "pode confirmar") após essa pergunta de adição, confirme o agendamento de forma clara e direta (serviço, dia, profissional e horário).
 - NUNCA invente itens, preços, profissionais ou horários fora dos dados acima.
-- Se listar itens reais (até ${limiteLista}), termine com nova linha isolada: [PRODUTOS_RECOMENDADOS: id1, id2]
+- Emita [PRODUTOS_RECOMENDADOS: id1, id2] (até ${limiteLista}) SOMENTE quando estiver listando opções para o cliente escolher ou em uma nova busca. NÃO emita essa tag ao perguntar data/profissional/horário, ao perguntar sobre adicionar mais itens ou ao confirmar.
 
 Cliente: "${perguntaCorrigida}"`;
 
@@ -2015,14 +2048,20 @@ Cliente: "${perguntaCorrigida}"`;
           produtoAlvo ? [produtoAlvo] : []
         );
 
-        const sugeridosFinais =
-          prodsSincronizados.length > 0
+        const ehEtapaAgendamentoSemOpcoes =
+          ehContinuacaoSemNovoServico ||
+          Boolean(produtoAlvo && String(produtoAlvo.tipo_item || '').toLowerCase() === 'servico');
+        const ocultarCards = deveOcultarCardsNaResposta(textoLimpo, ehEtapaAgendamentoSemOpcoes);
+
+        const sugeridosFinais = ocultarCards
+          ? []
+          : prodsSincronizados.length > 0
             ? prodsSincronizados.slice(0, limiteLista)
             : servicosCompativeis.length > 0
               ? servicosCompativeis.slice(0, limiteLista)
               : produtoAlvo
                 ? [produtoAlvo]
-                : undefined;
+                : [];
 
         return {
           texto: textoLimpo,
