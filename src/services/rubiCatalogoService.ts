@@ -47,6 +47,7 @@ export type EtapaAgendamentoTerceiro =
   | 'aguardando_se_tem_cadastro'
   | 'aguardando_nome_pesquisa'
   | 'aguardando_nome_novo'
+  | 'aguardando_confirmacao_grafia_ou_telefone'
   | 'aguardando_confirmacao_unico'
   | 'aguardando_escolha_homonimo'
   | 'resolvido';
@@ -135,6 +136,17 @@ export const normalizarTexto = (str: string): string => {
     .replace(/[\u0300-\u036f]/g, '')
     .toLowerCase()
     .trim();
+};
+
+const normalizarTextoLimpo = (str: string): string => {
+  return normalizarTexto(str || '')
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
+const compactarTextoComparacao = (str: string): string => {
+  return normalizarTexto(str || '').replace(/[^\p{L}\p{N}]+/gu, '');
 };
 
 export const singularizarPalavra = (palavra: string): string => {
@@ -677,23 +689,52 @@ export const buscarServicosCompativeisPorIntencao = (
 
   if (servicosAtivos.length === 0) return [];
 
-  const norm = normalizarTexto(pergunta || '');
+  const norm = normalizarTextoLimpo(pergunta || '');
+  const compactoPergunta = compactarTextoComparacao(pergunta || '');
   const tokensRaw = norm
-    .split(/[\s,.;:!?\-+()\/]+/)
+    .split(' ')
     .filter((w) => w.length >= 3 && !STOPWORDS_AGENDAMENTO.has(w) && !/^\d+$/.test(w));
 
   if (tokensRaw.length === 0) {
     return [];
   }
 
-  // Se o cliente informou exatamente o nome completo de um serviço específico, retorna apenas ele
+  // Se o cliente informou exatamente o nome completo de um serviço específico (inclusive com pontuação/espaços de voz), retorna apenas ele
   const fraseSemStopwords = tokensRaw.join(' ');
+  const compactoSemStopwords = tokensRaw.join('');
   const matchNomeExato = servicosAtivos.find((serv) => {
-    const nServ = normalizarTexto(serv.nome || '');
-    return nServ.length >= 4 && (norm === nServ || (fraseSemStopwords.length >= 4 && fraseSemStopwords === nServ));
+    const nServ = normalizarTextoLimpo(serv.nome || '');
+    const compactoServ = compactarTextoComparacao(serv.nome || '');
+    const compactoServCurto = compactarTextoComparacao(resumirNomeCurtoParaFala(serv.nome || ''));
+    return (
+      (nServ.length >= 4 && (norm === nServ || (fraseSemStopwords.length >= 4 && fraseSemStopwords === nServ))) ||
+      (compactoServ.length >= 4 && (compactoPergunta === compactoServ || (compactoSemStopwords.length >= 4 && compactoSemStopwords === compactoServ))) ||
+      (compactoServCurto.length >= 4 && (compactoPergunta === compactoServCurto || (compactoSemStopwords.length >= 4 && compactoSemStopwords === compactoServCurto)))
+    );
   });
   if (matchNomeExato) {
     return [matchNomeExato];
+  }
+
+  const matchesCompactosContidos = servicosAtivos
+    .map((serv) => {
+      const compCompleto = compactarTextoComparacao(serv.nome || '');
+      const compCurto = compactarTextoComparacao(resumirNomeCurtoParaFala(serv.nome || ''));
+      const melhorComp =
+        compCompleto.length >= 6 && (compactoPergunta.includes(compCompleto) || compactoSemStopwords.includes(compCompleto))
+          ? compCompleto
+          : compCurto.length >= 6 && (compactoPergunta.includes(compCurto) || compactoSemStopwords.includes(compCurto))
+            ? compCurto
+            : '';
+      return { serv, len: melhorComp.length };
+    })
+    .filter((x) => x.len > 0)
+    .sort((a, b) => b.len - a.len);
+  if (
+    matchesCompactosContidos.length === 1 ||
+    (matchesCompactosContidos.length > 1 && matchesCompactosContidos[0].len > matchesCompactosContidos[1].len)
+  ) {
+    return [matchesCompactosContidos[0].serv];
   }
 
   const mapaCategorias = criarMapaCategorias(categorias);
@@ -919,13 +960,57 @@ const resolverEscolhaDaListaAnterior = (
     }
   }
 
-  // 2. Por parte do nome ("a laser", "cera", "linha", "lip") — somente se corresponder a EXATAMENTE 1 item da lista anterior
-  const tokens = pNorm
-    .split(/[\s,.;:!?\-+()\/]+/)
+  // 2. Por parte do nome ou forma compactada ("a laser", "cera", "Foto, depilação.", "foto depilação") — somente se corresponder a EXATAMENTE 1 item da lista anterior
+  const pLimpo = normalizarTextoLimpo(pergunta || '');
+  const pCompacto = compactarTextoComparacao(pergunta || '');
+  const tokens = pLimpo
+    .split(' ')
     .filter((w) => w.length >= 3 && !STOPWORDS_AGENDAMENTO.has(w) && !/^\d+$/.test(w));
+  const tokensCompacto = tokens.join('');
+
+  // 2a. Match exato normalizado ou compactado (ex.: "Foto, depilação." -> "fotodepilacao")
+  const exatosCompactos = opcoesAnteriores.filter((srv) => {
+    const compCompleto = compactarTextoComparacao(srv.nome || '');
+    const compCurto = compactarTextoComparacao(resumirNomeCurtoParaFala(srv.nome || ''));
+    return (
+      (compCompleto.length >= 4 && (pCompacto === compCompleto || (tokensCompacto.length >= 4 && tokensCompacto === compCompleto))) ||
+      (compCurto.length >= 4 && (pCompacto === compCurto || (tokensCompacto.length >= 4 && tokensCompacto === compCurto)))
+    );
+  });
+  if (exatosCompactos.length === 1) {
+    return exatosCompactos[0];
+  }
+
+  // 2b. Nome completo/curto compactado contido na frase (ex.: "Quero foto, depilação amanhã")
+  const contidosCompactos = opcoesAnteriores
+    .map((srv) => {
+      const compCompleto = compactarTextoComparacao(srv.nome || '');
+      const compCurto = compactarTextoComparacao(resumirNomeCurtoParaFala(srv.nome || ''));
+      const len =
+        compCompleto.length >= 5 && (pCompacto.includes(compCompleto) || tokensCompacto.includes(compCompleto))
+          ? compCompleto.length
+          : compCurto.length >= 5 && (pCompacto.includes(compCurto) || tokensCompacto.includes(compCurto))
+            ? compCurto.length
+            : 0;
+      return { srv, len };
+    })
+    .filter((x) => x.len > 0)
+    .sort((a, b) => b.len - a.len);
+  if (
+    contidosCompactos.length === 1 ||
+    (contidosCompactos.length > 1 && contidosCompactos[0].len > contidosCompactos[1].len)
+  ) {
+    return contidosCompactos[0].srv;
+  }
+
+  // 2c. Match por tokens ou prefixo/trecho compactado (ex.: "a laser", "cera", "linha", "lip", "foto depilacao")
   if (tokens.length > 0) {
     const candidatos = opcoesAnteriores.filter((srv) => {
-      const nServ = normalizarTexto(srv.nome || '');
+      const nServ = normalizarTextoLimpo(srv.nome || '');
+      const compServ = compactarTextoComparacao(srv.nome || '');
+      if (tokensCompacto.length >= 5 && compServ.includes(tokensCompacto)) {
+        return true;
+      }
       return tokens.every((t) => {
         const sing = singularizarPalavra(t);
         return (
@@ -957,14 +1042,23 @@ const obterServicosEmFocoDoHistorico = (
   if (servicosAtivos.length === 0) return [];
 
   const encontrarServicosNoTexto = (texto: string): Produto[] => {
-    const tNorm = normalizarTexto(texto || '');
+    const tNorm = normalizarTextoLimpo(texto || '');
+    const tCompacto = compactarTextoComparacao(texto || '');
     if (!tNorm) return [];
     const encontrados: Produto[] = [];
     for (const srv of servicosAtivos) {
-      const nomeNorm = normalizarTexto(srv.nome || '');
-      if (nomeNorm.length < 4) continue;
-      const regex = new RegExp(`\\b${nomeNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
-      if (regex.test(tNorm)) {
+      const nomeNorm = normalizarTextoLimpo(srv.nome || '');
+      const nomeCompacto = compactarTextoComparacao(srv.nome || '');
+      const nomeCurtoCompacto = compactarTextoComparacao(resumirNomeCurtoParaFala(srv.nome || ''));
+      if (nomeNorm.length < 4 && nomeCompacto.length < 4) continue;
+      const regex = nomeNorm.length >= 4
+        ? new RegExp(`\\b${nomeNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`)
+        : null;
+      if (
+        (regex && regex.test(tNorm)) ||
+        (nomeCompacto.length >= 5 && tCompacto.includes(nomeCompacto)) ||
+        (nomeCurtoCompacto.length >= 5 && tCompacto.includes(nomeCurtoCompacto))
+      ) {
         encontrados.push(srv);
       }
     }
@@ -1702,6 +1796,97 @@ const detectarParentescoTerceiro = (
   return null;
 };
 
+const extrairNomeClienteAlvoParaAgendamento = (
+  texto: string,
+  produtos: Produto[]
+): string | null => {
+  const bruto = String(texto || '').trim();
+  if (!bruto) return null;
+
+  const rx = /\b(?:agendar|marcar|horario|horarios|vaga|vagas|atendimento|seria|quero\s+agendar|quero\s+marcar)\s+(?:para|pra|pro)\s+(?:a\s+|o\s+)?(.+)/i;
+  const match = bruto.match(rx);
+  if (!match || !match[1]) return null;
+
+  // Corta trechos de data, horário ou profissional ("com a Graça") que venham após o nome
+  let trecho = match[1]
+    .split(/\s+(?:hoje|amanh[ãa]|depois|segunda|ter[çc]a|quarta|quinta|sexta|s[áa]bado|domingo|no\s+dia|dia\s+\d|na\s+pr[óo]xima|no\s+pr[óo]ximo|[àa]s?\s+\d{1,2}|de\s+manh[ãa]|[àa]\s+tarde|[àa]\s+noite|com\s+(?:a|o)?\s*\p{L})/iu)[0]
+    .replace(/[.!?,;:]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (trecho.length < 3 || trecho.length > 60) return null;
+
+  const norm = normalizarTextoLimpo(trecho);
+  if (!norm || norm.length < 3) return null;
+
+  const tokensInvalidos = new Set([
+    'mim', 'eu', 'mesmo', 'mesma', 'minha', 'meu', 'voce', 'nos', 'conta',
+    'hoje', 'amanha', 'ontem', 'depois', 'agora', 'logo', 'semana', 'mes', 'dia',
+    'manha', 'tarde', 'noite', 'segunda', 'terca', 'quarta', 'quinta', 'sexta', 'sabado', 'domingo',
+    'janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro',
+    'confirmar', 'remarcar', 'cancelar', 'agendar', 'marcar', 'ver', 'saber', 'consultar',
+    'pagar', 'finalizar', 'fechar', 'comprar', 'retirar', 'entrega', 'retirada',
+    'atendimento', 'servico', 'servicos', 'horario', 'horarios', 'vaga', 'vagas', 'duvida', 'informacao',
+    'essa', 'esse', 'esta', 'este', 'outra', 'outro', 'pessoa', 'alguem', 'cliente',
+    'com', 'sem', 'qual', 'quais', 'que', 'uma', 'uns', 'umas', 'fazer', 'cortar', 'tirar'
+  ]);
+  const tokens = norm.split(' ').filter(Boolean);
+  if (tokens.length === 0 || tokens.length > 5) return null;
+  if (tokens.some((t) => tokensInvalidos.has(t) || /^\d+$/.test(t))) return null;
+
+  // Não confundir nome de serviço do catálogo com nome de pessoa
+  const trechoCompacto = compactarTextoComparacao(trecho);
+  const pareceServico = (produtos || []).some((p) => {
+    if (String(p.tipo_item || '').toLowerCase() !== 'servico') return false;
+    const nComp = compactarTextoComparacao(p.nome || '');
+    return nComp.length >= 4 && (nComp === trechoCompacto || nComp.includes(trechoCompacto) || trechoCompacto.includes(nComp));
+  });
+  if (pareceServico) return null;
+
+  return trecho;
+};
+
+const sanitizarClienteComoProfissionalNaResposta = (
+  texto: string,
+  nomesClientesProibidos: string[],
+  nomesProfissionaisValidos: string[]
+): string => {
+  if (!texto || nomesClientesProibidos.length === 0) return texto;
+  const profsNormSet = new Set<string>();
+  for (const np of nomesProfissionaisValidos) {
+    const n = normalizarTextoLimpo(np);
+    if (n) profsNormSet.add(n);
+    const prim = n.split(' ')[0];
+    if (prim && prim.length >= 3) profsNormSet.add(prim);
+  }
+
+  const substituto =
+    nomesProfissionaisValidos.length > 0
+      ? `com ${formatarListaEmProsaNatural(nomesProfissionaisValidos)}`
+      : 'com um de nossos profissionais';
+
+  let resultado = texto;
+  const padroesProibidos = new Set<string>();
+  for (const nome of nomesClientesProibidos) {
+    const limpo = String(nome || '').trim();
+    const norm = normalizarTextoLimpo(limpo);
+    if (!norm || profsNormSet.has(norm)) continue;
+    padroesProibidos.add(limpo);
+    const primeiro = limpo.split(/\s+/)[0];
+    const primeiroNorm = normalizarTextoLimpo(primeiro || '');
+    if (primeiro && primeiroNorm.length >= 3 && !profsNormSet.has(primeiroNorm)) {
+      padroesProibidos.add(primeiro);
+    }
+  }
+
+  const escapar = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const ordenados = Array.from(padroesProibidos).sort((a, b) => b.length - a.length);
+  for (const alvo of ordenados) {
+    const rx = new RegExp(`\\bcom\\s+(?:a\\s+|o\\s+)?\\*{0,2}${escapar(alvo)}\\*{0,2}\\b`, 'gi');
+    resultado = resultado.replace(rx, substituto);
+  }
+  return resultado;
+};
 const formatarRotuloCandidatoTerceiro = (cand: CandidatoClienteTerceiro): string => {
   if (cand.eh_pre_cadastro || !cand.telefone_exibicao) {
     return `**${cand.nome}** (pré-cadastro sem telefone confirmado)`;
@@ -1709,37 +1894,201 @@ const formatarRotuloCandidatoTerceiro = (cand: CandidatoClienteTerceiro): string
   return `**${cand.nome}** — ${cand.telefone_exibicao}`;
 };
 
+const chaveFoneticaNome = (str: string): string => {
+  let s = normalizarTextoLimpo(str || '');
+  if (!s) return '';
+  s = s
+    .replace(/ph/g, 'f')
+    .replace(/th/g, 't')
+    .replace(/ch/g, 'x')
+    .replace(/sh/g, 'x')
+    .replace(/qu/g, 'k')
+    .replace(/ck/g, 'k')
+    .replace(/sc([ei])/g, 's$1')
+    .replace(/xc([ei])/g, 's$1')
+    .replace(/c([ei])/g, 's$1')
+    .replace(/w/g, 'v')
+    .replace(/y/g, 'i')
+    .replace(/h/g, '')
+    .replace(/([a-z0-9])\1+/g, '$1');
+  return s.replace(/\s+/g, ' ').trim();
+};
+
+const simplificarTermoParaLike = (str: string): string => {
+  return normalizarTextoLimpo(str || '')
+    .replace(/y/g, 'i')
+    .replace(/ph/g, 'f')
+    .replace(/th/g, 't')
+    .replace(/([a-z0-9])\1+/g, '$1')
+    .replace(/\s+/g, ' ')
+    .trim();
+};
+
+const gerarBigramasNome = (str: string): Set<string> => {
+  const compacto = str.replace(/\s+/g, '');
+  const set = new Set<string>();
+  if (compacto.length < 2) {
+    if (compacto) set.add(compacto);
+    return set;
+  }
+  for (let i = 0; i < compacto.length - 1; i++) {
+    set.add(compacto.slice(i, i + 2));
+  }
+  return set;
+};
+
+const calcularSimilaridadeDiceNome = (a: string, b: string): number => {
+  const bgA = gerarBigramasNome(a);
+  const bgB = gerarBigramasNome(b);
+  if (bgA.size === 0 || bgB.size === 0) return 0;
+  let inter = 0;
+  for (const g of bgA) {
+    if (bgB.has(g)) inter++;
+  }
+  return (2 * inter) / (bgA.size + bgB.size);
+};
+
+const calcularPontuacaoSemelhancaNome = (nomeBusca: string, nomeBanco: string): number => {
+  const bLimpo = normalizarTextoLimpo(nomeBusca);
+  const nLimpo = normalizarTextoLimpo(nomeBanco);
+  if (!bLimpo || !nLimpo) return 0;
+  if (bLimpo === nLimpo) return 1;
+
+  const bFon = chaveFoneticaNome(nomeBusca);
+  const nFon = chaveFoneticaNome(nomeBanco);
+  if (bFon && nFon && bFon === nFon) return 0.97;
+
+  if (nLimpo.includes(bLimpo) || (bLimpo.length >= 4 && bLimpo.includes(nLimpo))) {
+    return 0.9;
+  }
+  if (bFon.length >= 4 && nFon.length >= 4 && (nFon.includes(bFon) || bFon.includes(nFon))) {
+    return 0.86;
+  }
+
+  const tokensBusca = bFon.split(' ').filter((t) => t.length >= 2);
+  const tokensBanco = nFon.split(' ').filter((t) => t.length >= 2);
+  if (tokensBusca.length === 0 || tokensBanco.length === 0) return 0;
+
+  let pontosToken = 0;
+  let primeiroBate = false;
+  for (let i = 0; i < tokensBusca.length; i++) {
+    const tb = tokensBusca[i];
+    let melhorToken = 0;
+    for (let j = 0; j < tokensBanco.length; j++) {
+      const tn = tokensBanco[j];
+      if (tb === tn) {
+        melhorToken = 1;
+      } else if (tb.length >= 2 && tn.startsWith(tb)) {
+        melhorToken = Math.max(melhorToken, 0.82);
+      } else if (tn.length >= 2 && tb.startsWith(tn)) {
+        melhorToken = Math.max(melhorToken, 0.78);
+      } else {
+        const diceTok = calcularSimilaridadeDiceNome(tb, tn);
+        if (diceTok >= 0.55) {
+          melhorToken = Math.max(melhorToken, diceTok);
+        }
+      }
+    }
+    if (i === 0 && melhorToken >= 0.72) primeiroBate = true;
+    pontosToken += melhorToken;
+  }
+
+  const mediaBusca = pontosToken / tokensBusca.length;
+  const diceGlobal = Math.max(
+    calcularSimilaridadeDiceNome(bLimpo, nLimpo),
+    calcularSimilaridadeDiceNome(bFon, nFon)
+  );
+
+  if (primeiroBate && tokensBusca.length >= 2 && pontosToken >= 1.5) {
+    return Math.max(0.72, Math.min(0.92, mediaBusca * 0.85 + diceGlobal * 0.15));
+  }
+  return Math.max(diceGlobal, mediaBusca >= 0.75 ? mediaBusca : 0);
+};
+
+const extrairTelefoneDigitosMensagem = (texto: string): string => {
+  const digitos = String(texto || '').replace(/\D/g, '');
+  if (digitos.length >= 10 && digitos.length <= 13) return digitos;
+  return '';
+};
+
 const buscarClientesPorNomeTerceiro = async (
   lojaId: string,
   nomeBusca: string,
   titularId?: string | null
 ): Promise<CandidatoClienteTerceiro[]> => {
-  const nomeLimpo = (nomeBusca || '').trim().replace(/\s+/g, ' ');
-  if (!lojaId || nomeLimpo.length < 3) return [];
+  const digitosBusca = extrairTelefoneDigitosMensagem(nomeBusca);
+  const nomeNorm = normalizarTextoLimpo(nomeBusca || '');
+  if (!lojaId || (nomeNorm.length < 3 && digitosBusca.length < 10)) return [];
 
   const ehUuidValido = (v?: string | null): v is string =>
     Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
 
-  const { data, error } = await supabase.rpc('rpc_buscar_clientes_por_nome_agendamento', {
-    p_loja_id: lojaId,
-    p_nome_busca: nomeLimpo,
-    p_cliente_titular_id: ehUuidValido(titularId) ? titularId : null,
-  });
+  const termosConsulta = new Set<string>();
+  if (digitosBusca.length >= 10) {
+    termosConsulta.add(digitosBusca);
+  } else {
+    termosConsulta.add(nomeNorm);
+    const nomeSimplificado = simplificarTermoParaLike(nomeBusca);
+    if (nomeSimplificado.length >= 3) termosConsulta.add(nomeSimplificado);
 
-  if (error) {
-    console.warn('[RubiCatalogo] Erro ao buscar cliente por nome:', error.message || error);
-    return [];
+    const tokens = nomeNorm.split(' ').filter((t) => t.length >= 3);
+    if (tokens.length > 0) {
+      const primeiroSimplificado = simplificarTermoParaLike(tokens[0]);
+      if (primeiroSimplificado.length >= 3) termosConsulta.add(primeiroSimplificado);
+      if (tokens[0].length >= 3) termosConsulta.add(tokens[0]);
+    }
   }
 
-  return Array.isArray(data)
-    ? data.map((row: any) => ({
+  const mapaEncontrados = new Map<string, { cand: CandidatoClienteTerceiro; score: number }>();
+
+  const executarConsultaRpc = async (termo: string) => {
+    const { data, error } = await supabase.rpc('rpc_buscar_clientes_por_nome_agendamento', {
+      p_loja_id: lojaId,
+      p_nome_busca: termo,
+      p_cliente_titular_id: ehUuidValido(titularId) ? titularId : null,
+    });
+
+    if (error) {
+      console.warn('[RubiCatalogo] Erro ao buscar cliente por nome:', error.message || error);
+      return;
+    }
+
+    if (!Array.isArray(data)) return;
+    for (const row of data as Array<Record<string, unknown>>) {
+      const cand: CandidatoClienteTerceiro = {
         id: String(row.id),
         nome: String(row.nome || '').trim(),
         telefone_exibicao: String(row.telefone_exibicao || '').trim(),
         eh_pre_cadastro: Boolean(row.eh_pre_cadastro),
         endereco_bate: Boolean(row.endereco_bate),
-      }))
-    : [];
+      };
+      const score =
+        digitosBusca.length >= 10
+          ? 1
+          : calcularPontuacaoSemelhancaNome(nomeBusca, cand.nome);
+      const anterior = mapaEncontrados.get(cand.id);
+      if (!anterior || score > anterior.score) {
+        mapaEncontrados.set(cand.id, { cand, score });
+      }
+    }
+  };
+
+  // Primeira tentativa: nome completo normalizado ou dígitos do telefone
+  const listaTermos = Array.from(termosConsulta);
+  await executarConsultaRpc(listaTermos[0]);
+
+  // Fallback aproximado/fonético: apenas se a consulta principal não retornou resultados
+  if (mapaEncontrados.size === 0 && listaTermos.length > 1) {
+    for (let i = 1; i < listaTermos.length; i++) {
+      await executarConsultaRpc(listaTermos[i]);
+      if (mapaEncontrados.size > 0) break;
+    }
+  }
+
+  return Array.from(mapaEncontrados.values())
+    .filter((x) => digitosBusca.length >= 10 || x.score >= 0.58)
+    .sort((a, b) => b.score - a.score || a.cand.nome.localeCompare(b.cand.nome, 'pt-BR'))
+    .map((x) => x.cand);
 };
 
 const criarPreCadastroTerceiro = async (params: {
@@ -1805,7 +2154,7 @@ const extrairNomePessoaResposta = (texto: string): string => {
   let limpo = (texto || '').trim();
   limpo = limpo
     .replace(/^(?:o\s+nome\s+(?:dela|dele|completo)?\s*(?:e|é|:)?\s*|ela\s+se\s+chama\s*|ele\s+se\s+chama\s*|se\s+chama\s*|pode\s+colocar\s*|coloca\s*|e\s+|é\s+)/i, '')
-    .replace(/[.!?,;:]+$/g, '')
+    .replace(/[.!?,;:]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
   return limpo;
@@ -2932,7 +3281,7 @@ const detectarPerguntaPortfolioAmpla = (
 const obterResumoDisponibilidadeServico = async (
   loja: Loja,
   produto: Produto
-): Promise<{ textoDisponibilidade: string; textoLocal: string }> => {
+): Promise<{ textoDisponibilidade: string; textoLocal: string; nomesProfs: string[] }> => {
   const textoLocal =
     produto.local_prestacao_servico === 'externo'
       ? 'Em domicílio (no endereço do cliente)'
@@ -2971,6 +3320,7 @@ const obterResumoDisponibilidadeServico = async (
       const horariosTexto = formatarHorariosPorTurnoNatural(listaHorarios);
       return {
         textoLocal,
+        nomesProfs,
         textoDisponibilidade: `Para hoje, horários livres${sufixoProfs}: ${horariosTexto}.`,
       };
     }
@@ -2987,6 +3337,7 @@ const obterResumoDisponibilidadeServico = async (
       const horariosTexto = formatarHorariosPorTurnoNatural(listaHorarios);
       return {
         textoLocal,
+        nomesProfs,
         textoDisponibilidade: `Próxima vaga ${dataRelProx}${sufixoProfs}: ${horariosTexto}.`,
       };
     }
@@ -2996,6 +3347,7 @@ const obterResumoDisponibilidadeServico = async (
 
   return {
     textoLocal,
+    nomesProfs: [],
     textoDisponibilidade: `Serviço ativo — consulte horários disponíveis diretamente pelo WhatsApp da loja (${loja.whatsapp || loja.telefone || 'botão do catálogo'}).`,
   };
 };
@@ -3589,12 +3941,173 @@ export const responderPerguntaClienteCatalogo = async (
     }
   }
 
+  const resolverBuscaClienteTerceiro = async (
+    nomeOuBusca: string,
+    permitirAutoMatchEnderecoExato: boolean
+  ): Promise<RespostaRubiCatalogo> => {
+    const baseEstado: EstadoAgendamentoTerceiro = estadoTerceiroAtual || {
+      etapa: 'aguardando_nome_pesquisa',
+      parentesco: 'acompanhante',
+      rotuloSujeito: 'Essa pessoa',
+      rotuloPosse: 'dessa pessoa',
+      candidatos: [],
+      terceiroSelecionado: null,
+    };
+    const candidatos = await buscarClientesPorNomeTerceiro(loja.id, nomeOuBusca, clienteAtual?.id);
+    const matchesEndereco = candidatos.filter((c) => c.endereco_bate);
+    const nomeBuscaNorm = normalizarTextoLimpo(nomeOuBusca);
+
+    // Auto-seleciona apenas quando houver exatamente 1 cadastro com mesmo endereço E nome normalizado exato
+    if (
+      permitirAutoMatchEnderecoExato &&
+      matchesEndereco.length === 1 &&
+      normalizarTextoLimpo(matchesEndereco[0].nome) === nomeBuscaNorm
+    ) {
+      const auto = matchesEndereco[0];
+      return {
+        texto: montarMensagemProximoPassoTerceiro(
+          `Localizei o cadastro de **${auto.nome}** pelo mesmo endereço e já selecionei para o agendamento.`
+        ),
+        estadoAgendamentoTerceiro: {
+          ...baseEstado,
+          etapa: 'resolvido',
+          nomePesquisado: auto.nome,
+          candidatos: [],
+          terceiroSelecionado: {
+            clienteId: auto.id,
+            clienteNome: auto.nome,
+            clienteWhatsapp: auto.eh_pre_cadastro ? '' : auto.telefone_exibicao,
+            ehPreCadastro: auto.eh_pre_cadastro,
+            parentesco: baseEstado.parentesco,
+          },
+        },
+      };
+    }
+
+    if (candidatos.length === 1) {
+      const unico = candidatos[0];
+      const ehMatchExato = normalizarTextoLimpo(unico.nome) === nomeBuscaNorm;
+      const textoConfirmacao = ehMatchExato
+        ? `Encontrei este cadastro: ${formatarRotuloCandidatoTerceiro(unico)}. É essa pessoa mesmo?`
+        : `Você está falando de **${unico.nome}**${!unico.eh_pre_cadastro && unico.telefone_exibicao ? ` (${unico.telefone_exibicao})` : ''}?`;
+      return {
+        texto: textoConfirmacao,
+        estadoAgendamentoTerceiro: {
+          ...baseEstado,
+          etapa: 'aguardando_confirmacao_unico',
+          nomePesquisado: nomeOuBusca,
+          candidatos: [unico],
+        },
+      };
+    }
+
+    if (candidatos.length > 1) {
+      const linhas = candidatos
+        .slice(0, 6)
+        .map((c, idx) => `${idx + 1}. ${formatarRotuloCandidatoTerceiro(c)}`)
+        .join('\n');
+      return {
+        texto: `Encontrei mais de um cadastro parecido. Qual deles é?\n${linhas}\n(Ou me diga se não é nenhum desses.)`,
+        estadoAgendamentoTerceiro: {
+          ...baseEstado,
+          etapa: 'aguardando_escolha_homonimo',
+          nomePesquisado: nomeOuBusca,
+          candidatos: candidatos.slice(0, 6),
+        },
+      };
+    }
+
+    // NUNCA criar pré-cadastro automaticamente sem confirmar a grafia ou pedir o telefone
+    return {
+      texto: `Não encontrei nenhum cadastro parecido com **${nomeOuBusca}**. Pode confirmar a grafia ou informar o telefone/WhatsApp dessa pessoa?`,
+      estadoAgendamentoTerceiro: {
+        ...baseEstado,
+        etapa: 'aguardando_confirmacao_grafia_ou_telefone',
+        nomePesquisado: nomeOuBusca,
+        candidatos: [],
+      },
+    };
+  };
+
   if (etapaTerceiroAtiva === 'aguardando_nome_novo') {
     const nomeNovo = extrairNomePessoaResposta(perguntaCorrigida);
     if (nomeNovo.length >= 2) {
+      return await resolverBuscaClienteTerceiro(nomeNovo, false);
+    }
+  }
+
+  if (etapaTerceiroAtiva === 'aguardando_nome_pesquisa') {
+    const nomeBusca = extrairNomePessoaResposta(perguntaCorrigida);
+    if (nomeBusca.length >= 3) {
+      return await resolverBuscaClienteTerceiro(nomeBusca, true);
+    }
+  }
+
+  if (etapaTerceiroAtiva === 'aguardando_confirmacao_grafia_ou_telefone') {
+    const digitosTel = extrairTelefoneDigitosMensagem(perguntaCorrigida);
+    const nomeAnterior = (estadoTerceiroAtual?.nomePesquisado || '').trim();
+
+    if (digitosTel.length >= 10) {
+      const encontradosTel = await buscarClientesPorNomeTerceiro(loja.id, digitosTel, clienteAtual?.id);
+      if (encontradosTel.length === 1) {
+        const unico = encontradosTel[0];
+        return {
+          texto: `Encontrei este cadastro pelo telefone: ${formatarRotuloCandidatoTerceiro(unico)}. É essa pessoa mesmo?`,
+          estadoAgendamentoTerceiro: {
+            ...estadoTerceiroAtual!,
+            etapa: 'aguardando_confirmacao_unico',
+            nomePesquisado: unico.nome,
+            candidatos: [unico],
+          },
+        };
+      }
+      if (encontradosTel.length > 1) {
+        const linhas = encontradosTel
+          .slice(0, 6)
+          .map((c, idx) => `${idx + 1}. ${formatarRotuloCandidatoTerceiro(c)}`)
+          .join('\n');
+        return {
+          texto: `Encontrei mais de um cadastro com esse telefone. Qual deles é?\n${linhas}`,
+          estadoAgendamentoTerceiro: {
+            ...estadoTerceiroAtual!,
+            etapa: 'aguardando_escolha_homonimo',
+            nomePesquisado: nomeAnterior,
+            candidatos: encontradosTel.slice(0, 6),
+          },
+        };
+      }
+
+      if (nomeAnterior.length >= 2) {
+        return {
+          texto: montarMensagemProximoPassoTerceiro(
+            `Perfeito! Registrei **${nomeAnterior}** com o telefone informado para o agendamento.`
+          ),
+          estadoAgendamentoTerceiro: {
+            ...estadoTerceiroAtual!,
+            etapa: 'resolvido',
+            nomePesquisado: nomeAnterior,
+            candidatos: [],
+            terceiroSelecionado: {
+              clienteId: null,
+              clienteNome: nomeAnterior,
+              clienteWhatsapp: digitosTel,
+              ehPreCadastro: true,
+              parentesco: estadoTerceiroAtual?.parentesco,
+            },
+          },
+        };
+      }
+    }
+
+    const confirmouGrafia =
+      /\b(sim|isso\s+mesmo|ta\s+certo|esta\s+certo|correto|pode\s+cadastrar|pode\s+criar|cria|cadastra|sem\s+telefone|nao\s+tem\s+telefone|nao\s+sei\s+o\s+telefone|e\s+esse\s+nome|esse\s+mesmo|pode\s+ser)\b/.test(
+        pNorm
+      ) && !/\bnao\s+e\b/.test(pNorm);
+
+    if (confirmouGrafia && nomeAnterior.length >= 2) {
       const criado = await criarPreCadastroTerceiro({
         lojaId: loja.id,
-        nome: nomeNovo,
+        nome: nomeAnterior,
         parentesco: estadoTerceiroAtual?.parentesco,
         titular: clienteAtual,
         nomeTitularFallback: nomeClienteEfetivo,
@@ -3618,93 +4131,10 @@ export const responderPerguntaClienteCatalogo = async (
         },
       };
     }
-  }
 
-  if (etapaTerceiroAtiva === 'aguardando_nome_pesquisa') {
-    const nomeBusca = extrairNomePessoaResposta(perguntaCorrigida);
-    if (nomeBusca.length >= 3) {
-      const candidatos = await buscarClientesPorNomeTerceiro(loja.id, nomeBusca, clienteAtual?.id);
-      const matchesEndereco = candidatos.filter((c) => c.endereco_bate);
-
-      // Prioridade máxima: exatamente 1 cadastro com mesmo endereço do cliente da conversa
-      if (matchesEndereco.length === 1) {
-        const auto = matchesEndereco[0];
-        return {
-          texto: montarMensagemProximoPassoTerceiro(
-            `Localizei o cadastro de **${auto.nome}** pelo mesmo endereço e já selecionei para o agendamento.`
-          ),
-          estadoAgendamentoTerceiro: {
-            ...estadoTerceiroAtual!,
-            etapa: 'resolvido',
-            nomePesquisado: nomeBusca,
-            candidatos: [],
-            terceiroSelecionado: {
-              clienteId: auto.id,
-              clienteNome: auto.nome,
-              clienteWhatsapp: auto.eh_pre_cadastro ? '' : auto.telefone_exibicao,
-              ehPreCadastro: auto.eh_pre_cadastro,
-              parentesco: estadoTerceiroAtual?.parentesco,
-            },
-          },
-        };
-      }
-
-      if (candidatos.length === 1) {
-        const unico = candidatos[0];
-        const info = formatarRotuloCandidatoTerceiro(unico);
-        return {
-          texto: `Encontrei este cadastro: ${info}. É essa pessoa mesmo?`,
-          estadoAgendamentoTerceiro: {
-            ...estadoTerceiroAtual!,
-            etapa: 'aguardando_confirmacao_unico',
-            nomePesquisado: nomeBusca,
-            candidatos: [unico],
-          },
-        };
-      }
-
-      if (candidatos.length > 1) {
-        const linhas = candidatos
-          .slice(0, 6)
-          .map((c, idx) => `${idx + 1}. ${formatarRotuloCandidatoTerceiro(c)}`)
-          .join('\n');
-        return {
-          texto: `Encontrei mais de um cadastro com esse nome. Qual deles é?\n${linhas}\n(Ou me diga se não é nenhum desses.)`,
-          estadoAgendamentoTerceiro: {
-            ...estadoTerceiroAtual!,
-            etapa: 'aguardando_escolha_homonimo',
-            nomePesquisado: nomeBusca,
-            candidatos: candidatos.slice(0, 6),
-          },
-        };
-      }
-
-      // Nenhum cadastro encontrado: cria pré-cadastro com telefone fictício único (01000XXXX)
-      const criado = await criarPreCadastroTerceiro({
-        lojaId: loja.id,
-        nome: nomeBusca,
-        parentesco: estadoTerceiroAtual?.parentesco,
-        titular: clienteAtual,
-        nomeTitularFallback: nomeClienteEfetivo,
-      });
-      return {
-        texto: montarMensagemProximoPassoTerceiro(
-          `Não encontrei cadastro com o nome **${nomeBusca}**, então já fiz um pré-cadastro rapidinho para o agendamento.`
-        ),
-        estadoAgendamentoTerceiro: {
-          ...estadoTerceiroAtual!,
-          etapa: 'resolvido',
-          nomePesquisado: nomeBusca,
-          candidatos: [],
-          terceiroSelecionado: {
-            clienteId: criado.clienteId,
-            clienteNome: criado.clienteNome,
-            clienteWhatsapp: criado.clienteWhatsapp,
-            ehPreCadastro: true,
-            parentesco: estadoTerceiroAtual?.parentesco,
-          },
-        },
-      };
+    const novoNome = extrairNomePessoaResposta(perguntaCorrigida);
+    if (novoNome.length >= 3) {
+      return await resolverBuscaClienteTerceiro(novoNome, false);
     }
   }
 
@@ -3734,29 +4164,14 @@ export const responderPerguntaClienteCatalogo = async (
     }
 
     if (negou) {
-      const nomeNovo = estadoTerceiroAtual.nomePesquisado || unico.nome;
-      const criado = await criarPreCadastroTerceiro({
-        lojaId: loja.id,
-        nome: nomeNovo,
-        parentesco: estadoTerceiroAtual.parentesco,
-        titular: clienteAtual,
-        nomeTitularFallback: nomeClienteEfetivo,
-      });
+      const nomeRef = estadoTerceiroAtual.nomePesquisado || unico.nome;
       return {
-        texto: montarMensagemProximoPassoTerceiro(
-          `Certo! Criei um novo pré-cadastro com o nome **${criado.clienteNome}** para não misturar com o outro registro.`
-        ),
+        texto: `Certo! Não vou vincular a **${unico.nome}**. Pode confirmar a grafia correta do nome ou informar o telefone/WhatsApp de **${nomeRef}**?`,
         estadoAgendamentoTerceiro: {
           ...estadoTerceiroAtual,
-          etapa: 'resolvido',
+          etapa: 'aguardando_confirmacao_grafia_ou_telefone',
+          nomePesquisado: nomeRef,
           candidatos: [],
-          terceiroSelecionado: {
-            clienteId: criado.clienteId,
-            clienteNome: criado.clienteNome,
-            clienteWhatsapp: criado.clienteWhatsapp,
-            ehPreCadastro: true,
-            parentesco: estadoTerceiroAtual.parentesco,
-          },
         },
       };
     }
@@ -3789,38 +4204,23 @@ export const responderPerguntaClienteCatalogo = async (
     }
 
     if (negouTodos) {
-      const nomeNovo = estadoTerceiroAtual.nomePesquisado || '';
-      if (nomeNovo.length >= 2) {
-        const criado = await criarPreCadastroTerceiro({
-          lojaId: loja.id,
-          nome: nomeNovo,
-          parentesco: estadoTerceiroAtual.parentesco,
-          titular: clienteAtual,
-          nomeTitularFallback: nomeClienteEfetivo,
-        });
+      const nomeRef = estadoTerceiroAtual.nomePesquisado || '';
+      if (nomeRef.length >= 2) {
         return {
-          texto: montarMensagemProximoPassoTerceiro(
-            `Sem problemas! Criei um novo pré-cadastro com o nome **${criado.clienteNome}** para o agendamento.`
-          ),
+          texto: `Sem problemas! Pode confirmar a grafia correta de **${nomeRef}** ou informar o telefone/WhatsApp dessa pessoa?`,
           estadoAgendamentoTerceiro: {
             ...estadoTerceiroAtual,
-            etapa: 'resolvido',
+            etapa: 'aguardando_confirmacao_grafia_ou_telefone',
+            nomePesquisado: nomeRef,
             candidatos: [],
-            terceiroSelecionado: {
-              clienteId: criado.clienteId,
-              clienteNome: criado.clienteNome,
-              clienteWhatsapp: criado.clienteWhatsapp,
-              ehPreCadastro: true,
-              parentesco: estadoTerceiroAtual.parentesco,
-            },
           },
         };
       }
       return {
-        texto: `Sem problemas! Me diga o nome completo ${estadoTerceiroAtual.rotuloPosse || 'dessa pessoa'} para eu criar um pré-cadastro.`,
+        texto: `Sem problemas! Me diga o nome completo ${estadoTerceiroAtual.rotuloPosse || 'dessa pessoa'} para eu pesquisar.`,
         estadoAgendamentoTerceiro: {
           ...estadoTerceiroAtual,
-          etapa: 'aguardando_nome_novo',
+          etapa: 'aguardando_nome_pesquisa',
           candidatos: [],
         },
       };
@@ -3844,6 +4244,18 @@ export const responderPerguntaClienteCatalogo = async (
         terceiroSelecionado: null,
       },
     };
+  }
+
+  // Novo pedido explícito "agendar para [NOME]" — trata como CLIENTE ALVO (paraQuem), NUNCA como profissional
+  const nomeClienteAlvoExplicito =
+    !parentescoDetectado &&
+    etapaTerceiroAtiva !== 'resolvido' &&
+    (!etapaTerceiroAtiva || etapaTerceiroAtiva === 'nenhum') &&
+    (possuiServicosOuAgenda || ehIntencaoAgendamentoServico || estavaEmAgendamentoHistorico)
+      ? extrairNomeClienteAlvoParaAgendamento(perguntaCorrigida, produtos)
+      : null;
+  if (nomeClienteAlvoExplicito) {
+    return await resolverBuscaClienteTerceiro(nomeClienteAlvoExplicito, true);
   }
 
   // 3.9. GRAVAÇÃO REAL DE AGENDAMENTO NO SUPABASE AO CONFIRMAR
@@ -4270,6 +4682,7 @@ export const responderPerguntaClienteCatalogo = async (
 
       // Consultar profissionais e próxima disponibilidade apenas quando a mensagem pedir horário/profissional ou focar 1 serviço
       let blocoAgendaServicos = '';
+      const nomesProfsAgendaSet = new Set<string>();
       const pediuHorarioOuProfissional =
         /\b(hoje|amanha|agora|horario|horarios|vaga|vagas|disponib|disponivel|livre|proximo|mais\s+cedo|segunda|terca|quarta|quinta|sexta|sabado|domingo|\d{1,2}h|\d{1,2}:\d{2}|profissiona|quem\s+atende|cabeleireir|manicure|barbeir)\b/i.test(
           pNorm
@@ -4307,6 +4720,7 @@ export const responderPerguntaClienteCatalogo = async (
               .map((pr) => pr?.nome_completo)
               .filter(Boolean)
               .slice(0, 6);
+            for (const np of nomesProfs) nomesProfsAgendaSet.add(np);
             const listaHorariosDisp =
               disp?.horariosExemplo && disp.horariosExemplo.length > 0
                 ? disp.horariosExemplo
@@ -4384,7 +4798,8 @@ export const responderPerguntaClienteCatalogo = async (
         ].join(', ');
 
         if (ehServicoAlvo) {
-          const { textoDisponibilidade, textoLocal } = await obterResumoDisponibilidadeServico(loja, produtoAlvo);
+          const { textoDisponibilidade, textoLocal, nomesProfs } = await obterResumoDisponibilidadeServico(loja, produtoAlvo);
+          for (const np of nomesProfs) nomesProfsAgendaSet.add(np);
           const duracaoMin = Number(produtoAlvo.duracao_estimada_minutos || 30);
 
           infoProdutoAlvo = `
@@ -4487,10 +4902,19 @@ INSTRUÇÃO CRÍTICA PARA RESPOSTA SOBRE ESTE PRODUTO:
         especialidadeFallback: especialidade,
       });
 
+      const terceiroAlvoAtivo =
+        estadoTerceiroAtual?.etapa === 'resolvido' && estadoTerceiroAtual.terceiroSelecionado
+          ? estadoTerceiroAtual.terceiroSelecionado
+          : null;
+      const nomesProfsAgenda = Array.from(nomesProfsAgendaSet);
+      const blocoPapeisAtendimento = terceiroAlvoAtivo
+        ? `\nPAPÉIS DO AGENDAMENTO (NUNCA CONFUNDIR):\n- CLIENTE ALVO (PARA QUEM será o atendimento): "${terceiroAlvoAtivo.clienteNome}" — use SEMPRE "para ${terceiroAlvoAtivo.clienteNome}", NUNCA "com a/o ${terceiroAlvoAtivo.clienteNome}".\n- PROFISSIONAIS HABILITADOS (COM QUEM será o atendimento): ${nomesProfsAgenda.length > 0 ? nomesProfsAgenda.join(', ') : 'EXCLUSIVAMENTE os nomes em Profissionais / AGENDA REAL'}.\n- PROIBIDO colocar "${terceiroAlvoAtivo.clienteNome}" ou "${nomeClienteEfetivo || ''}" como profissional!\n`
+        : `\nREGRA DE PAPÉIS: NUNCA use o nome do cliente ("${nomeClienteEfetivo || ''}") como profissional. Profissional ("com a/o ...") é EXCLUSIVAMENTE um nome em Profissionais / AGENDA REAL.\n`;
+
       const prompt = `${blocoIdentidade}
 Você é a Rubi, atendente da "${nomeLoja}" (loja_id="${loja.id}"). Nunca cite itens, profissionais ou horários de outras lojas.
 Cliente: ${clienteLogadoResumo} | 1ª msg: ${ehPrimeiraMensagem ? 'SIM' : 'NÃO'} | Já apresentada no chat: ${rubiJaSeApresentou ? 'SIM' : 'NÃO'} | Canal: ${modoVozAtivo ? 'VOZ (curto, máx 4 itens)' : 'TEXTO (curto e direto, máx 6 itens)'}
-${infoCarrinhoTexto}
+${infoCarrinhoTexto}${blocoPapeisAtendimento}
 Histórico: ${historicoTexto || '(Início)'}
 ${infoProdutoAlvo}${blocoAgendaServicos}
 CATÁLOGO (${catalogoResumo.length} itens): ${JSON.stringify(catalogoResumo)}
@@ -4599,7 +5023,16 @@ Cliente: "${perguntaCorrigida}"`;
                     ? [produtoAlvo]
                     : [];
 
-        let textoFinal = removerReferenciaCatalogoAcima(textoLimpo);
+        const nomesClientesProibidos = [
+          terceiroAlvoAtivo?.clienteNome || '',
+          nomeClienteEfetivo || '',
+          clienteAtual?.nome || '',
+        ].filter(Boolean);
+        let textoFinal = sanitizarClienteComoProfissionalNaResposta(
+          removerReferenciaCatalogoAcima(textoLimpo),
+          nomesClientesProibidos,
+          nomesProfsAgenda
+        );
         let acaoCtaFinal: AcaoCtaRubiCatalogo | undefined;
 
         const buscaProdutosParaCta =
