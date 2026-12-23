@@ -19,7 +19,8 @@ import {
   Gift,
   Truck,
   Menu,
-  Download
+  Download,
+  Sparkles
 } from 'lucide-react';
 import { supabase, supabaseUrl } from '../lib/supabase';
 import { Loja, Produto, VariacaoProduto, Categoria, FormaEntrega, ModoExibicaoCatalogo, Cupom, Cliente, PedidoEntrega, Pedido, UsuarioLoja, ItemCombo } from '../types';
@@ -181,6 +182,7 @@ export const CatalogoPublico: React.FC = () => {
     typeof window !== 'undefined' ? lerParametrosDeepLinkVitrine(window.location.search).buscaInicial : ''
   );
   const [categoriaSelecionada, setCategoriaSelecionada] = useState<string>('todas');
+  const [filtroTipoCatalogo, setFiltroTipoCatalogo] = useState<'todos' | 'servicos' | 'agendaveis'>('todos');
   const [carrinho, setCarrinho] = useState<ItemCarrinhoPublico[]>(() => {
     if (typeof window === 'undefined') return [];
     try {
@@ -2203,6 +2205,8 @@ export const CatalogoPublico: React.FC = () => {
       clienteAtual: clienteSelecionado,
       nomeClienteAtual: nomeCliente,
       configShippingLoja,
+      equipeAtiva: loja.lp_mostrar_equipe !== false && profissionaisEquipe.length > 0,
+      profissionaisEquipe,
       resumoCarrinho: {
         itens: carrinho.map(item => ({
           nome: item.produto.nome,
@@ -2211,7 +2215,7 @@ export const CatalogoPublico: React.FC = () => {
         total: avaliacaoCarrinho.totalFinal
       }
     };
-  }, [loja, categorias, produtos, formasEntrega, regrasAtivas, clienteSelecionado, nomeCliente, configShippingLoja, carrinho, avaliacaoCarrinho.totalFinal]);
+  }, [loja, categorias, produtos, formasEntrega, regrasAtivas, clienteSelecionado, nomeCliente, configShippingLoja, profissionaisEquipe, carrinho, avaliacaoCarrinho.totalFinal]);
 
   const totalItens = avaliacaoCarrinho.totalPecas;
   const subtotal = avaliacaoCarrinho.totalFinal;
@@ -3837,6 +3841,14 @@ Fico no aguardo da confirmação! ✨`;
       const matchCat = produtoPertenceAoFiltroCategoria(p, categoriaSelecionada, categorias, loja?.id);
       if (!matchCat) return false;
 
+      if (filtroTipoCatalogo === 'servicos') {
+        if (String(p.tipo_item || '').toLowerCase() !== 'servico') return false;
+      } else if (filtroTipoCatalogo === 'agendaveis') {
+        if (String(p.tipo_item || '').toLowerCase() !== 'servico' || p.requer_agendamento === false) {
+          return false;
+        }
+      }
+
       // Regra de produtos sem estoque: Ocultar produtos sem estoque ou esgotados
       if (p.tipo_item !== 'servico') {
         const est = getEstoqueTotal(p);
@@ -3859,7 +3871,7 @@ Fico no aguardo da confirmação! ✨`;
       if (pesoA !== pesoB) return pesoA - pesoB;
       return a.nome.localeCompare(b.nome, 'pt-BR');
     });
-  }, [produtos, busca, categoriaSelecionada, semEstoqueModo, exibirSemFoto, mapaCategorias, categorias, loja?.id]);
+  }, [produtos, busca, categoriaSelecionada, filtroTipoCatalogo, semEstoqueModo, exibirSemFoto, mapaCategorias, categorias, loja?.id]);
 
   const blocosProdutosCatalogo = useMemo(() => {
     if (categoriaSelecionada === 'todas') {
@@ -4068,11 +4080,65 @@ Fico no aguardo da confirmação! ✨`;
     setProdutoDetalhesModal(null);
     setCorInicialDetalhesModal(null);
     setCategoriaSelecionada('todas');
+    setFiltroTipoCatalogo('todos');
     setBusca('');
     setForcarVitrineCompleta(false);
     setProfissionalPreSelecionado(null);
     limparDeepLinkVitrineUrl();
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleAcaoCtaRubi = (acao: { tipo: 'ver_servicos' | 'escolher_servico_agendar' | 'ver_equipe' | 'ver_carrinho' }) => {
+    if (acao.tipo === 'ver_carrinho') {
+      setDrawerCarrinhoAberto(true);
+      return;
+    }
+
+    if (acao.tipo === 'ver_equipe') {
+      if (equipeApresentacaoAtiva) {
+        navegarSecaoApresentacao('lp-profissionais');
+      }
+      return;
+    }
+
+    const possuiProdutosNaoServico = produtos.some(
+      (p) => p.ativo !== false && String(p.tipo_item || 'produto').toLowerCase() !== 'servico'
+    );
+    const possuiServicosAgendaveis = produtos.some(
+      (p) =>
+        p.ativo !== false &&
+        String(p.tipo_item || '').toLowerCase() === 'servico' &&
+        p.requer_agendamento !== false
+    );
+    const possuiServicosNaoAgendaveis = produtos.some(
+      (p) =>
+        p.ativo !== false &&
+        String(p.tipo_item || '').toLowerCase() === 'servico' &&
+        p.requer_agendamento === false
+    );
+
+    setProdutoDetalhesModal(null);
+    setCorInicialDetalhesModal(null);
+    setCategoriaSelecionada('todas');
+    setBusca('');
+    setForcarVitrineCompleta(true);
+
+    if (acao.tipo === 'escolher_servico_agendar' && possuiServicosAgendaveis && (possuiProdutosNaoServico || possuiServicosNaoAgendaveis)) {
+      setFiltroTipoCatalogo('agendaveis');
+    } else if (possuiProdutosNaoServico) {
+      setFiltroTipoCatalogo('servicos');
+    } else {
+      setFiltroTipoCatalogo('todos');
+    }
+
+    window.setTimeout(() => {
+      const vitrineEl = document.getElementById('catalogo-vitrine');
+      if (vitrineEl) {
+        vitrineEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      } else {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      }
+    }, 100);
   };
 
   const navegarSecaoApresentacao = (idSecao: string) => {
@@ -4590,7 +4656,10 @@ Fico no aguardo da confirmação! ✨`;
                   categorias={categoriasOrdenadas}
                   produtos={produtos}
                   valorSelecionado={categoriaSelecionada}
-                  aoSelecionar={setCategoriaSelecionada}
+                  aoSelecionar={(novaCat) => {
+                    setFiltroTipoCatalogo('todos');
+                    setCategoriaSelecionada(novaCat);
+                  }}
                   valorTodas="todas"
                   rotuloTodas="Todas as Categorias"
                   lojaId={loja?.id}
@@ -4667,7 +4736,27 @@ Fico no aguardo da confirmação! ✨`;
         </div>
       </div>
 
-      <div className="max-w-6xl mx-auto w-full p-4 space-y-4 flex-1">
+      <div id="catalogo-vitrine" className="scroll-mt-28 max-w-6xl mx-auto w-full p-4 space-y-4 flex-1">
+        {filtroTipoCatalogo !== 'todos' && (
+          <div className="flex items-center gap-2 pb-1">
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-500/15 border border-emerald-500/40 text-xs font-bold text-emerald-800 dark:text-emerald-300">
+              <Sparkles className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+              <span>
+                {filtroTipoCatalogo === 'agendaveis'
+                  ? 'Exibindo: Serviços para agendar'
+                  : 'Exibindo: Todos os serviços'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setFiltroTipoCatalogo('todos')}
+                className="ml-1 p-0.5 rounded hover:bg-black/10 dark:hover:bg-white/10 cursor-pointer"
+                title="Mostrar todo o catálogo"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
         {profissionalPreSelecionado && (
           <div className="flex items-center justify-between gap-2 pb-1">
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-emerald-300/25 border border-emerald-500/40 text-xs font-bold text-emerald-900 dark:text-emerald-300">
@@ -6376,6 +6465,7 @@ Fico no aguardo da confirmação! ✨`;
           abertoExterno={rubiAbertaExterna}
           onFecharExterno={() => setRubiAbertaExterna(false)}
           ocultarBotaoFlutuante={Boolean(produtoDetalhesModal)}
+          onExecutarAcaoCta={handleAcaoCtaRubi}
         />
       )}
 

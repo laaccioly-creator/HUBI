@@ -128,6 +128,74 @@ export const ehComprovantePixLegitimo = (texto: string): boolean => {
   return temIndicativoFinanceiro;
 };
 
+const SAUDACOES_CURTAS_EXATAS = new Set([
+  'bom dia',
+  'boa tarde',
+  'boa noite',
+  'ola',
+  'oi',
+  'oie',
+  'opa',
+  'ei',
+  'e ai',
+  'eai',
+  'fala',
+  'salve',
+  'tudo bem',
+  'tudo bom',
+  'como vai',
+  'ola tudo bem',
+  'oi tudo bem',
+  'oie tudo bem',
+  'opa tudo bem',
+  'bom dia tudo bem',
+  'boa tarde tudo bem',
+  'boa noite tudo bem',
+  'e ai tudo bem',
+  'ola rubi',
+  'oi rubi',
+  'oie rubi',
+  'opa rubi',
+  'bom dia rubi',
+  'boa tarde rubi',
+  'boa noite rubi',
+  'e ai rubi',
+  'fala rubi',
+  'salve rubi',
+  'oi rubi tudo bem',
+  'ola rubi tudo bem',
+  'opa rubi tudo bem',
+  'bom dia rubi tudo bem',
+  'boa tarde rubi tudo bem',
+  'boa noite rubi tudo bem'
+]);
+
+/**
+ * Detecta se a mensagem é apenas uma saudação curta, sem dúvida ou pedido adicional.
+ */
+export const ehSaudacaoCurtaCatalogo = (texto: string): boolean => {
+  if (!texto) return false;
+  const norm = texto
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!norm) return false;
+  return norm.split(' ').length <= 5 && SAUDACOES_CURTAS_EXATAS.has(norm);
+};
+
+/**
+ * Retorna a saudação adequada ao horário local do dispositivo.
+ */
+export const obterSaudacaoPorHorario = (data: Date = new Date()): 'Bom dia' | 'Boa tarde' | 'Boa noite' => {
+  const hora = data.getHours();
+  if (hora >= 5 && hora < 12) return 'Bom dia';
+  if (hora >= 12 && hora < 18) return 'Boa tarde';
+  return 'Boa noite';
+};
+
 export const rubiCatalogoJevService = {
   /**
    * Classifica a intenção operacional do cliente no catálogo via Jev (System One) com consciência de contexto.
@@ -296,6 +364,11 @@ export const rubiCatalogoJevService = {
       )
     ) {
       return finalizar('duvida_produto', 0.96, 'local');
+    }
+
+    // 5.5. SAUDAÇÃO CURTA PURA (CLASSIFICAÇÃO LOCAL INSTANTÂNEA, SEM CHAMADA REMOTA)
+    if (ehSaudacaoCurtaCatalogo(textoLimpo)) {
+      return finalizar('conversa_geral', 0.99, 'local');
     }
 
     // 6. CONSULTA AO JEV PARA CASOS SUTIS COM ORÇAMENTO ESTRITO DE 650MS (SOMENTE QUANDO NECESSÁRIO)
@@ -725,8 +798,12 @@ export const rubiCatalogoJevService = {
     formas.push('Dinheiro');
     formas.push('Chave Pix da loja');
 
+    const temItensCarrinho = (contexto.resumoCarrinho?.itens?.length || 0) > 0;
     return {
-      texto: `Na **${nomeLoja}** aceitamos ${formas.slice(0, -1).join(', ')} e ${formas[formas.length - 1]}. Você escolhe a forma de pagamento ao finalizar seu pedido!`
+      texto: `Na **${nomeLoja}** aceitamos ${formas.slice(0, -1).join(', ')} e ${formas[formas.length - 1]}. Você escolhe a forma de pagamento ao finalizar seu pedido!`,
+      acaoCta: temItensCarrinho
+        ? { tipo: 'ver_carrinho', label: 'Ir para o carrinho' }
+        : undefined
     };
   }
 };

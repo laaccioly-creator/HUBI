@@ -1,9 +1,24 @@
 import { executarRequisicaoGemini } from './geminiService';
 import { buscarEspecificacoesProdutoSerper } from './serpApiService';
-import { rubiCatalogoJevService } from './rubiCatalogoJevService';
+import {
+  ehSaudacaoCurtaCatalogo,
+  obterSaudacaoPorHorario,
+  rubiCatalogoJevService
+} from './rubiCatalogoJevService';
 import { agendamentoService } from './agendamentoService';
 import { supabase } from '../lib/supabase';
 import { Loja, Produto, Categoria, FormaEntrega, RegrasPrecificacaoLoja, Cliente, UsuarioLoja } from '../types';
+
+export type AcaoCtaRubiCatalogoTipo =
+  | 'ver_servicos'
+  | 'escolher_servico_agendar'
+  | 'ver_equipe'
+  | 'ver_carrinho';
+
+export interface AcaoCtaRubiCatalogo {
+  tipo: AcaoCtaRubiCatalogoTipo;
+  label: string;
+}
 import type { ItemAgendamentoInfo } from '../types/agendamento';
 import { LojaShippingConfig } from '../types/shipping';
 import { ShippingOrchestrator } from './shippingOrchestrator';
@@ -24,6 +39,8 @@ export interface ContextoLojaCatalogo {
   produtosJaSugeridosIds?: string[];
   configShippingLoja?: LojaShippingConfig | null;
   modoVozAtivo?: boolean;
+  equipeAtiva?: boolean;
+  profissionaisEquipe?: UsuarioLoja[];
   resumoCarrinho?: {
     itens: Array<{ nome: string; quantidade: number }>;
     total: number;
@@ -33,6 +50,7 @@ export interface ContextoLojaCatalogo {
 export interface RespostaRubiCatalogo {
   texto: string;
   produtosSugeridos?: Produto[];
+  acaoCta?: AcaoCtaRubiCatalogo;
   comandoSacola?: {
     produto: Produto;
     quantidade: number;
@@ -1351,9 +1369,16 @@ export const detectarDadosCadastroNaMensagem = (
       const match = texto.trim().match(regex);
       if (match && match[1]) {
         const possivelNome = match[1].trim();
-        // Evitar falsos positivos como "oi", "ola", "bom dia"
-        const termosIgnorar = ['ola', 'oi', 'bom dia', 'boa tarde', 'boa noite', 'sim', 'nao', 'quero', 'tudo bem', 'beleza'];
-        if (!termosIgnorar.includes(normalizarTexto(possivelNome))) {
+        // Evitar falsos positivos como "oi", "ola", "bom dia", "opa"
+        const termosIgnorar = [
+          'ola', 'oi', 'oie', 'opa', 'ei', 'e ai', 'eai', 'fala', 'salve',
+          'bom dia', 'boa tarde', 'boa noite', 'sim', 'nao', 'quero',
+          'tudo bem', 'tudo bom', 'beleza', 'rubi'
+        ];
+        if (
+          !termosIgnorar.includes(normalizarTexto(possivelNome)) &&
+          !ehSaudacaoCurtaCatalogo(possivelNome)
+        ) {
           dados.nome = possivelNome;
           break;
         }
@@ -1623,6 +1648,39 @@ const obterResumoDisponibilidadeServico = async (
 };
 
 /**
+ * Remove referências redundantes a "catálogo acima" / "logo acima" (o cliente já está no catálogo).
+ */
+const removerReferenciaCatalogoAcima = (texto: string): string => {
+  if (!texto) return texto;
+  return texto
+    .replace(/\b(?:direto\s+)?(?:no|do|pelo)\s+cat[aá]logo\s+(?:logo\s+)?acima\b/gi, 'na vitrine')
+    .replace(/\bcat[aá]logo\s+(?:logo\s+)?acima\b/gi, 'catálogo')
+    .replace(/[ \t]{2,}/g, ' ')
+    .trim();
+};
+
+const detectarPerguntaComoAgendar = (pNorm: string): boolean => {
+  if (!pNorm) return false;
+  return /\b(como\s+(?:faco\s+(?:para|pra)\s+|posso\s+|funciona\s+(?:o\s+|para\s+)?)?(?:agendar|marcar|reservar)|passo\s+a\s+passo\s+(?:para|pra)\s+(?:agendar|marcar)|como\s+funciona\s+o\s+agendamento)\b/.test(
+    pNorm
+  );
+};
+
+const detectarPerguntaEquipeProfissionais = (pNorm: string): boolean => {
+  if (!pNorm) return false;
+  if (
+    /\b(corte|escova|unha|manicure|pedicure|sobrancelha|barba|coloracao|hidratacao|luzes|mechas|progressiva|limpeza)\b/.test(
+      pNorm
+    )
+  ) {
+    return false;
+  }
+  return /\b(quais\s+(?:os\s+|as\s+)?profissionais|quem\s+(?:atende|sao\s+os\s+profissionais|sao\s+as\s+profissionais|faz\s+parte\s+da\s+equipe)|conhecer\s+a\s+equipe|ver\s+(?:a\s+)?equipe|nossa\s+equipe|equipe\s+de\s+profissionais|profissionais\s+(?:atendem|disponiveis|da\s+loja|do\s+salao))\b/.test(
+    pNorm
+  );
+};
+
+/**
  * Monta uma resposta fiel ao catálogo real da loja em lista numerada enxuta (sem preços/durações
  * em excesso antes de o cliente escolher), respeitando o limite de 6 itens em texto ou 4 em voz.
  */
@@ -1679,16 +1737,18 @@ const montarRespostaPortfolioReal = (
     : `Confira nossas principais opções na **${nomeLoja}**:`;
 
   const fechamento = apenasServicos
-    ? listaGrande
-      ? 'Você também pode explorar todas as categorias direto no catálogo acima ou me dizer qual procedimento procura!'
-      : 'Qual desses serviços você gostaria de escolher ou agendar?'
+    ? 'Você também pode conferir a lista completa ou me dizer qual procedimento procura.'
     : listaGrande
-    ? 'Você pode navegar pelas categorias no catálogo ou me dizer o que procura que eu encontro para você!'
+    ? 'Você também pode conferir a lista completa ou me dizer o que procura que eu encontro para você.'
     : 'Qual dessas opções você gostaria de ver?';
 
   return {
-    texto: `${cabecalho}\n\n${linhasNumeradas.join('\n')}\n\n${fechamento}`,
-    produtosSugeridos: exibidos.slice(0, limiteItens)
+    texto: removerReferenciaCatalogoAcima(`${cabecalho}\n\n${linhasNumeradas.join('\n')}\n\n${fechamento}`),
+    produtosSugeridos: exibidos.slice(0, limiteItens),
+    acaoCta:
+      apenasServicos || (foco === 'servicos' && itensServicos.length > 0)
+        ? { tipo: 'ver_servicos', label: 'Ver todos os serviços' }
+        : undefined
   };
 };
 
@@ -1731,7 +1791,11 @@ export const responderPerguntaClienteCatalogo = async (
   const perguntaCorrigida = corrigirTranscricaoVoz(pergunta);
   const pNorm = normalizarTexto(perguntaCorrigida);
   const nomeLoja = loja.nome_fantasia || 'nossa loja';
-  const ehPrimeiraMensagem = historicoMensagens.filter(m => m.autor === 'cliente').length === 0;
+  const rubiJaSeApresentou = historicoMensagens.some(
+    m => m.autor === 'rubi' && /\bsou\s+a\s+\*{0,2}rubi\*{0,2}\b/i.test(m.texto || '')
+  );
+  const ehPrimeiraMensagem =
+    !rubiJaSeApresentou && historicoMensagens.filter(m => m.autor === 'cliente').length === 0;
 
   // Configuração do Perfil do Negócio e Persona
   const perfilNegocio = loja.configuracoes_extras?.perfil_negocio || {};
@@ -1961,8 +2025,12 @@ export const responderPerguntaClienteCatalogo = async (
     formas.push('Dinheiro');
     formas.push('Chave Pix da loja');
 
+    const temItensCarrinho = (resumoCarrinho?.itens?.length || 0) > 0;
     return {
-      texto: `Na **${nomeLoja}** aceitamos ${formas.slice(0, -1).join(', ')} e ${formas[formas.length - 1]}. Você escolhe a forma de pagamento ao fechar a cesta!`
+      texto: `Na **${nomeLoja}** aceitamos ${formas.slice(0, -1).join(', ')} e ${formas[formas.length - 1]}. Você escolhe a forma de pagamento ao fechar a cesta!`,
+      acaoCta: temItensCarrinho
+        ? { tipo: 'ver_carrinho', label: 'Ir para o carrinho' }
+        : undefined
     };
   }
 
@@ -2041,6 +2109,50 @@ export const responderPerguntaClienteCatalogo = async (
         portfolioCheck.foco
       );
     }
+  }
+
+  // F.3 Como agendar um horário?
+  const possuiServicosOuAgenda =
+    Boolean(loja.trabalha_com_agenda) ||
+    produtos.some((p) => String(p.tipo_item || '').toLowerCase() === 'servico');
+  if (possuiServicosOuAgenda && detectarPerguntaComoAgendar(pNorm)) {
+    const textoComoAgendar =
+      produtoAlvo && String(produtoAlvo.tipo_item || '').toLowerCase() === 'servico'
+        ? `Para agendar **${produtoAlvo.nome}**, escolha o serviço, selecione o profissional (ou sem preferência), o dia e o horário desejado. Se preferir, me diga o dia aqui no chat que eu verifico as vagas para você.`
+        : `Para agendar um horário, basta escolher o serviço desejado, selecionar o profissional (ou sem preferência), o dia e o horário disponível.\n\nVocê também pode me dizer aqui qual procedimento e dia prefere que eu te ajudo.`;
+    return {
+      texto: textoComoAgendar,
+      acaoCta: { tipo: 'escolher_servico_agendar', label: 'Escolher serviço para agendar' }
+    };
+  }
+
+  // F.4 Quais profissionais atendem?
+  if (!produtoAlvo && detectarPerguntaEquipeProfissionais(pNorm)) {
+    const listaProfs = (contexto.profissionaisEquipe || []).filter((p) => p && p.ativo !== false);
+    const equipeVisivel = Boolean(
+      contexto.equipeAtiva ?? (loja.lp_mostrar_equipe !== false && listaProfs.length > 0)
+    );
+    if (listaProfs.length > 0) {
+      const exibidosProfs = listaProfs.slice(0, modoVozAtivo ? 4 : 6);
+      const linhasProfs = exibidosProfs.map((prof, idx) => {
+        const esp = (prof.especialidade_cargo || '').trim();
+        return `${idx + 1}. **${prof.nome_completo}**${esp ? ` — ${esp}` : ''}`;
+      });
+      const cabecalhoEquipe =
+        listaProfs.length > exibidosProfs.length
+          ? `Na **${nomeLoja}**, temos ${listaProfs.length} profissionais na equipe. Alguns deles:`
+          : `Estes são os profissionais que atendem na **${nomeLoja}**:`;
+      return {
+        texto: `${cabecalhoEquipe}\n\n${linhasProfs.join('\n')}\n\nVocê pode conferir os perfis completos ou me dizer qual serviço deseja agendar.`,
+        acaoCta: equipeVisivel ? { tipo: 'ver_equipe', label: 'Ver equipe' } : undefined
+      };
+    }
+    return {
+      texto: equipeVisivel
+        ? `Temos uma equipe pronta para atender você na **${nomeLoja}**. Confira os profissionais ou me diga qual serviço deseja agendar.`
+        : `Na **${nomeLoja}**, nossa equipe atende mediante agendamento. Me diga qual serviço e dia você procura para eu verificar quem está disponível.`,
+      acaoCta: equipeVisivel ? { tipo: 'ver_equipe', label: 'Ver equipe' } : undefined
+    };
   }
 
   // 3.9. GRAVAÇÃO REAL DE AGENDAMENTO NO SUPABASE AO CONFIRMAR
@@ -2155,25 +2267,22 @@ export const responderPerguntaClienteCatalogo = async (
   ];
   const contemTermoPergunta = termosPerguntaNaoSaudacao.some(t => pNorm.includes(t));
   const fraseLimpa = pNorm.replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim();
-  const palavras = fraseLimpa.split(' ').filter(Boolean);
 
-  const saudacoesExatas = new Set([
-    'boa noite', 'bom dia', 'boa tarde', 'ola', 'oi', 'tudo bem',
-    'ola tudo bem', 'oi tudo bem', 'como vai', 'e ai',
-    'ola rubi', 'oi rubi', 'bom dia rubi', 'boa tarde rubi', 'boa noite rubi',
-    'e ai rubi', 'oi rubi tudo bem', 'ola rubi tudo bem'
-  ]);
-
-  const ehSaudacaoPura = !produtoAlvo && !ehDuvidaDeProduto && !contemTermoPergunta && palavras.length <= 4 && saudacoesExatas.has(fraseLimpa);
+  const ehSaudacaoPura =
+    !produtoAlvo &&
+    !ehDuvidaDeProduto &&
+    !contemTermoPergunta &&
+    ehSaudacaoCurtaCatalogo(fraseLimpa);
   if (ehSaudacaoPura) {
-    const saudacaoTempo = pNorm.includes('noite') ? 'Boa noite' : pNorm.includes('tarde') ? 'Boa tarde' : 'Olá';
-    if (!nomeClienteEfetivo) {
+    const saudacaoHorario = obterSaudacaoPorHorario();
+    const primeiroNomeCliente = nomeClienteEfetivo.trim().split(/\s+/)[0] || '';
+    if (!primeiroNomeCliente) {
       return {
-        texto: `${saudacaoTempo}! Bem-vindo(a) à **${nomeLoja}**, sou a **Rubi**. Como posso te chamar e o que você procura hoje?`
+        texto: `${saudacaoHorario}! Em que posso te ajudar?`
       };
     }
     return {
-      texto: `${saudacaoTempo}, **${nomeClienteEfetivo}**! O que você gostaria de encontrar hoje na **${nomeLoja}**?`
+      texto: `${saudacaoHorario}, **${primeiroNomeCliente}**! Em que posso te ajudar?`
     };
   }
 
@@ -2495,14 +2604,17 @@ INSTRUÇÃO CRÍTICA PARA RESPOSTA SOBRE ESTE PRODUTO:
 
       const prompt = `${blocoIdentidade}
 Você é a Rubi, atendente da "${nomeLoja}" (loja_id="${loja.id}"). Nunca cite itens, profissionais ou horários de outras lojas.
-Cliente: ${clienteLogadoResumo} | 1ª msg: ${ehPrimeiraMensagem ? 'SIM' : 'NÃO'} | Canal: ${modoVozAtivo ? 'VOZ (curto, máx 4 itens)' : 'TEXTO (curto e direto, máx 6 itens)'}
+Cliente: ${clienteLogadoResumo} | 1ª msg: ${ehPrimeiraMensagem ? 'SIM' : 'NÃO'} | Já apresentada no chat: ${rubiJaSeApresentou ? 'SIM' : 'NÃO'} | Canal: ${modoVozAtivo ? 'VOZ (curto, máx 4 itens)' : 'TEXTO (curto e direto, máx 6 itens)'}
 ${infoCarrinhoTexto}
 Histórico: ${historicoTexto || '(Início)'}
 ${infoProdutoAlvo}${blocoAgendaServicos}
 CATÁLOGO (${catalogoResumo.length} itens): ${JSON.stringify(catalogoResumo)}
 
 TOM E CONDUÇÃO (PADRÃO WHATSAPP):
-- Frases curtas, naturais e diretas. ZERO enrolação (proibido "ótimas opções para renovar seu visual", "com todo carinho" etc.). Cumprimente só na 1ª msg. Sempre termine com uma pergunta clara que conduza o próximo passo.
+- Frases curtas, naturais e diretas. ZERO enrolação (proibido "ótimas opções para renovar seu visual", "com todo carinho" etc.).
+- NÃO repita "Olá", NÃO diga "Sou a Rubi" e NÃO repita a apresentação nem o nome da loja quando já apresentada no chat. Se o cliente enviar saudação acompanhada de dúvida ou pedido (ex.: "Bom dia, tem escova?"), responda diretamente à solicitação sem repetir a apresentação.
+- NUNCA escreva "catálogo acima" ou "no catálogo logo acima" (o cliente já está navegando dentro do próprio catálogo).
+- Sempre termine com uma pergunta clara que conduza o próximo passo.
 - Serviço genérico (ex.: "marcar um corte"): liste apenas os nomes sem preço/duração e pergunte diretamente: "Qual deles você gostaria de marcar?"
 - Serviço escolhido sem dia (ex.: "Corte feminino", "Corte masculino"): NÃO diga "Toque no botão abaixo para Agendar". Pergunte diretamente: "Para qual dia você gostaria de marcar?"
 - Dia informado ou disponibilidade pedida: use APENAS os dados reais de AGENDA REAL / SERVIÇO (ex.: "Para amanhã, quarta-feira, dia 23, temos vagas com Martinha, Netinha e Nira. Você tem preferência por alguma delas e qual horário gostaria?").
@@ -2564,7 +2676,7 @@ Cliente: "${perguntaCorrigida}"`;
                 : [];
 
         return {
-          texto: textoLimpo,
+          texto: removerReferenciaCatalogoAcima(textoLimpo),
           produtosSugeridos: sugeridosFinais,
           dadosCadastroDetectados: Object.keys(dadosCadastro).length > 0 ? dadosCadastro : undefined
         };

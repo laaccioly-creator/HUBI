@@ -35,6 +35,7 @@ import {
 } from '../services/geminiTtsService';
 import {
   responderPerguntaClienteCatalogo,
+  AcaoCtaRubiCatalogo,
   ContextoLojaCatalogo,
   PERSONAS_SEGMENTO
 } from '../services/rubiCatalogoService';
@@ -48,6 +49,7 @@ interface MensagemChat {
   texto: string;
   data: Date;
   produtosSugeridos?: Produto[];
+  acaoCta?: AcaoCtaRubiCatalogo;
   adicionadoPorVoz?: boolean;
   audioUrl?: string;
   carregandoAudio?: boolean;
@@ -65,6 +67,7 @@ interface ChatRubiCatalogoProps {
   abertoExterno?: boolean;
   onFecharExterno?: () => void;
   ocultarBotaoFlutuante?: boolean;
+  onExecutarAcaoCta?: (acao: AcaoCtaRubiCatalogo) => void;
 }
 
 const RUBI_FAB_POS_STORAGE_KEY = 'hubi_rubi_fab_pos_v1';
@@ -200,6 +203,34 @@ const MiniPlayerAudioWhatsApp: React.FC<MiniPlayerAudioWhatsAppProps> = ({
 };
 const RUBI_FAB_MARGEM_PX = 12;
 const RUBI_FAB_DRAG_THRESHOLD_PX = 6;
+const SILENCIO_DEBOUNCE_VOZ_MS = 2500;
+
+const juntarTranscricaoSemDuplicar = (base: string, trecho: string): string => {
+  const b = (base || '').trim();
+  const t = (trecho || '').trim();
+  if (!b) return t;
+  if (!t) return b;
+
+  const bLower = b.toLowerCase();
+  const tLower = t.toLowerCase();
+
+  if (tLower.startsWith(bLower)) return t;
+  if (bLower.endsWith(tLower)) return b;
+
+  const palavrasBase = b.split(/\s+/);
+  const palavrasTrecho = t.split(/\s+/);
+  const maxOverlap = Math.min(palavrasBase.length, palavrasTrecho.length);
+
+  for (let overlap = maxOverlap; overlap > 0; overlap--) {
+    const sufixoBase = palavrasBase.slice(palavrasBase.length - overlap).join(' ').toLowerCase();
+    const prefixoTrecho = palavrasTrecho.slice(0, overlap).join(' ').toLowerCase();
+    if (sufixoBase === prefixoTrecho) {
+      return [...palavrasBase, ...palavrasTrecho.slice(overlap)].join(' ').trim();
+    }
+  }
+
+  return `${b} ${t}`.replace(/\s+/g, ' ').trim();
+};
 
 const formatarNegrito = (texto: string) => {
   const partes = texto.split(/(\*\*[^*]+\*\*)/g);
@@ -272,7 +303,8 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   mensagemExterna,
   abertoExterno,
   onFecharExterno,
-  ocultarBotaoFlutuante = false
+  ocultarBotaoFlutuante = false,
+  onExecutarAcaoCta
 }) => {
   const { isDark } = useTheme();
   const [aberto, setAberto] = useState<boolean>(false);
@@ -318,8 +350,10 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
 
   // Refs para controle resiliente de fala (evita corte abrupto e aguarda término da frase)
   const deveContinuarOuvindoRef = useRef<boolean>(false);
-  const silencioTimerRef = useRef<any>(null);
+  const silencioTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const textoCapturadoRef = useRef<string>('');
+  const textoBaseSessaoRef = useRef<string>('');
+  const pararGravacaoVozRef = useRef<(enviarSeTiverTexto?: boolean) => void>(() => {});
 
   // Manter textoCapturadoRef sincronizado
   useEffect(() => {
@@ -549,15 +583,19 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
 
     if (enviarSeTiverTexto && textoCapturadoRef.current.trim()) {
       const aEnviar = textoCapturadoRef.current.trim();
+      textoBaseSessaoRef.current = '';
       textoCapturadoRef.current = '';
       setInputTexto('');
       enviarMensagem(aEnviar);
     } else {
+      textoBaseSessaoRef.current = '';
       textoCapturadoRef.current = '';
     }
   };
 
-  // Inicializar Web Speech Recognition (Apenas Ditado Rápido / Push-to-Talk estilo WhatsApp)
+  pararGravacaoVozRef.current = pararGravacaoVoz;
+
+  // Inicializar Web Speech Recognition (Ditado contínuo com debounce de silêncio)
   useEffect(() => {
     const SpeechRecognition =
       (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
@@ -567,7 +605,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
       try {
         const recognition = new SpeechRecognition();
         recognition.lang = 'pt-BR';
-        recognition.continuous = false; // Ditado pontual: encerra automaticamente após falar
+        recognition.continuous = true; // Mantém o microfone aberto durante pausas curtas na fala
         recognition.interimResults = true;
 
         recognition.onstart = () => {
@@ -587,56 +625,53 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
             return;
           }
 
-          if (pensandoRef.current) return;
+          // Ignora resultados residuais após encerramento manual/timer ou enquanto a Rubi processa
+          if (!deveContinuarOuvindoRef.current || pensandoRef.current) return;
 
           let finalTranscript = '';
           let interimTranscript = '';
 
-          // Reconstrói do zero a partir do evento atual (NUNCA concatenando sobre estado anterior)
+          // Reconstrói do zero a partir do evento atual (evita duplicações entre parciais e finais)
           for (let i = 0; i < event.results.length; ++i) {
             const item = event.results[i];
             const pedaco = (item?.[0]?.transcript || '').trim();
             if (!pedaco) continue;
 
             if (item.isFinal) {
-              if (!finalTranscript) {
-                finalTranscript = pedaco;
-              } else if (pedaco.toLowerCase().startsWith(finalTranscript.toLowerCase())) {
-                finalTranscript = pedaco;
-              } else if (!finalTranscript.toLowerCase().endsWith(pedaco.toLowerCase())) {
-                finalTranscript += ' ' + pedaco;
-              }
+              finalTranscript = juntarTranscricaoSemDuplicar(finalTranscript, pedaco);
             } else {
-              if (!interimTranscript) {
-                interimTranscript = pedaco;
-              } else if (pedaco.toLowerCase().startsWith(interimTranscript.toLowerCase())) {
-                interimTranscript = pedaco;
-              } else if (!interimTranscript.toLowerCase().endsWith(pedaco.toLowerCase())) {
-                interimTranscript += ' ' + pedaco;
-              }
+              interimTranscript = juntarTranscricaoSemDuplicar(interimTranscript, pedaco);
             }
           }
 
-          if (
-            finalTranscript &&
-            interimTranscript &&
-            interimTranscript.toLowerCase().startsWith(finalTranscript.toLowerCase())
-          ) {
-            interimTranscript = interimTranscript.slice(finalTranscript.length).trim();
-          }
-
-          const textoLimpo = (finalTranscript + ' ' + interimTranscript).replace(/\s+/g, ' ').trim();
+          const textoSessao = juntarTranscricaoSemDuplicar(finalTranscript, interimTranscript);
+          const textoLimpo = juntarTranscricaoSemDuplicar(textoBaseSessaoRef.current, textoSessao);
           if (!textoLimpo) return;
 
           // Atualiza o input substituindo o valor (nunca fazendo +=)
           textoCapturadoRef.current = textoLimpo;
           setInputTexto(textoLimpo);
+
+          // Reinicia o timer de silêncio a cada nova palavra ou resultado parcial recebido
+          if (silencioTimerRef.current) {
+            clearTimeout(silencioTimerRef.current);
+          }
+          silencioTimerRef.current = setTimeout(() => {
+            silencioTimerRef.current = null;
+            if (abertoRef.current && deveContinuarOuvindoRef.current && !pensandoRef.current) {
+              pararGravacaoVozRef.current(true);
+            }
+          }, SILENCIO_DEBOUNCE_VOZ_MS);
         };
 
         recognition.onerror = (event: any) => {
           console.warn('[Rubi Voice Error]:', event.error);
           erroAtivoRef.current = true;
           deveContinuarOuvindoRef.current = false;
+          if (silencioTimerRef.current) {
+            clearTimeout(silencioTimerRef.current);
+            silencioTimerRef.current = null;
+          }
           setModoWakeWord(false);
           setEscutandoVoz(false);
 
@@ -648,6 +683,22 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
         };
 
         recognition.onend = () => {
+          // Alguns navegadores encerram a sessão após pausas curtas mesmo com continuous = true.
+          // Se o usuário não parou manualmente nem atingiu o limite de silêncio, retoma preservando o texto.
+          if (
+            deveContinuarOuvindoRef.current &&
+            abertoRef.current &&
+            !erroAtivoRef.current &&
+            !pensandoRef.current
+          ) {
+            textoBaseSessaoRef.current = textoCapturadoRef.current;
+            try {
+              recognition.start();
+              return;
+            } catch (err) {
+              console.warn('[Rubi Voice] Não foi possível retomar escuta:', err);
+            }
+          }
           setEscutandoVoz(false);
           deveContinuarOuvindoRef.current = false;
         };
@@ -659,6 +710,12 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     }
 
     return () => {
+      deveContinuarOuvindoRef.current = false;
+      textoBaseSessaoRef.current = '';
+      if (silencioTimerRef.current) {
+        clearTimeout(silencioTimerRef.current);
+        silencioTimerRef.current = null;
+      }
       if (wakeWordTimeoutRef.current) {
         clearTimeout(wakeWordTimeoutRef.current);
         wakeWordTimeoutRef.current = null;
@@ -682,17 +739,23 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     }
 
     if (escutandoVoz) {
-      pararGravacaoVoz(false);
+      pararGravacaoVoz(true);
     } else {
       erroAtivoRef.current = false;
-      deveContinuarOuvindoRef.current = false;
+      deveContinuarOuvindoRef.current = true;
+      textoBaseSessaoRef.current = '';
       textoCapturadoRef.current = '';
       setInputTexto('');
+      if (silencioTimerRef.current) {
+        clearTimeout(silencioTimerRef.current);
+        silencioTimerRef.current = null;
+      }
       setEscutandoVoz(true);
       try {
         recognitionRef.current.start();
       } catch (e) {
         console.warn('Erro ao acionar microfone:', e);
+        deveContinuarOuvindoRef.current = false;
         setEscutandoVoz(false);
       }
     }
@@ -897,10 +960,6 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     abortControllersAudioRef.current.set(msgId, controller);
     const timeoutId = window.setTimeout(() => controller.abort(), 22000);
 
-    setMensagens(prev =>
-      prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: true, erroAudio: undefined } : m))
-    );
-
     try {
       let token = '';
       try {
@@ -984,7 +1043,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
       setMensagens(prev =>
         prev.map(m =>
           m.id === msgId
-            ? { ...m, carregandoAudio: false, erroAudio: err?.message || 'Erro ao gerar áudio.' }
+            ? { ...m, carregandoAudio: false, erroAudio: undefined }
             : m
         )
       );
@@ -1073,6 +1132,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     pararFalaRubi();
 
     // 5. Limpar buffers de texto transcrito
+    textoBaseSessaoRef.current = '';
     textoCapturadoRef.current = '';
     setInputTexto('');
   };
@@ -1084,6 +1144,13 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     setAberto(false);
     setProdutoEmFoco(null);
     if (onFecharExterno) onFecharExterno();
+  };
+
+  const executarAcaoCta = (acao: AcaoCtaRubiCatalogo) => {
+    handleCloseModal();
+    if (onExecutarAcaoCta) {
+      onExecutarAcaoCta(acao);
+    }
   };
 
   // Parada geral e retorno ao modo texto ao fechar o chat
@@ -1195,7 +1262,8 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
         remetente: 'rubi',
         texto: respostaRubi.texto,
         produtosSugeridos: respostaRubi.produtosSugeridos,
-        carregandoAudio: deveSintetizarVoz,
+        acaoCta: respostaRubi.acaoCta,
+        carregandoAudio: false,
         data: new Date()
       };
 
@@ -1466,6 +1534,27 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                         {msg.remetente === 'rubi'
                           ? renderizarConteudoMensagem(msg.texto)
                           : msg.texto}
+
+                        {msg.remetente === 'rubi' && msg.acaoCta && (
+                          <div className="mt-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
+                            <button
+                              type="button"
+                              onClick={() => executarAcaoCta(msg.acaoCta!)}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 active:scale-[0.98] text-white text-[11px] font-bold transition shadow-xs cursor-pointer"
+                            >
+                              {msg.acaoCta.tipo === 'ver_equipe' ? (
+                                <User className="w-3.5 h-3.5 shrink-0" />
+                              ) : msg.acaoCta.tipo === 'ver_carrinho' ? (
+                                <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+                              ) : msg.acaoCta.tipo === 'escolher_servico_agendar' ? (
+                                <Calendar className="w-3.5 h-3.5 shrink-0" />
+                              ) : (
+                                <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>{msg.acaoCta.label}</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
 
                       {/* Controle logo abaixo da bolha de texto */}
@@ -1502,30 +1591,11 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                               <span className="whitespace-nowrap">Ativar voz</span>
                             </button>
                           )}
-
-                          {audioAtivo && msg.erroAudio && (
-                            <span className="text-[11px] text-rose-500 dark:text-rose-400">
-                              Áudio indisponível
-                            </span>
-                          )}
                         </div>
                       )}
 
-                      {/* Bolha 2 separada: Player de áudio estilo WhatsApp (somente quando voz ativa) */}
-                      {msg.remetente === 'rubi' && audioAtivo && msg.carregandoAudio && (
-                        <div
-                          className={`inline-flex items-center gap-2 px-3 py-2 rounded-2xl rounded-bl-xs border text-[11px] font-medium shadow-xs ${
-                            isDark
-                              ? 'bg-slate-800 border-slate-700/80 text-emerald-400'
-                              : 'bg-white border-slate-200 text-emerald-700'
-                          }`}
-                        >
-                          <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
-                          <span>Preparando áudio...</span>
-                        </div>
-                      )}
-
-                      {msg.remetente === 'rubi' && audioAtivo && !msg.carregandoAudio && msg.audioUrl && (
+                      {/* Bolha 2 separada: Player de áudio estilo WhatsApp (exibido somente quando pronto e voz ativa) */}
+                      {msg.remetente === 'rubi' && audioAtivo && msg.audioUrl && (
                         <MiniPlayerAudioWhatsApp
                           audioUrl={msg.audioUrl}
                           msgId={msg.id}
