@@ -30,6 +30,39 @@ import { ShippingOrchestrator } from './shippingOrchestrator';
 import { sanitizarCaixaTexto } from '../components/DescricaoFormatadaProduto';
 import { montarBlocoIdentidadeLojaIA, type TipoOfertaLojaIA } from './identidadeLojaIaService';
 
+export interface CandidatoClienteTerceiro {
+  id: string;
+  nome: string;
+  telefone_exibicao: string;
+  eh_pre_cadastro: boolean;
+  endereco_bate: boolean;
+}
+
+export type EtapaAgendamentoTerceiro =
+  | 'nenhum'
+  | 'aguardando_se_tem_cadastro'
+  | 'aguardando_nome_pesquisa'
+  | 'aguardando_nome_novo'
+  | 'aguardando_confirmacao_unico'
+  | 'aguardando_escolha_homonimo'
+  | 'resolvido';
+
+export interface EstadoAgendamentoTerceiro {
+  etapa: EtapaAgendamentoTerceiro;
+  parentesco?: string;
+  rotuloSujeito?: string;
+  rotuloPosse?: string;
+  nomePesquisado?: string;
+  candidatos?: CandidatoClienteTerceiro[];
+  terceiroSelecionado?: {
+    clienteId: string | null;
+    clienteNome: string;
+    clienteWhatsapp: string;
+    ehPreCadastro?: boolean;
+    parentesco?: string;
+  } | null;
+}
+
 export interface ContextoLojaCatalogo {
   loja: Loja;
   categorias: Categoria[];
@@ -46,6 +79,7 @@ export interface ContextoLojaCatalogo {
   modoVozAtivo?: boolean;
   equipeAtiva?: boolean;
   profissionaisEquipe?: UsuarioLoja[];
+  estadoAgendamentoTerceiro?: EstadoAgendamentoTerceiro | null;
   resumoCarrinho?: {
     itens: Array<{ nome: string; quantidade: number }>;
     total: number;
@@ -71,6 +105,7 @@ export interface RespostaRubiCatalogo {
     telefone?: string;
     endereco?: string;
   };
+  estadoAgendamentoTerceiro?: EstadoAgendamentoTerceiro | null;
 }
 
 export const normalizarTexto = (str: string): string => {
@@ -761,6 +796,163 @@ const ehAutorizacaoConfirmacaoAgendamento = (pNorm: string, ultimaMsgRubi: strin
   return /\b(pode\s+confirmar|confirmar\s+(?:o\s+)?agendamento|confirma\s+pra\s+mim|pode\s+marcar)\b/.test(pNorm);
 };
 
+const detectarParentescoTerceiro = (
+  texto: string
+): { parentesco: string; rotuloSujeito: string; rotuloPosse: string } | null => {
+  const tNorm = normalizarTexto(texto || '');
+  if (!tNorm) return null;
+
+  const regras: Array<{
+    rx: RegExp;
+    parentesco: string;
+    rotuloSujeito: string;
+    rotuloPosse: string;
+  }> = [
+    { rx: /\b(?:minha\s+)?esposa\b/, parentesco: 'esposa', rotuloSujeito: 'A sua esposa', rotuloPosse: 'da sua esposa' },
+    { rx: /\bminha\s+mulher\b/, parentesco: 'esposa', rotuloSujeito: 'A sua esposa', rotuloPosse: 'da sua esposa' },
+    { rx: /\b(?:meu\s+)?marido\b/, parentesco: 'marido', rotuloSujeito: 'O seu marido', rotuloPosse: 'do seu marido' },
+    { rx: /\b(?:meu\s+)?esposo\b/, parentesco: 'marido', rotuloSujeito: 'O seu marido', rotuloPosse: 'do seu marido' },
+    { rx: /\b(?:meu\s+)?filho\b/, parentesco: 'filho', rotuloSujeito: 'O seu filho', rotuloPosse: 'do seu filho' },
+    { rx: /\b(?:minha\s+)?filha\b/, parentesco: 'filha', rotuloSujeito: 'A sua filha', rotuloPosse: 'da sua filha' },
+    { rx: /\b(?:minha\s+)?mae\b/, parentesco: 'mãe', rotuloSujeito: 'A sua mãe', rotuloPosse: 'da sua mãe' },
+    { rx: /\b(?:meu\s+)?pai\b/, parentesco: 'pai', rotuloSujeito: 'O seu pai', rotuloPosse: 'do seu pai' },
+    { rx: /\b(?:minha\s+)?irma\b/, parentesco: 'irmã', rotuloSujeito: 'A sua irmã', rotuloPosse: 'da sua irmã' },
+    { rx: /\b(?:meu\s+)?irmao\b/, parentesco: 'irmão', rotuloSujeito: 'O seu irmão', rotuloPosse: 'do seu irmão' },
+    { rx: /\b(?:minha\s+)?namorada\b/, parentesco: 'namorada', rotuloSujeito: 'A sua namorada', rotuloPosse: 'da sua namorada' },
+    { rx: /\b(?:meu\s+)?namorado\b/, parentesco: 'namorado', rotuloSujeito: 'O seu namorado', rotuloPosse: 'do seu namorado' },
+    { rx: /\b(?:minha\s+)?amiga\b/, parentesco: 'amiga', rotuloSujeito: 'A sua amiga', rotuloPosse: 'da sua amiga' },
+    { rx: /\b(?:meu\s+)?amigo\b/, parentesco: 'amigo', rotuloSujeito: 'O seu amigo', rotuloPosse: 'do seu amigo' },
+    { rx: /\boutra\s+pessoa\b/, parentesco: 'acompanhante', rotuloSujeito: 'Essa pessoa', rotuloPosse: 'dessa pessoa' },
+  ];
+
+  // Exige contexto de agendamento/atendimento para "outra pessoa", "amigo", etc. não gerarem falsos positivos
+  const temSinalParaTerceiro =
+    /\b(?:para|pra|pro)\s+(?:a\s+|o\s+)?(?:minha|meu|outra|um|uma)\b|\b(?:para|pra)\s+(?:esposa|mulher|marido|esposo|filho|filha|mae|pai|irma|irmao|namorada|namorado|amigo|amiga|outra\s+pessoa)\b|\b(?:agendar|marcar|cortar|fazer)\b/.test(
+      tNorm
+    );
+  if (!temSinalParaTerceiro) return null;
+
+  for (const r of regras) {
+    if (r.rx.test(tNorm)) {
+      return {
+        parentesco: r.parentesco,
+        rotuloSujeito: r.rotuloSujeito,
+        rotuloPosse: r.rotuloPosse,
+      };
+    }
+  }
+  return null;
+};
+
+const formatarRotuloCandidatoTerceiro = (cand: CandidatoClienteTerceiro): string => {
+  if (cand.eh_pre_cadastro || !cand.telefone_exibicao) {
+    return `**${cand.nome}** (pré-cadastro sem telefone confirmado)`;
+  }
+  return `**${cand.nome}** — ${cand.telefone_exibicao}`;
+};
+
+const buscarClientesPorNomeTerceiro = async (
+  lojaId: string,
+  nomeBusca: string,
+  titularId?: string | null
+): Promise<CandidatoClienteTerceiro[]> => {
+  const nomeLimpo = (nomeBusca || '').trim().replace(/\s+/g, ' ');
+  if (!lojaId || nomeLimpo.length < 3) return [];
+
+  const ehUuidValido = (v?: string | null): v is string =>
+    Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
+
+  const { data, error } = await supabase.rpc('rpc_buscar_clientes_por_nome_agendamento', {
+    p_loja_id: lojaId,
+    p_nome_busca: nomeLimpo,
+    p_cliente_titular_id: ehUuidValido(titularId) ? titularId : null,
+  });
+
+  if (error) {
+    console.warn('[RubiCatalogo] Erro ao buscar cliente por nome:', error.message || error);
+    return [];
+  }
+
+  return Array.isArray(data)
+    ? data.map((row: any) => ({
+        id: String(row.id),
+        nome: String(row.nome || '').trim(),
+        telefone_exibicao: String(row.telefone_exibicao || '').trim(),
+        eh_pre_cadastro: Boolean(row.eh_pre_cadastro),
+        endereco_bate: Boolean(row.endereco_bate),
+      }))
+    : [];
+};
+
+const criarPreCadastroTerceiro = async (params: {
+  lojaId: string;
+  nome: string;
+  parentesco?: string;
+  titular?: Cliente | null;
+  nomeTitularFallback?: string;
+}): Promise<{ clienteId: string | null; clienteNome: string; clienteWhatsapp: string }> => {
+  const { lojaId, nome, parentesco, titular, nomeTitularFallback } = params;
+  const nomeLimpo = (nome || '').trim().replace(/\s+/g, ' ');
+  const ehUuidValido = (v?: string | null): v is string =>
+    Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
+
+  const { data, error } = await supabase.rpc('rpc_criar_pre_cadastro_acompanhante', {
+    p_loja_id: lojaId,
+    p_nome: nomeLimpo,
+    p_parentesco: parentesco || 'Acompanhante',
+    p_cliente_titular_id: ehUuidValido(titular?.id) ? titular!.id : null,
+    p_nome_titular: (titular?.nome || nomeTitularFallback || 'Cliente Titular').trim(),
+    p_telefone_titular: (titular?.whatsapp || titular?.telefone || '').trim() || null,
+  });
+
+  if (error || !data) {
+    console.warn('[RubiCatalogo] Falha ao criar pré-cadastro de terceiro via RPC:', error?.message || error);
+    return {
+      clienteId: null,
+      clienteNome: nomeLimpo,
+      clienteWhatsapp: '',
+    };
+  }
+
+  const row = Array.isArray(data) ? data[0] : data;
+  return {
+    clienteId: row?.cliente_id ? String(row.cliente_id) : null,
+    clienteNome: String(row?.cliente_nome || nomeLimpo).trim(),
+    clienteWhatsapp: String(row?.cliente_telefone || '').trim(),
+  };
+};
+
+const extrairIndiceEscolhaHomonimo = (pNorm: string, total: number): number | null => {
+  const matchNum = pNorm.match(/\b(\d+)\b/);
+  if (matchNum) {
+    const num = Number(matchNum[1]);
+    if (num >= 1 && num <= total) return num - 1;
+  }
+  const mapa: Record<string, number> = {
+    primeiro: 0, primeira: 0, um: 0, uma: 0,
+    segundo: 1, segunda: 1, dois: 1, duas: 1,
+    terceiro: 2, terceira: 2, tres: 2,
+    quarto: 3, quarta: 3, quatro: 3,
+    quinto: 4, quinta: 4, cinco: 4,
+  };
+  for (const [palavra, idx] of Object.entries(mapa)) {
+    if (idx < total && new RegExp(`\\b${palavra}\\b`).test(pNorm)) {
+      return idx;
+    }
+  }
+  return null;
+};
+
+const extrairNomePessoaResposta = (texto: string): string => {
+  let limpo = (texto || '').trim();
+  limpo = limpo
+    .replace(/^(?:o\s+nome\s+(?:dela|dele|completo)?\s*(?:e|é|:)?\s*|ela\s+se\s+chama\s*|ele\s+se\s+chama\s*|se\s+chama\s*|pode\s+colocar\s*|coloca\s*|e\s+|é\s+)/i, '')
+    .replace(/[.!?,;:]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  return limpo;
+};
+
 const executarGravacaoAgendamentoCatalogoReal = async (params: {
   perguntaAtual: string;
   contexto: ContextoLojaCatalogo;
@@ -979,11 +1171,25 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
   }
 
   // 4. Gravar pedido + agendamento reais no Supabase (mesma RPC/serviço de CatalogoPublico)
-  const clienteNome = (nomeClienteAtual || clienteAtual?.nome || 'Cliente').trim() || 'Cliente';
-  const clienteWhatsapp = (clienteAtual?.whatsapp || clienteAtual?.telefone || '').trim();
+  const terceiroResolvido =
+    contexto.estadoAgendamentoTerceiro?.etapa === 'resolvido'
+      ? contexto.estadoAgendamentoTerceiro.terceiroSelecionado
+      : null;
+
+  const titularNome = (nomeClienteAtual || clienteAtual?.nome || 'Cliente').trim() || 'Cliente';
+  const titularWhatsapp = (clienteAtual?.whatsapp || clienteAtual?.telefone || '').trim();
   const ehUuidValido = (v?: string | null): v is string =>
     Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
-  const clienteIdValido = ehUuidValido(clienteAtual?.id) ? clienteAtual!.id : null;
+  const titularIdValido = ehUuidValido(clienteAtual?.id) ? clienteAtual!.id : null;
+
+  // Para o agendamento, vincula ao cadastro do terceiro selecionado/pré-cadastrado (sem alterar o titular)
+  const clienteNome = terceiroResolvido?.clienteNome?.trim() || titularNome;
+  const clienteWhatsapp = terceiroResolvido
+    ? (terceiroResolvido.clienteWhatsapp || '').trim()
+    : titularWhatsapp;
+  const clienteIdValido = terceiroResolvido
+    ? (ehUuidValido(terceiroResolvido.clienteId) ? terceiroResolvido.clienteId : null)
+    : titularIdValido;
   const valorServico = Number(
     servico.promocao_ativa && servico.preco_promocional && Number(servico.preco_promocional) > 0
       ? servico.preco_promocional
@@ -1005,7 +1211,7 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
         p_produto_ids: [servico.id],
         p_variacao_ids: [null],
         p_quantidades: [1],
-        p_cliente_id: clienteIdValido,
+        p_cliente_id: titularIdValido,
         p_tabela_preco_solicitada: 'varejo',
         p_cupom_id: null,
         p_forma_entrega_id: null,
@@ -1022,8 +1228,8 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
         p_nome_transportadora: null,
         p_servico_correios: null,
         p_tipo_operacao: tipoOperacao,
-        p_cliente_nome_avulso: clienteNome,
-        p_cliente_telefone_avulso: clienteWhatsapp || null,
+        p_cliente_nome_avulso: titularNome,
+        p_cliente_telefone_avulso: titularWhatsapp || null,
         p_cliente_documento_avulso: clienteAtual?.numero_documento || null,
         p_cliente_email_avulso: clienteAtual?.email || null,
         p_data_venda: agoraIso,
@@ -1053,7 +1259,7 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
         .insert([
           {
             loja_id: loja.id,
-            cliente_id: clienteIdValido,
+            cliente_id: titularIdValido,
             origem: 'catalogo',
             status: 'pendente',
             status_pagamento: 'pendente',
@@ -1066,8 +1272,8 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
             valor_total: valorServico,
             saldo_devedor: valorServico,
             tipo_operacao: tipoOperacao,
-            cliente_nome_avulso: clienteNome,
-            cliente_telefone_avulso: clienteWhatsapp || null,
+            cliente_nome_avulso: titularNome,
+            cliente_telefone_avulso: titularWhatsapp || null,
             observacoes: 'Agendamento confirmado via chat Rubi IA no Catálogo Online',
             data_venda: agoraIso,
             criado_em: agoraIso,
@@ -1160,6 +1366,7 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
     return {
       texto:
         `Agendamento confirmado com sucesso! ✅\n\n` +
+        (terceiroResolvido ? `• **Cliente:** ${clienteNome}\n` : '') +
         `• **Serviço:** ${servico.nome}\n` +
         `• **Profissional:** ${profissionalEscolhido.nome_completo}\n` +
         `• **Data:** ${formatarDataBrComDiaSemana(dataYmd)}\n` +
@@ -1167,6 +1374,7 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
         `• **Valor:** R$ ${valorTotalPedido.toFixed(2).replace('.', ',')}` +
         (numeroPedido ? `\n• **Pedido:** #${numeroPedido} (Pendente de pagamento)` : ''),
       produtosSugeridos: [],
+      estadoAgendamentoTerceiro: null,
     };
   } catch (err) {
     console.error('[RubiCatalogo] Exceção ao gravar pedido/agendamento no catálogo:', err);
@@ -2241,7 +2449,7 @@ export const responderPerguntaClienteCatalogo = async (
     };
   }
 
-  // 3.9. GRAVAÇÃO REAL DE AGENDAMENTO NO SUPABASE AO CONFIRMAR
+  // 3.85. IDENTIFICAÇÃO E PRÉ-CADASTRO PARA AGENDAMENTOS EM NOME DE TERCEIROS
   const estavaEmAgendamentoHistorico = historicoMensagens.slice(-6).some((m) => {
     const t = normalizarTexto(m.texto || '');
     return (
@@ -2249,6 +2457,321 @@ export const responderPerguntaClienteCatalogo = async (
       /\b\d{1,2}(?::\d{2}|h)\b/.test(t)
     );
   });
+  const estadoTerceiroAtual = contexto.estadoAgendamentoTerceiro || null;
+  const parentescoDetectado = detectarParentescoTerceiro(perguntaCorrigida);
+  const etapaTerceiroAtiva = estadoTerceiroAtual?.etapa;
+
+  const montarMensagemProximoPassoTerceiro = (prefixo: string): string => {
+    const msgsDesc = [perguntaCorrigida, ...historicoMensagens.slice(-6).reverse().map((m) => m.texto || '')];
+    const hojeRef = obterHojeBrasilYmd();
+    let dataDet: string | null = null;
+    let horaDet: string | null = null;
+    for (const txt of msgsDesc) {
+      if (!dataDet) dataDet = extrairDataYmdDoTexto(txt, hojeRef);
+      if (!horaDet) horaDet = extrairHoraInicioDoTexto(txt);
+      if (dataDet && horaDet) break;
+    }
+    const servsCtx = produtoAlvo && String(produtoAlvo.tipo_item || '').toLowerCase() === 'servico'
+      ? [produtoAlvo]
+      : obterServicosEmFocoDoHistorico(historicoMensagens, produtos, ultimoProdutoSugerido);
+
+    if (servsCtx.length > 0 && dataDet && horaDet) {
+      return `${prefixo}\n\nResumo: **${servsCtx[0].nome}** em ${formatarDataBrComDiaSemana(dataDet)} às **${horaDet}**. Posso confirmar ou deseja agendar mais algum serviço ou incluir algum produto?`;
+    }
+    if (servsCtx.length > 0 && dataDet) {
+      return `${prefixo}\n\nQual horário você prefere para **${servsCtx[0].nome}** em ${formatarDataBrComDiaSemana(dataDet)}?`;
+    }
+    if (servsCtx.length > 0) {
+      return `${prefixo}\n\nPara qual dia você gostaria de agendar **${servsCtx[0].nome}**?`;
+    }
+    return `${prefixo}\n\nQual serviço e dia você gostaria de agendar?`;
+  };
+
+  if (etapaTerceiroAtiva === 'aguardando_se_tem_cadastro') {
+    const respondeuNaoSei = /\b(nao\s+sei|talvez|acho\s+que\s+sim|acho\s+que\s+nao|nao\s+tenho\s+certeza|esqueci)\b/.test(pNorm);
+    const respondeuSim = /\b(sim|ja\s+tem|tem\s+sim|tem|cadastrad[oa]|ja\s+e\s+cliente)\b/.test(pNorm) && !/\bnao\b/.test(pNorm);
+    const respondeuNao = /\b(nao|nunca|ainda\s+nao|primeira\s+vez|novo|nova)\b/.test(pNorm) && !respondeuNaoSei;
+
+    if (respondeuSim || respondeuNaoSei) {
+      return {
+        texto: 'Me diga o nome completo para eu pesquisar aqui.',
+        estadoAgendamentoTerceiro: {
+          ...estadoTerceiroAtual!,
+          etapa: 'aguardando_nome_pesquisa',
+        },
+      };
+    }
+
+    if (respondeuNao) {
+      const rotuloPosse = estadoTerceiroAtual?.rotuloPosse || 'dessa pessoa';
+      return {
+        texto: `Sem problemas! Me diga o nome completo ${rotuloPosse} para eu fazer um pré-cadastro rapidinho.`,
+        estadoAgendamentoTerceiro: {
+          ...estadoTerceiroAtual!,
+          etapa: 'aguardando_nome_novo',
+        },
+      };
+    }
+  }
+
+  if (etapaTerceiroAtiva === 'aguardando_nome_novo') {
+    const nomeNovo = extrairNomePessoaResposta(perguntaCorrigida);
+    if (nomeNovo.length >= 2) {
+      const criado = await criarPreCadastroTerceiro({
+        lojaId: loja.id,
+        nome: nomeNovo,
+        parentesco: estadoTerceiroAtual?.parentesco,
+        titular: clienteAtual,
+        nomeTitularFallback: nomeClienteEfetivo,
+      });
+      return {
+        texto: montarMensagemProximoPassoTerceiro(
+          `Prontinho! Criei o pré-cadastro de **${criado.clienteNome}** para o agendamento.`
+        ),
+        estadoAgendamentoTerceiro: {
+          ...estadoTerceiroAtual!,
+          etapa: 'resolvido',
+          nomePesquisado: criado.clienteNome,
+          candidatos: [],
+          terceiroSelecionado: {
+            clienteId: criado.clienteId,
+            clienteNome: criado.clienteNome,
+            clienteWhatsapp: criado.clienteWhatsapp,
+            ehPreCadastro: true,
+            parentesco: estadoTerceiroAtual?.parentesco,
+          },
+        },
+      };
+    }
+  }
+
+  if (etapaTerceiroAtiva === 'aguardando_nome_pesquisa') {
+    const nomeBusca = extrairNomePessoaResposta(perguntaCorrigida);
+    if (nomeBusca.length >= 3) {
+      const candidatos = await buscarClientesPorNomeTerceiro(loja.id, nomeBusca, clienteAtual?.id);
+      const matchesEndereco = candidatos.filter((c) => c.endereco_bate);
+
+      // Prioridade máxima: exatamente 1 cadastro com mesmo endereço do cliente da conversa
+      if (matchesEndereco.length === 1) {
+        const auto = matchesEndereco[0];
+        return {
+          texto: montarMensagemProximoPassoTerceiro(
+            `Localizei o cadastro de **${auto.nome}** pelo mesmo endereço e já selecionei para o agendamento.`
+          ),
+          estadoAgendamentoTerceiro: {
+            ...estadoTerceiroAtual!,
+            etapa: 'resolvido',
+            nomePesquisado: nomeBusca,
+            candidatos: [],
+            terceiroSelecionado: {
+              clienteId: auto.id,
+              clienteNome: auto.nome,
+              clienteWhatsapp: auto.eh_pre_cadastro ? '' : auto.telefone_exibicao,
+              ehPreCadastro: auto.eh_pre_cadastro,
+              parentesco: estadoTerceiroAtual?.parentesco,
+            },
+          },
+        };
+      }
+
+      if (candidatos.length === 1) {
+        const unico = candidatos[0];
+        const info = formatarRotuloCandidatoTerceiro(unico);
+        return {
+          texto: `Encontrei este cadastro: ${info}. É essa pessoa mesmo?`,
+          estadoAgendamentoTerceiro: {
+            ...estadoTerceiroAtual!,
+            etapa: 'aguardando_confirmacao_unico',
+            nomePesquisado: nomeBusca,
+            candidatos: [unico],
+          },
+        };
+      }
+
+      if (candidatos.length > 1) {
+        const linhas = candidatos
+          .slice(0, 6)
+          .map((c, idx) => `${idx + 1}. ${formatarRotuloCandidatoTerceiro(c)}`)
+          .join('\n');
+        return {
+          texto: `Encontrei mais de um cadastro com esse nome. Qual deles é?\n${linhas}\n(Ou me diga se não é nenhum desses.)`,
+          estadoAgendamentoTerceiro: {
+            ...estadoTerceiroAtual!,
+            etapa: 'aguardando_escolha_homonimo',
+            nomePesquisado: nomeBusca,
+            candidatos: candidatos.slice(0, 6),
+          },
+        };
+      }
+
+      // Nenhum cadastro encontrado: cria pré-cadastro com telefone fictício único (01000XXXX)
+      const criado = await criarPreCadastroTerceiro({
+        lojaId: loja.id,
+        nome: nomeBusca,
+        parentesco: estadoTerceiroAtual?.parentesco,
+        titular: clienteAtual,
+        nomeTitularFallback: nomeClienteEfetivo,
+      });
+      return {
+        texto: montarMensagemProximoPassoTerceiro(
+          `Não encontrei cadastro com o nome **${nomeBusca}**, então já fiz um pré-cadastro rapidinho para o agendamento.`
+        ),
+        estadoAgendamentoTerceiro: {
+          ...estadoTerceiroAtual!,
+          etapa: 'resolvido',
+          nomePesquisado: nomeBusca,
+          candidatos: [],
+          terceiroSelecionado: {
+            clienteId: criado.clienteId,
+            clienteNome: criado.clienteNome,
+            clienteWhatsapp: criado.clienteWhatsapp,
+            ehPreCadastro: true,
+            parentesco: estadoTerceiroAtual?.parentesco,
+          },
+        },
+      };
+    }
+  }
+
+  if (etapaTerceiroAtiva === 'aguardando_confirmacao_unico' && estadoTerceiroAtual?.candidatos?.length) {
+    const unico = estadoTerceiroAtual.candidatos[0];
+    const confirmou = /\b(sim|isso|essa\s+mesma|esse\s+mesmo|e\s+ela|e\s+ele|correto|pode\s+ser|exato|positivo|ok|beleza)\b/.test(pNorm) && !/\bnao\b/.test(pNorm);
+    const negou = /\b(nao|outro|outra|nenhum|nenhuma|errado|errada|diferente)\b/.test(pNorm);
+
+    if (confirmou) {
+      return {
+        texto: montarMensagemProximoPassoTerceiro(
+          `Perfeito! Selecionei o cadastro de **${unico.nome}** para o agendamento.`
+        ),
+        estadoAgendamentoTerceiro: {
+          ...estadoTerceiroAtual,
+          etapa: 'resolvido',
+          candidatos: [],
+          terceiroSelecionado: {
+            clienteId: unico.id,
+            clienteNome: unico.nome,
+            clienteWhatsapp: unico.eh_pre_cadastro ? '' : unico.telefone_exibicao,
+            ehPreCadastro: unico.eh_pre_cadastro,
+            parentesco: estadoTerceiroAtual.parentesco,
+          },
+        },
+      };
+    }
+
+    if (negou) {
+      const nomeNovo = estadoTerceiroAtual.nomePesquisado || unico.nome;
+      const criado = await criarPreCadastroTerceiro({
+        lojaId: loja.id,
+        nome: nomeNovo,
+        parentesco: estadoTerceiroAtual.parentesco,
+        titular: clienteAtual,
+        nomeTitularFallback: nomeClienteEfetivo,
+      });
+      return {
+        texto: montarMensagemProximoPassoTerceiro(
+          `Certo! Criei um novo pré-cadastro com o nome **${criado.clienteNome}** para não misturar com o outro registro.`
+        ),
+        estadoAgendamentoTerceiro: {
+          ...estadoTerceiroAtual,
+          etapa: 'resolvido',
+          candidatos: [],
+          terceiroSelecionado: {
+            clienteId: criado.clienteId,
+            clienteNome: criado.clienteNome,
+            clienteWhatsapp: criado.clienteWhatsapp,
+            ehPreCadastro: true,
+            parentesco: estadoTerceiroAtual.parentesco,
+          },
+        },
+      };
+    }
+  }
+
+  if (etapaTerceiroAtiva === 'aguardando_escolha_homonimo' && estadoTerceiroAtual?.candidatos?.length) {
+    const lista = estadoTerceiroAtual.candidatos;
+    const negouTodos = /\b(nenhum|nenhuma|nao\s+e\s+nenhum|outro|outra|novo|nova|nao)\b/.test(pNorm);
+    const idx = extrairIndiceEscolhaHomonimo(pNorm, lista.length);
+
+    if (idx !== null && lista[idx]) {
+      const escolhido = lista[idx];
+      return {
+        texto: montarMensagemProximoPassoTerceiro(
+          `Perfeito! Selecionei o cadastro de **${escolhido.nome}** para o agendamento.`
+        ),
+        estadoAgendamentoTerceiro: {
+          ...estadoTerceiroAtual,
+          etapa: 'resolvido',
+          candidatos: [],
+          terceiroSelecionado: {
+            clienteId: escolhido.id,
+            clienteNome: escolhido.nome,
+            clienteWhatsapp: escolhido.eh_pre_cadastro ? '' : escolhido.telefone_exibicao,
+            ehPreCadastro: escolhido.eh_pre_cadastro,
+            parentesco: estadoTerceiroAtual.parentesco,
+          },
+        },
+      };
+    }
+
+    if (negouTodos) {
+      const nomeNovo = estadoTerceiroAtual.nomePesquisado || '';
+      if (nomeNovo.length >= 2) {
+        const criado = await criarPreCadastroTerceiro({
+          lojaId: loja.id,
+          nome: nomeNovo,
+          parentesco: estadoTerceiroAtual.parentesco,
+          titular: clienteAtual,
+          nomeTitularFallback: nomeClienteEfetivo,
+        });
+        return {
+          texto: montarMensagemProximoPassoTerceiro(
+            `Sem problemas! Criei um novo pré-cadastro com o nome **${criado.clienteNome}** para o agendamento.`
+          ),
+          estadoAgendamentoTerceiro: {
+            ...estadoTerceiroAtual,
+            etapa: 'resolvido',
+            candidatos: [],
+            terceiroSelecionado: {
+              clienteId: criado.clienteId,
+              clienteNome: criado.clienteNome,
+              clienteWhatsapp: criado.clienteWhatsapp,
+              ehPreCadastro: true,
+              parentesco: estadoTerceiroAtual.parentesco,
+            },
+          },
+        };
+      }
+      return {
+        texto: `Sem problemas! Me diga o nome completo ${estadoTerceiroAtual.rotuloPosse || 'dessa pessoa'} para eu criar um pré-cadastro.`,
+        estadoAgendamentoTerceiro: {
+          ...estadoTerceiroAtual,
+          etapa: 'aguardando_nome_novo',
+          candidatos: [],
+        },
+      };
+    }
+  }
+
+  // Novo pedido explícito para terceira pessoa em contexto de serviço/agendamento
+  if (
+    parentescoDetectado &&
+    (possuiServicosOuAgenda || ehIntencaoAgendamentoServico || estavaEmAgendamentoHistorico) &&
+    etapaTerceiroAtiva !== 'resolvido'
+  ) {
+    return {
+      texto: `Claro! ${parentescoDetectado.rotuloSujeito} já tem cadastro com a gente?`,
+      estadoAgendamentoTerceiro: {
+        etapa: 'aguardando_se_tem_cadastro',
+        parentesco: parentescoDetectado.parentesco,
+        rotuloSujeito: parentescoDetectado.rotuloSujeito,
+        rotuloPosse: parentescoDetectado.rotuloPosse,
+        candidatos: [],
+        terceiroSelecionado: null,
+      },
+    };
+  }
+
+  // 3.9. GRAVAÇÃO REAL DE AGENDAMENTO NO SUPABASE AO CONFIRMAR
   const ultimaMsgRubiHist =
     [...historicoMensagens].reverse().find((m) => m.autor === 'rubi')?.texto || '';
   if (estavaEmAgendamentoHistorico && ehAutorizacaoConfirmacaoAgendamento(pNorm, ultimaMsgRubiHist)) {

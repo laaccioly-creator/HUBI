@@ -34,6 +34,7 @@ import {
   responderPerguntaClienteCatalogo,
   AcaoCtaRubiCatalogo,
   ContextoLojaCatalogo,
+  EstadoAgendamentoTerceiro,
   PERSONAS_SEGMENTO
 } from '../services/rubiCatalogoService';
 import { DescricaoFormatadaProduto } from './DescricaoFormatadaProduto';
@@ -311,6 +312,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   const [ultimoProdutoSugerido, setUltimoProdutoSugerido] = useState<Produto | null>(null);
   const [produtoEmFoco, setProdutoEmFoco] = useState<Produto | null>(null);
   const [produtoModalDetalhe, setProdutoModalDetalhe] = useState<Produto | null>(null);
+  const estadoAgendamentoTerceiroRef = useRef<EstadoAgendamentoTerceiro | null>(null);
 
   // Nome do cliente e identificação
   const [nomeCliente, setNomeCliente] = useState<string>(
@@ -1148,6 +1150,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
         ultimoProdutoSugerido: produtoAtivo || ultimoProdutoSugerido,
         produtoConsultado: produtoAtivo || undefined,
         modoVozAtivo: audioAtivoRef.current,
+        estadoAgendamentoTerceiro: estadoAgendamentoTerceiroRef.current || undefined,
         historicoMensagens: mensagens.slice(-8).map(m => ({
           autor: m.remetente === 'user' ? 'cliente' : 'rubi',
           texto: m.texto
@@ -1162,6 +1165,11 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
       };
 
       const respostaRubi = await responderPerguntaClienteCatalogo(texto, contextoAtualizado);
+
+      // Atualiza estado do fluxo de agendamento para terceiros (sem alterar o cliente logado)
+      if (respostaRubi.estadoAgendamentoTerceiro !== undefined) {
+        estadoAgendamentoTerceiroRef.current = respostaRubi.estadoAgendamentoTerceiro;
+      }
 
       // Se novos dados de cadastro foram detectados
       if (respostaRubi.dadosCadastroDetectados) {

@@ -227,6 +227,14 @@ export const rubiCatalogoJevService = {
       return finalizar('conversa_geral', 1.0, 'local');
     }
 
+    // 0. Fluxo ativo de identificação/confirmação de terceiro para agendamento
+    //    Evita que respostas curtas ("1", "2", "sim", "não sei", nome completo) sejam
+    //    desviadas para rastreio_pedido ou dados_contato.
+    const etapaTerceiro = contexto.estadoAgendamentoTerceiro?.etapa;
+    if (etapaTerceiro && etapaTerceiro !== 'nenhum' && etapaTerceiro !== 'resolvido') {
+      return finalizar('conversa_geral', 0.99, 'local');
+    }
+
     const tLower = textoLimpo.toLowerCase();
     const tSemAcento = tLower.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const historico = contexto.historicoMensagens || [];

@@ -332,13 +332,191 @@ async function gerarProximoTelefoneTecnicoAcompanhante(
   }
 }
 
+function formatarTelefoneExibicaoAcompanhante(tel?: string | null, whatsapp?: string | null): {
+  telefoneExibicao: string;
+  ehPreCadastro: boolean;
+} {
+  const bruto = String(whatsapp || tel || "").trim();
+  const digitos = normalizarTelefone(bruto);
+  if (!digitos || ehTelefoneTecnicoAcompanhante(digitos)) {
+    return { telefoneExibicao: "", ehPreCadastro: true };
+  }
+  if (digitos.length === 13 && digitos.startsWith("55")) {
+    return {
+      telefoneExibicao: `(${digitos.slice(2, 4)}) ${digitos.slice(4, 9)}-${digitos.slice(9, 13)}`,
+      ehPreCadastro: false
+    };
+  }
+  if (digitos.length === 12 && digitos.startsWith("55")) {
+    return {
+      telefoneExibicao: `(${digitos.slice(2, 4)}) ${digitos.slice(4, 8)}-${digitos.slice(8, 12)}`,
+      ehPreCadastro: false
+    };
+  }
+  if (digitos.length === 11) {
+    return {
+      telefoneExibicao: `(${digitos.slice(0, 2)}) ${digitos.slice(2, 7)}-${digitos.slice(7, 11)}`,
+      ehPreCadastro: false
+    };
+  }
+  if (digitos.length === 10) {
+    return {
+      telefoneExibicao: `(${digitos.slice(0, 2)}) ${digitos.slice(2, 6)}-${digitos.slice(6, 10)}`,
+      ehPreCadastro: false
+    };
+  }
+  return { telefoneExibicao: digitos, ehPreCadastro: false };
+}
+
+interface EnderecoNormalizadoComparacao {
+  cep: string;
+  logradouro: string;
+  numero: string;
+  bairro: string;
+}
+
+function normalizarEnderecoParaComparacao(raw: any): EnderecoNormalizadoComparacao {
+  const cep = normalizarTelefone(String(raw?.cep || raw?.endereco_cep || ""));
+  const logradouro = normalizarTextoSimples(String(raw?.logradouro || raw?.endereco_logradouro || raw?.endereco || ""))
+    .replace(/\s+/g, " ")
+    .trim();
+  const numero = normalizarTextoSimples(String(raw?.numero || raw?.endereco_numero || ""))
+    .replace(/\s+/g, "")
+    .trim();
+  const bairro = normalizarTextoSimples(String(raw?.bairro || raw?.endereco_bairro || ""))
+    .replace(/\s+/g, " ")
+    .trim();
+  return { cep, logradouro, numero, bairro };
+}
+
+function enderecosNormalizadosBatem(
+  listaA: EnderecoNormalizadoComparacao[],
+  listaB: EnderecoNormalizadoComparacao[]
+): boolean {
+  for (const a of listaA) {
+    for (const b of listaB) {
+      if (
+        a.cep.length === 8 &&
+        a.numero &&
+        b.cep.length === 8 &&
+        b.numero &&
+        a.cep === b.cep &&
+        a.numero === b.numero
+      ) {
+        return true;
+      }
+      if (
+        a.logradouro &&
+        a.numero &&
+        a.bairro &&
+        b.logradouro &&
+        b.numero &&
+        b.bairro &&
+        a.logradouro === b.logradouro &&
+        a.numero === b.numero &&
+        a.bairro === b.bairro
+      ) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+async function buscarClientesPorNomeComMatchEndereco(
+  supabaseAdmin: any,
+  lojaId: string,
+  nomeBusca: string,
+  titular: ClienteIdentificadoContexto | null
+): Promise<Array<{
+  id: string;
+  nome: string;
+  telefoneExibicao: string;
+  telefoneRealOuTecnico: string;
+  ehPreCadastro: boolean;
+  enderecoBate: boolean;
+}>> {
+  const nomeNorm = normalizarTextoSimples(nomeBusca || "").replace(/\s+/g, " ").trim();
+  if (!lojaId || nomeNorm.length < 3) return [];
+
+  // Usa índice idx_clientes_loja_nome_lower (sem bloquear homônimos)
+  const { data: rows, error } = await supabaseAdmin
+    .from("clientes")
+    .select("id, nome, telefone, whatsapp, endereco_cep, endereco_logradouro, endereco_numero, endereco_bairro")
+    .eq("loja_id", lojaId)
+    .eq("ativo", true)
+    .ilike("nome", `%${nomeBusca.trim().replace(/\s+/g, "%")}%`)
+    .limit(12);
+
+  if (error || !Array.isArray(rows) || rows.length === 0) return [];
+
+  // Prioriza match exato (normalizando espaços extras) quando existir
+  const exatos = rows.filter(
+    (r: any) => normalizarTextoSimples(String(r?.nome || "")).replace(/\s+/g, " ").trim() === nomeNorm
+  );
+  const candidatosBase = (exatos.length > 0 ? exatos : rows).slice(0, 8);
+
+  // Carrega endereços de cliente_enderecos para titular e candidatos
+  const idsParaEnd = Array.from(
+    new Set([
+      ...(titular?.id ? [titular.id] : []),
+      ...candidatosBase.map((c: any) => String(c.id))
+    ])
+  );
+  const mapaEnderecosExtras = new Map<string, EnderecoNormalizadoComparacao[]>();
+  if (idsParaEnd.length > 0) {
+    try {
+      const { data: endsExtras } = await supabaseAdmin
+        .from("cliente_enderecos")
+        .select("cliente_id, cep, logradouro, numero, bairro")
+        .in("cliente_id", idsParaEnd);
+      for (const e of endsExtras || []) {
+        const cid = String(e.cliente_id);
+        const lista = mapaEnderecosExtras.get(cid) || [];
+        lista.push(normalizarEnderecoParaComparacao(e));
+        mapaEnderecosExtras.set(cid, lista);
+      }
+    } catch (_) {}
+  }
+
+  const enderecosTitular: EnderecoNormalizadoComparacao[] = [];
+  if (titular?.enderecoCampos) {
+    enderecosTitular.push(normalizarEnderecoParaComparacao(titular.enderecoCampos));
+  }
+  if (titular?.id && mapaEnderecosExtras.has(titular.id)) {
+    enderecosTitular.push(...(mapaEnderecosExtras.get(titular.id) || []));
+  }
+
+  return candidatosBase.map((c: any) => {
+    const cid = String(c.id);
+    const endsCand: EnderecoNormalizadoComparacao[] = [
+      normalizarEnderecoParaComparacao(c),
+      ...(mapaEnderecosExtras.get(cid) || [])
+    ];
+    const fmt = formatarTelefoneExibicaoAcompanhante(c.telefone, c.whatsapp);
+    return {
+      id: cid,
+      nome: String(c.nome || "").trim(),
+      telefoneExibicao: fmt.telefoneExibicao,
+      telefoneRealOuTecnico: String(c.whatsapp || c.telefone || "").trim(),
+      ehPreCadastro: fmt.ehPreCadastro,
+      enderecoBate: enderecosTitular.length > 0 && enderecosNormalizadosBatem(enderecosTitular, endsCand)
+    };
+  });
+}
+
 async function localizarOuCriarPreCadastroAcompanhante(
   supabaseAdmin: any,
   lojaId: string,
   titular: ClienteIdentificadoContexto | null,
   telefoneTitularNorm: string,
   nomeTitularFallback: string,
-  dadosAcompanhante: { nome: string; parentesco?: string | null }
+  dadosAcompanhante: {
+    nome: string;
+    parentesco?: string | null;
+    confirmadoClienteId?: string | null;
+    forcarNovoPreCadastro?: boolean;
+  }
 ): Promise<{
   clienteId: string | null;
   clienteNome: string;
@@ -354,44 +532,65 @@ async function localizarOuCriarPreCadastroAcompanhante(
   const obsReferencia = `Pré-cadastro acompanhante — ${parentescoCap} de ${nomeTitular} (Tel titular: ${telefoneTitularNorm})`;
 
   try {
-    const matchConhecido = (titular?.acompanhantesConhecidos || []).find(
-      (a) => normalizarTextoSimples(a.nome) === normalizarTextoSimples(nomeAcomp)
-    );
-    if (matchConhecido) {
-      return {
-        clienteId: matchConhecido.id,
-        clienteNome: matchConhecido.nome || nomeAcomp,
-        clienteWhatsapp: matchConhecido.telefone || matchConhecido.whatsapp || telefoneTitularNorm,
-        criadoAgora: false
-      };
+    // 1. Se o cliente já confirmou ou escolheu explicitamente um ID na lista de homônimos
+    if (dadosAcompanhante.confirmadoClienteId) {
+      const { data: porId } = await supabaseAdmin
+        .from("clientes")
+        .select("id, nome, whatsapp, telefone")
+        .eq("loja_id", lojaId)
+        .eq("id", dadosAcompanhante.confirmadoClienteId)
+        .limit(1)
+        .maybeSingle();
+      if (porId?.id) {
+        return {
+          clienteId: String(porId.id),
+          clienteNome: String(porId.nome || nomeAcomp).trim(),
+          clienteWhatsapp: String(porId.whatsapp || porId.telefone || "").trim(),
+          criadoAgora: false
+        };
+      }
     }
 
-    const { ultimos8: ultimos8Titular } = normalizarComparacaoTelefoneBr(telefoneTitularNorm);
-    const filtroVinculoObs = [
-      nomeTitular ? `observacoes.ilike.%${nomeTitular}%` : "",
-      ultimos8Titular.length >= 8 ? `observacoes.ilike.%${ultimos8Titular}%` : ""
-    ]
-      .filter(Boolean)
-      .join(",");
+    if (!dadosAcompanhante.forcarNovoPreCadastro) {
+      const matchConhecido = (titular?.acompanhantesConhecidos || []).find(
+        (a) => normalizarTextoSimples(a.nome) === normalizarTextoSimples(nomeAcomp)
+      );
+      if (matchConhecido) {
+        return {
+          clienteId: matchConhecido.id,
+          clienteNome: matchConhecido.nome || nomeAcomp,
+          clienteWhatsapp: matchConhecido.telefone || matchConhecido.whatsapp || telefoneTitularNorm,
+          criadoAgora: false
+        };
+      }
 
-    let queryExistente = supabaseAdmin
-      .from("clientes")
-      .select("id, nome, whatsapp, telefone")
-      .eq("loja_id", lojaId)
-      .ilike("nome", nomeAcomp);
-    if (filtroVinculoObs) {
-      queryExistente = queryExistente.or(filtroVinculoObs);
-    }
+      const { ultimos8: ultimos8Titular } = normalizarComparacaoTelefoneBr(telefoneTitularNorm);
+      const filtroVinculoObs = [
+        nomeTitular ? `observacoes.ilike.%${nomeTitular}%` : "",
+        ultimos8Titular.length >= 8 ? `observacoes.ilike.%${ultimos8Titular}%` : ""
+      ]
+        .filter(Boolean)
+        .join(",");
 
-    const { data: porNomeVinculado } = await queryExistente.limit(1).maybeSingle();
-    if (porNomeVinculado?.id) {
-      return {
-        clienteId: porNomeVinculado.id,
-        clienteNome: String(porNomeVinculado.nome || nomeAcomp).trim(),
-        clienteWhatsapp:
-          String(porNomeVinculado.telefone || porNomeVinculado.whatsapp || telefoneTitularNorm).trim(),
-        criadoAgora: false
-      };
+      let queryExistente = supabaseAdmin
+        .from("clientes")
+        .select("id, nome, whatsapp, telefone")
+        .eq("loja_id", lojaId)
+        .ilike("nome", nomeAcomp);
+      if (filtroVinculoObs) {
+        queryExistente = queryExistente.or(filtroVinculoObs);
+      }
+
+      const { data: porNomeVinculado } = await queryExistente.limit(1).maybeSingle();
+      if (porNomeVinculado?.id) {
+        return {
+          clienteId: porNomeVinculado.id,
+          clienteNome: String(porNomeVinculado.nome || nomeAcomp).trim(),
+          clienteWhatsapp:
+            String(porNomeVinculado.telefone || porNomeVinculado.whatsapp || telefoneTitularNorm).trim(),
+          criadoAgora: false
+        };
+      }
     }
 
     const endTit = titular?.enderecoCampos || {};
@@ -3873,7 +4072,20 @@ const GEMINI_TOOLS_DECLARATIONS = [
             },
             acompanhante_nome: {
               type: "STRING",
-              description: "Nome do acompanhante/familiar (quando já informado)."
+              description: "Nome completo do acompanhante/familiar (quando já informado)."
+            },
+            ja_tem_cadastro_acompanhante: {
+              type: "STRING",
+              enum: ["sim", "nao", "nao_sei"],
+              description: "Resposta do cliente quando perguntado se o acompanhante/terceiro já tem cadastro na loja."
+            },
+            confirmar_acompanhante_id: {
+              type: "STRING",
+              description: "UUID do cadastro escolhido ou confirmado pelo cliente na verificação de cadastro/homônimos."
+            },
+            forcar_novo_pre_cadastro_acompanhante: {
+              type: "BOOLEAN",
+              description: "True quando o cliente disse 'não é nenhum desses' ou 'não' para criar um novo pré-cadastro sem reutilizar homônimo."
             },
             nome_cliente: {
               type: "STRING",
@@ -5712,7 +5924,104 @@ async function criarAgendamentoServicoNoBanco(
       let clienteNomeAlvo = nomeTitularPadrao;
       let clienteWhatsappAlvo = foneNormCheck;
 
-      if (ehAcompanhanteEfetivo && nomeAcompResolvido) {
+      const jaTemCadAcomp = String(args?.ja_tem_cadastro_acompanhante || "").trim().toLowerCase();
+      const confirmarAcompId = String(args?.confirmar_acompanhante_id || "").trim() || null;
+      const forcarNovoPreCad = Boolean(args?.forcar_novo_pre_cadastro_acompanhante);
+
+      const montarRotulosParentesco = (parRaw: string) => {
+        const parNorm = normalizarTextoSimples(parRaw);
+        if (/^(?:esposa|mulher|mae|filha|irma|namorada|noiva|amiga|tia|vo|avo|prima|sobrinha|companheira)$/.test(parNorm)) {
+          const termo = parNorm === "mulher" ? "esposa" : parRaw.toLowerCase();
+          return { sujeito: `A sua ${termo}`, posse: `da sua ${termo}` };
+        }
+        if (/^(?:filho|marido|esposo|pai|irmao|namorado|noivo|amigo|tio|primo|sobrinho|companheiro)$/.test(parNorm)) {
+          const termo = parNorm === "esposo" ? "marido" : parRaw.toLowerCase();
+          return { sujeito: `O seu ${termo}`, posse: `do seu ${termo}` };
+        }
+        return { sujeito: "Essa pessoa", posse: "dessa pessoa" };
+      };
+
+      if (ehAcompanhanteEfetivo && !nomeAcompResolvido && !confirmarAcompId) {
+        const { sujeito, posse } = montarRotulosParentesco(parentescoReq);
+        if (!jaTemCadAcomp) {
+          return {
+            success: false,
+            precisa_perguntar_cadastro_acompanhante: true,
+            erro: `Claro! ${sujeito} já tem cadastro com a gente?`
+          };
+        }
+        if (jaTemCadAcomp === "sim" || jaTemCadAcomp === "nao_sei") {
+          return {
+            success: false,
+            precisa_nome_completo_acompanhante: true,
+            erro: "Me diga o nome completo para eu pesquisar aqui."
+          };
+        }
+        if (jaTemCadAcomp === "nao") {
+          return {
+            success: false,
+            precisa_nome_novo_acompanhante: true,
+            erro: `Sem problemas! Me diga o nome completo ${posse} para eu fazer um pré-cadastro rapidinho.`
+          };
+        }
+      }
+
+      if (ehAcompanhanteEfetivo && (nomeAcompResolvido || confirmarAcompId)) {
+        let idResolvidoParaVincular: string | null = confirmarAcompId;
+        let deveForcarNovo = forcarNovoPreCad || jaTemCadAcomp === "nao";
+
+        // Se ainda não houve confirmação explícita nem ordem para criar novo, pesquisa por nome + match de endereço
+        if (!idResolvidoParaVincular && !deveForcarNovo && nomeAcompResolvido) {
+          const candidatos = await buscarClientesPorNomeComMatchEndereco(
+            supabaseAdmin,
+            loja.id,
+            nomeAcompResolvido,
+            clienteIdentificado
+          );
+          const matchesEndereco = candidatos.filter((c) => c.enderecoBate);
+
+          if (matchesEndereco.length === 1) {
+            // Prioridade máxima: exatamente 1 cadastro com mesmo endereço -> seleciona automaticamente sem perguntar!
+            idResolvidoParaVincular = matchesEndereco[0].id;
+          } else if (candidatos.length === 1) {
+            const unico = candidatos[0];
+            const rotuloTel = unico.ehPreCadastro || !unico.telefoneExibicao
+              ? "(pré-cadastro sem telefone confirmado)"
+              : `— ${unico.telefoneExibicao}`;
+            return {
+              success: false,
+              precisa_confirmar_cadastro_acompanhante: true,
+              candidato_id: unico.id,
+              candidato_nome: unico.nome,
+              erro: `Encontrei este cadastro: *${unico.nome}* ${rotuloTel}. É essa pessoa mesmo?`
+            };
+          } else if (candidatos.length > 1) {
+            const listaCand = candidatos.slice(0, 6);
+            const linhas = listaCand
+              .map((c, idx) => {
+                const infoTel = c.ehPreCadastro || !c.telefoneExibicao
+                  ? "(pré-cadastro sem telefone confirmado)"
+                  : `— ${c.telefoneExibicao}`;
+                return `${idx + 1}. *${c.nome}* ${infoTel}`;
+              })
+              .join("\n");
+            return {
+              success: false,
+              precisa_escolher_homonimo_acompanhante: true,
+              candidatos: listaCand.map((c) => ({
+                id: c.id,
+                nome: c.nome,
+                telefone: c.ehPreCadastro ? "" : c.telefoneExibicao,
+                eh_pre_cadastro: c.ehPreCadastro
+              })),
+              erro: `Encontrei mais de um cadastro com esse nome. Qual deles é?\n${linhas}\n(Ou me diga se não é nenhum desses.)`
+            };
+          } else {
+            // 0 resultados: cria pré-cadastro novo com telefone técnico único
+            deveForcarNovo = true;
+          }
+        }
+
         const cadAcomp = await localizarOuCriarPreCadastroAcompanhante(
           supabaseAdmin,
           loja.id,
@@ -5720,8 +6029,10 @@ async function criarAgendamentoServicoNoBanco(
           foneNormCheck,
           nomeTitularPadrao,
           {
-            nome: nomeAcompResolvido,
-            parentesco: parentescoReq || "Acompanhante"
+            nome: nomeAcompResolvido || "Acompanhante",
+            parentesco: parentescoReq || "Acompanhante",
+            confirmadoClienteId: idResolvidoParaVincular,
+            forcarNovoPreCadastro: deveForcarNovo
           }
         );
         clienteIdAlvo = cadAcomp.clienteId;
@@ -9458,12 +9769,15 @@ ${catalogoFormatado}
      5) **PRÓXIMO DIA LIVRE PROATIVO:** Se a data pedida estiver lotada para algum serviço e a ferramenta retornar \`proxima_data_disponivel\`, avise que não há mais vagas na data pedida e já sugira proativamente a próxima data livre com as profissionais disponíveis de cada serviço!
      6) **ALOCAÇÃO AUTOMÁTICA SEM PREFERÊNCIA:** Se o cliente responder apenas o horário (ou disser *"não tenho preferência"*, *"tanto faz"*, *"pode ser qualquer uma"* + horário), acione \`criar_agendamento_servico\` omitindo \`profissional_nome\` para pré-reservar em sequência por 5 minutos e pergunte: *"Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?"*
      7) **DUPLICIDADE DO CLIENTE E HORÁRIO OCUPADO COM O PROFISSIONAL:** Se \`criar_agendamento_servico\` retornar \`duplicidade_cliente_servico: true\`, responda exatamente com a mensagem retornada sem sugerir horário alternativo. Se retornar \`conflito_horario_profissional: true\`, informe **apenas o nome do profissional** (sem cargo/especialidade), o próximo horário disponível e o link da agenda da loja exatamente como retornado em \`erro\`. Se retornar \`precisa_dados_acompanhante: true\`, pergunte exatamente o nome e telefone/WhatsApp do acompanhante como retornado em \`erro\`.
-     8) **AGENDAMENTO PARA ACOMPANHANTE / FAMILIAR (ESPOSA, FILHO, MÃE, ETC.) & SIMULTANEIDADE:**
-        - Quando o cliente pedir agendamento para outra pessoa (*"para minha esposa"*, *"para meu filho"*, *"para minha mãe"*):
-          a) Verifique primeiro se o familiar já consta em "Familiares / Acompanhantes já vinculados" acima ou no histórico da conversa; se existir, confirme o nome e chame \`criar_agendamento_servico\` informando \`para_acompanhante: true\`, \`acompanhante_nome\` e \`parentesco_acompanhante\`.
-          b) Se ainda não houver cadastro desse acompanhante, chame \`criar_agendamento_servico\` com \`para_acompanhante: true\` e \`parentesco_acompanhante\` para verificar/segurar a vaga e peça **APENAS o nome** (NUNCA peça telefone ou WhatsApp!): *"Perfeito! Para deixar o agendamento registrado certinho no nome dela(e), qual é o nome da sua esposa (ou acompanhante)?"*
-          c) Assim que o cliente informar o nome, chame \`criar_agendamento_servico\` com \`para_acompanhante: true\` e \`acompanhante_nome\` (o sistema gera automaticamente o pré-cadastro técnico sem precisar de telefone).
-          d) Agendamentos simultâneos no mesmo horário (ex.: \`09:00\`) para o titular e acompanhante com profissionais diferentes são totalmente permitidos; **NUNCA** mude o horário pedido pelo cliente sem autorização explícita dele!
+     8) **AGENDAMENTO PARA ACOMPANHANTE / TERCEIROS (ESPOSA, MULHER, MARIDO, FILHO, FILHA, MÃE, PAI, IRMÃ(O), NAMORADA(O), AMIGA(O), OUTRA PESSOA) & SIMULTANEIDADE:**
+        - **1º passo (perguntar se já tem cadastro):** Quando o cliente pedir agendamento para outra pessoa sem informar ainda se ela tem cadastro, chame \`criar_agendamento_servico\` com \`para_acompanhante: true\` e \`parentesco_acompanhante\` e pergunte exatamente: *"Claro! {A sua esposa / O seu filho / Essa pessoa} já tem cadastro com a gente?"*
+        - **2º passo ("sim" ou "não sei"):** Chame novamente com \`ja_tem_cadastro_acompanhante: "sim"\` (ou \`"nao_sei"\`) e peça o **nome completo**: *"Me diga o nome completo para eu pesquisar aqui."*
+        - **3º passo (busca por nome + match automático por endereço + homônimos):** Assim que o cliente informar o nome completo, chame \`criar_agendamento_servico\` com \`para_acompanhante: true\` e \`acompanhante_nome\`:
+          a) Se a ferramenta encontrar **exatamente 1 cadastro com o mesmo endereço do titular**, ela seleciona automaticamente e já segue para confirmação/gravação (NÃO pergunte "É essa pessoa mesmo?").
+          b) Se retornar \`precisa_confirmar_cadastro_acompanhante: true\`, envie exatamente a mensagem com Nome + WhatsApp (ou aviso de pré-cadastro sem telefone confirmado) perguntando *"É essa pessoa mesmo?"*. Se confirmar, chame novamente com \`confirmar_acompanhante_id\`. Se negar, chame com \`forcar_novo_pre_cadastro_acompanhante: true\`.
+          c) Se retornar \`precisa_escolher_homonimo_acompanhante: true\`, envie exatamente a lista numerada curta com Nome + WhatsApp de cada um (ótima para texto e áudio). Quando escolher o número, chame com \`confirmar_acompanhante_id\`. Se disser *"nenhum desses"*, chame com \`forcar_novo_pre_cadastro_acompanhante: true\`.
+          d) Se o cliente respondeu **"não"** logo de início, peça apenas o nome completo (chame com \`ja_tem_cadastro_acompanhante: "nao"\`) — o sistema cria automaticamente o pré-cadastro com telefone fictício único (\`01000XXXX\`), sem alterar nem duplicar o cadastro do titular!
+        - Agendamentos simultâneos no mesmo horário (ex.: \`09:00\`) para o titular e acompanhante com profissionais diferentes são totalmente permitidos; **NUNCA** mude o horário pedido pelo cliente sem autorização explícita dele!
      9) **SOMENTE** liste os horários individuais de cada profissional se o cliente pedir explicitamente (ex: *"quais horários a Netinha tem?"*, *"me passa os horários livres"*).
    - **PRODUTOS FÍSICOS ([PRODUTO | ...]):** Apenas produtos físicos validam estoque. Se um produto estiver marcado com [ESGOTADO NO MOMENTO], informe educadamente a indisponibilidade e sugira alternativas similares ativas no catálogo.
 
