@@ -283,7 +283,8 @@ const STOPWORDS_BUSCA_PRODUTOS = new Set([
   'unidades', 'ver', 'mostrar', 'mostra', 'opcao', 'opcoes', 'produto', 'produtos', 'item',
   'itens', 'servico', 'servicos', 'algum', 'alguma', 'alguns', 'algumas', 'vende', 'vendem',
   'trabalha', 'trabalham', 'preco', 'valor', 'quanto', 'custa', 'custam', 'marca', 'marcas',
-  'tipo', 'tipos', 'modelo', 'modelos', 'todos', 'todas', 'aqui', 'ai', 'ne'
+  'tipo', 'tipos', 'modelo', 'modelos', 'todos', 'todas', 'aqui', 'ai', 'ne',
+  'incluir', 'inclui', 'inclua', 'levar', 'coloco', 'acrescentar', 'junto', 'tambem', 'antes', 'depois'
 ]);
 
 const ehBuscaGenericaDestaqueTexto = (pNorm: string): boolean =>
@@ -1003,8 +1004,13 @@ const obterServicosEmFocoDoHistorico = (
 
 const deveOcultarCardsNaResposta = (
   textoLimpo: string,
-  ehEtapaSemOpcoes: boolean
+  ehEtapaSemOpcoes: boolean,
+  temProdutosSugeridosExplicitos: boolean = false
 ): boolean => {
+  if (temProdutosSugeridosExplicitos) {
+    return false;
+  }
+
   const tNorm = normalizarTexto(textoLimpo || '');
   if (!tNorm) return ehEtapaSemOpcoes;
 
@@ -1036,6 +1042,47 @@ const deveOcultarCardsNaResposta = (
     );
 
   return ehPerguntaDataProfissionalOuHorario || ehPerguntaAdicaoOuConfirmacao || ehConfirmacaoConcluida;
+};
+
+const detectarProdutosMencionadosNoTexto = (
+  textoLimpo: string,
+  candidatos: Produto[]
+): Produto[] => {
+  const tNorm = normalizarTexto(textoLimpo || '');
+  if (!tNorm || candidatos.length === 0) return [];
+
+  const tokensGenericos = new Set([
+    'shampoo', 'condicionador', 'mascara', 'oleo', 'serum', 'creme', 'spray', 'gel',
+    'leave', 'finalizador', 'tratamento', 'reparacao', 'hidratacao', 'nutricao',
+    'professional', 'professionals', 'para', 'com', 'sem', 'cabelo', 'cabelos',
+    '250', '300', '500', '1000', '100', '150', '200', '50'
+  ]);
+
+  const encontrados: Array<{ prod: Produto; score: number }> = [];
+  for (const prod of candidatos) {
+    const nomeNorm = normalizarTexto(prod.nome || '');
+    if (!nomeNorm) continue;
+
+    if (tNorm.includes(nomeNorm)) {
+      encontrados.push({ prod, score: 100 + nomeNorm.length });
+      continue;
+    }
+
+    const tokensDistintos = nomeNorm
+      .split(/[\s,.;:!?\-+()\/']+/)
+      .filter((tok) => tok.length >= 4 && !tokensGenericos.has(tok) && !/^\d+(?:ml|g|l|kg)?$/.test(tok));
+
+    if (tokensDistintos.length === 0) continue;
+
+    const hits = tokensDistintos.filter((tok) => tNorm.includes(tok));
+    if (hits.length >= 2 || (tokensDistintos.length === 1 && hits.length === 1)) {
+      encontrados.push({ prod, score: hits.length * 20 });
+    }
+  }
+
+  return encontrados
+    .sort((a, b) => b.score - a.score)
+    .map((e) => e.prod);
 };
 
 const obterHojeBrasilYmd = (): string => obterDataHojeBrasilYmd();
@@ -4232,7 +4279,7 @@ TOM E CONDUÇÃO (PADRÃO WHATSAPP):
 - Horário informado no agendamento (ex.: "Às 9:00."): resuma serviço, dia, profissional (ou "sem preferência") e horário, e ANTES de confirmar pergunte exatamente no estilo WhatsApp: "Posso confirmar ou deseja agendar mais algum serviço ou incluir algum produto?"
 - Se o cliente confirmar ou responder que não quer mais itens ("sim", "pode confirmar", "não", "só isso") após essa pergunta, peça apenas a confirmação final curta caso falte algum dado — NUNCA responda "Agendamento confirmado com sucesso!" por conta própria antes da gravação real no sistema.
 - NUNCA invente itens, preços, profissionais ou horários fora dos dados acima.
-- Emita [PRODUTOS_RECOMENDADOS: id1, id2] (até ${limiteLista}) SOMENTE quando estiver listando opções para o cliente escolher ou em uma nova busca. NÃO emita essa tag ao perguntar data/profissional/horário, ao perguntar sobre adicionar mais itens ou ao confirmar.${
+- Emita [PRODUTOS_RECOMENDADOS: id1, id2] (até ${limiteLista}) SEMPRE que estiver sugerindo ou listando produtos/serviços específicos para o cliente escolher ou em uma nova busca (inclusive quando já houver uma pré-reserva de serviço ativa). NÃO emita essa tag apenas ao perguntar data/profissional/horário ou ao confirmar o agendamento sem sugerir novos produtos.${
         !ehContinuacaoSemNovoServico &&
         !produtoAlvo &&
         !resultadoBuscaProdutosTotal.ehBuscaGenerica &&
@@ -4281,45 +4328,88 @@ Cliente: "${perguntaCorrigida}"`;
         const ehEtapaAgendamentoSemOpcoes =
           ehContinuacaoSemNovoServico ||
           Boolean(produtoAlvo && String(produtoAlvo.tipo_item || '').toLowerCase() === 'servico');
-        const ocultarCards = deveOcultarCardsNaResposta(textoLimpo, ehEtapaAgendamentoSemOpcoes);
+
+        const produtosNaoServicoSincronizados = prodsSincronizados.filter(
+          (p) => String(p.tipo_item || 'produto').toLowerCase() !== 'servico'
+        );
+        const candidatosMencao =
+          resultadoBuscaProdutosTotal.itens.length > 0
+            ? resultadoBuscaProdutosTotal.itens
+            : produtosAtivos.filter((p) => String(p.tipo_item || 'produto').toLowerCase() !== 'servico');
+        const produtosMencionadosNoTexto =
+          !ehContinuacaoSemNovoServico && produtosNaoServicoSincronizados.length === 0
+            ? detectarProdutosMencionadosNoTexto(textoLimpo, candidatosMencao)
+            : [];
+        const temBuscaExplicitaProdutos =
+          !ehContinuacaoSemNovoServico &&
+          !resultadoBuscaProdutosTotal.ehBuscaGenerica &&
+          resultadoBuscaProdutosTotal.itens.length > 0 &&
+          !ehEtapaAgendamentoSemOpcoes;
+
+        const temProdutosExplicitosParaExibir =
+          produtosNaoServicoSincronizados.length > 0 ||
+          produtosMencionadosNoTexto.length > 0;
+
+        const ocultarCards = deveOcultarCardsNaResposta(
+          textoLimpo,
+          ehEtapaAgendamentoSemOpcoes,
+          temProdutosExplicitosParaExibir
+        );
 
         const sugeridosFinais = ocultarCards
           ? []
           : prodsSincronizados.length > 0
             ? prodsSincronizados.slice(0, limiteLista)
-            : servicosCompativeis.length > 0
-              ? servicosCompativeis.slice(0, limiteLista)
-              : produtoAlvo
-                ? [produtoAlvo]
-                : [];
+            : produtosMencionadosNoTexto.length > 0
+              ? produtosMencionadosNoTexto.slice(0, limiteLista)
+              : servicosCompativeis.length > 0
+                ? servicosCompativeis.slice(0, limiteLista)
+                : temBuscaExplicitaProdutos
+                  ? resultadoBuscaProdutosTotal.itens.slice(0, limiteLista)
+                  : produtoAlvo
+                    ? [produtoAlvo]
+                    : [];
 
         let textoFinal = removerReferenciaCatalogoAcima(textoLimpo);
         let acaoCtaFinal: AcaoCtaRubiCatalogo | undefined;
 
-        const totalOpcoesCorrespondentes =
-          servicosCompativeis.length > 0
+        const buscaProdutosParaCta =
+          temProdutosExplicitosParaExibir && resultadoBuscaProdutosTotal.itens.length === 0
+            ? buscarTodosProdutosPorIntencao(perguntaCorrigida, produtos, [], segmento, true)
+            : resultadoBuscaProdutosTotal;
+
+        const exibindoProdutosCta =
+          temProdutosExplicitosParaExibir && buscaProdutosParaCta.itens.length > 0;
+
+        const totalOpcoesCorrespondentes = exibindoProdutosCta
+          ? buscaProdutosParaCta.itens.length
+          : servicosCompativeis.length > 0
             ? servicosCompativeis.length
-            : resultadoBuscaProdutosTotal.itens.length;
+            : buscaProdutosParaCta.itens.length;
 
         if (
           !ocultarCards &&
-          !produtoAlvo &&
+          (!produtoAlvo || temProdutosExplicitosParaExibir) &&
           !ehContinuacaoSemNovoServico &&
-          sugeridosFinais.length >= 2 &&
+          sugeridosFinais.length >= 1 &&
           totalOpcoesCorrespondentes > sugeridosFinais.length
         ) {
-          const itensParaMeta =
-            servicosCompativeis.length > 0
+          const itensParaMeta = exibindoProdutosCta
+            ? buscaProdutosParaCta.itens
+            : servicosCompativeis.length > 0
               ? servicosCompativeis
-              : resultadoBuscaProdutosTotal.itens;
-          const palavrasParaMeta =
-            servicosCompativeis.length > 0
+              : buscaProdutosParaCta.itens;
+          const palavrasParaMeta = exibindoProdutosCta
+            ? buscaProdutosParaCta.ehBuscaGenerica
+              ? []
+              : buscaProdutosParaCta.palavrasTermo
+            : servicosCompativeis.length > 0
               ? pNorm
                   .split(/[\s,.;:!?\-+()\/]+/)
                   .filter((w) => w.length >= 3 && !STOPWORDS_AGENDAMENTO.has(w) && !/^\d+$/.test(w))
-              : resultadoBuscaProdutosTotal.ehBuscaGenerica
+              : buscaProdutosParaCta.ehBuscaGenerica
                 ? []
-                : resultadoBuscaProdutosTotal.palavrasTermo;
+                : buscaProdutosParaCta.palavrasTermo;
           const metaVerTodos = extrairMetadadosFiltroVerTodas(
             palavrasParaMeta,
             itensParaMeta,
