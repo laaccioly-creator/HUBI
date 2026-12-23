@@ -177,6 +177,25 @@ export const rubiCatalogoJevService = {
       );
     });
 
+    const ehHorarioCurto =
+      /^(?:as|para\s+as|pode\s+ser\s+as|quero\s+as|prefiro\s+as|marcar\s+as|agendar\s+as|por\s+volta\s+das?)?\s*\d{1,2}(?::\d{2}|h(?:\d{2})?)\s*[.!?]*$/i.test(
+        tSemAcento.trim()
+      );
+
+    const estavaEmContextoAgendamento = historico.slice(-6).some(m => {
+      const t = (m.texto || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+      return (
+        /\b(marcar|agendar|agendamento|vaga|vagas|horarios?|profissiona|preferencia|para\s+qual\s+dia|qual\s+deles|qual\s+horario|corte|escova|unha|sobrancelha|barba|coloracao|hidratacao|luzes|mechas|manicure|pedicure)\b/.test(
+          t
+        ) || /\b\d{1,2}(?::\d{2}|h)\b/.test(t)
+      );
+    });
+
+    const pediuHorarioFuncionamentoExplicito =
+      /\b(horario\s+de\s+funcionamento|horarios?\s+de\s+atendimento|que\s+horas\s+(?:abre|abrem|fecha|fecham|funciona|funcionam)|abre\s+(?:hoje|sabado|domingo|segunda|terca|quarta|quinta|sexta|amanha)|esta\s+aberto|estao\s+abertos|dias\s+de\s+funcionamento|expediente)\b/i.test(
+        tSemAcento
+      );
+
     // 1. CHECAGEM CRÍTICA DE TELEFONE PURO
     // Se o cliente digitou apenas o telefone (ex: "85997374372" ou "(85) 99737-4372"):
     const telefoneDetectado = ehApenasTelefone(textoLimpo);
@@ -230,13 +249,21 @@ export const rubiCatalogoJevService = {
       return finalizar('rastreio_pedido', 0.98, 'local');
     }
 
+    // 5.0. HORÁRIO CURTO / CONTINUAÇÃO DE AGENDAMENTO EM ANDAMENTO
+    // Nunca classificar "Às 9:00.", "10h", "14:00" etc. como "horário de funcionamento da loja"
+    if (ehHorarioCurto || (estavaEmContextoAgendamento && !pediuHorarioFuncionamentoExplicito && /\b(\d{1,2}(?::\d{2}|h)|manha|tarde|noite|hoje|amanha|qualquer\s+um|tanto\s+faz|nao\s+tenho\s+preferencia|sem\s+preferencia)\b/i.test(tSemAcento))) {
+      return finalizar('conversa_geral', 0.96, 'local');
+    }
+
     // 5.1. HORÁRIO DE FUNCIONAMENTO DA LOJA (RESPOSTA DIRETA SEM CHAMAR GEMINI)
-    const parecePedidoAgendamento = /\b(marcar|agendar|agendamento|vaga|vagas|corte|unha|escova|sobrancelha|barba)\b/i.test(tSemAcento);
+    const parecePedidoAgendamento =
+      estavaEmContextoAgendamento ||
+      ehHorarioCurto ||
+      /\b(marcar|agendar|agendamento|vaga|vagas|corte|unha|escova|sobrancelha|barba)\b/i.test(tSemAcento);
     if (
-      !parecePedidoAgendamento &&
-      /\b(horario\s+de\s+funcionamento|horarios?\s+de\s+atendimento|que\s+horas\s+(?:abre|abrem|fecha|fecham|funciona|funcionam)|abre\s+(?:hoje|sabado|domingo|segunda|terca|quarta|quinta|sexta|amanha)|esta\s+aberto|estao\s+abertos|funciona\s+(?:hoje|sabado|domingo|ate\s+que\s+horas)|dias\s+de\s+funcionamento|expediente)\b/i.test(
-        tSemAcento
-      )
+      !ehHorarioCurto &&
+      pediuHorarioFuncionamentoExplicito &&
+      !/\b(marcar|agendar|agendamento|vaga|vagas|corte|unha|escova|sobrancelha|barba)\b/i.test(tSemAcento)
     ) {
       return finalizar('horario_funcionamento', 0.97, 'local');
     }
@@ -315,6 +342,9 @@ export const rubiCatalogoJevService = {
         } else {
           const ans = resultado.answers.intencao_cliente;
           if (ans?.type === 'choice' && ans.choice && ans.choice in criteria) {
+            if (ans.choice === 'horario_funcionamento' && (parecePedidoAgendamento || ehHorarioCurto)) {
+              return finalizar('conversa_geral', 0.92, 'local');
+            }
             return finalizar(ans.choice as IntencaoClienteCatalogo, ans.confidence, 'jev_remoto');
           }
         }
