@@ -370,6 +370,7 @@ const requisitarAudioGeminiViaProxy = async (
     token = '';
   }
 
+  const tTts0 = Date.now();
   const resp = await fetch(`${supabaseFunctionsBaseUrl}/gemini-proxy`, {
     method: 'POST',
     headers: {
@@ -384,13 +385,15 @@ const requisitarAudioGeminiViaProxy = async (
       model: MODELOS_GEMINI_TTS_ISOLADOS[0],
       perfil: 'tts',
       acao: 'tts',
-      contents: [{ role: 'user', parts: [{ text: texto }] }],
-      generationConfig: {
-        responseModalities: ['AUDIO'],
-        speechConfig: {
-          voiceConfig: {
-            prebuiltVoiceConfig: {
-              voiceName: voiceName || 'Aoede'
+      requestBody: {
+        contents: [{ role: 'user', parts: [{ text: texto }] }],
+        generationConfig: {
+          responseModalities: ['AUDIO'],
+          speechConfig: {
+            voiceConfig: {
+              prebuiltVoiceConfig: {
+                voiceName: voiceName || 'Aoede'
+              }
             }
           }
         }
@@ -409,10 +412,21 @@ const requisitarAudioGeminiViaProxy = async (
     throw new Error('A resposta de voz não retornou dados de áudio.');
   }
 
+  console.info('[GeminiTTS ⏱️]', {
+    ttsMs: Date.now() - tTts0,
+    voiceName: voiceName || 'Aoede',
+    modelo: data?._meta?.modeloUsado || data?.modeloUsado || MODELOS_GEMINI_TTS_ISOLADOS[0],
+    chars: texto.length
+  });
+
   return {
     base64Data: String(audioPart.inlineData.data),
     mimeType: String(audioPart.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000'),
-    modeloUsado: data?.modeloUsado ? String(data.modeloUsado) : MODELOS_GEMINI_TTS_ISOLADOS[0]
+    modeloUsado: data?._meta?.modeloUsado
+      ? String(data._meta.modeloUsado)
+      : data?.modeloUsado
+        ? String(data.modeloUsado)
+        : MODELOS_GEMINI_TTS_ISOLADOS[0]
   };
 };
 

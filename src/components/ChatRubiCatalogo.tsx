@@ -1164,7 +1164,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                   title={audioAtivo ? 'Respostas por voz ativadas (clique para silenciar)' : 'Ativar respostas por voz (Gemini Flash TTS)'}
                 >
                   {audioAtivo ? <Volume2 className="w-4 h-4 shrink-0" /> : <VolumeX className="w-4 h-4 shrink-0" />}
-                  <span>{audioAtivo ? 'Voz ativa' : 'Voz'}</span>
+                  <span className="whitespace-nowrap">{audioAtivo ? 'Voz ativa' : 'Ativar voz'}</span>
                 </button>
 
                 {/* Botão Tela Cheia / Restaurar */}

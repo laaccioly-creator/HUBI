@@ -897,7 +897,8 @@ export const executarRequisicaoGemini = async (
   apiKey: string,
   requestBody: any,
   lojaId?: string,
-  perfil?: PerfilModeloGemini
+  perfil?: PerfilModeloGemini,
+  timeoutMs = 18000
 ): Promise<any> => {
   const { model: modelInBody, perfil: perfilInBody, ...restRequestBody } = requestBody || {};
   const payloadCompleto = {
@@ -922,7 +923,7 @@ export const executarRequisicaoGemini = async (
       ...(lojaId ? { loja_id: lojaId, lojaId } : {}),
       ...(apiKeyContingenciaSemLoja ? { apiKey: apiKeyContingenciaSemLoja } : {}),
     },
-    18000
+    timeoutMs
   );
 };
 

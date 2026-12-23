@@ -11,12 +11,18 @@ export type IntencaoClienteCatalogo =
   | 'duvida_produto'
   | 'duvida_frete'
   | 'duvida_pagamento'
+  | 'horario_funcionamento'
+  | 'listagem_catalogo'
   | 'dados_contato'
   | 'conversa_geral';
+
+export type OrigemTriagemJev = 'local' | 'jev_remoto' | 'fallback_timeout';
 
 export interface ResultadoTriagemCatalogo {
   intencao: IntencaoClienteCatalogo;
   confianca: number;
+  origem?: OrigemTriagemJev;
+  duracaoMs?: number;
 }
 
 /**
@@ -125,18 +131,36 @@ export const ehComprovantePixLegitimo = (texto: string): boolean => {
 export const rubiCatalogoJevService = {
   /**
    * Classifica a intenção operacional do cliente no catálogo via Jev (System One) com consciência de contexto.
-   * Orçamento estrito de 800ms com degradação graciosa para heurística local.
+   * Orçamento estrito de 650ms com degradação graciosa para heurística local.
    */
   async classificarIntencao(
     mensagem: string,
-    contexto: ContextoLojaCatalogo
+    contexto: ContextoLojaCatalogo,
+    permitirRemoto: boolean = true
   ): Promise<ResultadoTriagemCatalogo> {
+    const t0 = Date.now();
+    const finalizar = (
+      intencao: IntencaoClienteCatalogo,
+      confianca: number,
+      origem: OrigemTriagemJev
+    ): ResultadoTriagemCatalogo => {
+      const duracaoMs = Date.now() - t0;
+      console.info('[HUBI JEV ⏱️]', {
+        intencao,
+        origem,
+        duracaoMs,
+        confianca: Number(confianca.toFixed(2))
+      });
+      return { intencao, confianca, origem, duracaoMs };
+    };
+
     const textoLimpo = (mensagem || '').trim();
     if (!textoLimpo) {
-      return { intencao: 'conversa_geral', confianca: 1.0 };
+      return finalizar('conversa_geral', 1.0, 'local');
     }
 
     const tLower = textoLimpo.toLowerCase();
+    const tSemAcento = tLower.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const historico = contexto.historicoMensagens || [];
 
     // Checar se a conversa recente estava em contexto de rastreio de pedido
@@ -159,29 +183,29 @@ export const rubiCatalogoJevService = {
     if (telefoneDetectado) {
       // Se estava em contexto de rastreio, é 100% continuação de rastreio de pedido!
       if (estavaEmContextoRastreio) {
-        return { intencao: 'rastreio_pedido', confianca: 1.0 };
+        return finalizar('rastreio_pedido', 1.0, 'local');
       }
       // Se não estava em rastreio, é fornecimento de dados de contato/cadastro (NUNCA comprovante pix!)
-      return { intencao: 'dados_contato', confianca: 1.0 };
+      return finalizar('dados_contato', 1.0, 'local');
     }
 
     // 2. RECLAMAÇÃO URGENTE EVIDENTE (MÁXIMA PRIORIDADE)
     // Casos: embalagem rasgada, produto quebrado, danificado, estragado, pedido errado, etc.
     const ehReclamacaoUrgente = /\b(quebrad[oa]s?|rasgad[oa]s?|danificad[oa]s?|avariad[oa]s?|furad[oa]s?|violad[oa]s?|abert[oa]s?|amassad[oa]s?|vazand[oa]s?|estragad[oa]s?|vencid[oa]s?|defeit[oa]s?|faltand[oa]s?|faltou|veio errado|trocad[oa]s?|cancelar pedido|golpe|reclamar|reclama[cç][aã]o|estorno|devolu[cç][aã]o|devolver|reembolso|n[aã]o chegou|atraso absurdo)\b/i.test(tLower);
     if (ehReclamacaoUrgente) {
-      return { intencao: 'reclamacao_urgente', confianca: 0.99 };
+      return finalizar('reclamacao_urgente', 0.99, 'local');
     }
 
     // 3. COMPROVANTE PIX (Rigorosamente validado)
     if (ehComprovantePixLegitimo(textoLimpo)) {
-      return { intencao: 'comprovante_pix', confianca: 0.98 };
+      return finalizar('comprovante_pix', 0.98, 'local');
     }
 
     // 4. ATACADO EVIDENTE
     if (
       /\b(atacado|autoatacado|revenda|distribuidor|comprar em quantidade|pre[cç]o de atacado|tabela de atacado|lote)\b/i.test(tLower)
     ) {
-      return { intencao: 'orcamento_atacado', confianca: 0.95 };
+      return finalizar('orcamento_atacado', 0.95, 'local');
     }
 
     // 5. RASTREIO EVIDENTE
@@ -198,78 +222,124 @@ export const rubiCatalogoJevService = {
     const temTermoRastreio = termosRastreio.some(tr => new RegExp(tr, 'i').test(tLower));
 
     if (temTermoRastreio || (temNumeroPedido && (tLower.includes('pedido') || textoLimpo.startsWith('#')))) {
-      return { intencao: 'rastreio_pedido', confianca: 0.98 };
+      return finalizar('rastreio_pedido', 0.98, 'local');
     }
 
     // Se o cliente enviou apenas um número isolado e estava em contexto de rastreio
     if (/^\d{1,8}$/.test(textoLimpo) && estavaEmContextoRastreio) {
-      return { intencao: 'rastreio_pedido', confianca: 0.98 };
+      return finalizar('rastreio_pedido', 0.98, 'local');
     }
 
-    // 5.1. DÚVIDA TÉCNICA OU INFORMATIVA SOBRE PRODUTO EM CONSULTA
+    // 5.1. HORÁRIO DE FUNCIONAMENTO DA LOJA (RESPOSTA DIRETA SEM CHAMAR GEMINI)
+    const parecePedidoAgendamento = /\b(marcar|agendar|agendamento|vaga|vagas|corte|unha|escova|sobrancelha|barba)\b/i.test(tSemAcento);
+    if (
+      !parecePedidoAgendamento &&
+      /\b(horario\s+de\s+funcionamento|horarios?\s+de\s+atendimento|que\s+horas\s+(?:abre|abrem|fecha|fecham|funciona|funcionam)|abre\s+(?:hoje|sabado|domingo|segunda|terca|quarta|quinta|sexta|amanha)|esta\s+aberto|estao\s+abertos|funciona\s+(?:hoje|sabado|domingo|ate\s+que\s+horas)|dias\s+de\s+funcionamento|expediente)\b/i.test(
+        tSemAcento
+      )
+    ) {
+      return finalizar('horario_funcionamento', 0.97, 'local');
+    }
+
+    // 5.2. FORMAS DE PAGAMENTO EVIDENTES (RESPOSTA DIRETA SEM CHAMAR GEMINI)
+    if (
+      !parecePedidoAgendamento &&
+      /\b(formas?\s+de\s+pagamento|como\s+(?:posso\s+)?pagar|aceita\s+(?:pix|cartao|credito|debito|dinheiro|mercado\s*pago)|parcela|parcelamento|divide\s+no\s+cartao)\b/i.test(
+        tSemAcento
+      )
+    ) {
+      return finalizar('duvida_pagamento', 0.96, 'local');
+    }
+
+    // 5.3. LISTAGEM GERAL DO CATÁLOGO (RESPOSTA DIRETA SEM CHAMAR GEMINI)
+    if (
+      !parecePedidoAgendamento &&
+      /\b(quais\s+(?:os\s+)?(?:servicos|produtos)|o\s+que\s+voces\s+(?:fazem|oferecem|vendem|tem)|mostra\s+(?:o\s+)?catalogo|ver\s+(?:o\s+)?catalogo|lista\s+de\s+(?:servicos|produtos)|manda\s+os\s+(?:servicos|produtos))\b/i.test(
+        tSemAcento
+      )
+    ) {
+      return finalizar('listagem_catalogo', 0.95, 'local');
+    }
+
+    // 5.4. DÚVIDA TÉCNICA OU INFORMATIVA SOBRE PRODUTO EM CONSULTA
     if (
       contexto.produtoConsultado &&
       /\b(mais\s+informa|especificac|detalhe|caracteristica|ficha\s+tecnica|como\s+funciona|para\s+que\s+serve|compatib|duvida\s+sobre\s+o\s+(?:produto|servico))\b/i.test(
         tLower
       )
     ) {
-      return { intencao: 'duvida_produto', confianca: 0.96 };
+      return finalizar('duvida_produto', 0.96, 'local');
     }
 
-    // 6. CONSULTA AO JEV PARA CASOS SUTIS COM ORÇAMENTO DE 800MS
-    try {
-      const criteria: Record<string, string> = {
-        rastreio_pedido: 'O cliente pergunta sobre o andamento, entrega, envio, prazo ou código de rastreio de um pedido já feito.',
-        orcamento_atacado: 'O cliente quer saber sobre compras no atacado, revenda, preços diferenciados ou grandes quantidades.',
-        reclamacao_urgente: 'O cliente relata um problema grave com um pedido recebido (defeito, item errado, pacote danificado ou cancelamento).',
-        duvida_produto: 'O cliente tem dúvida técnica ou comercial sobre algum item (como usar, tamanho, composição, para que serve).',
-        duvida_frete: 'O cliente pergunta sobre valor do frete, entrega na região dele ou retirada na loja.',
-        duvida_pagamento: 'O cliente pergunta quais formas de pagamento são aceitas (cartão, pix, dinheiro, parcelas).',
-        conversa_geral: 'Saudação, agradecimento ou mensagem conversacional aberta.'
-      };
-
-      const perguntas: Record<string, PerguntaTypeSafe> = {
-        intencao_cliente: typesafeService.criarChoice(
-          'Analise a mensagem enviada pelo cliente no chat de atendimento da loja e classifique a intenção predominante.',
-          criteria
-        )
-      };
-
-      const resultado = await typesafeService.avaliar(
-        {
-          mensagem: textoLimpo,
-          segmento_loja: contexto.loja.configuracoes_extras?.perfil_negocio?.segmento || 'geral'
-        },
-        perguntas,
-        'jev-latest',
-        800
-      );
-
-      const ans = resultado.answers.intencao_cliente;
-      if (ans?.type === 'choice' && ans.choice && ans.choice in criteria) {
-        console.log(
-          `%c[HUBI JEV ⚡ CATÁLOGO]%c Intenção triada: "${ans.choice}" (confiança: ${(ans.confidence * 100).toFixed(0)}%)`,
-          'background: #0284c7; color: #fff; font-weight: bold; padding: 2px 6px; border-radius: 4px;',
-          'color: #0284c7; font-weight: bold;'
-        );
-        return {
-          intencao: ans.choice as IntencaoClienteCatalogo,
-          confianca: ans.confidence
+    // 6. CONSULTA AO JEV PARA CASOS SUTIS COM ORÇAMENTO ESTRITO DE 650MS (SOMENTE QUANDO NECESSÁRIO)
+    let fallbackOrigem: OrigemTriagemJev = 'local';
+    if (permitirRemoto) {
+      let timeoutJevId: ReturnType<typeof setTimeout> | null = null;
+      try {
+        const criteria: Record<string, string> = {
+          rastreio_pedido: 'O cliente pergunta sobre o andamento, entrega, envio, prazo ou código de rastreio de um pedido já feito.',
+          orcamento_atacado: 'O cliente quer saber sobre compras no atacado, revenda, preços diferenciados ou grandes quantidades.',
+          reclamacao_urgente: 'O cliente relata um problema grave com um pedido recebido (defeito, item errado, pacote danificado ou cancelamento).',
+          duvida_produto: 'O cliente tem dúvida técnica ou comercial sobre algum item (como usar, tamanho, composição, para que serve).',
+          duvida_frete: 'O cliente pergunta sobre valor do frete, entrega na região dele ou retirada na loja.',
+          duvida_pagamento: 'O cliente pergunta quais formas de pagamento são aceitas (cartão, pix, dinheiro, parcelas, divide).',
+          horario_funcionamento: 'O cliente pergunta o horário ou dias de funcionamento/abertura/fechamento da loja.',
+          listagem_catalogo: 'O cliente pede uma listagem geral dos serviços ou produtos oferecidos pela loja.',
+          conversa_geral: 'Saudação, agradecimento ou mensagem conversacional aberta.'
         };
+
+        const perguntas: Record<string, PerguntaTypeSafe> = {
+          intencao_cliente: typesafeService.criarChoice(
+            'Analise a mensagem enviada pelo cliente no chat de atendimento da loja e classifique a intenção predominante.',
+            criteria
+          )
+        };
+
+        const resultado = await Promise.race([
+          typesafeService.avaliar(
+            {
+              mensagem: textoLimpo,
+              segmento_loja: contexto.loja.configuracoes_extras?.perfil_negocio?.segmento || 'geral'
+            },
+            perguntas,
+            'jev-latest',
+            600
+          ),
+          new Promise<null>((resolve) => {
+            timeoutJevId = setTimeout(() => resolve(null), 650);
+          })
+        ]);
+
+        if (!resultado) {
+          fallbackOrigem = 'fallback_timeout';
+        } else {
+          const ans = resultado.answers.intencao_cliente;
+          if (ans?.type === 'choice' && ans.choice && ans.choice in criteria) {
+            return finalizar(ans.choice as IntencaoClienteCatalogo, ans.confidence, 'jev_remoto');
+          }
+        }
+      } catch (err) {
+        fallbackOrigem = 'fallback_timeout';
+        console.warn('[rubiCatalogoJevService] Fallback gracioso na triagem de intenção:', (err as Error).message);
+      } finally {
+        if (timeoutJevId !== null) {
+          clearTimeout(timeoutJevId);
+        }
       }
-    } catch (err) {
-      console.warn('[rubiCatalogoJevService] Fallback gracioso na triagem de intenção:', (err as Error).message);
     }
 
     // 7. Fallback inteligente local
-    if (/\b(frete|entrega|retirar|buscar|motoboy|taxa)\b/i.test(tLower)) {
-      return { intencao: 'duvida_frete', confianca: 0.8 };
+    if (/\b(frete|entrega|retirar|buscar|motoboy|taxa)\b/i.test(tSemAcento)) {
+      return finalizar('duvida_frete', 0.8, fallbackOrigem);
     }
-    if (/\b(pagar|pagamento|cart[aã]o|pix|parcela)\b/i.test(tLower)) {
-      return { intencao: 'duvida_pagamento', confianca: 0.8 };
+    if (/\b(pagar|pagamento|cartao|pix|parcela|divide)\b/i.test(tSemAcento)) {
+      return finalizar('duvida_pagamento', 0.8, fallbackOrigem);
+    }
+    if (/\b(horario|aberto|abre|fecha|funciona)\b/i.test(tSemAcento) && !parecePedidoAgendamento) {
+      return finalizar('horario_funcionamento', 0.78, fallbackOrigem);
     }
 
-    return { intencao: 'conversa_geral', confianca: 0.7 };
+    return finalizar('conversa_geral', 0.7, fallbackOrigem);
   },
 
   /**
@@ -561,5 +631,72 @@ export const rubiCatalogoJevService = {
     }
 
     return { texto };
+  },
+
+  /**
+   * Responde diretamente sobre horário de funcionamento usando apenas dados reais da loja.
+   */
+  processarHorarioFuncionamento(contexto: ContextoLojaCatalogo): RespostaRubiCatalogo {
+    const loja = contexto.loja;
+    const nomeLoja = loja.nome_fantasia || 'nossa loja';
+    const cfgHorarios = ((loja.configuracoes_extras as Record<string, any> | null | undefined)
+      ?.horarios_funcionamento || {}) as {
+      descricao?: string;
+      aberturaMin?: number;
+      fechamentoMin?: number;
+      diasFechados?: string[];
+    };
+    const descricao = typeof cfgHorarios.descricao === 'string' ? cfgHorarios.descricao.trim() : '';
+
+    let textoHorario = descricao;
+    if (!textoHorario && typeof cfgHorarios.aberturaMin === 'number' && typeof cfgHorarios.fechamentoMin === 'number') {
+      const fmtHora = (mins: number) =>
+        `${String(Math.floor(mins / 60)).padStart(2, '0')}:${String(mins % 60).padStart(2, '0')}`;
+      textoHorario = `Atendemos das ${fmtHora(cfgHorarios.aberturaMin)} às ${fmtHora(cfgHorarios.fechamentoMin)}`;
+      if (Array.isArray(cfgHorarios.diasFechados) && cfgHorarios.diasFechados.length > 0) {
+        textoHorario += ` (fechado em: ${cfgHorarios.diasFechados.join(', ')})`;
+      }
+      textoHorario += '.';
+    }
+
+    if (textoHorario) {
+      return {
+        texto: `Na **${nomeLoja}**, o horário de atendimento configurado é: ${textoHorario}`
+      };
+    }
+
+    const aceitaPedidos = loja.aceita_pedidos_online !== false;
+    const whatsappLoja = (loja.whatsapp || loja.telefone || '').trim();
+    const partes: string[] = [
+      `No catálogo online da **${nomeLoja}**, você pode enviar pedidos e consultar horários de agendamento a qualquer momento (${aceitaPedidos ? 'pedidos online ativos' : 'modo consulta'}).`
+    ];
+    if (loja.sobre_loja && loja.sobre_loja.trim()) {
+      partes.push(loja.sobre_loja.trim().slice(0, 180));
+    }
+    if (whatsappLoja) {
+      partes.push(`Para confirmar o horário de atendimento presencial de hoje, fale pelo WhatsApp **${whatsappLoja}**.`);
+    }
+
+    return {
+      texto: partes.join(' ')
+    };
+  },
+
+  /**
+   * Responde diretamente sobre formas de pagamento aceitas sem acionar o Gemini.
+   */
+  processarDuvidaPagamento(contexto: ContextoLojaCatalogo): RespostaRubiCatalogo {
+    const loja = contexto.loja;
+    const nomeLoja = loja.nome_fantasia || 'nossa loja';
+    const mpAtivo = Boolean(loja.configuracoes_extras?.pagamentos_digitais?.mercado_pago?.ativo);
+    const formas: string[] = [];
+    if (mpAtivo) formas.push('Pix com confirmação imediata');
+    formas.push('Cartão de crédito e débito');
+    formas.push('Dinheiro');
+    formas.push('Chave Pix da loja');
+
+    return {
+      texto: `Na **${nomeLoja}** aceitamos ${formas.slice(0, -1).join(', ')} e ${formas[formas.length - 1]}. Você escolhe a forma de pagamento ao finalizar seu pedido!`
+    };
   }
 };
