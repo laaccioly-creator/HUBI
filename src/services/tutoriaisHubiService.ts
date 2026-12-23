@@ -1,4 +1,5 @@
 import { executarRequisicaoGemini } from './geminiService';
+import { montarBlocoIdentidadeLojaIA } from './identidadeLojaIaService';
 import { Loja, UsuarioLoja } from '../types';
 
 export interface ArtigoTutorial {
@@ -538,7 +539,9 @@ export const responderDuvidaSuporteIA = async (
     (t, idx) => `[TUTORIAL ${idx + 1}: ${t.titulo} (${t.categoria.toUpperCase()})]\nResumo: ${t.resumo}\nConteúdo: ${t.conteudo}\nPassos: ${t.passos.join(' -> ')}`
   ).join('\n\n');
 
-  const prompt = `
+  const blocoIdentidade = loja ? `${montarBlocoIdentidadeLojaIA(loja)}\n` : '';
+
+  const prompt = `${blocoIdentidade}
 Você é a **Rubi**, a assistente virtual e especialista oficial em suporte do **Sistema Rubi IA** (sistema de gestão comercial e PDV).
 Seu objetivo é ajudar o usuário (${nomeUsuario}, da loja ${nomeLoja}) respondendo dúvidas operacionais com extrema clareza, precisão, assertividade e empatia.
 

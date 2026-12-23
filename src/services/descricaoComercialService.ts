@@ -10,6 +10,7 @@ import {
 import { buscarEspecificacoesProdutoSerper } from './serpApiService';
 import { obterTermoEspecificoTaxonomia } from '../utils/categoriasHierarquia';
 import { typesafeService, type PerguntaTypeSafe } from './typesafeService';
+import { montarBlocoIdentidadeLojaIA } from './identidadeLojaIaService';
 
 export type CanalDescricaoComercial = 'cadastro' | 'mercado_livre' | 'shopee';
 
@@ -342,10 +343,14 @@ export async function gerarDescricaoComercialProfissional(
       ? MAPA_LOCAL_PRESTACAO_SERVICO[params.localPrestacao]
       : '';
 
+    const blocoIdentidadeServico = montarBlocoIdentidadeLojaIA(params.loja, {
+      tipoOferta: 'servicos',
+      segmentoFallback: segmento,
+      especialidadeFallback: especialidade,
+    });
     const contextoSistemaServico = [
+      blocoIdentidadeServico,
       'Você é um especialista em atendimento, experiência do cliente e apresentação consultiva de serviços no Brasil.',
-      segmento ? `A empresa atua no segmento "${segmento}".` : '',
-      especialidade ? `Especialidade da loja/estabelecimento: "${especialidade.slice(0, 220)}".` : '',
       'Redija descrições acolhedoras, claras, profissionais e persuasivas focadas na experiência e no cuidado com o cliente. Nunca trate serviços como mercadorias físicas de e-commerce.',
     ]
       .filter(Boolean)
@@ -513,9 +518,12 @@ REGRAS ESTRITAS (PROIBIÇÃO ABSOLUTA — NÃO VIOLE):
 
   const atributosEstruturados = montarListaAtributosParaPrompt(params);
 
-  const contextoSistema = segmento
-    ? `Você é um redator especialista em e-commerce brasileiro (Mercado Livre e Shopee) atuando para uma loja do segmento "${segmento}".`
-    : 'Você é um redator especialista em e-commerce brasileiro (Mercado Livre e Shopee) focado em descrições técnicas de alta conversão.';
+  const blocoIdentidadeProduto = montarBlocoIdentidadeLojaIA(params.loja, {
+    tipoOferta: 'produtos',
+    segmentoFallback: segmento,
+    especialidadeFallback: especialidade,
+  });
+  const contextoSistema = `${blocoIdentidadeProduto} Você é um redator especialista em e-commerce brasileiro (Mercado Livre e Shopee) focado em descrições técnicas de alta conversão alinhadas ao perfil desta loja.`;
 
   const blocoContexto = [
     `PRODUTO: "${nomeLimpo}"`,

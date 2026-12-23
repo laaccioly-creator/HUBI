@@ -1,6 +1,7 @@
 // Serviço de Inteligência Artificial Google Gemini (Visão Multimodal e Processamento de Produtos)
 import { supabase, supabaseFunctionsBaseUrl, supabaseAnonKey } from '../lib/supabase';
 import { Loja } from '../types';
+import { anexarIdentidadeLojaNoRequestBody, montarBlocoIdentidadeLojaIA } from './identidadeLojaIaService';
 import {
   obterSerpApiKey,
   obterOuBuscarSerpApiKey,
@@ -989,7 +990,13 @@ REGRAS OBRIGATÓRIAS:
     };
 
     const tEtapa2 = performance.now();
-    const resData = await invocarGeminiPreencherViaEdgeProxy(requestBody, lojaIdObrigatorio);
+    const resData = await invocarGeminiPreencherViaEdgeProxy(
+      anexarIdentidadeLojaNoRequestBody(requestBody, loja, {
+        tipoOferta: opcoes?.tipoItem === 'servico' ? 'servicos' : 'produtos',
+        segmentoFallback: segmentoLoja,
+      }),
+      lojaIdObrigatorio
+    );
     console.log(
       `[IA-Produto] Etapa 2: ${resData?.modeloUsado || 'Gemini'} (tentativa ${resData?.tentativaNumero ?? '?'}) em ${Math.round(performance.now() - tEtapa2)}ms`
     );
@@ -1405,7 +1412,13 @@ Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 
   };
 
   const [resData, itensRadar] = await Promise.all([
-    invocarGeminiPreencherViaEdgeProxy(requestBody, lojaIdObrigatorio),
+    invocarGeminiPreencherViaEdgeProxy(
+      anexarIdentidadeLojaNoRequestBody(requestBody, loja, {
+        tipoOferta: ehServico ? 'servicos' : 'produtos',
+        segmentoFallback: segmentoLoja,
+      }),
+      lojaIdObrigatorio
+    ),
     radarPromise
   ]);
   const rawText = resData?.candidates?.[0]?.content?.parts?.[0]?.text;
@@ -1640,7 +1653,15 @@ Regras obrigatórias:
   };
 
   try {
-    const resData = await invocarGeminiPreencherViaEdgeProxy(requestBody, params.loja?.id, 'economico');
+    const resData = await invocarGeminiPreencherViaEdgeProxy(
+      anexarIdentidadeLojaNoRequestBody(requestBody, params.loja, {
+        tipoOferta: ehServico ? 'servicos' : 'produtos',
+        segmentoFallback: params.segmentoLoja,
+        especialidadeFallback: params.especialidadeLoja,
+      }),
+      params.loja?.id,
+      'economico'
+    );
     const parts = resData?.candidates?.[0]?.content?.parts || [];
     const textoBruto = parts
       .filter((p: any) => !p?.thought && typeof p?.text === 'string')
@@ -1753,7 +1774,10 @@ export const identificarTermoBuscaPorFotoIA = async (
     };
 
     const tEtapa2 = performance.now();
-    const resData = await invocarGeminiPreencherViaEdgeProxy(requestBody, lojaIdObrigatorio);
+    const resData = await invocarGeminiPreencherViaEdgeProxy(
+      anexarIdentidadeLojaNoRequestBody(requestBody, loja, { segmentoFallback: segmentoLoja }),
+      lojaIdObrigatorio
+    );
     console.log(
       `[IA-Produto] Etapa 2: ${resData?.modeloUsado || 'Gemini'} (tentativa ${resData?.tentativaNumero ?? '?'}) em ${Math.round(performance.now() - tEtapa2)}ms`
     );
@@ -2806,7 +2830,10 @@ Campos obrigatórios do JSON:
         }
       };
 
-      const resData = await invocarGeminiPreencherViaEdgeProxy(requestBody, dados.loja?.id);
+      const resData = await invocarGeminiPreencherViaEdgeProxy(
+        anexarIdentidadeLojaNoRequestBody(requestBody, dados.loja),
+        dados.loja?.id
+      );
       const rawText = resData?.candidates?.[0]?.content?.parts?.[0]?.text;
       console.log(
         `%c[HUBI PERF ⏱️]%c [PREENCHER_IA] Gemini Proxy concluído em ${Math.round(performance.now() - tGemini)}ms (modelo: ${resData?.modeloUsado || 'padrao'} | tentativa: ${resData?.tentativaNumero ?? 1} | imagens desacopladas: ${jaPossuiImagens})`,
@@ -3019,7 +3046,11 @@ Mínimos Correios: altura_cm >= 4, largura_cm >= 10, comprimento_cm >= 15.`;
         }
       };
 
-      const resData = await invocarGeminiPreencherViaEdgeProxy(requestBody, loja?.id, 'economico');
+      const resData = await invocarGeminiPreencherViaEdgeProxy(
+        anexarIdentidadeLojaNoRequestBody(requestBody, loja, { tipoOferta: 'produtos' }),
+        loja?.id,
+        'economico'
+      );
       const rawText = (resData?.candidates?.[0]?.content?.parts || [])
         .filter((p: any) => !p?.thought && typeof p?.text === 'string')
         .map((p: any) => p.text)
@@ -3937,7 +3968,13 @@ export const gerarTextosApresentacaoCatalogoIA = async (params: {
   const cidadeInfo = params.cidade?.trim() ? ` localizada em ${params.cidade.trim()}` : '';
   const sobreInfo = params.sobreAtual?.trim() ? `Descrição atual informada pelo negócio: "${params.sobreAtual.trim()}".` : '';
 
-  const prompt = `Você é um especialista em copywriting e posicionamento digital para negócios de serviços, salões de beleza, barbearias, clínicas de estética e saúde no Brasil.
+  const blocoIdentidade = montarBlocoIdentidadeLojaIA(
+    { nome_fantasia: params.nomeLoja, sobre_loja: params.sobreAtual, trabalha_com_agenda: true },
+    { tipoOferta: 'servicos' }
+  );
+
+  const prompt = `${blocoIdentidade}
+Você é um especialista em copywriting e posicionamento digital para negócios de serviços, salões de beleza, barbearias, clínicas de estética e saúde no Brasil.
 Crie textos institucionais elegantes, acolhedores, confiáveis e orientados à conversão de agendamentos para a empresa "${params.nomeLoja}"${cidadeInfo}.
 ${sobreInfo}
 

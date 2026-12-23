@@ -14,6 +14,10 @@ import {
   ehErroChaveGeminiInvalida,
   ehModeloTtsCompativel,
 } from "../_shared/geminiModelSelector.ts";
+import {
+  anexarIdentidadeNoGooglePayload,
+  montarBlocoIdentidadeLojaIA,
+} from "../_shared/identidadeLojaIa.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -30,7 +34,7 @@ const TIMEOUT_CHAMADA_TTS_GOOGLE_MS = 18000;
 const TIMEOUT_HANDLER_GLOBAL_MS = 13500;
 const TIMEOUT_HANDLER_TTS_GLOBAL_MS = 24000;
 const TTL_CACHE_CHAVE_LOJA_MS = 300_000;
-const cacheChavesLoja = new Map<string, { chaves: string[]; expiraEm: number }>();
+const cacheChavesLoja = new Map<string, { chaves: string[]; identidadeBloco: string; expiraEm: number }>();
 
 interface ResultadoChamadaGoogle {
   ok: boolean;
@@ -485,16 +489,22 @@ serve(async (req: Request) => {
       }
 
       let chavesCandidatas: string[] = apiKeyPayload ? [apiKeyPayload] : [];
+      let identidadeBlocoLoja = "";
 
-      // 1. Consulta rápida das chaves candidatas (cache em memória TTL 5 min: loja -> irmã -> plataforma -> env)
+      // 1. Consulta rápida das chaves candidatas e identidade da loja (cache em memória TTL 5 min)
       etapaAtual = "buscando_chave_db";
-      if (chavesCandidatas.length === 0 && lojaIdResolvido) {
+      if (lojaIdResolvido) {
         const entradaCache = cacheChavesLoja.get(lojaIdResolvido);
-        if (entradaCache && entradaCache.expiraEm > Date.now() && entradaCache.chaves.length > 0) {
-          chavesCandidatas = entradaCache.chaves;
+        if (entradaCache && entradaCache.expiraEm > Date.now()) {
+          if (chavesCandidatas.length === 0 && entradaCache.chaves.length > 0) {
+            chavesCandidatas = entradaCache.chaves;
+          }
+          if (entradaCache.identidadeBloco) {
+            identidadeBlocoLoja = entradaCache.identidadeBloco;
+          }
         }
       }
-      if (chavesCandidatas.length === 0) {
+      if (chavesCandidatas.length === 0 || (lojaIdResolvido && !identidadeBlocoLoja)) {
         try {
           const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
           const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -504,6 +514,9 @@ serve(async (req: Request) => {
               id?: string | null;
               ativo?: boolean | null;
               organizacao_id?: string | null;
+              nome_fantasia?: string | null;
+              sobre_loja?: string | null;
+              trabalha_com_agenda?: boolean | null;
               gemini_api_key?: unknown;
               configuracoes_extras?: unknown;
             } | null = null;
@@ -511,7 +524,7 @@ serve(async (req: Request) => {
             if (lojaIdResolvido) {
               const { data: loja, error: lojaError } = await supabaseAdmin
                 .from("lojas")
-                .select("id, ativo, organizacao_id, gemini_api_key, configuracoes_extras")
+                .select("id, ativo, organizacao_id, nome_fantasia, sobre_loja, trabalha_com_agenda, gemini_api_key, configuracoes_extras")
                 .eq("id", lojaIdResolvido)
                 .maybeSingle();
 
@@ -526,12 +539,18 @@ serve(async (req: Request) => {
                 );
               }
               lojaRegistro = loja;
+              if (loja) {
+                identidadeBlocoLoja = montarBlocoIdentidadeLojaIA(loja);
+              }
             }
 
-            chavesCandidatas = await resolverChavesGeminiCandidatas(supabaseAdmin, lojaRegistro);
-            if (lojaIdResolvido && chavesCandidatas.length > 0) {
+            if (chavesCandidatas.length === 0) {
+              chavesCandidatas = await resolverChavesGeminiCandidatas(supabaseAdmin, lojaRegistro);
+            }
+            if (lojaIdResolvido && (chavesCandidatas.length > 0 || identidadeBlocoLoja)) {
               cacheChavesLoja.set(lojaIdResolvido, {
                 chaves: chavesCandidatas,
+                identidadeBloco: identidadeBlocoLoja,
                 expiraEm: Date.now() + TTL_CACHE_CHAVE_LOJA_MS,
               });
             }
@@ -613,6 +632,10 @@ serve(async (req: Request) => {
         (!Array.isArray(googlePayload.contents) || googlePayload.contents.length === 0)
       ) {
         googlePayload.contents = CONTENTS_TESTE_MINIMO;
+      }
+
+      if (!ehRequisicaoTts && identidadeBlocoLoja) {
+        anexarIdentidadeNoGooglePayload(googlePayload, identidadeBlocoLoja);
       }
 
       let ultimoResultado: ResultadoChamadaGoogle | null = null;

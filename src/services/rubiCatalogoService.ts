@@ -6,6 +6,7 @@ import { Loja, Produto, Categoria, FormaEntrega, RegrasPrecificacaoLoja, Cliente
 import { LojaShippingConfig } from '../types/shipping';
 import { ShippingOrchestrator } from './shippingOrchestrator';
 import { sanitizarCaixaTexto } from '../components/DescricaoFormatadaProduto';
+import { montarBlocoIdentidadeLojaIA, type TipoOfertaLojaIA } from './identidadeLojaIaService';
 
 export interface ContextoLojaCatalogo {
   loja: Loja;
@@ -417,7 +418,7 @@ export const buscarServicosCompativeisPorIntencao = (
     .filter((w) => w.length >= 3 && !STOPWORDS_AGENDAMENTO.has(w) && !/^\d+$/.test(w));
 
   if (tokensRaw.length === 0) {
-    return servicosAtivos.slice(0, limite);
+    return [];
   }
 
   const tokensPrincipais = new Set<string>();
@@ -489,7 +490,68 @@ export const buscarServicosCompativeisPorIntencao = (
     return ordenados.slice(0, limite);
   }
 
-  return servicosAtivos.slice(0, limite);
+  return [];
+};
+
+const obterServicosEmFocoDoHistorico = (
+  historicoMensagens: Array<{ autor: 'cliente' | 'rubi'; texto: string }>,
+  produtos: Produto[],
+  ultimoProdutoSugerido?: Produto | null
+): Produto[] => {
+  const servicosAtivos = (produtos || []).filter(
+    (p) =>
+      p.ativo !== false &&
+      p.exibir_catalogo !== false &&
+      p.exclusivo_combo !== true &&
+      String(p.tipo_item || '').toLowerCase() === 'servico'
+  );
+  if (servicosAtivos.length === 0) return [];
+
+  const encontrarServicosNoTexto = (texto: string): Produto[] => {
+    const tNorm = normalizarTexto(texto || '');
+    if (!tNorm) return [];
+    const encontrados: Produto[] = [];
+    for (const srv of servicosAtivos) {
+      const nomeNorm = normalizarTexto(srv.nome || '');
+      if (nomeNorm.length < 4) continue;
+      const regex = new RegExp(`\\b${nomeNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
+      if (regex.test(tNorm)) {
+        encontrados.push(srv);
+      }
+    }
+    return encontrados.sort((a, b) => (b.nome || '').length - (a.nome || '').length);
+  };
+
+  // 1. Priorizar o serviço escolhido explicitamente pelo cliente nas mensagens mais recentes
+  for (let i = historicoMensagens.length - 1; i >= 0; i--) {
+    const msg = historicoMensagens[i];
+    if (msg.autor !== 'cliente') continue;
+    const matchCliente = encontrarServicosNoTexto(msg.texto);
+    if (matchCliente.length > 0) {
+      return matchCliente.slice(0, 2);
+    }
+  }
+
+  // 2. Fallback: último serviço já sugerido no chat
+  if (
+    ultimoProdutoSugerido &&
+    String(ultimoProdutoSugerido.tipo_item || '').toLowerCase() === 'servico' &&
+    servicosAtivos.some((s) => s.id === ultimoProdutoSugerido.id)
+  ) {
+    return [ultimoProdutoSugerido];
+  }
+
+  // 3. Fallback: serviços citados na última resposta da Rubi
+  for (let i = historicoMensagens.length - 1; i >= 0; i--) {
+    const msg = historicoMensagens[i];
+    if (msg.autor !== 'rubi') continue;
+    const matchRubi = encontrarServicosNoTexto(msg.texto);
+    if (matchRubi.length > 0) {
+      return matchRubi.slice(0, 3);
+    }
+  }
+
+  return [];
 };
 
 /**
@@ -1602,14 +1664,38 @@ export const responderPerguntaClienteCatalogo = async (
     };
   }
 
-  // 7. BUSCA PRELIMINAR DE SERVIÇOS E PRODUTOS RECOMENDADOS (Fallback local)
-  const servicosCompativeis = ehIntencaoAgendamentoServico
+  // 7. BUSCA PRELIMINAR DE SERVIÇOS E PRODUTOS RECOMENDADOS (Sem trazer serviços aleatórios em continuações)
+  const servicosCompativeisRaw = ehIntencaoAgendamentoServico
     ? buscarServicosCompativeisPorIntencao(perguntaCorrigida, produtos, limiteLista)
     : [];
+  const estavaEmAgendamentoHistorico = historicoMensagens.slice(-6).some((m) => {
+    const t = normalizarTexto(m.texto || '');
+    return (
+      /\b(marcar|agendar|agendamento|vaga|vagas|horarios?|profissiona|preferencia|para\s+qual\s+dia|qual\s+deles|qual\s+horario)\b/.test(t) ||
+      /\b\d{1,2}(?::\d{2}|h)\b/.test(t)
+    );
+  });
+  const ehContinuacaoSemNovoServico =
+    !produtoAlvo &&
+    servicosCompativeisRaw.length === 0 &&
+    (ehIntencaoAgendamentoServico ||
+      estavaEmAgendamentoHistorico) &&
+    /\b(hoje|amanha|agora|depois|segunda|terca|quarta|quinta|sexta|sabado|domingo|manha|tarde|noite|\d{1,2}(?::\d{2}|h)|preferencia|tanto\s+faz|qualquer|pode\s+ser|com\s+(?:a|o)\s+[a-z]|nao\s+tenho|sem\s+preferencia)\b/.test(
+      pNorm
+    );
+  const servicosDoHistorico =
+    ehContinuacaoSemNovoServico
+      ? obterServicosEmFocoDoHistorico(historicoMensagens, produtos, ultimoProdutoSugerido)
+      : [];
+  const servicosCompativeis =
+    servicosCompativeisRaw.length > 0 ? servicosCompativeisRaw : servicosDoHistorico;
+
   const produtosSugeridosPre =
     servicosCompativeis.length > 0
       ? servicosCompativeis
-      : buscarProdutosPorIntencao(perguntaCorrigida, produtos, Math.min(3, limiteLista), produtosJaSugeridosIds, segmento);
+      : ehContinuacaoSemNovoServico
+        ? []
+        : buscarProdutosPorIntencao(perguntaCorrigida, produtos, Math.min(3, limiteLista), produtosJaSugeridosIds, segmento);
 
   // 8. CONSULTA À IA GENERATIVA GEMINI (100% UNIFICADA VIA EDGE FUNCTION gemini-proxy + _shared/geminiModelSelector)
   if (loja?.id) {
@@ -1633,13 +1719,13 @@ export const responderPerguntaClienteCatalogo = async (
       const incluirDescNoResumo = ehIntencaoAgendamentoServico || Boolean(produtoAlvo);
       let prodsRelevantes: Produto[] = [];
 
-      if (ehIntencaoAgendamentoServico && servicosCompativeis.length > 0) {
+      if (servicosCompativeis.length > 0 && (ehIntencaoAgendamentoServico || ehContinuacaoSemNovoServico)) {
         for (const s of servicosCompativeis.slice(0, 12)) {
           if (!catalogoMap.has(s.id)) {
             catalogoMap.set(s.id, s);
           }
         }
-      } else {
+      } else if (!ehContinuacaoSemNovoServico) {
         const limiteRelevantes = triagemJev.intencao === 'duvida_produto' ? 8 : 12;
         prodsRelevantes = buscarProdutosPorIntencao(perguntaCorrigida, produtos, limiteRelevantes, [], segmento);
         if (prodsRelevantes.length > 0) {
@@ -1649,11 +1735,6 @@ export const responderPerguntaClienteCatalogo = async (
             }
           }
         } else {
-          for (const s of servicosCompativeis.slice(0, 8)) {
-            if (!catalogoMap.has(s.id)) {
-              catalogoMap.set(s.id, s);
-            }
-          }
           const limiteFallbackGeral = triagemJev.intencao === 'conversa_geral' ? 10 : 15;
           for (const p of produtosAtivos) {
             if (catalogoMap.size >= limiteFallbackGeral) break;
@@ -1686,11 +1767,10 @@ export const responderPerguntaClienteCatalogo = async (
       // Quando ehServicoAlvoUnico é true, infoProdutoAlvo já consulta obterResumoDisponibilidadeServico (evita query duplicada)
       const deveConsultarAgenda = !ehServicoAlvoUnico && (pediuHorarioOuProfissional || servicosCompativeis.length === 1);
 
-      const servicosParaAgenda = deveConsultarAgenda
-        ? (servicosCompativeis.length > 0
-            ? servicosCompativeis.slice(0, 2)
-            : produtosAtivos.filter((p) => String(p.tipo_item || '').toLowerCase() === 'servico').slice(0, 2))
-        : [];
+      const servicosParaAgenda =
+        deveConsultarAgenda && servicosCompativeis.length > 0
+          ? servicosCompativeis.slice(0, 2)
+          : [];
 
       if (servicosParaAgenda.length > 0) {
         const tAgenda0 = Date.now();
@@ -1867,7 +1947,22 @@ INSTRUÇÃO CRÍTICA PARA RESPOSTA SOBRE ESTE PRODUTO:
           ? `${nomeClienteEfetivo} (Visitante)`
           : 'Não informado';
 
-      const prompt = `Você é a Rubi, atendente da "${nomeLoja}" (loja_id="${loja.id}", segmento="${segmento}"). Nunca cite itens, profissionais ou horários de outras lojas.
+      const possuiServicosAtivos = produtosAtivos.some((p) => String(p.tipo_item || '').toLowerCase() === 'servico');
+      const possuiProdutosAtivos = produtosAtivos.some((p) => String(p.tipo_item || 'produto').toLowerCase() !== 'servico');
+      const tipoOfertaLoja: TipoOfertaLojaIA =
+        possuiServicosAtivos && possuiProdutosAtivos
+          ? 'misto'
+          : possuiServicosAtivos || loja.trabalha_com_agenda
+            ? 'servicos'
+            : 'produtos';
+      const blocoIdentidade = montarBlocoIdentidadeLojaIA(loja, {
+        tipoOferta: tipoOfertaLoja,
+        segmentoFallback: segmento,
+        especialidadeFallback: especialidade,
+      });
+
+      const prompt = `${blocoIdentidade}
+Você é a Rubi, atendente da "${nomeLoja}" (loja_id="${loja.id}"). Nunca cite itens, profissionais ou horários de outras lojas.
 Cliente: ${clienteLogadoResumo} | 1ª msg: ${ehPrimeiraMensagem ? 'SIM' : 'NÃO'} | Canal: ${modoVozAtivo ? 'VOZ (curto, máx 4 itens)' : 'TEXTO (curto e direto, máx 6 itens)'}
 ${infoCarrinhoTexto}
 Histórico: ${historicoTexto || '(Início)'}

@@ -15,6 +15,7 @@ import {
   extrairTextoPartesGemini,
   ehErroChaveGeminiInvalida,
 } from "../_shared/geminiModelSelector.ts";
+import { montarBlocoIdentidadeLojaIA } from "../_shared/identidadeLojaIa.ts";
 
 // Declaração global para suporte a background tasks no Supabase Deno EdgeRuntime
 declare const EdgeRuntime: {
@@ -9390,7 +9391,10 @@ ${preReservaAtiva.itens.filter((it: any) => it.tipo_item !== "servico").length >
      ${catalogoLinkVitrine}${alertaVitrineAmpla}
 `;
 
+  const blocoIdentidade = montarBlocoIdentidadeLojaIA(loja);
+
   return `
+${blocoIdentidade}
 Você é a **Rubi**, assistente virtual da loja **${nomeLoja}** no atendimento ao cliente pelo WhatsApp (${personaInfo.papel}).
 SEGMENTO DA LOJA: ${segmento} - ${personaInfo.diretriz}
 
