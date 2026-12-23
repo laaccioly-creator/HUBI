@@ -256,20 +256,20 @@ BEGIN
   END IF;
 
   -- Renova demais pré-reservas vigentes desta mesma sessão por mais 5 minutos
-  UPDATE public.agendamentos_servicos
+  UPDATE public.agendamentos_servicos ag_r
   SET expira_em = v_expira_em, atualizado_em = NOW()
-  WHERE loja_id = p_loja_id
-    AND catalogo_sessao_id = p_catalogo_sessao_id
-    AND status_agendamento = 'pre_agendado'
-    AND expira_em > NOW()
-    AND id IS DISTINCT FROM v_ag_existente_id;
+  WHERE ag_r.loja_id = p_loja_id
+    AND ag_r.catalogo_sessao_id = p_catalogo_sessao_id
+    AND ag_r.status_agendamento = 'pre_agendado'
+    AND ag_r.expira_em > NOW()
+    AND ag_r.id IS DISTINCT FROM v_ag_existente_id;
 
-  UPDATE public.pedidos
+  UPDATE public.pedidos p_r
   SET expira_em = v_expira_em, atualizado_em = NOW()
-  WHERE loja_id = p_loja_id
-    AND catalogo_sessao_id = p_catalogo_sessao_id
-    AND status = 'pre_venda'
-    AND expira_em > NOW();
+  WHERE p_r.loja_id = p_loja_id
+    AND p_r.catalogo_sessao_id = p_catalogo_sessao_id
+    AND p_r.status = 'pre_venda'
+    AND p_r.expira_em > NOW();
 
   RETURN QUERY SELECT TRUE, v_ag_existente_id, v_expira_em, NULL::TEXT;
 END;
@@ -544,12 +544,12 @@ BEGIN
   WHERE id = v_pedido_id AND loja_id = p_loja_id;
 
   -- Renova também eventuais pré-agendamentos vigentes desta sessão
-  UPDATE public.agendamentos_servicos
+  UPDATE public.agendamentos_servicos ag_r
   SET expira_em = v_expira_em, atualizado_em = NOW()
-  WHERE loja_id = p_loja_id
-    AND catalogo_sessao_id = p_catalogo_sessao_id
-    AND status_agendamento = 'pre_agendado'
-    AND expira_em > NOW();
+  WHERE ag_r.loja_id = p_loja_id
+    AND ag_r.catalogo_sessao_id = p_catalogo_sessao_id
+    AND ag_r.status_agendamento = 'pre_agendado'
+    AND ag_r.expira_em > NOW();
 
   RETURN QUERY SELECT TRUE, v_pedido_id, v_expira_em, NULL::TEXT;
 END;

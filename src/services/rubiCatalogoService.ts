@@ -1321,9 +1321,34 @@ const tentarPreReservarHorarioCatalogo = async (params: {
         alternativos.length > 0
           ? ` Temos horários livres às ${alternativos.join(', ')}. Qual deles você prefere?`
           : ' Gostaria de escolher outro horário?';
+
+      if (resPre.motivo === 'ocupado') {
+        return {
+          ok: false,
+          texto: `O horário das **${horaEscolhida}** com **${profEscolhido.nome_completo}** em ${dataFmt} acabou de ser reservado por outro cliente.${sufixoAlt}`
+        };
+      }
+
+      if (resPre.motivo === 'bloqueio_agenda') {
+        return {
+          ok: false,
+          texto: `O profissional **${profEscolhido.nome_completo}** não está disponível às **${horaEscolhida}** em ${dataFmt} devido a um bloqueio na agenda.${sufixoAlt}`
+        };
+      }
+
+      console.error('[RubiCatalogo] Falha técnica ao criar pré-reserva de 5 minutos:', {
+        motivo: resPre.motivo,
+        lojaId: loja.id,
+        servicoId: servico.id,
+        profissionalId: profEscolhido.id,
+        dataYmd,
+        horaEscolhida,
+        horaFim
+      });
+
       return {
         ok: false,
-        texto: `O horário das **${horaEscolhida}** com **${profEscolhido.nome_completo}** em ${dataFmt} acabou de ser reservado por outro cliente.${sufixoAlt}`
+        texto: `Não consegui segurar o horário das **${horaEscolhida}** com **${profEscolhido.nome_completo}** em ${dataFmt} agora por uma falha técnica. Por favor, tente novamente em instantes ou toque em **Agendar** no serviço.`
       };
     }
 

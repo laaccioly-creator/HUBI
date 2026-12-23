@@ -7098,15 +7098,40 @@ Qualquer dúvida, estamos à disposição!`.trim();
 
       if (error) {
         if (error.code === 'PGRST202' || error.code === '42883') {
+          console.warn('[agendamentoService] rpc_pre_reservar_horario_catalogo ainda não implantada:', error.code, error.message);
           return { sucesso: false, rpcIndisponivel: true, motivo: 'rpc_indisponivel' };
         }
-        console.warn('[agendamentoService] Erro em rpc_pre_reservar_horario_catalogo:', error.message);
+        console.error('[agendamentoService] Erro real em rpc_pre_reservar_horario_catalogo:', {
+          code: error.code,
+          message: error.message,
+          details: error.details,
+          hint: error.hint,
+          lojaId: params.lojaId,
+          produtoId: params.produtoId,
+          profissionalId: params.profissionalId,
+          dataAgendamento: params.dataAgendamento,
+          horaInicio: params.horaInicio,
+          horaFim: params.horaFim
+        });
         return { sucesso: false, motivo: 'erro_rpc' };
       }
 
       const row = Array.isArray(data) ? data[0] : data;
       if (!row?.sucesso) {
-        return { sucesso: false, motivo: row?.motivo || 'ocupado' };
+        const motivoRetornado = row?.motivo ? String(row.motivo) : 'erro_rpc';
+        if (motivoRetornado !== 'ocupado' && motivoRetornado !== 'bloqueio_agenda') {
+          console.error('[agendamentoService] rpc_pre_reservar_horario_catalogo retornou sucesso=false:', {
+            motivo: motivoRetornado,
+            row,
+            lojaId: params.lojaId,
+            produtoId: params.produtoId,
+            profissionalId: params.profissionalId,
+            dataAgendamento: params.dataAgendamento,
+            horaInicio: params.horaInicio,
+            horaFim: params.horaFim
+          });
+        }
+        return { sucesso: false, motivo: motivoRetornado };
       }
       return {
         sucesso: true,
@@ -7114,7 +7139,11 @@ Qualquer dúvida, estamos à disposição!`.trim();
         expiraEm: row.expira_em ? String(row.expira_em) : undefined
       };
     } catch (err: any) {
-      console.warn('[agendamentoService] Exceção ao pré-reservar horário:', err?.message);
+      console.error('[agendamentoService] Exceção ao pré-reservar horário:', {
+        message: err?.message || String(err),
+        code: err?.code,
+        stack: err?.stack
+      });
       return { sucesso: false, motivo: 'erro_rpc' };
     }
   },
@@ -7178,7 +7207,12 @@ Qualquer dúvida, estamos à disposição!`.trim();
       });
       if (error) {
         if (error.code !== 'PGRST202' && error.code !== '42883') {
-          console.warn('[agendamentoService] Aviso ao pré-reservar produto:', error.message);
+          console.error('[agendamentoService] Erro real em rpc_pre_reservar_produto_catalogo:', {
+            code: error.code,
+            message: error.message,
+            details: error.details,
+            hint: error.hint
+          });
         }
         return { sucesso: false, motivo: 'erro_rpc' };
       }
