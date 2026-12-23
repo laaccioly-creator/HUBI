@@ -2,7 +2,9 @@ import { executarRequisicaoGemini } from './geminiService';
 import { buscarEspecificacoesProdutoSerper } from './serpApiService';
 import { rubiCatalogoJevService } from './rubiCatalogoJevService';
 import { agendamentoService } from './agendamentoService';
-import { Loja, Produto, Categoria, FormaEntrega, RegrasPrecificacaoLoja, Cliente } from '../types';
+import { supabase } from '../lib/supabase';
+import { Loja, Produto, Categoria, FormaEntrega, RegrasPrecificacaoLoja, Cliente, UsuarioLoja } from '../types';
+import type { ItemAgendamentoInfo } from '../types/agendamento';
 import { LojaShippingConfig } from '../types/shipping';
 import { ShippingOrchestrator } from './shippingOrchestrator';
 import { sanitizarCaixaTexto } from '../components/DescricaoFormatadaProduto';
@@ -585,6 +587,492 @@ const deveOcultarCardsNaResposta = (
     );
 
   return ehPerguntaDataProfissionalOuHorario || ehPerguntaAdicaoOuConfirmacao || ehConfirmacaoConcluida;
+};
+
+const obterHojeBrasilYmd = (): string => {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Fortaleza',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+};
+
+const somarDiasYmdLocal = (ymd: string, dias: number): string => {
+  const [ano, mes, dia] = ymd.split('-').map(Number);
+  const dt = new Date(Date.UTC(ano, (mes || 1) - 1, (dia || 1) + dias, 12, 0, 0));
+  const y = dt.getUTCFullYear();
+  const m = String(dt.getUTCMonth() + 1).padStart(2, '0');
+  const d = String(dt.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const formatarDataBrComDiaSemana = (ymd: string): string => {
+  const [ano, mes, dia] = ymd.split('-').map(Number);
+  if (!ano || !mes || !dia) return ymd;
+  const dt = new Date(ano, mes - 1, dia, 12, 0, 0);
+  const diasSemana = [
+    'domingo',
+    'segunda-feira',
+    'terça-feira',
+    'quarta-feira',
+    'quinta-feira',
+    'sexta-feira',
+    'sábado',
+  ];
+  return `${diasSemana[dt.getDay()] || ''}, ${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${ano}`;
+};
+
+const somarMinutosHora = (hhmm: string, minutos: number): string => {
+  const [hh, mm] = hhmm.split(':').map(Number);
+  const total = ((hh || 0) * 60) + (mm || 0) + Math.max(5, Math.round(minutos || 30));
+  const hOut = Math.floor(total / 60) % 24;
+  const mOut = total % 60;
+  return `${String(hOut).padStart(2, '0')}:${String(mOut).padStart(2, '0')}`;
+};
+
+const extrairDataYmdDoTexto = (texto: string, hojeYmd: string): string | null => {
+  const tNorm = normalizarTexto(texto || '');
+  if (!tNorm) return null;
+
+  // 1. Data explícita DD/MM/AAAA ou DD/MM
+  const matchBarra = tNorm.match(/\b(\d{1,2})\/(\d{1,2})(?:\/(\d{2,4}))?\b/);
+  if (matchBarra) {
+    const dia = Number(matchBarra[1]);
+    const mes = Number(matchBarra[2]);
+    let ano = matchBarra[3] ? Number(matchBarra[3]) : Number(hojeYmd.slice(0, 4));
+    if (ano < 100) ano += 2000;
+    if (dia >= 1 && dia <= 31 && mes >= 1 && mes <= 12) {
+      return `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+    }
+  }
+
+  // 2. "dia 23 de dezembro" ou "dia 23"
+  const meses: Record<string, number> = {
+    janeiro: 1, fevereiro: 2, marco: 3, abril: 4, maio: 5, junho: 6,
+    julho: 7, agosto: 8, setembro: 9, outubro: 10, novembro: 11, dezembro: 12,
+  };
+  const matchDiaExt = tNorm.match(/\bdia\s+(\d{1,2})(?:\s+de\s+([a-z]+))?\b/);
+  if (matchDiaExt) {
+    const dia = Number(matchDiaExt[1]);
+    const mesNome = matchDiaExt[2] || '';
+    const mes = mesNome && meses[mesNome] ? meses[mesNome] : Number(hojeYmd.slice(5, 7));
+    const ano = Number(hojeYmd.slice(0, 4));
+    if (dia >= 1 && dia <= 31 && mes >= 1 && mes <= 12) {
+      return `${ano}-${String(mes).padStart(2, '0')}-${String(dia).padStart(2, '0')}`;
+    }
+  }
+
+  // 3. Relativos explícitos
+  if (/\bamanha\b/.test(tNorm)) {
+    return somarDiasYmdLocal(hojeYmd, 1);
+  }
+  if (/\bhoje\b/.test(tNorm)) {
+    return hojeYmd;
+  }
+
+  // 4. Dia da semana
+  const mapaSemana: Array<[RegExp, number]> = [
+    [/\bdomingo\b/, 0],
+    [/\bsegunda(?:-feira)?\b/, 1],
+    [/\bterca(?:-feira)?\b/, 2],
+    [/\bquarta(?:-feira)?\b/, 3],
+    [/\bquinta(?:-feira)?\b/, 4],
+    [/\bsexta(?:-feira)?\b/, 5],
+    [/\bsabado\b/, 6],
+  ];
+  const [anoH, mesH, diaH] = hojeYmd.split('-').map(Number);
+  const diaAtualSem = new Date(anoH, (mesH || 1) - 1, diaH || 1, 12, 0, 0).getDay();
+  for (const [rx, targetDay] of mapaSemana) {
+    if (rx.test(tNorm)) {
+      const diff = (targetDay - diaAtualSem + 7) % 7 || 7;
+      return somarDiasYmdLocal(hojeYmd, diff);
+    }
+  }
+
+  return null;
+};
+
+const extrairHoraInicioDoTexto = (texto: string): string | null => {
+  const tNorm = normalizarTexto(texto || '');
+  if (!tNorm) return null;
+
+  const matches = Array.from(tNorm.matchAll(/\b(\d{1,2})(?::(\d{2})|\s*h(?:\s*(\d{2}))?)\b/g));
+  for (let i = matches.length - 1; i >= 0; i--) {
+    const m = matches[i];
+    const h = Number(m[1]);
+    const min = Number(m[2] || m[3] || 0);
+    if (Number.isFinite(h) && Number.isFinite(min) && h >= 0 && h <= 23 && min >= 0 && min <= 59) {
+      return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
+    }
+  }
+  return null;
+};
+
+const ehAutorizacaoConfirmacaoAgendamento = (pNorm: string, ultimaMsgRubi: string): boolean => {
+  const rNorm = normalizarTexto(ultimaMsgRubi || '');
+  const perguntouAdicionarMais =
+    /\b(mais\s+algum\s+(?:servico|produto|item)|agendar\s+mais\s+algum|incluir\s+(?:mais\s+)?algum|antes\s+de\s+(?:eu\s+)?confirmar)\b/.test(
+      rNorm
+    );
+  const perguntouConfirmarDireto =
+    /\b(posso\s+confirmar|deseja\s+confirmar|pode\s+confirmar|confirmar\s+(?:esse|o)\s+agendamento)\b/.test(
+      rNorm
+    );
+
+  if (perguntouAdicionarMais) {
+    return /\b(pode\s+confirmar|confirmar|confirma|pode\s+marcar|pode\s+fechar|fechado|nao|so\s+isso|apenas\s+isso|apenas\s+esse|nada\s+mais)\b/.test(
+      pNorm
+    );
+  }
+
+  if (perguntouConfirmarDireto) {
+    return /\b(sim|pode\s+confirmar|confirmar|confirma|pode\s+marcar|pode\s+fechar|fechado|ok|beleza|perfeito|tudo\s+certo|com\s+certeza)\b/.test(
+      pNorm
+    );
+  }
+
+  return /\b(pode\s+confirmar|confirmar\s+(?:o\s+)?agendamento|confirma\s+pra\s+mim|pode\s+marcar)\b/.test(pNorm);
+};
+
+const executarGravacaoAgendamentoCatalogoReal = async (params: {
+  perguntaAtual: string;
+  contexto: ContextoLojaCatalogo;
+  produtos: Produto[];
+  produtoAlvo: Produto | null;
+}): Promise<RespostaRubiCatalogo> => {
+  const { perguntaAtual, contexto, produtos, produtoAlvo } = params;
+  const { loja, clienteAtual, nomeClienteAtual, historicoMensagens = [], ultimoProdutoSugerido } = contexto;
+  const hojeYmd = obterHojeBrasilYmd();
+
+  // 1. Identificar serviço em foco
+  const servicosFoco = produtoAlvo && String(produtoAlvo.tipo_item || '').toLowerCase() === 'servico'
+    ? [produtoAlvo]
+    : obterServicosEmFocoDoHistorico(
+        [...historicoMensagens, { autor: 'cliente', texto: perguntaAtual }],
+        produtos,
+        ultimoProdutoSugerido
+      );
+  const servico = servicosFoco[0] || null;
+  if (!servico) {
+    return {
+      texto: 'Antes de confirmar na agenda, qual serviço você gostaria de agendar?',
+      produtosSugeridos: [],
+    };
+  }
+
+  // 2. Resolver data e horário nas mensagens recentes (priorizando cliente/resumo mais recente)
+  const mensagensRecentesDesc = [
+    perguntaAtual,
+    ...historicoMensagens.slice(-8).reverse().map((m) => m.texto || ''),
+  ];
+
+  let dataYmd: string | null = null;
+  let horaInicio: string | null = null;
+  for (const txt of mensagensRecentesDesc) {
+    if (!dataYmd) dataYmd = extrairDataYmdDoTexto(txt, hojeYmd);
+    if (!horaInicio) horaInicio = extrairHoraInicioDoTexto(txt);
+    if (dataYmd && horaInicio) break;
+  }
+
+  if (!dataYmd) {
+    return {
+      texto: `Para finalizar o agendamento de **${servico.nome}**, para qual dia você gostaria de marcar?`,
+      produtosSugeridos: [],
+    };
+  }
+  if (!horaInicio) {
+    return {
+      texto: `Para confirmar **${servico.nome}** em ${formatarDataBrComDiaSemana(dataYmd)}, qual horário você prefere?`,
+      produtosSugeridos: [],
+    };
+  }
+
+  const duracaoMin = Number(servico.duracao_estimada_minutos || 30);
+  const horaFim = somarMinutosHora(horaInicio, duracaoMin);
+
+  // 3. Resolver profissional habilitado e validar disponibilidade real do horário
+  const profissionais = await agendamentoService
+    .listarProfissionaisHabilitadosPorServico(loja.id, servico.id)
+    .catch(() => [] as UsuarioLoja[]);
+
+  if (profissionais.length === 0) {
+    return {
+      texto: `Não encontrei profissionais habilitados no sistema para **${servico.nome}** no momento. Por favor, fale conosco pelo WhatsApp ou tente outro serviço.`,
+      produtosSugeridos: [],
+    };
+  }
+
+  const encontrarProfissionalNoTexto = (txt: string): UsuarioLoja | null => {
+    const tNorm = normalizarTexto(txt || '');
+    if (!tNorm) return null;
+    for (const prof of profissionais) {
+      const nomeCompletoNorm = normalizarTexto(prof.nome_completo || '');
+      if (!nomeCompletoNorm) continue;
+      if (new RegExp(`\\b${nomeCompletoNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(tNorm)) {
+        return prof;
+      }
+      const primeiroNome = nomeCompletoNorm.split(/\s+/)[0] || '';
+      if (
+        primeiroNome.length >= 3 &&
+        new RegExp(`\\b${primeiroNome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(tNorm)
+      ) {
+        return prof;
+      }
+    }
+    return null;
+  };
+
+  let profissionalEscolhido: UsuarioLoja | null = null;
+  for (const txt of mensagensRecentesDesc) {
+    const encontrado = encontrarProfissionalNoTexto(txt);
+    if (encontrado) {
+      profissionalEscolhido = encontrado;
+      break;
+    }
+  }
+
+  let livresNoHorarioParaFallback: string[] = [];
+  if (profissionalEscolhido) {
+    const slotsProf = await agendamentoService
+      .calcularSlotsDisponiveis(loja.id, servico.id, profissionalEscolhido.id, dataYmd, duracaoMin)
+      .catch(() => []);
+    const slotExato = slotsProf.find((s) => s.hora_inicio === horaInicio && s.disponivel);
+    if (!slotExato) {
+      const livres = slotsProf.filter((s) => s.disponivel).slice(0, 4).map((s) => s.hora_inicio);
+      return {
+        texto:
+          livres.length > 0
+            ? `O horário das **${horaInicio}** com **${profissionalEscolhido.nome_completo}** não está mais livre em ${formatarDataBrComDiaSemana(dataYmd)}. Temos horários livres às ${livres.join(', ')}. Qual deles você prefere?`
+            : `Não há mais vagas livres com **${profissionalEscolhido.nome_completo}** em ${formatarDataBrComDiaSemana(dataYmd)}. Gostaria de tentar outro dia ou outro profissional?`,
+        produtosSugeridos: [],
+      };
+    }
+  } else {
+    for (const prof of profissionais) {
+      const slotsProf = await agendamentoService
+        .calcularSlotsDisponiveis(loja.id, servico.id, prof.id, dataYmd, duracaoMin)
+        .catch(() => []);
+      if (slotsProf.some((s) => s.hora_inicio === horaInicio && s.disponivel)) {
+        profissionalEscolhido = prof;
+        break;
+      }
+      if (livresNoHorarioParaFallback.length === 0) {
+        livresNoHorarioParaFallback = slotsProf.filter((s) => s.disponivel).slice(0, 4).map((s) => s.hora_inicio);
+      }
+    }
+    if (!profissionalEscolhido) {
+      return {
+        texto:
+          livresNoHorarioParaFallback.length > 0
+            ? `O horário das **${horaInicio}** em ${formatarDataBrComDiaSemana(dataYmd)} acabou de ser ocupado. Ainda temos vagas às ${livresNoHorarioParaFallback.join(', ')}. Qual prefere?`
+            : `Não encontrei vagas disponíveis em ${formatarDataBrComDiaSemana(dataYmd)} para **${servico.nome}**. Gostaria de verificar outra data?`,
+        produtosSugeridos: [],
+      };
+    }
+  }
+
+  // 4. Gravar pedido + agendamento reais no Supabase (mesma RPC/serviço de CatalogoPublico)
+  const clienteNome = (nomeClienteAtual || clienteAtual?.nome || 'Cliente').trim() || 'Cliente';
+  const clienteWhatsapp = (clienteAtual?.whatsapp || clienteAtual?.telefone || '').trim();
+  const ehUuidValido = (v?: string | null): v is string =>
+    Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
+  const clienteIdValido = ehUuidValido(clienteAtual?.id) ? clienteAtual!.id : null;
+  const valorServico = Number(
+    servico.promocao_ativa && servico.preco_promocional && Number(servico.preco_promocional) > 0
+      ? servico.preco_promocional
+      : servico.preco_venda_varejo || 0
+  );
+  const agoraIso = new Date().toISOString();
+  const tipoOperacao = servico.local_prestacao_servico === 'externo' ? 'entrega' : 'retirada';
+
+  try {
+    let pedidoId = '';
+    let numeroPedido: number | string | null = null;
+    let itemPedidoId: string | null = null;
+    let valorTotalPedido = valorServico;
+
+    const { data: rpcPedidoRows, error: erroRpcPedido } = await supabase.rpc(
+      'rpc_criar_pedido_catalogo_seguro',
+      {
+        p_loja_id: loja.id,
+        p_produto_ids: [servico.id],
+        p_variacao_ids: [null],
+        p_quantidades: [1],
+        p_cliente_id: clienteIdValido,
+        p_tabela_preco_solicitada: 'varejo',
+        p_cupom_id: null,
+        p_forma_entrega_id: null,
+        p_valor_frete: 0,
+        p_valor_taxa_domicilio: 0,
+        p_levar_produto_no_atendimento: false,
+        p_status_pagamento: 'pendente',
+        p_forma_pagamento_catalogo: 'a_combinar',
+        p_eh_venda_caderneta: false,
+        p_ciclo_referencia_caderneta: null,
+        p_data_vencimento_fiado: null,
+        p_endereco_entrega: null,
+        p_observacoes: 'Agendamento confirmado via chat Rubi IA no Catálogo Online',
+        p_nome_transportadora: null,
+        p_servico_correios: null,
+        p_tipo_operacao: tipoOperacao,
+        p_cliente_nome_avulso: clienteNome,
+        p_cliente_telefone_avulso: clienteWhatsapp || null,
+        p_cliente_documento_avulso: clienteAtual?.numero_documento || null,
+        p_cliente_email_avulso: clienteAtual?.email || null,
+        p_data_venda: agoraIso,
+      }
+    );
+
+    if (!erroRpcPedido && rpcPedidoRows) {
+      const rpcRes = Array.isArray(rpcPedidoRows) ? rpcPedidoRows[0] : rpcPedidoRows;
+      if (rpcRes?.pedido_id) {
+        pedidoId = String(rpcRes.pedido_id);
+        numeroPedido = rpcRes.numero_pedido ?? null;
+        itemPedidoId = Array.isArray(rpcRes.itens_ids) && rpcRes.itens_ids[0] ? String(rpcRes.itens_ids[0]) : null;
+        valorTotalPedido = Number(rpcRes.valor_total ?? valorServico);
+      }
+    } else if (erroRpcPedido && erroRpcPedido.code !== 'PGRST202' && erroRpcPedido.code !== '42883') {
+      console.error('[RubiCatalogo] Erro ao criar pedido do agendamento via RPC:', erroRpcPedido);
+      return {
+        texto: 'Não foi possível concluir seu agendamento agora ao registrar o pedido na agenda. Por favor, tente novamente ou toque em **Agendar** no serviço.',
+        produtosSugeridos: [],
+      };
+    }
+
+    // Fallback se a RPC não estiver implantada no ambiente
+    if (!pedidoId) {
+      const { data: pedFallback, error: errPed } = await supabase
+        .from('pedidos')
+        .insert([
+          {
+            loja_id: loja.id,
+            cliente_id: clienteIdValido,
+            origem: 'catalogo',
+            status: 'pendente',
+            status_pagamento: 'pendente',
+            tabela_preco_aplicada: 'varejo',
+            subtotal: valorServico,
+            subtotal_produtos: valorServico,
+            valor_frete: 0,
+            valor_taxa_domicilio: 0,
+            valor_desconto: 0,
+            valor_total: valorServico,
+            saldo_devedor: valorServico,
+            tipo_operacao: tipoOperacao,
+            cliente_nome_avulso: clienteNome,
+            cliente_telefone_avulso: clienteWhatsapp || null,
+            observacoes: 'Agendamento confirmado via chat Rubi IA no Catálogo Online',
+            data_venda: agoraIso,
+            criado_em: agoraIso,
+            atualizado_em: agoraIso,
+          },
+        ])
+        .select('id, numero_pedido, valor_total')
+        .single();
+
+      if (errPed || !pedFallback?.id) {
+        console.error('[RubiCatalogo] Erro ao criar pedido fallback do agendamento:', errPed);
+        return {
+          texto: 'Não foi possível registrar o seu agendamento no sistema agora. Verifique seus dados e tente novamente.',
+          produtosSugeridos: [],
+        };
+      }
+
+      pedidoId = String(pedFallback.id);
+      numeroPedido = pedFallback.numero_pedido ?? null;
+      valorTotalPedido = Number(pedFallback.valor_total ?? valorServico);
+
+      const { data: itemIns } = await supabase
+        .from('itens_pedido')
+        .insert([
+          {
+            loja_id: loja.id,
+            pedido_id: pedidoId,
+            produto_id: servico.id,
+            tipo_item: 'servico',
+            tabela_preco_utilizada: 'varejo',
+            nome_produto: servico.nome,
+            preco_custo_unitario: Number(servico.preco_custo || 0),
+            preco_venda_unitario: valorServico,
+            quantidade: 1,
+            quantidade_solicitada: 1,
+            unidade_medida: 'UN',
+            tipo_unidade: 'un',
+            subtotal: valorServico,
+            criado_em: agoraIso,
+          },
+        ])
+        .select('id')
+        .single();
+      itemPedidoId = itemIns?.id ? String(itemIns.id) : null;
+    }
+
+    const agendamentoPayload: ItemAgendamentoInfo = {
+      profissional_id: profissionalEscolhido.id,
+      profissional_nome: profissionalEscolhido.nome_completo,
+      modo_atendimento: servico.modo_atendimento === 'equipe' ? 'equipe' : 'individual',
+      data_agendamento: dataYmd,
+      hora_inicio: horaInicio,
+      hora_fim: horaFim,
+      modalidade_local: servico.local_prestacao_servico === 'externo' ? 'externo' : 'loja',
+      cliente_id: clienteIdValido,
+      cliente_nome_avulso: clienteNome,
+      cliente_whatsapp_avulso: clienteWhatsapp || null,
+      observacoes: 'Agendamento realizado pelo chat Rubi IA no Catálogo Online',
+    };
+
+    const resAg = await agendamentoService.criarAgendamentosPedidoCatalogo({
+      loja,
+      pedidoId,
+      clienteId: clienteIdValido,
+      clienteNome,
+      clienteWhatsapp,
+      enderecoEntregaSnapshot: null,
+      itens: [
+        {
+          itemPedidoId,
+          produto: servico,
+          agendamento: agendamentoPayload,
+        },
+      ],
+    });
+
+    if (!resAg.inseridos || resAg.inseridos.length === 0) {
+      console.error('[RubiCatalogo] Pedido criado mas gravação em agendamentos_servicos retornou vazia:', {
+        pedidoId,
+        numeroPedido,
+      });
+      await supabase.from('itens_pedido').delete().eq('pedido_id', pedidoId).eq('loja_id', loja.id);
+      await supabase.from('pedidos').delete().eq('id', pedidoId).eq('loja_id', loja.id);
+      return {
+        texto: 'Não foi possível gravar o horário na agenda do profissional agora (possível conflito ou permissão). Por favor, tente novamente ou toque em **Agendar** no serviço.',
+        produtosSugeridos: [],
+      };
+    }
+
+    return {
+      texto:
+        `Agendamento confirmado com sucesso! ✅\n\n` +
+        `• **Serviço:** ${servico.nome}\n` +
+        `• **Profissional:** ${profissionalEscolhido.nome_completo}\n` +
+        `• **Data:** ${formatarDataBrComDiaSemana(dataYmd)}\n` +
+        `• **Horário:** ${horaInicio}\n` +
+        `• **Valor:** R$ ${valorTotalPedido.toFixed(2).replace('.', ',')}` +
+        (numeroPedido ? `\n• **Pedido:** #${numeroPedido} (Pendente de pagamento)` : ''),
+      produtosSugeridos: [],
+    };
+  } catch (err) {
+    console.error('[RubiCatalogo] Exceção ao gravar pedido/agendamento no catálogo:', err);
+    return {
+      texto: 'Ocorreu um erro ao registrar o seu agendamento no banco de dados. Nada foi confirmado ainda — por favor, tente novamente em instantes.',
+      produtosSugeridos: [],
+    };
+  }
 };
 
 /**
@@ -1555,6 +2043,25 @@ export const responderPerguntaClienteCatalogo = async (
     }
   }
 
+  // 3.9. GRAVAÇÃO REAL DE AGENDAMENTO NO SUPABASE AO CONFIRMAR
+  const estavaEmAgendamentoHistorico = historicoMensagens.slice(-6).some((m) => {
+    const t = normalizarTexto(m.texto || '');
+    return (
+      /\b(marcar|agendar|agendamento|vaga|vagas|horarios?|profissiona|preferencia|para\s+qual\s+dia|qual\s+deles|qual\s+horario)\b/.test(t) ||
+      /\b\d{1,2}(?::\d{2}|h)\b/.test(t)
+    );
+  });
+  const ultimaMsgRubiHist =
+    [...historicoMensagens].reverse().find((m) => m.autor === 'rubi')?.texto || '';
+  if (estavaEmAgendamentoHistorico && ehAutorizacaoConfirmacaoAgendamento(pNorm, ultimaMsgRubiHist)) {
+    return await executarGravacaoAgendamentoCatalogoReal({
+      perguntaAtual: perguntaCorrigida,
+      contexto,
+      produtos,
+      produtoAlvo,
+    });
+  }
+
   // 4. TRIAGEM OPERACIONAL INSTANTÂNEA VIA JEV (SYSTEM ONE - FASE 3)
   // Pula chamada remota JEV quando a intenção local de agendamento/serviço ou produto alvo já está clara
   const tTriagem0 = Date.now();
@@ -1633,7 +2140,7 @@ export const responderPerguntaClienteCatalogo = async (
   const dadosCadastro = detectarDadosCadastroNaMensagem(pergunta, nomeClienteEfetivo);
   const ehDuvidaDeProduto = Boolean(produtoAlvo);
 
-  if (dadosCadastro.nome && !nomeClienteEfetivo && !produtoAlvo && !ehDuvidaDeProduto) {
+  if (dadosCadastro.nome && !nomeClienteEfetivo && !produtoAlvo && !ehDuvidaDeProduto && !estavaEmAgendamentoHistorico) {
     const nomeDetectado = dadosCadastro.nome;
     return {
       texto: `Prazer em te atender, **${nomeDetectado}**! O que você gostaria de buscar hoje no catálogo da **${nomeLoja}**?`,
@@ -1701,13 +2208,6 @@ export const responderPerguntaClienteCatalogo = async (
   const servicosCompativeisRaw = ehIntencaoAgendamentoServico
     ? buscarServicosCompativeisPorIntencao(perguntaCorrigida, produtos, limiteLista)
     : [];
-  const estavaEmAgendamentoHistorico = historicoMensagens.slice(-6).some((m) => {
-    const t = normalizarTexto(m.texto || '');
-    return (
-      /\b(marcar|agendar|agendamento|vaga|vagas|horarios?|profissiona|preferencia|para\s+qual\s+dia|qual\s+deles|qual\s+horario)\b/.test(t) ||
-      /\b\d{1,2}(?::\d{2}|h)\b/.test(t)
-    );
-  });
   const ehContinuacaoSemNovoServico =
     !produtoAlvo &&
     servicosCompativeisRaw.length === 0 &&
@@ -2007,7 +2507,7 @@ TOM E CONDUÇÃO (PADRÃO WHATSAPP):
 - Serviço escolhido sem dia (ex.: "Corte feminino", "Corte masculino"): NÃO diga "Toque no botão abaixo para Agendar". Pergunte diretamente: "Para qual dia você gostaria de marcar?"
 - Dia informado ou disponibilidade pedida: use APENAS os dados reais de AGENDA REAL / SERVIÇO (ex.: "Para amanhã, quarta-feira, dia 23, temos vagas com Martinha, Netinha e Nira. Você tem preferência por alguma delas e qual horário gostaria?").
 - Horário informado no agendamento (ex.: "Às 9:00."): resuma serviço, dia, profissional (ou "sem preferência") e horário, e ANTES de confirmar pergunte exatamente no estilo WhatsApp: "Deseja agendar mais algum serviço ou incluir algum produto antes de confirmar?"
-- Se o cliente responder que não ("não", "só isso", "pode confirmar") após essa pergunta de adição, confirme o agendamento de forma clara e direta (serviço, dia, profissional e horário).
+- Se o cliente responder que não ("não", "só isso", "pode confirmar") após essa pergunta de adição, peça apenas a confirmação final curta caso falte algum dado — NUNCA responda "Agendamento confirmado com sucesso!" por conta própria antes da gravação real no sistema.
 - NUNCA invente itens, preços, profissionais ou horários fora dos dados acima.
 - Emita [PRODUTOS_RECOMENDADOS: id1, id2] (até ${limiteLista}) SOMENTE quando estiver listando opções para o cliente escolher ou em uma nova busca. NÃO emita essa tag ao perguntar data/profissional/horário, ao perguntar sobre adicionar mais itens ou ao confirmar.
 
