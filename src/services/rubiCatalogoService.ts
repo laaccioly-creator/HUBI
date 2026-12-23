@@ -316,7 +316,11 @@ const STOPWORDS_AGENDAMENTO = new Set([
   'gostaria', 'preciso', 'precisava', 'desejo', 'marcar', 'agendar', 'reservar', 'fazer',
   'horario', 'horarios', 'hora', 'vaga', 'vagas', 'atendimento', 'servico', 'servicos',
   'procedimento', 'procedimentos', 'hoje', 'amanha', 'depois', 'para', 'pra', 'por', 'favor',
-  'com', 'uma', 'uns', 'umas', 'algum', 'alguma', 'disponivel', 'disponiveis', 'tem', 'voce',
+  'com', 'uma', 'uns', 'umas', 'um', 'de', 'da', 'do', 'das', 'dos', 'em', 'no', 'na', 'nos', 'nas',
+  'ao', 'aos', 'os', 'as', 'ou', 'se', 'me', 'te', 'que', 'qual', 'quais', 'quanto', 'quando',
+  'onde', 'como', 'meu', 'minha', 'seu', 'sua', 'esse', 'essa', 'este', 'esta', 'isso',
+  'pelo', 'pela', 'sem', 'ate', 'ja', 'so', 'bem', 'mais', 'menos', 'aqui', 'ali', 'la',
+  'algum', 'alguma', 'disponivel', 'disponiveis', 'tem', 'voce',
   'voces', 'poderia', 'pode', 'consegue', 'saber', 'ver', 'profissional', 'profissionais'
 ]);
 
@@ -410,7 +414,7 @@ export const buscarServicosCompativeisPorIntencao = (
   const norm = normalizarTexto(pergunta || '');
   const tokensRaw = norm
     .split(/[\s,.;:!?\-+()\/]+/)
-    .filter((w) => w.length >= 2 && !STOPWORDS_AGENDAMENTO.has(w) && !/^\d+$/.test(w));
+    .filter((w) => w.length >= 3 && !STOPWORDS_AGENDAMENTO.has(w) && !/^\d+$/.test(w));
 
   if (tokensRaw.length === 0) {
     return servicosAtivos.slice(0, limite);
@@ -442,18 +446,19 @@ export const buscarServicosCompativeisPorIntencao = (
     let matchPrincipalNome = false;
 
     for (const token of tokensPrincipais) {
+      const regexPalavraInteira = new RegExp(`\\b${token.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`);
       if (palavrasNome.includes(token) || palavrasNomeSing.includes(token)) {
         score += 65;
         matchPrincipalNome = true;
         if (palavrasNomeSing[0] === token) {
           score += 25;
         }
-      } else if (token.length >= 4 && nomeNorm.includes(token)) {
+      } else if (token.length >= 4 && regexPalavraInteira.test(nomeNorm)) {
         score += 35;
         matchPrincipalNome = true;
-      } else if (token.length >= 4 && catNorm.includes(token)) {
+      } else if (token.length >= 4 && regexPalavraInteira.test(catNorm)) {
         score += 20;
-      } else if (token.length >= 4 && descNorm.includes(token)) {
+      } else if (token.length >= 4 && regexPalavraInteira.test(descNorm)) {
         score += 8;
       }
     }
