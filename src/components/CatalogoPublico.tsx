@@ -2209,6 +2209,8 @@ export const CatalogoPublico: React.FC = () => {
       profissionaisEquipe,
       resumoCarrinho: {
         itens: carrinho.map(item => ({
+          produtoId: item.produto.id,
+          variacaoId: item.variacao?.id || null,
           nome: item.produto.nome,
           quantidade: item.quantidade
         })),

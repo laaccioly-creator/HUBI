@@ -100,7 +100,7 @@ export interface ContextoLojaCatalogo {
   catalogoSessaoId?: string;
   preReservaAtiva?: PreReservaAgendamentoAtiva | null;
   resumoCarrinho?: {
-    itens: Array<{ nome: string; quantidade: number }>;
+    itens: Array<{ produtoId?: string; variacaoId?: string | null; nome: string; quantidade: number }>;
     total: number;
   };
 }
@@ -1411,7 +1411,10 @@ const ehAutorizacaoConfirmacaoAgendamento = (pNorm: string, ultimaMsgRubi: strin
     );
   }
 
-  return /\b(pode\s+confirmar|confirmar\s+(?:o\s+)?agendamento|confirma\s+pra\s+mim|pode\s+marcar)\b/.test(pNorm);
+  if (/\b(como\s+(?:faco|posso)?\s*(?:para|pra)?\s*confirmar|como\s+funciona)\b/.test(pNorm)) {
+    return false;
+  }
+  return /\b(pode\s+confirmar|pode\s+agendar|confirmar|confirmar\s+(?:o\s+)?agendamento|confirma\s+pra\s+mim|pode\s+marcar|fechar\s+(?:o\s+)?pedido)\b/.test(pNorm);
 };
 
 const detectarParentescoTerceiro = (
@@ -1581,14 +1584,49 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
   const { loja, clienteAtual, nomeClienteAtual, historicoMensagens = [], ultimoProdutoSugerido } = contexto;
   const hojeYmd = obterHojeBrasilYmd();
 
-  // 1. Identificar serviço em foco
-  const servicosFoco = produtoAlvo && String(produtoAlvo.tipo_item || '').toLowerCase() === 'servico'
-    ? [produtoAlvo]
-    : obterServicosEmFocoDoHistorico(
-        [...historicoMensagens, { autor: 'cliente', texto: perguntaAtual }],
-        produtos,
-        ultimoProdutoSugerido
-      );
+  // 0. Recuperar pré-reserva ativa da sessão (memória ou banco via catalogo_sessao_id com expira_em > NOW())
+  let preReservaResolvida: PreReservaAgendamentoAtiva | null = contexto.preReservaAtiva || null;
+  if (
+    (!preReservaResolvida || new Date(preReservaResolvida.expiraEmIso).getTime() <= Date.now()) &&
+    contexto.catalogoSessaoId &&
+    loja?.id
+  ) {
+    const preDb = await agendamentoService.buscarPreReservaAtivaCatalogo(
+      loja.id,
+      contexto.catalogoSessaoId
+    );
+    if (preDb) {
+      const servDb = produtos.find((p) => p.id === preDb.produtoId);
+      preReservaResolvida = {
+        agendamentoId: preDb.agendamentoId,
+        servicoId: preDb.produtoId,
+        servicoNome: servDb?.nome || 'Serviço',
+        profissionalId: preDb.profissionalId,
+        profissionalNome:
+          preReservaResolvida && preReservaResolvida.profissionalId === preDb.profissionalId
+            ? preReservaResolvida.profissionalNome
+            : '',
+        dataYmd: preDb.dataAgendamento,
+        horaInicio: preDb.horaInicio,
+        horaFim: preDb.horaFim,
+        expiraEmIso: preDb.expiraEm
+      };
+    }
+  }
+
+  // 1. Identificar serviço em foco (prioridade: pré-reserva ativa > produtoAlvo serviço > histórico)
+  const servicoDaPreReserva = preReservaResolvida
+    ? produtos.find((p) => p.id === preReservaResolvida!.servicoId) || null
+    : null;
+  const servicosFoco = servicoDaPreReserva
+    ? [servicoDaPreReserva]
+    : produtoAlvo && String(produtoAlvo.tipo_item || '').toLowerCase() === 'servico'
+      ? [produtoAlvo]
+      : obterServicosEmFocoDoHistorico(
+          [...historicoMensagens, { autor: 'cliente', texto: perguntaAtual }],
+          produtos,
+          ultimoProdutoSugerido
+        );
   const servico = servicosFoco[0] || null;
   if (!servico) {
     return {
@@ -1597,14 +1635,18 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
     };
   }
 
-  // 2. Resolver data e horário nas mensagens recentes (priorizando cliente/resumo mais recente)
+  // 2. Resolver data e horário (prioriza pré-reserva ativa, salvo alteração explícita na mensagem atual)
   const mensagensRecentesDesc = [
     perguntaAtual,
     ...historicoMensagens.slice(-8).reverse().map((m) => m.texto || ''),
   ];
 
-  let dataYmd: string | null = null;
-  let horaInicio: string | null = null;
+  const dataNaMsgAtual = extrairDataYmdDoTexto(perguntaAtual, hojeYmd);
+  const horaNaMsgAtual = extrairHoraInicioDoTexto(perguntaAtual);
+  const usandoDadosPreReserva = Boolean(preReservaResolvida && preReservaResolvida.servicoId === servico.id);
+
+  let dataYmd: string | null = dataNaMsgAtual || (usandoDadosPreReserva ? preReservaResolvida!.dataYmd : null);
+  let horaInicio: string | null = horaNaMsgAtual || (usandoDadosPreReserva ? preReservaResolvida!.horaInicio : null);
   for (const txt of mensagensRecentesDesc) {
     if (!dataYmd) dataYmd = extrairDataYmdDoTexto(txt, hojeYmd);
     if (!horaInicio) horaInicio = extrairHoraInicioDoTexto(txt);
@@ -1625,7 +1667,13 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
   }
 
   const duracaoMin = Number(servico.duracao_estimada_minutos || 30);
-  const horaFim = somarMinutosHora(horaInicio, duracaoMin);
+  const horaFim =
+    usandoDadosPreReserva &&
+    preReservaResolvida!.dataYmd === dataYmd &&
+    preReservaResolvida!.horaInicio === horaInicio &&
+    preReservaResolvida!.horaFim
+      ? preReservaResolvida!.horaFim
+      : somarMinutosHora(horaInicio, duracaoMin);
 
   // 3. Resolver profissional habilitado e validar disponibilidade real do horário
   const profissionais = await agendamentoService
@@ -1671,8 +1719,8 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
   const antecedenciaMinimaHoras = obterAntecedenciaMinimaAgendamentoHoras(loja);
   let livresNoHorarioParaFallback: string[] = [];
   const ignorarPreReservaPropriaId =
-    contexto.preReservaAtiva && contexto.preReservaAtiva.servicoId === servico.id
-      ? contexto.preReservaAtiva.agendamentoId
+    preReservaResolvida && preReservaResolvida.servicoId === servico.id
+      ? preReservaResolvida.agendamentoId
       : undefined;
 
   const montarMensagemIndisponibilidade = (paramsMsg: {
@@ -1710,22 +1758,22 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
   };
 
   const mesmoSlotDaPreReserva = Boolean(
-    contexto.preReservaAtiva &&
+    preReservaResolvida &&
       contexto.catalogoSessaoId &&
-      contexto.preReservaAtiva.servicoId === servico.id &&
-      contexto.preReservaAtiva.dataYmd === dataYmd &&
-      contexto.preReservaAtiva.horaInicio === horaInicio
+      preReservaResolvida.servicoId === servico.id &&
+      preReservaResolvida.dataYmd === dataYmd &&
+      preReservaResolvida.horaInicio === horaInicio
   );
 
   if (mesmoSlotDaPreReserva && !profissionalEscolhido) {
     profissionalEscolhido =
-      profissionais.find((p) => p.id === contexto.preReservaAtiva!.profissionalId) || null;
+      profissionais.find((p) => p.id === preReservaResolvida!.profissionalId) || null;
   }
 
   const pulaValidacaoExternaPorPreReservaPropria = Boolean(
     mesmoSlotDaPreReserva &&
       profissionalEscolhido &&
-      profissionalEscolhido.id === contexto.preReservaAtiva!.profissionalId
+      profissionalEscolhido.id === preReservaResolvida!.profissionalId
   );
 
   if (pulaValidacaoExternaPorPreReservaPropria) {
@@ -1851,18 +1899,46 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
   const tipoOperacao = servico.local_prestacao_servico === 'externo' ? 'entrega' : 'retirada';
 
   try {
+    // Incluir produtos da sacola/carrinho no mesmo pedido do agendamento (sem duplicar o próprio serviço)
+    const itensAdicionaisCarrinho = (contexto.resumoCarrinho?.itens || [])
+      .map((item) => {
+        const prodMatch = item.produtoId
+          ? produtos.find((p) => p.id === item.produtoId)
+          : produtos.find((p) => normalizarTexto(p.nome) === normalizarTexto(item.nome));
+        if (!prodMatch || prodMatch.id === servico.id) return null;
+        return {
+          produto: prodMatch,
+          variacaoId: item.variacaoId || null,
+          quantidade: Math.max(1, Number(item.quantidade || 1)),
+        };
+      })
+      .filter((x): x is { produto: Produto; variacaoId: string | null; quantidade: number } => Boolean(x));
+
+    const produtoIdsPedido = [servico.id, ...itensAdicionaisCarrinho.map((i) => i.produto.id)];
+    const variacaoIdsPedido: Array<string | null> = [null, ...itensAdicionaisCarrinho.map((i) => i.variacaoId)];
+    const quantidadesPedido = [1, ...itensAdicionaisCarrinho.map((i) => i.quantidade)];
+    const valorItensAdicionais = itensAdicionaisCarrinho.reduce((acc, i) => {
+      const precoItem = Number(
+        i.produto.promocao_ativa && i.produto.preco_promocional && Number(i.produto.preco_promocional) > 0
+          ? i.produto.preco_promocional
+          : i.produto.preco_venda_varejo || 0
+      );
+      return acc + precoItem * i.quantidade;
+    }, 0);
+    const valorTotalEstimado = valorServico + valorItensAdicionais;
+
     let pedidoId = '';
     let numeroPedido: number | string | null = null;
     let itemPedidoId: string | null = null;
-    let valorTotalPedido = valorServico;
+    let valorTotalPedido = valorTotalEstimado;
 
     const { data: rpcPedidoRows, error: erroRpcPedido } = await supabase.rpc(
       'rpc_criar_pedido_catalogo_seguro',
       {
         p_loja_id: loja.id,
-        p_produto_ids: [servico.id],
-        p_variacao_ids: [null],
-        p_quantidades: [1],
+        p_produto_ids: produtoIdsPedido,
+        p_variacao_ids: variacaoIdsPedido,
+        p_quantidades: quantidadesPedido,
         p_cliente_id: titularIdValido,
         p_tabela_preco_solicitada: 'varejo',
         p_cupom_id: null,
@@ -1894,7 +1970,7 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
         pedidoId = String(rpcRes.pedido_id);
         numeroPedido = rpcRes.numero_pedido ?? null;
         itemPedidoId = Array.isArray(rpcRes.itens_ids) && rpcRes.itens_ids[0] ? String(rpcRes.itens_ids[0]) : null;
-        valorTotalPedido = Number(rpcRes.valor_total ?? valorServico);
+        valorTotalPedido = Number(rpcRes.valor_total ?? valorTotalEstimado);
       }
     } else if (erroRpcPedido && erroRpcPedido.code !== 'PGRST202' && erroRpcPedido.code !== '42883') {
       console.error('[RubiCatalogo] Erro ao criar pedido do agendamento via RPC:', erroRpcPedido);
@@ -1916,13 +1992,13 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
             status: 'pendente',
             status_pagamento: 'pendente',
             tabela_preco_aplicada: 'varejo',
-            subtotal: valorServico,
-            subtotal_produtos: valorServico,
+            subtotal: valorTotalEstimado,
+            subtotal_produtos: valorTotalEstimado,
             valor_frete: 0,
             valor_taxa_domicilio: 0,
             valor_desconto: 0,
-            valor_total: valorServico,
-            saldo_devedor: valorServico,
+            valor_total: valorTotalEstimado,
+            saldo_devedor: valorTotalEstimado,
             tipo_operacao: tipoOperacao,
             cliente_nome_avulso: titularNome,
             cliente_telefone_avulso: titularWhatsapp || null,
@@ -1945,7 +2021,7 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
 
       pedidoId = String(pedFallback.id);
       numeroPedido = pedFallback.numero_pedido ?? null;
-      valorTotalPedido = Number(pedFallback.valor_total ?? valorServico);
+      valorTotalPedido = Number(pedFallback.valor_total ?? valorTotalEstimado);
 
       const { data: itemIns } = await supabase
         .from('itens_pedido')
@@ -1970,20 +2046,49 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
         .select('id')
         .single();
       itemPedidoId = itemIns?.id ? String(itemIns.id) : null;
+
+      if (itensAdicionaisCarrinho.length > 0) {
+        await supabase.from('itens_pedido').insert(
+          itensAdicionaisCarrinho.map((it) => {
+            const precoUnit = Number(
+              it.produto.promocao_ativa && it.produto.preco_promocional && Number(it.produto.preco_promocional) > 0
+                ? it.produto.preco_promocional
+                : it.produto.preco_venda_varejo || 0
+            );
+            return {
+              loja_id: loja.id,
+              pedido_id: pedidoId,
+              produto_id: it.produto.id,
+              tipo_item: it.produto.tipo_item || 'produto',
+              variacao_id: it.variacaoId,
+              tabela_preco_utilizada: 'varejo',
+              nome_produto: it.produto.nome,
+              preco_custo_unitario: Number(it.produto.preco_custo || 0),
+              preco_venda_unitario: precoUnit,
+              quantidade: it.quantidade,
+              quantidade_solicitada: it.quantidade,
+              unidade_medida: 'UN',
+              tipo_unidade: (it.produto.tipo_unidade || 'un').trim() || 'un',
+              subtotal: precoUnit * it.quantidade,
+              criado_em: agoraIso,
+            };
+          })
+        );
+      }
     }
 
     let confirmadoViaPreReserva = false;
     if (
-      contexto.preReservaAtiva &&
+      preReservaResolvida &&
       contexto.catalogoSessaoId &&
-      contexto.preReservaAtiva.servicoId === servico.id &&
-      contexto.preReservaAtiva.dataYmd === dataYmd &&
-      contexto.preReservaAtiva.horaInicio === horaInicio
+      preReservaResolvida.servicoId === servico.id &&
+      preReservaResolvida.dataYmd === dataYmd &&
+      preReservaResolvida.horaInicio === horaInicio
     ) {
       const resConfPre = await agendamentoService.confirmarPreReservaAgendamentoCatalogo({
         lojaId: loja.id,
         catalogoSessaoId: contexto.catalogoSessaoId,
-        agendamentoId: contexto.preReservaAtiva.agendamentoId,
+        agendamentoId: preReservaResolvida.agendamentoId,
         pedidoId,
         itemPedidoId,
         clienteId: clienteIdValido,
@@ -2049,6 +2154,11 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
       }
     }
 
+    const resumoProdutosIncluidos =
+      itensAdicionaisCarrinho.length > 0
+        ? `\n• **Produtos incluídos:** ${itensAdicionaisCarrinho.map((i) => `${i.quantidade}x ${i.produto.nome}`).join(', ')}`
+        : '';
+
     return {
       texto:
         `Agendamento confirmado com sucesso! ✅\n\n` +
@@ -2056,8 +2166,9 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
         `• **Serviço:** ${servico.nome}\n` +
         `• **Profissional:** ${profissionalEscolhido.nome_completo}\n` +
         `• **Data:** ${formatarDataBrComDiaSemana(dataYmd)}\n` +
-        `• **Horário:** ${horaInicio}\n` +
-        `• **Valor:** R$ ${valorTotalPedido.toFixed(2).replace('.', ',')}` +
+        `• **Horário:** ${horaInicio}` +
+        resumoProdutosIncluidos +
+        `\n• **Valor:** R$ ${valorTotalPedido.toFixed(2).replace('.', ',')}` +
         (numeroPedido ? `\n• **Pedido:** #${numeroPedido} (Pendente de pagamento)` : ''),
       produtosSugeridos: [],
       estadoAgendamentoTerceiro: null,
@@ -3477,13 +3588,37 @@ export const responderPerguntaClienteCatalogo = async (
   // 3.9. GRAVAÇÃO REAL DE AGENDAMENTO NO SUPABASE AO CONFIRMAR
   const ultimaMsgRubiHist =
     [...historicoMensagens].reverse().find((m) => m.autor === 'rubi')?.texto || '';
-  if (estavaEmAgendamentoHistorico && ehAutorizacaoConfirmacaoAgendamento(pNorm, ultimaMsgRubiHist)) {
-    return await executarGravacaoAgendamentoCatalogoReal({
-      perguntaAtual: perguntaCorrigida,
-      contexto,
-      produtos,
-      produtoAlvo,
-    });
+  const temPreReservaAtivaEmMemoria = Boolean(
+    contexto.preReservaAtiva &&
+      new Date(contexto.preReservaAtiva.expiraEmIso).getTime() > Date.now()
+  );
+  if (
+    (estavaEmAgendamentoHistorico || temPreReservaAtivaEmMemoria || Boolean(contexto.catalogoSessaoId)) &&
+    ehAutorizacaoConfirmacaoAgendamento(pNorm, ultimaMsgRubiHist)
+  ) {
+    // Se não havia contexto em memória nem histórico explícito de agenda, verifica se existe pré-reserva no banco
+    if (estavaEmAgendamentoHistorico || temPreReservaAtivaEmMemoria) {
+      return await executarGravacaoAgendamentoCatalogoReal({
+        perguntaAtual: perguntaCorrigida,
+        contexto,
+        produtos,
+        produtoAlvo,
+      });
+    }
+    if (contexto.catalogoSessaoId && loja?.id) {
+      const preDbCheck = await agendamentoService.buscarPreReservaAtivaCatalogo(
+        loja.id,
+        contexto.catalogoSessaoId
+      );
+      if (preDbCheck) {
+        return await executarGravacaoAgendamentoCatalogoReal({
+          perguntaAtual: perguntaCorrigida,
+          contexto,
+          produtos,
+          produtoAlvo,
+        });
+      }
+    }
   }
 
   // 3.92. RENOVAÇÃO AUTOMÁTICA DA PRÉ-RESERVA ATIVA ENQUANTO O CLIENTE CONVERSA

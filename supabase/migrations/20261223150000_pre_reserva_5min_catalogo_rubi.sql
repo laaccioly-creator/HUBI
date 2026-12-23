@@ -701,3 +701,48 @@ $$;
 
 REVOKE ALL ON FUNCTION public.rpc_confirmar_pre_reserva_agendamento_catalogo(UUID, UUID, UUID, UUID, UUID, UUID, TEXT, TEXT) FROM PUBLIC;
 GRANT EXECUTE ON FUNCTION public.rpc_confirmar_pre_reserva_agendamento_catalogo(UUID, UUID, UUID, UUID, UUID, UUID, TEXT, TEXT) TO anon, authenticated, service_role;
+
+-- 6. RPC: Consultar pré-reserva de agendamento ativa da sessão atual (sem PII)
+CREATE OR REPLACE FUNCTION public.rpc_obter_pre_reserva_ativa_catalogo(
+  p_loja_id UUID,
+  p_catalogo_sessao_id UUID
+)
+RETURNS TABLE (
+  agendamento_id UUID,
+  produto_id UUID,
+  profissional_id UUID,
+  data_agendamento DATE,
+  hora_inicio TIME,
+  hora_fim TIME,
+  expira_em TIMESTAMPTZ
+)
+LANGUAGE plpgsql
+SECURITY DEFINER
+SET search_path = public, pg_temp
+AS $$
+BEGIN
+  IF p_loja_id IS NULL OR p_catalogo_sessao_id IS NULL THEN
+    RETURN;
+  END IF;
+
+  RETURN QUERY
+  SELECT
+    a.id AS agendamento_id,
+    a.produto_id,
+    a.profissional_id,
+    a.data_agendamento,
+    a.hora_inicio,
+    a.hora_fim,
+    a.expira_em
+  FROM public.agendamentos_servicos a
+  WHERE a.loja_id = p_loja_id
+    AND a.catalogo_sessao_id = p_catalogo_sessao_id
+    AND a.status_agendamento = 'pre_agendado'
+    AND a.expira_em > NOW()
+  ORDER BY a.atualizado_em DESC, a.criado_em DESC
+  LIMIT 1;
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.rpc_obter_pre_reserva_ativa_catalogo(UUID, UUID) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.rpc_obter_pre_reserva_ativa_catalogo(UUID, UUID) TO anon, authenticated, service_role;

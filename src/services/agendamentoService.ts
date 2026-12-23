@@ -7277,5 +7277,57 @@ Qualquer dúvida, estamos à disposição!`.trim();
     } catch {
       return { sucesso: false, motivo: 'erro_rpc' };
     }
+  },
+
+  /**
+   * Recupera a pré-reserva de agendamento ativa ('pre_agendado' com expira_em > NOW()) da sessão atual.
+   * Retorna null caso não exista ou tenha expirado (sem expor PII).
+   */
+  async buscarPreReservaAtivaCatalogo(
+    lojaId: string,
+    catalogoSessaoId: string
+  ): Promise<{
+    agendamentoId: string;
+    produtoId: string;
+    profissionalId: string;
+    dataAgendamento: string;
+    horaInicio: string;
+    horaFim: string;
+    expiraEm: string;
+  } | null> {
+    if (!lojaId || !catalogoSessaoId) return null;
+    try {
+      const { data, error } = await supabase.rpc('rpc_obter_pre_reserva_ativa_catalogo', {
+        p_loja_id: lojaId,
+        p_catalogo_sessao_id: catalogoSessaoId
+      });
+
+      if (error) {
+        if (error.code !== 'PGRST202' && error.code !== '42883') {
+          console.error('[agendamentoService] Erro ao buscar pré-reserva ativa:', {
+            code: error.code,
+            message: error.message,
+            details: error.details,
+            hint: error.hint
+          });
+        }
+        return null;
+      }
+
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row?.agendamento_id || !row?.produto_id || !row?.profissional_id) return null;
+
+      return {
+        agendamentoId: String(row.agendamento_id),
+        produtoId: String(row.produto_id),
+        profissionalId: String(row.profissional_id),
+        dataAgendamento: String(row.data_agendamento || '').slice(0, 10),
+        horaInicio: String(row.hora_inicio || '').slice(0, 5),
+        horaFim: String(row.hora_fim || '').slice(0, 5),
+        expiraEm: String(row.expira_em || '')
+      };
+    } catch {
+      return null;
+    }
   }
 };
