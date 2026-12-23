@@ -253,7 +253,7 @@ export const rubiCatalogoJevService = {
     const estavaEmContextoAgendamento = historico.slice(-6).some(m => {
       const t = (m.texto || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
       return (
-        /\b(marcar|agendar|agendamento|vaga|vagas|horarios?|profissiona|preferencia|para\s+qual\s+dia|qual\s+deles|qual\s+horario|corte|escova|unha|sobrancelha|barba|coloracao|hidratacao|luzes|mechas|manicure|pedicure)\b/.test(
+        /\b(marcar|agendar|agendamento|vaga|vagas|horarios?|profissiona|preferencia|para\s+qual\s+dia|qual\s+deles|qual\s+horario|posso\s+confirmar|incluir\s+algum\s+produto|corte|escova|unha|sobrancelha|barba|coloracao|hidratacao|luzes|mechas|manicure|pedicure)\b/.test(
           t
         ) || /\b\d{1,2}(?::\d{2}|h)\b/.test(t)
       );

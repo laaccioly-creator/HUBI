@@ -26,12 +26,9 @@ import {
   Pause
 } from 'lucide-react';
 import { audioService } from '../services/audioService';
-import { supabase, supabaseAnonKey, supabaseFunctionsBaseUrl } from '../lib/supabase';
 import {
-  base64AudioToBlobUrl,
-  MODELOS_GEMINI_TTS_ISOLADOS,
   pararGeminiTTS,
-  prepararTextoParaVozCatalogo
+  sintetizarAudioGeminiTTS
 } from '../services/geminiTtsService';
 import {
   responderPerguntaClienteCatalogo,
@@ -367,7 +364,6 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   const [mensagemReproduzindoId, setMensagemReproduzindoId] = useState<string | null>(null);
   const audioElementoAtivoRef = useRef<HTMLAudioElement | null>(null);
   const abortControllersAudioRef = useRef<Map<string, AbortController>>(new Map());
-  const cacheAudioUrlsRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     audioAtivoRef.current = audioAtivo;
@@ -915,7 +911,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     });
   };
 
-  // Gera o MP3 via Gemini TTS sem autoplay, exibindo mini player estilo WhatsApp na bolha
+  // Gera o áudio via geminiTtsService (timeout curto no primário + fallback rápido), sem autoplay nem spinner
   const falarMensagemGemini = async (msgId: string, texto: string, audioUrlExistente?: string) => {
     if (!audioAtivoRef.current) return;
 
@@ -930,26 +926,6 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
       return;
     }
 
-    const textoFalado = prepararTextoParaVozCatalogo(texto);
-    if (!textoFalado) {
-      setMensagens(prev => prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: false } : m)));
-      return;
-    }
-
-    const lojaId = contexto?.loja?.id ? String(contexto.loja.id) : undefined;
-    const chaveCache = `${lojaId || 'anon'}::Aoede::${textoFalado}`;
-    const urlCacheada = cacheAudioUrlsRef.current.get(chaveCache);
-    if (urlCacheada) {
-      setMensagens(prev =>
-        prev.map(m =>
-          m.id === msgId
-            ? { ...m, carregandoAudio: false, audioUrl: urlCacheada, autoplayBloqueado: false, erroAudio: undefined }
-            : m
-        )
-      );
-      return;
-    }
-
     // Cancela requisição anterior desta mesma mensagem se houver
     const controllerAnterior = abortControllersAudioRef.current.get(msgId);
     if (controllerAnterior) {
@@ -958,68 +934,26 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
 
     const controller = new AbortController();
     abortControllersAudioRef.current.set(msgId, controller);
-    const timeoutId = window.setTimeout(() => controller.abort(), 22000);
 
     try {
-      let token = '';
-      try {
-        const { data } = await supabase.auth.getSession();
-        token = data?.session?.access_token || '';
-      } catch {
-        token = '';
-      }
-
-      const resp = await fetch(`${supabaseFunctionsBaseUrl}/gemini-proxy`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          apikey: supabaseAnonKey,
-          Authorization: `Bearer ${token || supabaseAnonKey}`
-        },
-        signal: controller.signal,
-        body: JSON.stringify({
-          loja_id: lojaId || undefined,
-          model: MODELOS_GEMINI_TTS_ISOLADOS[0],
-          perfil: 'tts',
-          acao: 'tts',
-          formatoAudio: 'mp3',
-          requestBody: {
-            contents: [{ role: 'user', parts: [{ text: textoFalado }] }],
-            generationConfig: {
-              responseModalities: ['AUDIO'],
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: {
-                    voiceName: 'Aoede'
-                  }
-                }
-              }
-            }
-          }
-        })
+      const resultado = await sintetizarAudioGeminiTTS(texto, {
+        loja: contexto?.loja,
+        voiceName: 'Aoede',
+        signal: controller.signal
       });
 
-      const data = await resp.json().catch(() => null);
-      if (!resp.ok || !data || data.error) {
-        throw new Error(data?.error || `Falha HTTP ${resp.status} ao gerar áudio.`);
-      }
-
-      const parts = data?.candidates?.[0]?.content?.parts || [];
-      const audioPart = parts.find((p: any) => p?.inlineData?.data);
-      if (!audioPart?.inlineData?.data) {
-        throw new Error('A resposta de voz não retornou dados de áudio.');
-      }
-
-      if (controller.signal.aborted || !audioAtivoRef.current) {
-        setMensagens(prev => prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: false } : m)));
+      if (controller.signal.aborted || resultado.cancelado || !audioAtivoRef.current) {
         return;
       }
 
-      const blobUrl = base64AudioToBlobUrl(
-        String(audioPart.inlineData.data),
-        String(audioPart.inlineData.mimeType || 'audio/mpeg')
-      );
-      cacheAudioUrlsRef.current.set(chaveCache, blobUrl);
+      if (!resultado.sucesso || !resultado.blobUrl) {
+        console.warn('[ChatRubi] Síntese de áudio não concluída:', {
+          msgId,
+          motivo: resultado.erro || 'Sem dados de áudio retornados.',
+          duracaoMs: resultado.duracaoMs
+        });
+        return;
+      }
 
       setMensagens(prev =>
         prev.map(m =>
@@ -1027,7 +961,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
             ? {
                 ...m,
                 carregandoAudio: false,
-                audioUrl: blobUrl,
+                audioUrl: resultado.blobUrl,
                 autoplayBloqueado: false,
                 erroAudio: undefined
               }
@@ -1035,20 +969,14 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
         )
       );
     } catch (err: any) {
-      if (err?.name === 'AbortError' || !audioAtivoRef.current) {
-        setMensagens(prev => prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: false } : m)));
+      if (err?.name === 'AbortError' || controller.signal.aborted || !audioAtivoRef.current) {
         return;
       }
-      console.warn('[ChatRubi] Falha ao preparar áudio Gemini Flash TTS:', err?.message || err);
-      setMensagens(prev =>
-        prev.map(m =>
-          m.id === msgId
-            ? { ...m, carregandoAudio: false, erroAudio: undefined }
-            : m
-        )
-      );
+      console.warn('[ChatRubi] Exceção ao gerar áudio TTS:', {
+        msgId,
+        motivo: err?.message || String(err)
+      });
     } finally {
-      window.clearTimeout(timeoutId);
       if (abortControllersAudioRef.current.get(msgId) === controller) {
         abortControllersAudioRef.current.delete(msgId);
       }
@@ -1166,10 +1094,6 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   useEffect(() => {
     return () => {
       pararEscutaEAudio();
-      cacheAudioUrlsRef.current.forEach((url) => {
-        try { URL.revokeObjectURL(url); } catch {}
-      });
-      cacheAudioUrlsRef.current.clear();
     };
   }, []);
 
@@ -1275,15 +1199,20 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     } catch (e) {
       console.error('Erro Rubi Catálogo:', e);
       const erroTexto = 'Tive um pequeno contratempo, mas estou aqui! Pode me perguntar sobre nossos produtos, atacado, entregas e como fechar o seu pedido.';
+      const erroMsgId = (Date.now() + 1).toString();
       setMensagens(prev => [
         ...prev,
         {
-          id: (Date.now() + 1).toString(),
+          id: erroMsgId,
           remetente: 'rubi',
           texto: erroTexto,
+          carregandoAudio: false,
           data: new Date()
         }
       ]);
+      if (audioAtivoRef.current) {
+        void falarMensagemGemini(erroMsgId, erroTexto);
+      }
     } finally {
       setPensando(false);
       pensandoRef.current = false;

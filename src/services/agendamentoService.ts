@@ -339,6 +339,31 @@ export interface FaixaMinutosBloqueio {
   fim: number;
 }
 
+export const FUSO_HORARIO_AGENDA_PADRAO = 'America/Fortaleza';
+export const OFFSET_AGENDA_PADRAO = '-03:00';
+
+export type MotivoIndisponibilidadeSlot =
+  | 'ocupado'
+  | 'bloqueio_agenda'
+  | 'passado'
+  | 'antecedencia_minima'
+  | 'fora_expediente'
+  | 'erro_consulta';
+
+export interface ResultadoValidacaoSlotHorario {
+  disponivel: boolean;
+  motivo?: MotivoIndisponibilidadeSlot;
+  mensagem?: string;
+  horariosAlternativos: string[];
+}
+
+export function obterAntecedenciaMinimaAgendamentoHoras(loja?: Partial<Loja> | null): number {
+  const cfgAgenda = (loja?.configuracoes_extras as Record<string, any> | null | undefined)?.agenda;
+  const raw = cfgAgenda?.antecedencia_minima_horas;
+  const val = Number(raw);
+  return Number.isFinite(val) && val > 0 ? val : 0;
+}
+
 export function obterOffsetLocalIso(): string {
   const offsetMin = -new Date().getTimezoneOffset();
   const sinal = offsetMin >= 0 ? '+' : '-';
@@ -346,6 +371,11 @@ export function obterOffsetLocalIso(): string {
   const hh = String(Math.floor(abs / 60)).padStart(2, '0');
   const mm = String(abs % 60).padStart(2, '0');
   return `${sinal}${hh}:${mm}`;
+}
+
+export function converterDataHoraParaMsNoFuso(dataStr: string, horaHhmm: string): number {
+  const horaLimpa = (horaHhmm || '00:00').trim().slice(0, 5);
+  return new Date(`${dataStr}T${horaLimpa}:00${OFFSET_AGENDA_PADRAO}`).getTime();
 }
 
 export function normalizarHoraComSegundos(hora: string): string {
@@ -365,7 +395,7 @@ export function somarDiasYmd(dataYmd: string, deltaDias: number): string {
 export function obterDataHojeBrasilYmd(dataRef: Date = new Date()): string {
   try {
     return new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Sao_Paulo',
+      timeZone: FUSO_HORARIO_AGENDA_PADRAO,
       year: 'numeric',
       month: '2-digit',
       day: '2-digit'
@@ -1408,19 +1438,33 @@ export const agendamentoService = {
       if (!rpcErr && ocupadosData) {
         ocupados = ocupadosData as HorarioOcupado[];
       } else {
-        // Fallback defensivo com consulta direta
+        // Fallback defensivo alinhado à RPC (inclui aguardando_alocacao_gerencia e pré-reservas não expiradas)
         const { data: directData } = await supabase
           .from('agendamentos_servicos')
-          .select('hora_inicio, hora_fim, status_agendamento, id')
+          .select('hora_inicio, hora_fim, status_agendamento, expira_em, id')
           .eq('loja_id', lojaId)
           .eq('profissional_id', profissionalId)
           .eq('data_agendamento', dataStr)
-          .in('status_agendamento', ['agendado', 'confirmado', 'em_atendimento']);
+          .in('status_agendamento', [
+            'agendado',
+            'aguardando_alocacao_gerencia',
+            'confirmado',
+            'em_atendimento',
+            'pre_agendado'
+          ]);
 
         if (directData) {
+          const agoraCheckMs = Date.now();
           ocupados = directData
-            .filter((item) => !ignorarAgendamentoId || item.id !== ignorarAgendamentoId)
-            .map((item) => ({
+            .filter((item: any) => {
+              if (ignorarAgendamentoId && item.id === ignorarAgendamentoId) return false;
+              if (item.status_agendamento === 'pre_agendado') {
+                const expMs = item.expira_em ? new Date(item.expira_em).getTime() : 0;
+                return Number.isFinite(expMs) && expMs > agoraCheckMs;
+              }
+              return true;
+            })
+            .map((item: any) => ({
               hora_inicio: item.hora_inicio,
               hora_fim: item.hora_fim,
               status: item.status_agendamento
@@ -1470,7 +1514,7 @@ export const agendamentoService = {
         const slotFim = slotInicio + duracaoEfetiva;
         const horaInicioStr = minutesToTimeString(slotInicio);
         const horaFimStr = minutesToTimeString(slotFim);
-        const slotInicioMs = new Date(`${dataStr}T${horaInicioStr}:00-03:00`).getTime();
+        const slotInicioMs = converterDataHoraParaMsNoFuso(dataStr, horaInicioStr);
 
         // Descarta horários no passado ou que não atendam à antecedência mínima em relação a agora
         if (
@@ -4872,6 +4916,299 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
   },
 
   /**
+   * Valida um horário específico de um profissional usando EXATAMENTE as mesmas regras
+   * de calcularSlotsDisponiveis (fuso America/Fortaleza, antecedência mínima, expediente,
+   * bloqueios em profissional_bloqueios_agenda e agendamentos ativos/pré-reservas vigentes),
+   * retornando o motivo real em caso de indisponibilidade.
+   */
+  async validarDisponibilidadeHorarioProfissional(params: {
+    lojaId: string;
+    produtoId: string;
+    profissionalId: string;
+    dataStr: string;
+    horaInicio: string;
+    duracaoMinutos: number;
+    ignorarAgendamentoId?: string;
+    antecedenciaMinimaHoras?: number;
+  }): Promise<ResultadoValidacaoSlotHorario> {
+    const {
+      lojaId,
+      produtoId,
+      profissionalId,
+      dataStr,
+      horaInicio,
+      duracaoMinutos,
+      ignorarAgendamentoId,
+      antecedenciaMinimaHoras = 0
+    } = params;
+
+    if (!lojaId || !profissionalId || !dataStr || !horaInicio) {
+      return {
+        disponivel: false,
+        motivo: 'erro_consulta',
+        mensagem: 'Dados incompletos para validar a disponibilidade do horário.',
+        horariosAlternativos: []
+      };
+    }
+
+    const partesData = dataStr.split('-').map(Number);
+    const [ano, mes, dia] = partesData;
+    if (!ano || !mes || !dia || partesData.length !== 3) {
+      return {
+        disponivel: false,
+        motivo: 'erro_consulta',
+        mensagem: 'Data inválida para validação do agendamento.',
+        horariosAlternativos: []
+      };
+    }
+
+    const horaNorm = horaInicio.trim().slice(0, 5);
+    const duracaoEfetiva = Math.max(duracaoMinutos || 30, 10);
+    const slotInicioMin = timeStringToMinutes(horaNorm);
+    const slotFimMin = slotInicioMin + duracaoEfetiva;
+
+    const buscarAlternativos = async (): Promise<string[]> => {
+      try {
+        const slots = await this.calcularSlotsDisponiveis(
+          lojaId,
+          produtoId,
+          profissionalId,
+          dataStr,
+          duracaoEfetiva,
+          ignorarAgendamentoId,
+          antecedenciaMinimaHoras
+        );
+        return slots.filter((s) => s.disponivel).slice(0, 4).map((s) => s.hora_inicio);
+      } catch {
+        return [];
+      }
+    };
+
+    // 1. Comparação temporal unificada no fuso America/Fortaleza (-03:00)
+    const agoraMs = Date.now();
+    const slotInicioMs = converterDataHoraParaMsNoFuso(dataStr, horaNorm);
+    if (slotInicioMs <= agoraMs) {
+      return {
+        disponivel: false,
+        motivo: 'passado',
+        mensagem: `O horário das **${horaNorm}** já passou.`,
+        horariosAlternativos: await buscarAlternativos()
+      };
+    }
+
+    const horasAntecedencia = Math.max(0, Number(antecedenciaMinimaHoras || 0));
+    if (horasAntecedencia > 0 && slotInicioMs < agoraMs + horasAntecedencia * 60 * 60 * 1000) {
+      return {
+        disponivel: false,
+        motivo: 'antecedencia_minima',
+        mensagem: `Esse horário não atende à antecedência mínima de ${horasAntecedencia} hora(s) exigida para agendamento.`,
+        horariosAlternativos: await buscarAlternativos()
+      };
+    }
+
+    // 2. Expediente do profissional
+    const diaSemana = new Date(ano, mes - 1, dia, 12, 0, 0).getDay() as DiaSemana;
+    const { data: horarios, error: expErr } = await supabase
+      .from('profissional_horarios')
+      .select('dia_semana, hora_inicio, hora_fim, tem_intervalo, intervalo_inicio, intervalo_fim, ativo')
+      .eq('loja_id', lojaId)
+      .eq('usuario_id', profissionalId);
+
+    if (expErr) {
+      console.error('Erro ao validar expediente do profissional:', expErr);
+      return {
+        disponivel: false,
+        motivo: 'erro_consulta',
+        mensagem: 'Não foi possível consultar o expediente do profissional agora.',
+        horariosAlternativos: []
+      };
+    }
+
+    const listaHorarios = (horarios || []) as Array<{
+      dia_semana?: number | string | null;
+      hora_inicio?: string | null;
+      hora_fim?: string | null;
+      tem_intervalo?: boolean | null;
+      intervalo_inicio?: string | null;
+      intervalo_fim?: string | null;
+      ativo?: boolean | null;
+      trabalha?: boolean | null;
+    }>;
+
+    let expediente: (typeof listaHorarios)[number] | undefined;
+    if (listaHorarios.length > 0) {
+      const regraDia = listaHorarios.find((h) => Number(h.dia_semana) === Number(diaSemana));
+      const diaAtivo = regraDia ? (regraDia.ativo ?? regraDia.trabalha ?? true) : false;
+      if (!regraDia || !diaAtivo || !regraDia.hora_inicio || !regraDia.hora_fim) {
+        return {
+          disponivel: false,
+          motivo: 'fora_expediente',
+          mensagem: 'O profissional não atende neste dia da semana.',
+          horariosAlternativos: []
+        };
+      }
+      expediente = regraDia;
+    } else {
+      if (Number(diaSemana) < 1 || Number(diaSemana) > 5) {
+        return {
+          disponivel: false,
+          motivo: 'fora_expediente',
+          mensagem: 'O profissional não atende neste dia da semana.',
+          horariosAlternativos: []
+        };
+      }
+      expediente = {
+        dia_semana: diaSemana,
+        ativo: true,
+        hora_inicio: '08:00',
+        hora_fim: '18:00',
+        tem_intervalo: true,
+        intervalo_inicio: '12:00',
+        intervalo_fim: '13:00'
+      };
+    }
+
+    const inicioExpMin = timeStringToMinutes(String(expediente.hora_inicio).slice(0, 5));
+    const fimExpMin = timeStringToMinutes(String(expediente.hora_fim).slice(0, 5));
+    if (slotInicioMin < inicioExpMin || slotFimMin > fimExpMin) {
+      return {
+        disponivel: false,
+        motivo: 'fora_expediente',
+        mensagem: `O horário das **${horaNorm}** está fora do expediente de atendimento (${String(expediente.hora_inicio).slice(0, 5)} às ${String(expediente.hora_fim).slice(0, 5)}).`,
+        horariosAlternativos: await buscarAlternativos()
+      };
+    }
+
+    if (expediente.tem_intervalo && expediente.intervalo_inicio && expediente.intervalo_fim) {
+      const intIni = timeStringToMinutes(String(expediente.intervalo_inicio).slice(0, 5));
+      const intFim = timeStringToMinutes(String(expediente.intervalo_fim).slice(0, 5));
+      if (slotInicioMin < intFim && slotFimMin > intIni) {
+        return {
+          disponivel: false,
+          motivo: 'fora_expediente',
+          mensagem: `O horário das **${horaNorm}** coincide com o intervalo de descanso (${String(expediente.intervalo_inicio).slice(0, 5)} às ${String(expediente.intervalo_fim).slice(0, 5)}).`,
+          horariosAlternativos: await buscarAlternativos()
+        };
+      }
+    }
+
+    // 3. Bloqueios em profissional_bloqueios_agenda
+    const { data: bloqueiosData, error: bloqErr } = await supabase
+      .from('profissional_bloqueios_agenda')
+      .select('id, dia_inteiro, hora_inicio, hora_fim')
+      .eq('loja_id', lojaId)
+      .eq('usuario_id', profissionalId)
+      .eq('ativo', true)
+      .lte('data_inicio', dataStr)
+      .gte('data_fim', dataStr);
+
+    if (bloqErr) {
+      console.error('Erro ao validar bloqueios de agenda:', bloqErr);
+      return {
+        disponivel: false,
+        motivo: 'erro_consulta',
+        mensagem: 'Não foi possível verificar os bloqueios de agenda do profissional agora.',
+        horariosAlternativos: []
+      };
+    }
+
+    if (Array.isArray(bloqueiosData) && bloqueiosData.length > 0) {
+      const diaInteiroBloqueado = bloqueiosData.some((b: any) => b.dia_inteiro === true);
+      const faixaBloqueada = bloqueiosData.some((b: any) => {
+        if (b.dia_inteiro !== false || !b.hora_inicio || !b.hora_fim) return false;
+        const bIni = timeStringToMinutes(String(b.hora_inicio));
+        const bFim = timeStringToMinutes(String(b.hora_fim));
+        return slotInicioMin < bFim && slotFimMin > bIni;
+      });
+      if (diaInteiroBloqueado || faixaBloqueada) {
+        return {
+          disponivel: false,
+          motivo: 'bloqueio_agenda',
+          mensagem: 'O profissional possui um bloqueio ou ausência registrada na agenda para esse horário.',
+          horariosAlternativos: diaInteiroBloqueado ? [] : await buscarAlternativos()
+        };
+      }
+    }
+
+    // 4. Agendamentos ativos e pré-reservas não expiradas (via RPC + fallback consistente)
+    let ocupados: HorarioOcupado[] = [];
+    const { data: ocupadosData, error: rpcErr } = await supabase.rpc(
+      'obter_horarios_ocupados_profissional',
+      {
+        p_loja_id: lojaId,
+        p_profissional_id: profissionalId,
+        p_data: dataStr
+      }
+    );
+
+    if (!rpcErr && ocupadosData) {
+      ocupados = ocupadosData as HorarioOcupado[];
+    } else {
+      const { data: directData, error: directErr } = await supabase
+        .from('agendamentos_servicos')
+        .select('hora_inicio, hora_fim, status_agendamento, expira_em, id')
+        .eq('loja_id', lojaId)
+        .eq('profissional_id', profissionalId)
+        .eq('data_agendamento', dataStr)
+        .in('status_agendamento', [
+          'agendado',
+          'aguardando_alocacao_gerencia',
+          'confirmado',
+          'em_atendimento',
+          'pre_agendado'
+        ]);
+
+      if (directErr) {
+        console.error('Erro ao consultar agendamentos ocupados na confirmação:', rpcErr, directErr);
+        return {
+          disponivel: false,
+          motivo: 'erro_consulta',
+          mensagem: 'Não foi possível verificar os horários ocupados agora devido a uma falha técnica.',
+          horariosAlternativos: []
+        };
+      }
+
+      if (directData) {
+        const agoraCheckMs = Date.now();
+        ocupados = directData
+          .filter((item: any) => {
+            if (ignorarAgendamentoId && item.id === ignorarAgendamentoId) return false;
+            if (item.status_agendamento === 'pre_agendado') {
+              const expMs = item.expira_em ? new Date(item.expira_em).getTime() : 0;
+              return Number.isFinite(expMs) && expMs > agoraCheckMs;
+            }
+            return true;
+          })
+          .map((item: any) => ({
+            hora_inicio: item.hora_inicio,
+            hora_fim: item.hora_fim,
+            status: item.status_agendamento
+          }));
+      }
+    }
+
+    const conflito = ocupados.some((item) => {
+      const oIni = timeStringToMinutes(String(item.hora_inicio));
+      const oFim = timeStringToMinutes(String(item.hora_fim));
+      return slotInicioMin < oFim && slotFimMin > oIni;
+    });
+
+    if (conflito) {
+      return {
+        disponivel: false,
+        motivo: 'ocupado',
+        mensagem: `O horário das **${horaNorm}** acabou de ser ocupado por outro cliente.`,
+        horariosAlternativos: await buscarAlternativos()
+      };
+    }
+
+    return {
+      disponivel: true,
+      horariosAlternativos: []
+    };
+  },
+
+  /**
    * Persiste os agendamentos de um pedido criado no Catálogo Online (individual ou equipe)
    * e dispara as notificações WhatsApp para cliente ou gerência conforme o caso.
    */
@@ -4891,7 +5228,7 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     const { loja, pedidoId, clienteId, clienteNome, clienteWhatsapp, enderecoEntregaSnapshot, itens } = params;
     if (!loja?.id || itens.length === 0) return { inseridos: [], escalonadosGerencia: 0 };
 
-    const offsetLocal = obterOffsetLocalIso();
+    const offsetLocal = OFFSET_AGENDA_PADRAO;
     const payloads = itens.map(({ itemPedidoId, produto, agendamento }) => {
       const tokenUnico =
         typeof crypto !== 'undefined' && crypto.randomUUID
@@ -5494,7 +5831,8 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     produtoId: string,
     duracaoMinutos = 30,
     diasBusca = 14,
-    profissionaisPreCarregados?: UsuarioLoja[]
+    profissionaisPreCarregados?: UsuarioLoja[],
+    antecedenciaMinimaHoras = 0
   ): Promise<ProximaDisponibilidadeServico> {
     if (!lojaId || !produtoId) {
       return { temProfissionais: false, disponivelHoje: false, horariosExemplo: [] };
@@ -5542,7 +5880,15 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
           const dataYmd = offset === 0 ? hojeYmd : somarDiasYmd(hojeYmd, offset);
           const resultados = await Promise.all(
             profissionais.map((prof) =>
-              this.calcularSlotsDisponiveis(lojaId, produtoId, prof.id, dataYmd, duracaoMinutos).catch(() => [])
+              this.calcularSlotsDisponiveis(
+                lojaId,
+                produtoId,
+                prof.id,
+                dataYmd,
+                duracaoMinutos,
+                undefined,
+                antecedenciaMinimaHoras
+              ).catch(() => [])
             )
           );
           const horariosLivres = new Set<string>();
@@ -5565,7 +5911,15 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
       const dataYmd = offset === 0 ? hojeYmd : somarDiasYmd(hojeYmd, offset);
       const resultados = await Promise.all(
         profissionais.map((prof) =>
-          this.calcularSlotsDisponiveis(lojaId, produtoId, prof.id, dataYmd, duracaoMinutos).catch(() => [])
+          this.calcularSlotsDisponiveis(
+            lojaId,
+            produtoId,
+            prof.id,
+            dataYmd,
+            duracaoMinutos,
+            undefined,
+            antecedenciaMinimaHoras
+          ).catch(() => [])
         )
       );
 

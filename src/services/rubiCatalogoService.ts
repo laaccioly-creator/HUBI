@@ -5,7 +5,12 @@ import {
   obterSaudacaoPorHorario,
   rubiCatalogoJevService
 } from './rubiCatalogoJevService';
-import { agendamentoService } from './agendamentoService';
+import {
+  agendamentoService,
+  obterAntecedenciaMinimaAgendamentoHoras,
+  obterDataHojeBrasilYmd,
+  type MotivoIndisponibilidadeSlot
+} from './agendamentoService';
 import { supabase } from '../lib/supabase';
 import { Loja, Produto, Categoria, FormaEntrega, RegrasPrecificacaoLoja, Cliente, UsuarioLoja } from '../types';
 
@@ -607,18 +612,7 @@ const deveOcultarCardsNaResposta = (
   return ehPerguntaDataProfissionalOuHorario || ehPerguntaAdicaoOuConfirmacao || ehConfirmacaoConcluida;
 };
 
-const obterHojeBrasilYmd = (): string => {
-  try {
-    return new Intl.DateTimeFormat('en-CA', {
-      timeZone: 'America/Fortaleza',
-      year: 'numeric',
-      month: '2-digit',
-      day: '2-digit',
-    }).format(new Date());
-  } catch {
-    return new Date().toISOString().slice(0, 10);
-  }
-};
+const obterHojeBrasilYmd = (): string => obterDataHojeBrasilYmd();
 
 const somarDiasYmdLocal = (ymd: string, dias: number): string => {
   const [ano, mes, dia] = ymd.split('-').map(Number);
@@ -742,6 +736,16 @@ const ehAutorizacaoConfirmacaoAgendamento = (pNorm: string, ultimaMsgRubi: strin
       rNorm
     );
 
+  if (perguntouAdicionarMais && perguntouConfirmarDireto) {
+    const querAdicionarMais = /\b(incluir|adicionar|mais\s+um|mais\s+uma|outro|outra|tambem|quero\s+mais)\b/.test(
+      pNorm
+    );
+    if (querAdicionarMais) return false;
+    return /\b(sim|pode|pode\s+confirmar|confirmar|confirma|pode\s+marcar|pode\s+fechar|fechado|ok|beleza|perfeito|tudo\s+certo|com\s+certeza|nao|so\s+isso|apenas\s+isso|apenas\s+esse|nada\s+mais)\b/.test(
+      pNorm
+    );
+  }
+
   if (perguntouAdicionarMais) {
     return /\b(pode\s+confirmar|confirmar|confirma|pode\s+marcar|pode\s+fechar|fechado|nao|so\s+isso|apenas\s+isso|apenas\s+esse|nada\s+mais)\b/.test(
       pNorm
@@ -854,41 +858,121 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
     }
   }
 
+  const antecedenciaMinimaHoras = obterAntecedenciaMinimaAgendamentoHoras(loja);
   let livresNoHorarioParaFallback: string[] = [];
+
+  const montarMensagemIndisponibilidade = (paramsMsg: {
+    motivo?: MotivoIndisponibilidadeSlot;
+    mensagemReal?: string;
+    nomeProfissional?: string;
+    alternativos: string[];
+  }): string => {
+    const { motivo, mensagemReal, nomeProfissional, alternativos } = paramsMsg;
+    const dataFmt = formatarDataBrComDiaSemana(dataYmd);
+    const refProf = nomeProfissional ? ` com **${nomeProfissional}**` : '';
+    const sufixoAlt =
+      alternativos.length > 0
+        ? ` Temos horários livres às ${alternativos.join(', ')}. Qual deles você prefere?`
+        : ' Gostaria de tentar outra data ou outro profissional?';
+
+    if (motivo === 'erro_consulta') {
+      return `${mensagemReal || 'Não foi possível consultar a agenda agora devido a uma falha técnica.'} Nada foi gravado — por favor, tente novamente em instantes.`;
+    }
+    if (motivo === 'antecedencia_minima') {
+      return `${mensagemReal || `O horário das **${horaInicio}** não atende à antecedência mínima configurada.`}${sufixoAlt}`;
+    }
+    if (motivo === 'passado') {
+      return `O horário das **${horaInicio}** em ${dataFmt} já passou.${sufixoAlt}`;
+    }
+    if (motivo === 'bloqueio_agenda') {
+      return `${mensagemReal || `O profissional não está disponível${refProf} por um bloqueio ou ausência na agenda.`}${sufixoAlt}`;
+    }
+    if (motivo === 'fora_expediente') {
+      return `${mensagemReal || `O horário das **${horaInicio}** está fora do expediente de atendimento em ${dataFmt}.`}${sufixoAlt}`;
+    }
+    return alternativos.length > 0
+      ? `O horário das **${horaInicio}**${refProf} não está mais livre em ${dataFmt} (acabou de ser ocupado por outro cliente).${sufixoAlt}`
+      : `Não há mais vagas livres${refProf} em ${dataFmt}. Gostaria de tentar outro dia ou outro profissional?`;
+  };
+
   if (profissionalEscolhido) {
-    const slotsProf = await agendamentoService
-      .calcularSlotsDisponiveis(loja.id, servico.id, profissionalEscolhido.id, dataYmd, duracaoMin)
-      .catch(() => []);
-    const slotExato = slotsProf.find((s) => s.hora_inicio === horaInicio && s.disponivel);
-    if (!slotExato) {
-      const livres = slotsProf.filter((s) => s.disponivel).slice(0, 4).map((s) => s.hora_inicio);
+    const validacao = await agendamentoService.validarDisponibilidadeHorarioProfissional({
+      lojaId: loja.id,
+      produtoId: servico.id,
+      profissionalId: profissionalEscolhido.id,
+      dataStr: dataYmd,
+      horaInicio,
+      duracaoMinutos: duracaoMin,
+      antecedenciaMinimaHoras
+    });
+    if (!validacao.disponivel) {
       return {
-        texto:
-          livres.length > 0
-            ? `O horário das **${horaInicio}** com **${profissionalEscolhido.nome_completo}** não está mais livre em ${formatarDataBrComDiaSemana(dataYmd)}. Temos horários livres às ${livres.join(', ')}. Qual deles você prefere?`
-            : `Não há mais vagas livres com **${profissionalEscolhido.nome_completo}** em ${formatarDataBrComDiaSemana(dataYmd)}. Gostaria de tentar outro dia ou outro profissional?`,
+        texto: montarMensagemIndisponibilidade({
+          motivo: validacao.motivo,
+          mensagemReal: validacao.mensagem,
+          nomeProfissional: profissionalEscolhido.nome_completo,
+          alternativos: validacao.horariosAlternativos
+        }),
         produtosSugeridos: [],
       };
     }
   } else {
+    let motivoPrincipal: MotivoIndisponibilidadeSlot | undefined;
+    let mensagemPrincipal: string | undefined;
+    let houveErroConsulta = false;
+    let houveMotivoNaoOcupado = false;
+
+    const prioridadeMotivo: Record<MotivoIndisponibilidadeSlot, number> = {
+      ocupado: 6,
+      antecedencia_minima: 5,
+      passado: 4,
+      bloqueio_agenda: 3,
+      fora_expediente: 2,
+      erro_consulta: 1
+    };
+
     for (const prof of profissionais) {
-      const slotsProf = await agendamentoService
-        .calcularSlotsDisponiveis(loja.id, servico.id, prof.id, dataYmd, duracaoMin)
-        .catch(() => []);
-      if (slotsProf.some((s) => s.hora_inicio === horaInicio && s.disponivel)) {
+      const validacao = await agendamentoService.validarDisponibilidadeHorarioProfissional({
+        lojaId: loja.id,
+        produtoId: servico.id,
+        profissionalId: prof.id,
+        dataStr: dataYmd,
+        horaInicio,
+        duracaoMinutos: duracaoMin,
+        antecedenciaMinimaHoras
+      });
+      if (validacao.disponivel) {
         profissionalEscolhido = prof;
         break;
       }
-      if (livresNoHorarioParaFallback.length === 0) {
-        livresNoHorarioParaFallback = slotsProf.filter((s) => s.disponivel).slice(0, 4).map((s) => s.hora_inicio);
+      if (validacao.motivo === 'erro_consulta') {
+        houveErroConsulta = true;
+      } else if (validacao.motivo && validacao.motivo !== 'ocupado') {
+        houveMotivoNaoOcupado = true;
+      }
+      if (
+        validacao.motivo &&
+        (!motivoPrincipal || prioridadeMotivo[validacao.motivo] > prioridadeMotivo[motivoPrincipal])
+      ) {
+        motivoPrincipal = validacao.motivo;
+        mensagemPrincipal = validacao.mensagem;
+      }
+      if (livresNoHorarioParaFallback.length === 0 && validacao.horariosAlternativos.length > 0) {
+        livresNoHorarioParaFallback = validacao.horariosAlternativos;
       }
     }
+
     if (!profissionalEscolhido) {
+      const motivoFinal: MotivoIndisponibilidadeSlot | undefined =
+        houveErroConsulta && !houveMotivoNaoOcupado && motivoPrincipal !== 'ocupado'
+          ? 'erro_consulta'
+          : motivoPrincipal;
       return {
-        texto:
-          livresNoHorarioParaFallback.length > 0
-            ? `O horário das **${horaInicio}** em ${formatarDataBrComDiaSemana(dataYmd)} acabou de ser ocupado. Ainda temos vagas às ${livresNoHorarioParaFallback.join(', ')}. Qual prefere?`
-            : `Não encontrei vagas disponíveis em ${formatarDataBrComDiaSemana(dataYmd)} para **${servico.nome}**. Gostaria de verificar outra data?`,
+        texto: montarMensagemIndisponibilidade({
+          motivo: motivoFinal,
+          mensagemReal: mensagemPrincipal,
+          alternativos: livresNoHorarioParaFallback
+        }),
         produtosSugeridos: [],
       };
     }
@@ -1615,7 +1699,9 @@ const obterResumoDisponibilidadeServico = async (
         loja.id,
         produto.id,
         Number(produto.duracao_estimada_minutos || 30),
-        2
+        2,
+        undefined,
+        obterAntecedenciaMinimaAgendamentoHoras(loja)
       ),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500))
     ]);
@@ -2428,7 +2514,8 @@ export const responderPerguntaClienteCatalogo = async (
                       srv.id,
                       Number(srv.duracao_estimada_minutos || 30),
                       2,
-                      profs
+                      profs,
+                      obterAntecedenciaMinimaAgendamentoHoras(loja)
                     )
                     .catch(() => null)
                 : null;
@@ -2618,8 +2705,8 @@ TOM E CONDUÇÃO (PADRÃO WHATSAPP):
 - Serviço genérico (ex.: "marcar um corte"): liste apenas os nomes sem preço/duração e pergunte diretamente: "Qual deles você gostaria de marcar?"
 - Serviço escolhido sem dia (ex.: "Corte feminino", "Corte masculino"): NÃO diga "Toque no botão abaixo para Agendar". Pergunte diretamente: "Para qual dia você gostaria de marcar?"
 - Dia informado ou disponibilidade pedida: use APENAS os dados reais de AGENDA REAL / SERVIÇO (ex.: "Para amanhã, quarta-feira, dia 23, temos vagas com Martinha, Netinha e Nira. Você tem preferência por alguma delas e qual horário gostaria?").
-- Horário informado no agendamento (ex.: "Às 9:00."): resuma serviço, dia, profissional (ou "sem preferência") e horário, e ANTES de confirmar pergunte exatamente no estilo WhatsApp: "Deseja agendar mais algum serviço ou incluir algum produto antes de confirmar?"
-- Se o cliente responder que não ("não", "só isso", "pode confirmar") após essa pergunta de adição, peça apenas a confirmação final curta caso falte algum dado — NUNCA responda "Agendamento confirmado com sucesso!" por conta própria antes da gravação real no sistema.
+- Horário informado no agendamento (ex.: "Às 9:00."): resuma serviço, dia, profissional (ou "sem preferência") e horário, e ANTES de confirmar pergunte exatamente no estilo WhatsApp: "Posso confirmar ou deseja agendar mais algum serviço ou incluir algum produto?"
+- Se o cliente confirmar ou responder que não quer mais itens ("sim", "pode confirmar", "não", "só isso") após essa pergunta, peça apenas a confirmação final curta caso falte algum dado — NUNCA responda "Agendamento confirmado com sucesso!" por conta própria antes da gravação real no sistema.
 - NUNCA invente itens, preços, profissionais ou horários fora dos dados acima.
 - Emita [PRODUTOS_RECOMENDADOS: id1, id2] (até ${limiteLista}) SOMENTE quando estiver listando opções para o cliente escolher ou em uma nova busca. NÃO emita essa tag ao perguntar data/profissional/horário, ao perguntar sobre adicionar mais itens ou ao confirmar.
 
