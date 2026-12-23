@@ -71,6 +71,7 @@ interface ChatRubiCatalogoProps {
   ocultarBotaoFlutuante?: boolean;
   onExecutarAcaoCta?: (acao: AcaoCtaRubiCatalogo) => void;
   onRenovarPreReserva?: () => void;
+  onLimparCarrinhoAposPedido?: () => void;
 }
 
 const RUBI_FAB_POS_STORAGE_KEY = 'hubi_rubi_fab_pos_v1';
@@ -308,7 +309,8 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   onFecharExterno,
   ocultarBotaoFlutuante = false,
   onExecutarAcaoCta,
-  onRenovarPreReserva
+  onRenovarPreReserva,
+  onLimparCarrinhoAposPedido
 }) => {
   const { isDark } = useTheme();
   const [aberto, setAberto] = useState<boolean>(false);
@@ -320,6 +322,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   const [produtoModalDetalhe, setProdutoModalDetalhe] = useState<Produto | null>(null);
   const estadoAgendamentoTerceiroRef = useRef<EstadoAgendamentoTerceiro | null>(null);
   const preReservaAtivaRef = useRef<PreReservaAgendamentoAtiva | null>(null);
+  const ultimoClickAddProdutoRef = useRef<{ prodId: string; ts: number }>({ prodId: '', ts: 0 });
   const catalogoSessaoIdRef = useRef<string>(
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
@@ -1197,6 +1200,11 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
         preReservaAtivaRef.current = respostaRubi.preReservaAtiva;
       }
 
+      // Limpa totalmente o carrinho (state + storage + Supabase) após confirmação do pedido no chat
+      if (respostaRubi.pedidoConfirmado && onLimparCarrinhoAposPedido) {
+        onLimparCarrinhoAposPedido();
+      }
+
       // Se novos dados de cadastro foram detectados
       if (respostaRubi.dadosCadastroDetectados) {
         if (respostaRubi.dadosCadastroDetectados.nome) {
@@ -1296,6 +1304,15 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   };
 
   const handleAdicionarProdutoClick = (produto: Produto) => {
+    const agoraMs = Date.now();
+    if (
+      ultimoClickAddProdutoRef.current.prodId === produto.id &&
+      agoraMs - ultimoClickAddProdutoRef.current.ts < 400
+    ) {
+      return;
+    }
+    ultimoClickAddProdutoRef.current = { prodId: produto.id, ts: agoraMs };
+
     const ehServico = String(produto.tipo_item || '').toLowerCase() === 'servico';
     if (produto.tem_variacoes && produto.variacoes && produto.variacoes.length > 0) {
       if (onAbrirModalVariacao) {

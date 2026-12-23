@@ -214,6 +214,22 @@ export function normalizarTelefoneWhatsappBrasilValido(raw?: string | null): str
   return '';
 }
 
+function telefonesWhatsappBrasilEquivalentes(foneA: string, foneB: string): boolean {
+  if (!foneA || !foneB) return false;
+  if (foneA === foneB) return true;
+  if (foneA.startsWith('55') && foneB.startsWith('55') && foneA.slice(2, 4) === foneB.slice(2, 4)) {
+    const restA = foneA.slice(4);
+    const restB = foneB.slice(4);
+    if (restA.length === 9 && restB.length === 8 && restA.startsWith('9') && restA.slice(1) === restB) {
+      return true;
+    }
+    if (restB.length === 9 && restA.length === 8 && restB.startsWith('9') && restB.slice(1) === restA) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export interface DetalheConflitoHorarioCliente {
   origem: 'carrinho' | 'banco';
   servicoNome: string;
@@ -4978,7 +4994,7 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
           ignorarAgendamentoId,
           antecedenciaMinimaHoras
         );
-        return slots.filter((s) => s.disponivel).slice(0, 4).map((s) => s.hora_inicio);
+        return slots.filter((s) => s.disponivel).map((s) => s.hora_inicio);
       } catch {
         return [];
       }
@@ -5680,7 +5696,7 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
         const foneRow = normalizarTelefoneWhatsappBrasilValido(
           typeof r.cliente_whatsapp === 'string' ? r.cliente_whatsapp : ''
         );
-        const mesmoWhatsapp = Boolean(foneNorm && foneRow && foneRow === foneNorm);
+        const mesmoWhatsapp = Boolean(foneNorm && foneRow && telefonesWhatsappBrasilEquivalentes(foneNorm, foneRow));
         return mesmoClienteId || mesmoWhatsapp;
       });
 
@@ -5744,6 +5760,17 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
             conflito: true,
             tipo: 'servico_duplicado_dia',
             permiteConfirmacaoSimultanea: false,
+            detalhe: {
+              origem: 'banco',
+              servicoNome: servicoExistente,
+              profissionalId: ag.profissional_id || null,
+              profissionalNome: profExistente,
+              dataAgendamento,
+              horaInicio: exIniStr,
+              horaFim: exFimStr,
+              mesmoProduto: true,
+              mesmoProfissional: Boolean(profissionalId && ag.profissional_id && ag.profissional_id === profissionalId),
+            },
             mensagem: `Você já tem ${servicoExistente} agendado com ${profExistente} no dia ${dataFmt} às ${exIniStr}.`
           };
         }
@@ -5870,7 +5897,7 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
         dataFormatada: formatarDataPtBr(dataYmd),
         diaSemanaLabel: nomesDiasSemana[diaSemana] || '',
         primeiroHorario: horariosOrdenados[0],
-        horariosExemplo: horariosOrdenados.slice(0, 4),
+        horariosExemplo: horariosOrdenados,
       };
     };
 

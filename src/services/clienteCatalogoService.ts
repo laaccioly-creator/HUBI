@@ -49,6 +49,27 @@ export interface DadosCadastroEndereco {
   longitude?: number;
 }
 
+const filaCarrinhoPorChave = new Map<string, Promise<void>>();
+
+const enfileirarOperacaoCarrinho = (
+  lojaId: string,
+  clienteId: string,
+  operacao: () => Promise<void>
+): Promise<void> => {
+  const chave = `${lojaId}::${clienteId}`;
+  const anterior = filaCarrinhoPorChave.get(chave) || Promise.resolve();
+  const proxima = anterior
+    .catch(() => undefined)
+    .then(operacao)
+    .finally(() => {
+      if (filaCarrinhoPorChave.get(chave) === proxima) {
+        filaCarrinhoPorChave.delete(chave);
+      }
+    });
+  filaCarrinhoPorChave.set(chave, proxima);
+  return proxima;
+};
+
 export const ClienteCatalogoService = {
   /**
    * Verifica se já existe cliente cadastrado na loja para o telefone informado
@@ -537,53 +558,72 @@ export const ClienteCatalogoService = {
     clienteId: string,
     itens: { produto_id: string; variacao_id?: string | null; quantidade: number }[]
   ): Promise<void> {
-    try {
-      if (!lojaId || !clienteId) return;
-
-      // 1. Remove os itens existentes do cliente nesta loja
-      await supabase
-        .from('cliente_carrinho_itens')
-        .delete()
-        .eq('loja_id', lojaId)
-        .eq('cliente_id', clienteId);
-
-      // 2. Se houver itens a salvar, insere os novos
-      if (itens && itens.length > 0) {
-        const registros = itens.map((item) => ({
-          loja_id: lojaId,
-          cliente_id: clienteId,
-          produto_id: item.produto_id,
-          variacao_id: item.variacao_id || null,
-          quantidade: item.quantidade,
-          atualizado_em: new Date().toISOString()
-        }));
-
-        const { error: insertError } = await supabase
-          .from('cliente_carrinho_itens')
-          .insert(registros);
-
-        if (insertError) {
-          console.warn('Erro ao inserir itens no carrinho relacional:', insertError);
+    if (!lojaId || !clienteId) return;
+    return enfileirarOperacaoCarrinho(lojaId, clienteId, async () => {
+      try {
+        // Deduplica por (produto_id, variacao_id) mantendo a última quantidade informada
+        const mapaUnico = new Map<string, { produto_id: string; variacao_id: string | null; quantidade: number }>();
+        for (const item of itens || []) {
+          if (!item?.produto_id) continue;
+          const varId = item.variacao_id || null;
+          const qtd = Number(item.quantidade || 0);
+          if (qtd <= 0) continue;
+          mapaUnico.set(`${item.produto_id}::${varId || ''}`, {
+            produto_id: item.produto_id,
+            variacao_id: varId,
+            quantidade: Number(qtd.toFixed(3))
+          });
         }
+        const itensUnicos = Array.from(mapaUnico.values());
+
+        // 1. Remove os itens existentes do cliente nesta loja
+        await supabase
+          .from('cliente_carrinho_itens')
+          .delete()
+          .eq('loja_id', lojaId)
+          .eq('cliente_id', clienteId);
+
+        // 2. Se houver itens a salvar, insere os novos (sem duplicidade)
+        if (itensUnicos.length > 0) {
+          const agora = new Date().toISOString();
+          const registros = itensUnicos.map((item) => ({
+            loja_id: lojaId,
+            cliente_id: clienteId,
+            produto_id: item.produto_id,
+            variacao_id: item.variacao_id,
+            quantidade: item.quantidade,
+            atualizado_em: agora
+          }));
+
+          const { error: insertError } = await supabase
+            .from('cliente_carrinho_itens')
+            .insert(registros);
+
+          if (insertError) {
+            console.warn('Erro ao inserir itens no carrinho relacional:', insertError);
+          }
+        }
+      } catch (err) {
+        console.warn('Erro ao salvar carrinho relacional no Supabase:', err);
       }
-    } catch (err) {
-      console.warn('Erro ao salvar carrinho relacional no Supabase:', err);
-    }
+    });
   },
 
   /**
    * Carrinho Relacional: Esvazia o carrinho do cliente (botão Limpar ou pedido concluído)
    */
   async limparCarrinho(lojaId: string, clienteId: string): Promise<void> {
-    try {
-      if (!lojaId || !clienteId) return;
-      await supabase
-        .from('cliente_carrinho_itens')
-        .delete()
-        .eq('loja_id', lojaId)
-        .eq('cliente_id', clienteId);
-    } catch (err) {
-      console.warn('Erro ao limpar carrinho relacional no Supabase:', err);
-    }
+    if (!lojaId || !clienteId) return;
+    return enfileirarOperacaoCarrinho(lojaId, clienteId, async () => {
+      try {
+        await supabase
+          .from('cliente_carrinho_itens')
+          .delete()
+          .eq('loja_id', lojaId)
+          .eq('cliente_id', clienteId);
+      } catch (err) {
+        console.warn('Erro ao limpar carrinho relacional no Supabase:', err);
+      }
+    });
   }
 };

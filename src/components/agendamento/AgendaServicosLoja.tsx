@@ -804,7 +804,9 @@ export const AgendaServicosLoja: React.FC = () => {
     requerAcaoGerencia?: boolean,
     aguardandoPagamento?: boolean,
     atrasado?: boolean,
-    expiraEm?: string | null
+    expiraEm?: string | null,
+    catalogoSessaoId?: string | null,
+    whatsappSessaoId?: string | null
   ) => {
     if (status === 'pre_agendado') {
       let ateHora = '';
@@ -818,6 +820,16 @@ export const AgendaServicosLoja: React.FC = () => {
           ateHora = '';
         }
       }
+      const rotuloOrigem = catalogoSessaoId
+        ? ' (Catálogo Online)'
+        : whatsappSessaoId
+          ? ' (WhatsApp)'
+          : '';
+      const tituloOrigem = catalogoSessaoId
+        ? 'Pré-agendamento temporário aguardando confirmação do cliente no Catálogo Online (validade 5 min)'
+        : whatsappSessaoId
+          ? 'Pré-agendamento temporário aguardando confirmação do cliente no WhatsApp (validade 5 min)'
+          : 'Pré-agendamento temporário aguardando confirmação do cliente (validade 5 min)';
       return (
         <span
           className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
@@ -825,10 +837,10 @@ export const AgendaServicosLoja: React.FC = () => {
               ? 'bg-amber-500/15 text-amber-300 border-amber-500/30'
               : 'bg-amber-50 text-amber-900 border-amber-200'
           }`}
-          title="Pré-agendamento temporário aguardando confirmação do cliente no WhatsApp (validade 5 min)"
+          title={tituloOrigem}
         >
           <Clock className="w-3 h-3 shrink-0" />
-          Pré-agendado (WhatsApp){ateHora}
+          Pré-agendado{rotuloOrigem}{ateHora}
         </span>
       );
     }
@@ -1539,7 +1551,7 @@ export const AgendaServicosLoja: React.FC = () => {
             <option value="atrasado">Atrasados / Não realizados</option>
             <option value="aguardando_alocacao_gerencia">Pendentes</option>
             <option value="agendado">Aguardando Confirmação</option>
-            <option value="pre_agendado">Pré-agendado (WhatsApp)</option>
+            <option value="pre_agendado">Pré-agendado</option>
             <option value="confirmado">Confirmados</option>
             <option value="em_atendimento">Em Atendimento</option>
             <option value="concluido">Concluídos</option>
@@ -1909,7 +1921,9 @@ export const AgendaServicosLoja: React.FC = () => {
                         item.requer_acao_gerencia,
                         pagamentoPendenteNoPedido(item),
                         atrasado,
-                        item.expira_em
+                        item.expira_em,
+                        item.catalogo_sessao_id,
+                        item.whatsapp_sessao_id
                       )}
                       {atrasado && pedidoPago && (
                         <span

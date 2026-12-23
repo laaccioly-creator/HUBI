@@ -337,6 +337,8 @@ export const CatalogoPublico: React.FC = () => {
 
   // Flag de controle para evitar sobrescrita antes do primeiro carregamento remoto
   const carrinhoRemotoCarregadoRef = React.useRef<boolean>(false);
+  const itensAdicionadosAntesSyncRef = React.useRef<boolean>(false);
+  const salvarCarrinhoTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null);
 
   // Sincronizar carrinho com sessionStorage para preservar estado contra recarregamentos
   useEffect(() => {
@@ -1419,35 +1421,35 @@ export const CatalogoPublico: React.FC = () => {
 
         if (itensSalvos && itensSalvos.length > 0) {
           const itensReconstruidos: ItemCarrinhoPublico[] = [];
+          const chavesRemotas = new Set<string>();
           for (const itemDb of itensSalvos) {
             const prod = produtos.find((p) => p.id === itemDb.produto_id);
-            if (prod) {
-              const variacao = itemDb.variacao_id ? prod.variacoes?.find((v) => v.id === itemDb.variacao_id) || null : null;
-              itensReconstruidos.push({
-                id: itemDb.variacao_id ? `${prod.id}-${itemDb.variacao_id}` : prod.id,
-                produto: prod,
-                variacao,
-                quantidade: Number(itemDb.quantidade) || 1
-              });
-            }
-          }
-
-          if (itensReconstruidos.length > 0) {
-            setCarrinho((prev) => {
-              const itensSessionAgora = lerCarrinhoSessionStorageSincrono(slugEfetivo, clienteSelecionado.id);
-              const locaisCombinados = [
-                ...prev,
-                ...itensSessionAgora,
-                ...itensSessionAntesFetch
-              ];
-              return mesclarCarrinhoSemDuplicidade(itensReconstruidos, locaisCombinados);
+            if (!prod) continue;
+            const chaveDb = `${prod.id}::${itemDb.variacao_id || ''}`;
+            if (chavesRemotas.has(chaveDb)) continue;
+            chavesRemotas.add(chaveDb);
+            const variacao = itemDb.variacao_id ? prod.variacoes?.find((v) => v.id === itemDb.variacao_id) || null : null;
+            itensReconstruidos.push({
+              id: itemDb.variacao_id ? `${prod.id}-${itemDb.variacao_id}` : prod.id,
+              produto: prod,
+              variacao,
+              quantidade: Number(itemDb.quantidade) || 1
             });
           }
-        } else {
+
+          // Fonte única de verdade para cliente logado: substitui pelo estado do banco (sem somar sessionStorage)
+          if (itensReconstruidos.length > 0) {
+            setCarrinho((prev) => {
+              const agendadosEmMemoria = prev.filter((it) => itemCarrinhoPossuiAgendamento(it));
+              return mesclarCarrinhoSemDuplicidade(itensReconstruidos, agendadosEmMemoria);
+            });
+          }
+        } else if (itensAdicionadosAntesSyncRef.current) {
+          // Usuário adicionou item ativamente nesta sessão antes da resposta remota terminar
           const itensSessionAgora = lerCarrinhoSessionStorageSincrono(slugEfetivo, clienteSelecionado.id);
           const locaisSemDup = mesclarCarrinhoSemDuplicidade([], [...itensSessionAgora, ...itensSessionAntesFetch]);
           if (locaisSemDup.length > 0) {
-            setCarrinho((prev) => mesclarCarrinhoSemDuplicidade([], [...prev, ...locaisSemDup]));
+            setCarrinho(locaisSemDup);
             const itensFormatados = locaisSemDup.map((item) => ({
               produto_id: item.produto.id,
               variacao_id: item.variacao?.id || null,
@@ -1455,6 +1457,17 @@ export const CatalogoPublico: React.FC = () => {
             }));
             await ClienteCatalogoService.salvarCarrinho(loja.id, clienteSelecionado.id, itensFormatados);
           }
+        } else {
+          // Banco está vazio e nenhum item foi adicionado nesta sessão: limpa storage antigo para não ressuscitar pedidos concluídos
+          try {
+            sessionStorage.removeItem(`hubi_carrinho_catalogo_${slugEfetivo}`);
+            sessionStorage.removeItem(`hubi_carrinho_catalogo_${slugEfetivo}_${clienteSelecionado.id}`);
+            sessionStorage.removeItem(`hubi_carrinho_catalogo_${slugEfetivo}_visitante`);
+            localStorage.removeItem(`hubi_carrinho_catalogo_${slugEfetivo}`);
+            localStorage.removeItem(`hubi_carrinho_catalogo_${slugEfetivo}_${clienteSelecionado.id}`);
+            localStorage.removeItem(`hubi_carrinho_catalogo_${slugEfetivo}_visitante`);
+          } catch {}
+          setCarrinho([]);
         }
       } catch (err) {
         console.warn('Erro ao carregar carrinho relacional:', err);
@@ -1473,7 +1486,13 @@ export const CatalogoPublico: React.FC = () => {
     if (!loja?.id || !clienteSelecionado?.id) return;
     if (!carrinhoRemotoCarregadoRef.current) return;
 
-    const timer = setTimeout(() => {
+    if (salvarCarrinhoTimerRef.current) {
+      clearTimeout(salvarCarrinhoTimerRef.current);
+      salvarCarrinhoTimerRef.current = null;
+    }
+
+    salvarCarrinhoTimerRef.current = setTimeout(() => {
+      salvarCarrinhoTimerRef.current = null;
       const itensFormatados = carrinho.map((item) => ({
         produto_id: item.produto.id,
         variacao_id: item.variacao?.id || null,
@@ -1482,7 +1501,12 @@ export const CatalogoPublico: React.FC = () => {
       ClienteCatalogoService.salvarCarrinho(loja.id, clienteSelecionado.id, itensFormatados);
     }, 500);
 
-    return () => clearTimeout(timer);
+    return () => {
+      if (salvarCarrinhoTimerRef.current) {
+        clearTimeout(salvarCarrinhoTimerRef.current);
+        salvarCarrinhoTimerRef.current = null;
+      }
+    };
   }, [carrinho, loja?.id, clienteSelecionado?.id]);
 
   // Garante disparo imediato de onboarding se o visitante abrir o catálogo anônimo (dispensa se houver deep link de pagamento de pedido)
@@ -2403,6 +2427,10 @@ export const CatalogoPublico: React.FC = () => {
       ? `${produto.id}-agendamento-${agendamento.data_agendamento}-${agendamento.hora_inicio}`
       : (variacao ? `${produto.id}-${variacao.id}` : `${produto.id}`);
     
+    if (!carrinhoRemotoCarregadoRef.current) {
+      itensAdicionadosAntesSyncRef.current = true;
+    }
+
     setCarrinho(prev => {
       const idx = prev.findIndex(i => i.id === key);
       if (idx >= 0) {
@@ -2457,6 +2485,10 @@ export const CatalogoPublico: React.FC = () => {
       audioService.playRemoveSound();
       return;
     }
+    if (!carrinhoRemotoCarregadoRef.current) {
+      itensAdicionadosAntesSyncRef.current = true;
+    }
+
     setCarrinho(prev => {
       const cp = [...prev];
       cp[index] = {
@@ -2465,6 +2497,36 @@ export const CatalogoPublico: React.FC = () => {
       };
       return cp;
     });
+  };
+
+  const limparCarrinhoTotalAposPedido = () => {
+    if (salvarCarrinhoTimerRef.current) {
+      clearTimeout(salvarCarrinhoTimerRef.current);
+      salvarCarrinhoTimerRef.current = null;
+    }
+    itensAdicionadosAntesSyncRef.current = false;
+    setCarrinho([]);
+    setPedidoEntrega(null);
+    setFormaEntregaEscolhida(null);
+    setCupomAplicado(null);
+    setDescontoCupom(0);
+    setFreteGratisCupom(false);
+    setCodigoCupomInput('');
+    setMensagemCupom(null);
+    try {
+      const slugKey = slug || window.location.pathname.replace(/\/+$/, '').split('/').pop() || 'default';
+      sessionStorage.removeItem(`hubi_carrinho_catalogo_${slugKey}`);
+      localStorage.removeItem(`hubi_carrinho_catalogo_${slugKey}`);
+      if (clienteSelecionado?.id) {
+        sessionStorage.removeItem(`hubi_carrinho_catalogo_${slugKey}_${clienteSelecionado.id}`);
+        localStorage.removeItem(`hubi_carrinho_catalogo_${slugKey}_${clienteSelecionado.id}`);
+      }
+      sessionStorage.removeItem(`hubi_carrinho_catalogo_${slugKey}_visitante`);
+      localStorage.removeItem(`hubi_carrinho_catalogo_${slugKey}_visitante`);
+    } catch {}
+    if (loja?.id && clienteSelecionado?.id) {
+      void ClienteCatalogoService.limparCarrinho(loja.id, clienteSelecionado.id);
+    }
   };
 
   const handleLimparCarrinho = () => {
@@ -6492,6 +6554,7 @@ Fico no aguardo da confirmação! ✨`;
           onFecharExterno={() => setRubiAbertaExterna(false)}
           ocultarBotaoFlutuante={Boolean(produtoDetalhesModal || servicoParaAgendamento)}
           onExecutarAcaoCta={handleAcaoCtaRubi}
+          onLimparCarrinhoAposPedido={limparCarrinhoTotalAposPedido}
         />
       )}
 

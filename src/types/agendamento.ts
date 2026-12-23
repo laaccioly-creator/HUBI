@@ -202,6 +202,7 @@ export interface AgendamentoServico {
   observacoes?: string | null;
   expira_em?: string | null;
   whatsapp_sessao_id?: string | null;
+  catalogo_sessao_id?: string | null;
   criado_por_usuario_id?: string | null;
   criado_em?: string;
   atualizado_em?: string;

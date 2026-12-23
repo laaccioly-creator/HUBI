@@ -126,6 +126,7 @@ export interface RespostaRubiCatalogo {
   };
   estadoAgendamentoTerceiro?: EstadoAgendamentoTerceiro | null;
   preReservaAtiva?: PreReservaAgendamentoAtiva | null;
+  pedidoConfirmado?: boolean;
 }
 
 export const normalizarTexto = (str: string): string => {
@@ -1153,6 +1154,114 @@ const formatarListaHorariosNatural = (horarios: string[]): string => {
   return `${limpos.slice(0, -1).join(', ')} e ${limpos[limpos.length - 1]}`;
 };
 
+const horaParaMinutosSimples = (hhmm: string): number | null => {
+  const m = String(hhmm || '').trim().match(/^(\d{1,2}):(\d{2})/);
+  if (!m) return null;
+  const hh = Number(m[1]);
+  const mm = Number(m[2]);
+  if (Number.isNaN(hh) || Number.isNaN(mm) || hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+};
+
+const formatarFaixasContinuas = (horarios: string[], passoMin: number): string => {
+  const itens = horarios
+    .map((h) => ({ label: h.slice(0, 5), min: horaParaMinutosSimples(h) }))
+    .filter((x): x is { label: string; min: number } => x.min !== null);
+
+  if (itens.length === 0) return '';
+  if (itens.length === 1) return `às ${itens[0].label}`;
+
+  const grupos: Array<Array<{ label: string; min: number }>> = [];
+  for (const item of itens) {
+    const ultimoGrupo = grupos[grupos.length - 1];
+    if (!ultimoGrupo) {
+      grupos.push([item]);
+      continue;
+    }
+    const anterior = ultimoGrupo[ultimoGrupo.length - 1];
+    if (passoMin > 0 && item.min - anterior.min === passoMin) {
+      ultimoGrupo.push(item);
+    } else {
+      grupos.push([item]);
+    }
+  }
+
+  const partes: string[] = [];
+  let soltosBuffer: string[] = [];
+
+  const descarregarSoltos = () => {
+    if (soltosBuffer.length === 0) return;
+    partes.push(`às ${formatarListaHorariosNatural(soltosBuffer)}`);
+    soltosBuffer = [];
+  };
+
+  for (const g of grupos) {
+    if (g.length >= 3) {
+      descarregarSoltos();
+      partes.push(`das ${g[0].label} às ${g[g.length - 1].label}`);
+    } else {
+      for (const s of g) soltosBuffer.push(s.label);
+    }
+  }
+  descarregarSoltos();
+
+  if (partes.length === 1) return partes[0];
+  if (partes.length === 2) {
+    const separador = partes[0].includes(' e ') ? ', e ' : ' e ';
+    return `${partes[0]}${separador}${partes[1]}`;
+  }
+  return `${partes.slice(0, -1).join(', ')}, e ${partes[partes.length - 1]}`;
+};
+
+const formatarHorariosPorTurnoNatural = (horarios: string[]): string => {
+  const unicosOrdenados = Array.from(
+    new Set(
+      horarios
+        .map((h) => String(h || '').trim().slice(0, 5))
+        .filter((h) => horaParaMinutosSimples(h) !== null)
+    )
+  ).sort((a, b) => (horaParaMinutosSimples(a) ?? 0) - (horaParaMinutosSimples(b) ?? 0));
+
+  if (unicosOrdenados.length === 0) return '';
+  if (unicosOrdenados.length <= 2) {
+    return `às ${formatarListaHorariosNatural(unicosOrdenados)}`;
+  }
+
+  let passoMin = Infinity;
+  for (let i = 1; i < unicosOrdenados.length; i++) {
+    const diff =
+      (horaParaMinutosSimples(unicosOrdenados[i]) ?? 0) -
+      (horaParaMinutosSimples(unicosOrdenados[i - 1]) ?? 0);
+    if (diff > 0 && diff < passoMin) {
+      passoMin = diff;
+    }
+  }
+  if (!Number.isFinite(passoMin)) passoMin = 60;
+
+  const manha: string[] = [];
+  const tarde: string[] = [];
+  const noite: string[] = [];
+
+  for (const h of unicosOrdenados) {
+    const min = horaParaMinutosSimples(h)!;
+    if (min < 12 * 60) manha.push(h);
+    else if (min < 18 * 60) tarde.push(h);
+    else noite.push(h);
+  }
+
+  const segmentos: string[] = [];
+  if (manha.length > 0) segmentos.push(`de manhã ${formatarFaixasContinuas(manha, passoMin)}`);
+  if (tarde.length > 0) segmentos.push(`à tarde ${formatarFaixasContinuas(tarde, passoMin)}`);
+  if (noite.length > 0) segmentos.push(`à noite ${formatarFaixasContinuas(noite, passoMin)}`);
+
+  if (segmentos.length === 1) return segmentos[0];
+  if (segmentos.length === 2) {
+    const separador = segmentos[0].includes(' e ') ? ', e ' : ' e ';
+    return `${segmentos[0]}${separador}${segmentos[1]}`;
+  }
+  return `${segmentos.slice(0, -1).join(', ')}, e ${segmentos[segmentos.length - 1]}`;
+};
+
 const somarMinutosHora = (hhmm: string, minutos: number): string => {
   const [hh, mm] = hhmm.split(':').map(Number);
   const total = ((hh || 0) * 60) + (mm || 0) + Math.max(5, Math.round(minutos || 30));
@@ -1316,6 +1425,61 @@ const tentarPreReservarHorarioCatalogo = async (params: {
       ? preReservaAtiva.agendamentoId
       : undefined;
 
+  const terceiroResolvido =
+    contexto.estadoAgendamentoTerceiro?.etapa === 'resolvido'
+      ? contexto.estadoAgendamentoTerceiro.terceiroSelecionado
+      : null;
+  const clienteNome =
+    terceiroResolvido?.clienteNome?.trim() ||
+    (nomeClienteAtual || clienteAtual?.nome || 'Cliente').trim() ||
+    'Cliente';
+  const clienteWhatsapp = terceiroResolvido
+    ? (terceiroResolvido.clienteWhatsapp || '').trim()
+    : (clienteAtual?.whatsapp || clienteAtual?.telefone || '').trim();
+  const ehUuidValido = (v?: string | null): v is string =>
+    Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
+  const clienteId = terceiroResolvido
+    ? (ehUuidValido(terceiroResolvido.clienteId) ? terceiroResolvido.clienteId : null)
+    : (ehUuidValido(clienteAtual?.id) ? clienteAtual!.id : null);
+
+  // Evita criar uma segunda pré-reserva silenciosa quando o cliente já tem o mesmo serviço ativo no dia
+  if (clienteId || clienteWhatsapp) {
+    const horaRefConflito = candidatosHora[0] || horaInformada;
+    const conflitoCliente = await agendamentoService.validarConflitosAgendaCliente({
+      lojaId: loja.id,
+      produtoId: servico.id,
+      profissionalId: profissionalPreferido?.id || null,
+      dataAgendamento: dataYmd,
+      horaInicio: horaRefConflito,
+      horaFim: somarMinutosHora(horaRefConflito, duracaoMin),
+      clienteId,
+      clienteWhatsapp,
+      ignorarAgendamentoId: ignorarProprioId
+    });
+
+    if (conflitoCliente.conflito && conflitoCliente.detalhe?.mesmoProduto) {
+      const dataRelativaDup = formatarDataRelativaCurta(dataYmd);
+      const dataAgendamentoTexto =
+        dataRelativaDup === 'hoje' || dataRelativaDup === 'amanhã'
+          ? `para ${dataRelativaDup}`
+          : dataRelativaDup;
+      const horaExistente = conflitoCliente.detalhe.horaInicio;
+      const horaSolicitadaFmt = String(horaInformada || horaRefConflito).trim().slice(0, 5);
+      const profExistente = conflitoCliente.detalhe.profissionalNome;
+      const refProfExistente =
+        profExistente && profExistente !== 'um profissional' ? ` com **${profExistente}**` : '';
+      const perguntaAcao =
+        horaExistente === horaSolicitadaFmt
+          ? 'Deseja manter esse horário, remarcar para outro horário ou agendar para outra pessoa?'
+          : `Deseja manter o horário das **${horaExistente}**, remarcar para às **${horaSolicitadaFmt}** ou agendar para outra pessoa?`;
+
+      return {
+        ok: false,
+        texto: `Notei que você já tem **${servico.nome}** agendado ${dataAgendamentoTexto} às **${horaExistente}**${refProfExistente}. ${perguntaAcao}`
+      };
+    }
+  }
+
   let horaEscolhida: string | null = null;
   let profEscolhido: UsuarioLoja | null = null;
   let ultimoMotivo: MotivoIndisponibilidadeSlot | undefined;
@@ -1354,7 +1518,7 @@ const tentarPreReservarHorarioCatalogo = async (params: {
     const dataFmt = formatarDataBrComDiaSemana(dataYmd);
     const sufixoAlt =
       alternativos.length > 0
-        ? ` Temos horários livres às ${alternativos.join(', ')}. Qual deles você prefere?`
+        ? ` Temos horários livres ${formatarHorariosPorTurnoNatural(alternativos)}. Qual deles você prefere?`
         : ' Gostaria de tentar outra data ou outro profissional?';
     if (ultimoMotivo === 'antecedencia_minima' || ultimoMotivo === 'bloqueio_agenda' || ultimoMotivo === 'fora_expediente' || ultimoMotivo === 'erro_consulta') {
       return {
@@ -1369,22 +1533,6 @@ const tentarPreReservarHorarioCatalogo = async (params: {
   }
 
   const horaFim = somarMinutosHora(horaEscolhida, duracaoMin);
-  const terceiroResolvido =
-    contexto.estadoAgendamentoTerceiro?.etapa === 'resolvido'
-      ? contexto.estadoAgendamentoTerceiro.terceiroSelecionado
-      : null;
-  const clienteNome =
-    terceiroResolvido?.clienteNome?.trim() ||
-    (nomeClienteAtual || clienteAtual?.nome || 'Cliente').trim() ||
-    'Cliente';
-  const clienteWhatsapp = terceiroResolvido
-    ? (terceiroResolvido.clienteWhatsapp || '').trim()
-    : (clienteAtual?.whatsapp || clienteAtual?.telefone || '').trim();
-  const ehUuidValido = (v?: string | null): v is string =>
-    Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
-  const clienteId = terceiroResolvido
-    ? (ehUuidValido(terceiroResolvido.clienteId) ? terceiroResolvido.clienteId : null)
-    : (ehUuidValido(clienteAtual?.id) ? clienteAtual!.id : null);
 
   let novaPreReserva: PreReservaAgendamentoAtiva | null = null;
 
@@ -1407,7 +1555,7 @@ const tentarPreReservarHorarioCatalogo = async (params: {
       const dataFmt = formatarDataBrComDiaSemana(dataYmd);
       const sufixoAlt =
         alternativos.length > 0
-          ? ` Temos horários livres às ${alternativos.join(', ')}. Qual deles você prefere?`
+          ? ` Temos horários livres ${formatarHorariosPorTurnoNatural(alternativos)}. Qual deles você prefere?`
           : ' Gostaria de escolher outro horário?';
 
       if (resPre.motivo === 'ocupado') {
@@ -1823,7 +1971,7 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
     const refProf = nomeProfissional ? ` com **${nomeProfissional}**` : '';
     const sufixoAlt =
       alternativos.length > 0
-        ? ` Temos horários livres às ${alternativos.join(', ')}. Qual deles você prefere?`
+        ? ` Temos horários livres ${formatarHorariosPorTurnoNatural(alternativos)}. Qual deles você prefere?`
         : ' Gostaria de tentar outra data ou outro profissional?';
 
     if (motivo === 'erro_consulta') {
@@ -1988,20 +2136,23 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
   const tipoOperacao = servico.local_prestacao_servico === 'externo' ? 'entrega' : 'retirada';
 
   try {
-    // Incluir produtos da sacola/carrinho no mesmo pedido do agendamento (sem duplicar o próprio serviço)
-    const itensAdicionaisCarrinho = (contexto.resumoCarrinho?.itens || [])
-      .map((item) => {
-        const prodMatch = item.produtoId
-          ? produtos.find((p) => p.id === item.produtoId)
-          : produtos.find((p) => normalizarTexto(p.nome) === normalizarTexto(item.nome));
-        if (!prodMatch || prodMatch.id === servico.id) return null;
-        return {
-          produto: prodMatch,
-          variacaoId: item.variacaoId || null,
-          quantidade: Math.max(1, Number(item.quantidade || 1)),
-        };
-      })
-      .filter((x): x is { produto: Produto; variacaoId: string | null; quantidade: number } => Boolean(x));
+    // Incluir produtos da sacola/carrinho no mesmo pedido do agendamento (sem duplicar o próprio serviço nem o mesmo produto_id/variacao_id)
+    const mapaItensAdicionais = new Map<string, { produto: Produto; variacaoId: string | null; quantidade: number }>();
+    for (const item of contexto.resumoCarrinho?.itens || []) {
+      const prodMatch = item.produtoId
+        ? produtos.find((p) => p.id === item.produtoId)
+        : produtos.find((p) => normalizarTexto(p.nome) === normalizarTexto(item.nome));
+      if (!prodMatch || prodMatch.id === servico.id) continue;
+      const variacaoId = item.variacaoId || null;
+      const chaveItem = `${prodMatch.id}::${variacaoId || ''}`;
+      if (mapaItensAdicionais.has(chaveItem)) continue;
+      mapaItensAdicionais.set(chaveItem, {
+        produto: prodMatch,
+        variacaoId,
+        quantidade: Math.max(1, Number(item.quantidade || 1)),
+      });
+    }
+    const itensAdicionaisCarrinho = Array.from(mapaItensAdicionais.values());
 
     const produtoIdsPedido = [servico.id, ...itensAdicionaisCarrinho.map((i) => i.produto.id)];
     const variacaoIdsPedido: Array<string | null> = [null, ...itensAdicionaisCarrinho.map((i) => i.variacaoId)];
@@ -2262,6 +2413,7 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
       produtosSugeridos: [],
       estadoAgendamentoTerceiro: null,
       preReservaAtiva: null,
+      pedidoConfirmado: true,
     };
   } catch (err) {
     console.error('[RubiCatalogo] Exceção ao gravar pedido/agendamento no catálogo:', err);
@@ -2816,10 +2968,10 @@ const obterResumoDisponibilidadeServico = async (
         disp.horariosExemplo && disp.horariosExemplo.length > 0
           ? disp.horariosExemplo
           : [disp.primeiroHorario];
-      const horariosTexto = formatarListaHorariosNatural(listaHorarios);
+      const horariosTexto = formatarHorariosPorTurnoNatural(listaHorarios);
       return {
         textoLocal,
-        textoDisponibilidade: `Para hoje, horários livres: ${horariosTexto}${sufixoProfs}.`,
+        textoDisponibilidade: `Para hoje, horários livres${sufixoProfs}: ${horariosTexto}.`,
       };
     }
 
@@ -2832,10 +2984,10 @@ const obterResumoDisponibilidadeServico = async (
         disp.horariosExemplo && disp.horariosExemplo.length > 0
           ? disp.horariosExemplo
           : [disp.primeiroHorario];
-      const horariosTexto = formatarListaHorariosNatural(listaHorarios);
+      const horariosTexto = formatarHorariosPorTurnoNatural(listaHorarios);
       return {
         textoLocal,
-        textoDisponibilidade: `Próxima vaga ${dataRelProx}${sufixoProfs}, horários livres: ${horariosTexto}.`,
+        textoDisponibilidade: `Próxima vaga ${dataRelProx}${sufixoProfs}: ${horariosTexto}.`,
       };
     }
   } catch {
@@ -4161,7 +4313,7 @@ export const responderPerguntaClienteCatalogo = async (
                 : disp?.primeiroHorario
                   ? [disp.primeiroHorario]
                   : [];
-            const horariosDispTxt = formatarListaHorariosNatural(listaHorariosDisp);
+            const horariosDispTxt = formatarHorariosPorTurnoNatural(listaHorariosDisp);
             const profsDispTxt =
               nomesProfs.length > 0 ? formatarListaEmProsaNatural(nomesProfs) : 'equipe da loja';
             const ymdDisp = disp?.dataFormatada ? converterDataBrParaYmd(disp.dataFormatada) : null;
@@ -4170,9 +4322,9 @@ export const responderPerguntaClienteCatalogo = async (
               : disp?.diaSemanaLabel || '';
             const resumoDisp =
               disp?.disponivelHoje && horariosDispTxt
-                ? `Para hoje, horários livres: ${horariosDispTxt} com ${profsDispTxt}`
+                ? `Para hoje, horários livres com ${profsDispTxt}: ${horariosDispTxt}`
                 : horariosDispTxt && dataRelDisp
-                  ? `Próxima vaga ${dataRelDisp}, horários livres: ${horariosDispTxt} com ${profsDispTxt}`
+                  ? `Próxima vaga ${dataRelDisp} com ${profsDispTxt}: ${horariosDispTxt}`
                   : 'Consulte horários pelo botão Agendar';
             return `- [${srv.id}] ${srv.nome} | Profissionais: ${nomesProfs.length > 0 ? nomesProfs.join(', ') : 'Equipe da loja'} | Agenda: ${resumoDisp}`;
           })
@@ -4351,7 +4503,7 @@ TOM E CONDUÇÃO (PADRÃO WHATSAPP):
 - Quando exibir cards com [PRODUTOS_RECOMENDADOS: id1, id2], NÃO escreva lista numerada nem repita preços individuais no texto do balão (os valores já aparecem nos cards abaixo). Escreva apenas uma frase curta e natural citando os nomes sem parênteses técnicos (ex.: "Temos 4 opções de depilação: depilação a laser, com cera, fotodepilação e linha egípcia. Qual delas você prefere?").
 - Informe o preço individual SOMENTE quando o cliente escolher um item específico ou no resumo/total do agendamento/pedido.
 - Serviço escolhido sem dia (ex.: "Corte feminino", "Corte masculino"): NÃO diga "Toque no botão abaixo para Agendar". Pergunte diretamente: "Para qual dia você gostaria de marcar?"
-- Dia informado ou disponibilidade pedida: use APENAS os dados reais de AGENDA REAL / SERVIÇO. Se for para hoje, diga apenas "para hoje" (SEM data numérica como "23/12/2026"). NUNCA diga "a partir das" — vá direto para os horários livres e cite SEMPRE os nomes dos profissionais disponíveis antes de perguntar a preferência (ex.: "Para hoje, temos vaga para depilação a laser às 16:00 e às 17:00 com a Graça. Qual horário e profissional você prefere?").
+- Dia informado ou disponibilidade pedida: use APENAS os dados reais de AGENDA REAL / SERVIÇO. Se for para hoje, diga apenas "para hoje" (SEM data numérica como "23/12/2026"). NUNCA diga "a partir das" e NUNCA corte ou omita horários livres (inclusive os da tarde): apresente TODOS os horários livres agrupados por turno/faixa (manhã e tarde) e cite SEMPRE os nomes dos profissionais disponíveis antes de perguntar a preferência (ex.: "Para amanhã, temos horários livres com a Graça: de manhã às 08:00, 10:00 e 11:00, e à tarde das 13:00 às 17:00. Qual horário você prefere?").
 - Para datas futuras, prefira termos naturais ("amanhã", "na próxima terça-feira", "na próxima quarta-feira") em vez de data completa com dia/mês/ano.
 - Horário informado no agendamento (ex.: "Às 9:00."): resuma serviço, dia, profissional (ou "sem preferência") e horário, e ANTES de confirmar pergunte exatamente no estilo WhatsApp: "Posso confirmar ou deseja agendar mais algum serviço ou incluir algum produto?"
 - Se o cliente confirmar ou responder que não quer mais itens ("sim", "pode confirmar", "não", "só isso") após essa pergunta, peça apenas a confirmação final curta caso falte algum dado — NUNCA responda "Agendamento confirmado com sucesso!" por conta própria antes da gravação real no sistema.
