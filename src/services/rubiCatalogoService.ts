@@ -1112,6 +1112,47 @@ const formatarDataBrComDiaSemana = (ymd: string): string => {
   return `${diasSemana[dt.getDay()] || ''}, ${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}/${ano}`;
 };
 
+const formatarDataRelativaCurta = (ymd: string): string => {
+  const [ano, mes, dia] = ymd.split('-').map(Number);
+  if (!ano || !mes || !dia) return ymd;
+  const hojeYmd = obterHojeBrasilYmd();
+  const [anoH, mesH, diaH] = hojeYmd.split('-').map(Number);
+  const dtAlvo = Date.UTC(ano, mes - 1, dia, 12, 0, 0);
+  const dtHoje = Date.UTC(anoH, (mesH || 1) - 1, diaH || 1, 12, 0, 0);
+  const diffDias = Math.round((dtAlvo - dtHoje) / (24 * 60 * 60 * 1000));
+
+  if (diffDias === 0) return 'hoje';
+  if (diffDias === 1) return 'amanhã';
+  if (diffDias >= 2 && diffDias <= 7) {
+    const dt = new Date(ano, mes - 1, dia, 12, 0, 0);
+    const dias = [
+      'no próximo domingo',
+      'na próxima segunda-feira',
+      'na próxima terça-feira',
+      'na próxima quarta-feira',
+      'na próxima quinta-feira',
+      'na próxima sexta-feira',
+      'no próximo sábado',
+    ];
+    return dias[dt.getDay()] || `em ${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}`;
+  }
+  return `em ${String(dia).padStart(2, '0')}/${String(mes).padStart(2, '0')}`;
+};
+
+const converterDataBrParaYmd = (dataBr: string): string | null => {
+  const m = String(dataBr || '').match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!m) return null;
+  return `${m[3]}-${m[2]}-${m[1]}`;
+};
+
+const formatarListaHorariosNatural = (horarios: string[]): string => {
+  const limpos = horarios.map((h) => String(h || '').trim()).filter(Boolean);
+  if (limpos.length === 0) return '';
+  if (limpos.length === 1) return limpos[0];
+  if (limpos.length === 2) return `${limpos[0]} e ${limpos[1]}`;
+  return `${limpos.slice(0, -1).join(', ')} e ${limpos[limpos.length - 1]}`;
+};
+
 const somarMinutosHora = (hhmm: string, minutos: number): string => {
   const [hh, mm] = hhmm.split(':').map(Number);
   const total = ((hh || 0) * 60) + (mm || 0) + Math.max(5, Math.round(minutos || 30));
@@ -1414,9 +1455,10 @@ const tentarPreReservarHorarioCatalogo = async (params: {
     }
   }
 
+  const dataRelativa = formatarDataRelativaCurta(dataYmd);
   const textoPreReserva = novaPreReserva
-    ? `Deixei pré-reservado **${servico.nome}** com **${profEscolhido.nome_completo}** em ${formatarDataBrComDiaSemana(dataYmd)} às **${horaEscolhida}** (seguro seu horário por 5 minutos). Deseja incluir mais alguma coisa ou já posso confirmar?`
-    : `Perfeito! **${servico.nome}** com **${profEscolhido.nome_completo}** em ${formatarDataBrComDiaSemana(dataYmd)} às **${horaEscolhida}**. Posso confirmar ou deseja agendar mais algum serviço ou incluir algum produto?`;
+    ? `Deixei pré-reservado **${servico.nome}** com **${profEscolhido.nome_completo}** ${dataRelativa} às **${horaEscolhida}**. Fiz uma pré-reserva válida por 5 minutos. Deseja incluir mais alguma coisa ou já posso confirmar?`
+    : `Perfeito! **${servico.nome}** com **${profEscolhido.nome_completo}** ${dataRelativa} às **${horaEscolhida}**. Posso confirmar ou deseja agendar mais algum serviço ou incluir algum produto?`;
 
   return {
     ok: true,
@@ -2747,33 +2789,53 @@ const obterResumoDisponibilidadeServico = async (
       : 'Realizado presencialmente na loja / salão';
 
   try {
+    const profs = await agendamentoService
+      .listarProfissionaisHabilitadosPorServico(loja.id, produto.id)
+      .catch(() => [] as UsuarioLoja[]);
+    const nomesProfs = profs
+      .map((pr) => (pr?.nome_completo || '').trim())
+      .filter(Boolean)
+      .slice(0, 6);
     const disp = await Promise.race([
       agendamentoService.buscarProximaDisponibilidadeServico(
         loja.id,
         produto.id,
         Number(produto.duracao_estimada_minutos || 30),
         2,
-        undefined,
+        profs.length > 0 ? profs : undefined,
         obterAntecedenciaMinimaAgendamentoHoras(loja)
       ),
       new Promise<null>((resolve) => setTimeout(() => resolve(null), 3500))
     ]);
 
+    const sufixoProfs =
+      nomesProfs.length > 0 ? ` com ${formatarListaEmProsaNatural(nomesProfs)}` : '';
+
     if (disp && disp.disponivelHoje && disp.primeiroHorario) {
-      const extras =
-        disp.horariosExemplo.length > 1
-          ? ` (horários livres: ${disp.horariosExemplo.join(', ')})`
-          : '';
+      const listaHorarios =
+        disp.horariosExemplo && disp.horariosExemplo.length > 0
+          ? disp.horariosExemplo
+          : [disp.primeiroHorario];
+      const horariosTexto = formatarListaHorariosNatural(listaHorarios);
       return {
         textoLocal,
-        textoDisponibilidade: `Disponível para agendamento hoje (${disp.dataFormatada}), a partir das ${disp.primeiroHorario}${extras}.`,
+        textoDisponibilidade: `Para hoje, horários livres: ${horariosTexto}${sufixoProfs}.`,
       };
     }
 
     if (disp && disp.dataFormatada && disp.primeiroHorario) {
+      const ymdProx = converterDataBrParaYmd(disp.dataFormatada);
+      const dataRelProx = ymdProx
+        ? formatarDataRelativaCurta(ymdProx)
+        : `em ${disp.diaSemanaLabel}`;
+      const listaHorarios =
+        disp.horariosExemplo && disp.horariosExemplo.length > 0
+          ? disp.horariosExemplo
+          : [disp.primeiroHorario];
+      const horariosTexto = formatarListaHorariosNatural(listaHorarios);
       return {
         textoLocal,
-        textoDisponibilidade: `Disponível para agendamento — próxima vaga: ${disp.diaSemanaLabel}, ${disp.dataFormatada}, a partir das ${disp.primeiroHorario}.`,
+        textoDisponibilidade: `Próxima vaga ${dataRelProx}${sufixoProfs}, horários livres: ${horariosTexto}.`,
       };
     }
   } catch {
@@ -4093,11 +4155,25 @@ export const responderPerguntaClienteCatalogo = async (
               .map((pr) => pr?.nome_completo)
               .filter(Boolean)
               .slice(0, 6);
-            const resumoDisp = disp?.disponivelHoje && disp.primeiroHorario
-              ? `Hoje (${disp.dataFormatada}) a partir das ${disp.primeiroHorario}${disp.horariosExemplo?.length > 1 ? ` (livres: ${disp.horariosExemplo.join(', ')})` : ''}`
-              : disp?.dataFormatada && disp.primeiroHorario
-                ? `Próxima vaga: ${disp.diaSemanaLabel} (${disp.dataFormatada}) às ${disp.primeiroHorario}`
-                : 'Consulte horários pelo botão Agendar';
+            const listaHorariosDisp =
+              disp?.horariosExemplo && disp.horariosExemplo.length > 0
+                ? disp.horariosExemplo
+                : disp?.primeiroHorario
+                  ? [disp.primeiroHorario]
+                  : [];
+            const horariosDispTxt = formatarListaHorariosNatural(listaHorariosDisp);
+            const profsDispTxt =
+              nomesProfs.length > 0 ? formatarListaEmProsaNatural(nomesProfs) : 'equipe da loja';
+            const ymdDisp = disp?.dataFormatada ? converterDataBrParaYmd(disp.dataFormatada) : null;
+            const dataRelDisp = ymdDisp
+              ? formatarDataRelativaCurta(ymdDisp)
+              : disp?.diaSemanaLabel || '';
+            const resumoDisp =
+              disp?.disponivelHoje && horariosDispTxt
+                ? `Para hoje, horários livres: ${horariosDispTxt} com ${profsDispTxt}`
+                : horariosDispTxt && dataRelDisp
+                  ? `Próxima vaga ${dataRelDisp}, horários livres: ${horariosDispTxt} com ${profsDispTxt}`
+                  : 'Consulte horários pelo botão Agendar';
             return `- [${srv.id}] ${srv.nome} | Profissionais: ${nomesProfs.length > 0 ? nomesProfs.join(', ') : 'Equipe da loja'} | Agenda: ${resumoDisp}`;
           })
         );
@@ -4275,7 +4351,8 @@ TOM E CONDUÇÃO (PADRÃO WHATSAPP):
 - Quando exibir cards com [PRODUTOS_RECOMENDADOS: id1, id2], NÃO escreva lista numerada nem repita preços individuais no texto do balão (os valores já aparecem nos cards abaixo). Escreva apenas uma frase curta e natural citando os nomes sem parênteses técnicos (ex.: "Temos 4 opções de depilação: depilação a laser, com cera, fotodepilação e linha egípcia. Qual delas você prefere?").
 - Informe o preço individual SOMENTE quando o cliente escolher um item específico ou no resumo/total do agendamento/pedido.
 - Serviço escolhido sem dia (ex.: "Corte feminino", "Corte masculino"): NÃO diga "Toque no botão abaixo para Agendar". Pergunte diretamente: "Para qual dia você gostaria de marcar?"
-- Dia informado ou disponibilidade pedida: use APENAS os dados reais de AGENDA REAL / SERVIÇO (ex.: "Para amanhã, quarta-feira, dia 23, temos vagas com Martinha, Netinha e Nira. Você tem preferência por alguma delas e qual horário gostaria?").
+- Dia informado ou disponibilidade pedida: use APENAS os dados reais de AGENDA REAL / SERVIÇO. Se for para hoje, diga apenas "para hoje" (SEM data numérica como "23/12/2026"). NUNCA diga "a partir das" — vá direto para os horários livres e cite SEMPRE os nomes dos profissionais disponíveis antes de perguntar a preferência (ex.: "Para hoje, temos vaga para depilação a laser às 16:00 e às 17:00 com a Graça. Qual horário e profissional você prefere?").
+- Para datas futuras, prefira termos naturais ("amanhã", "na próxima terça-feira", "na próxima quarta-feira") em vez de data completa com dia/mês/ano.
 - Horário informado no agendamento (ex.: "Às 9:00."): resuma serviço, dia, profissional (ou "sem preferência") e horário, e ANTES de confirmar pergunte exatamente no estilo WhatsApp: "Posso confirmar ou deseja agendar mais algum serviço ou incluir algum produto?"
 - Se o cliente confirmar ou responder que não quer mais itens ("sim", "pode confirmar", "não", "só isso") após essa pergunta, peça apenas a confirmação final curta caso falte algum dado — NUNCA responda "Agendamento confirmado com sucesso!" por conta própria antes da gravação real no sistema.
 - NUNCA invente itens, preços, profissionais ou horários fora dos dados acima.

@@ -109,6 +109,34 @@ export const prepararTextoParaVozCatalogo = (textoOriginal: string, maxChars = 2
     .replace(/\s*\([^)]*\)/g, '') // Remove parênteses técnicos (ex.: (LIP), (500ml)) na fala
     .trim();
 
+  // Confirmação final de agendamento/pedido: mantém o texto completo no balão, mas envia frase curta ao TTS
+  const normCheck = semTags
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase();
+  const ehConfirmacaoFinal =
+    /\b(confirmado\s+com\s+sucesso|agendamento\s+confirmado|pedido\s+confirmado|reserva\s+confirmada|marcado\s+com\s+sucesso|agendado\s+com\s+sucesso)\b/.test(
+      normCheck
+    ) ||
+    (/\bpedido\s*:?\s*#?\d+/.test(normCheck) && /\bconfirmad[oa]\b/.test(normCheck));
+
+  if (ehConfirmacaoFinal) {
+    const temServico = /\b(agendamento|servico|profissional|horario|agendado|marcado)\b/.test(normCheck);
+    const temProdutosIncluidos = /\b(produtos?\s+incluid|itens?\s+incluid|produtos?\s*:|sacola|cesta)\b/.test(
+      normCheck
+    );
+    const ehPedidoDeProduto =
+      !temServico || temProdutosIncluidos || /\bpedido\s+confirmado\b/.test(normCheck);
+
+    if (temServico && ehPedidoDeProduto) {
+      return 'Seu agendamento e pedido foram confirmados! Muito obrigada pela preferência.';
+    }
+    if (temServico) {
+      return 'Seu agendamento foi confirmado! Muito obrigada pela preferência.';
+    }
+    return 'Seu pedido foi confirmado! Muito obrigada pela preferência.';
+  }
+
   const linhas = semTags.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const regexItemLista = /^(?:\d+[).]|[-•*])\s+/;
   const indicesItens: number[] = [];
@@ -119,6 +147,7 @@ export const prepararTextoParaVozCatalogo = (textoOriginal: string, maxChars = 2
   });
 
   let linhasSelecionadas = linhas;
+  const pareceResumoSemEscolha = /\b(valor\s*:|total\s*:|pedido\s*:?\s*#?\d+|confirmad[oa])\b/.test(normCheck);
   if (indicesItens.length > 4) {
     const quartoIndice = indicesItens[3];
     const cabecalhoEQuatro = linhas.slice(0, quartoIndice + 1);
@@ -126,7 +155,9 @@ export const prepararTextoParaVozCatalogo = (textoOriginal: string, maxChars = 2
     const ultimoEhConvite = !regexItemLista.test(ultimaLinha) && ultimaLinha.length <= 120;
     linhasSelecionadas = ultimoEhConvite
       ? [...cabecalhoEQuatro, ultimaLinha]
-      : [...cabecalhoEQuatro, 'Qual dessas opções você prefere?'];
+      : pareceResumoSemEscolha
+        ? cabecalhoEQuatro
+        : [...cabecalhoEQuatro, 'Qual dessas opções você prefere?'];
   }
 
   let limpo = limparTextoParaAudio(linhasSelecionadas.join('\n'));
