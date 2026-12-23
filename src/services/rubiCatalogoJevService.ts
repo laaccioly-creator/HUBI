@@ -235,6 +235,23 @@ export const rubiCatalogoJevService = {
       return finalizar('conversa_geral', 0.99, 'local');
     }
 
+    // 0.1. Resposta curta a lista numerada de serviços exibida no turno anterior ("1", "a primeira", "a laser", "cera")
+    const ultimaMsgRubiHist = [...(contexto.historicoMensagens || [])]
+      .reverse()
+      .find((m) => m.autor === 'rubi')?.texto || '';
+    const ultimaMsgEhListaOpcoes =
+      /^\s*1[.)]\s+\*\*/m.test(ultimaMsgRubiHist) &&
+      /^\s*2[.)]\s+\*\*/m.test(ultimaMsgRubiHist) &&
+      /qual\s+delas|prefere\s+agendar/i.test(ultimaMsgRubiHist);
+    if (
+      ultimaMsgEhListaOpcoes &&
+      /^(?:quero\s+|pode\s+ser\s+|escolho\s+|prefiro\s+)?(?:a\s+|o\s+|opcao\s+|numero\s+|n\s*)?(?:\d{1,2}|primeir[oa]|segund[oa]|terceir[oa]|quart[oa]|quint[oa]|sext[oa]|[a-zà-ÿ\s]{2,30})[.!?]*$/i.test(
+        textoLimpo
+      )
+    ) {
+      return finalizar('conversa_geral', 0.99, 'local');
+    }
+
     const tLower = textoLimpo.toLowerCase();
     const tSemAcento = tLower.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
     const historico = contexto.historicoMensagens || [];

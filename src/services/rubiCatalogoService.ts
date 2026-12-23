@@ -18,11 +18,15 @@ export type AcaoCtaRubiCatalogoTipo =
   | 'ver_servicos'
   | 'escolher_servico_agendar'
   | 'ver_equipe'
-  | 'ver_carrinho';
+  | 'ver_carrinho'
+  | 'ver_opcoes_busca';
 
 export interface AcaoCtaRubiCatalogo {
   tipo: AcaoCtaRubiCatalogoTipo;
   label: string;
+  termoBusca?: string;
+  categoriaId?: string;
+  posicionarAbaixoCards?: boolean;
 }
 import type { ItemAgendamentoInfo } from '../types/agendamento';
 import { LojaShippingConfig } from '../types/shipping';
@@ -63,6 +67,18 @@ export interface EstadoAgendamentoTerceiro {
   } | null;
 }
 
+export interface PreReservaAgendamentoAtiva {
+  agendamentoId: string;
+  servicoId: string;
+  servicoNome: string;
+  profissionalId: string;
+  profissionalNome: string;
+  dataYmd: string;
+  horaInicio: string;
+  horaFim: string;
+  expiraEmIso: string;
+}
+
 export interface ContextoLojaCatalogo {
   loja: Loja;
   categorias: Categoria[];
@@ -72,6 +88,7 @@ export interface ContextoLojaCatalogo {
   clienteAtual?: Cliente | null;
   nomeClienteAtual?: string;
   ultimoProdutoSugerido?: Produto | null;
+  ultimosProdutosSugeridos?: Produto[];
   produtoConsultado?: Produto | null;
   historicoMensagens?: Array<{ autor: 'rubi' | 'cliente'; texto: string }>;
   produtosJaSugeridosIds?: string[];
@@ -80,6 +97,8 @@ export interface ContextoLojaCatalogo {
   equipeAtiva?: boolean;
   profissionaisEquipe?: UsuarioLoja[];
   estadoAgendamentoTerceiro?: EstadoAgendamentoTerceiro | null;
+  catalogoSessaoId?: string;
+  preReservaAtiva?: PreReservaAgendamentoAtiva | null;
   resumoCarrinho?: {
     itens: Array<{ nome: string; quantidade: number }>;
     total: number;
@@ -106,6 +125,7 @@ export interface RespostaRubiCatalogo {
     endereco?: string;
   };
   estadoAgendamentoTerceiro?: EstadoAgendamentoTerceiro | null;
+  preReservaAtiva?: PreReservaAgendamentoAtiva | null;
 }
 
 export const normalizarTexto = (str: string): string => {
@@ -253,21 +273,47 @@ export const MAPA_SINONIMOS_SEGMENTO: Record<string, Record<string, string[]>> =
   }
 };
 
-/**
- * Busca inteligente de produtos no catálogo por relevância
- */
-export const buscarProdutosPorIntencao = (
+const STOPWORDS_BUSCA_PRODUTOS = new Set([
+  'oi', 'ola', 'rubi', 'ruby', 'bom', 'boa', 'dia', 'tarde', 'noite', 'quero', 'queria',
+  'gostaria', 'saber', 'mais', 'sobre', 'tem', 'voce', 'voces', 'bota', 'botar', 'coloca',
+  'colocar', 'poe', 'adiciona', 'adicionar', 'cesta', 'sacola', 'carrinho', 'para', 'pra',
+  'mim', 'por', 'favor', 'hoje', 'catalogo', 'loja', 'qual', 'quais', 'como', 'onde',
+  'esse', 'essa', 'este', 'esta', 'isso', 'aquilo', 'uma', 'uns', 'umas', 'dois', 'duas',
+  'tres', 'quatro', 'cinco', 'quilo', 'quilos', 'kilo', 'kilos', 'litro', 'litros', 'unidade',
+  'unidades', 'ver', 'mostrar', 'mostra', 'opcao', 'opcoes', 'produto', 'produtos', 'item',
+  'itens', 'servico', 'servicos', 'algum', 'alguma', 'alguns', 'algumas', 'vende', 'vendem',
+  'trabalha', 'trabalham', 'preco', 'valor', 'quanto', 'custa', 'custam', 'marca', 'marcas',
+  'tipo', 'tipos', 'modelo', 'modelos', 'todos', 'todas', 'aqui', 'ai', 'ne'
+]);
+
+const ehBuscaGenericaDestaqueTexto = (pNorm: string): boolean =>
+  /\b(destaque|sugestao|sugestoes|indica|indicacao|mais\s+vendido|recomend)\b/.test(pNorm);
+
+interface ResultadoBuscaIntencao {
+  itens: Produto[];
+  ehBuscaGenerica: boolean;
+  palavrasTermo: string[];
+}
+
+const buscarTodosProdutosPorIntencao = (
   termo: string,
   produtos: Produto[],
-  limite: number = 4,
   excluirIds: string[] = [],
-  segmento: string = 'geral'
-): Produto[] => {
-  if (!produtos || produtos.length === 0) return [];
+  segmento: string = 'geral',
+  apenasVisiveisCatalogo: boolean = false
+): ResultadoBuscaIntencao => {
+  if (!produtos || produtos.length === 0) {
+    return { itens: [], ehBuscaGenerica: false, palavrasTermo: [] };
+  }
   const pNorm = normalizarTexto(termo);
+  const ehBuscaGenericaDestaque = ehBuscaGenericaDestaqueTexto(pNorm);
 
   // Filtrar apenas produtos ativos e disponíveis
-  let produtosDisponiveis = produtos.filter(p => p.ativo !== false);
+  let produtosDisponiveis = produtos.filter(
+    p =>
+      p.ativo !== false &&
+      (!apenasVisiveisCatalogo || (p.exibir_catalogo !== false && p.exclusivo_combo !== true))
+  );
   if (excluirIds && excluirIds.length > 0) {
     const semExcluidos = produtosDisponiveis.filter(p => !excluirIds.includes(p.id));
     if (semExcluidos.length > 0) {
@@ -277,37 +323,40 @@ export const buscarProdutosPorIntencao = (
 
   // 1. Checar se é busca por menor preço / promoção
   if (pNorm.includes('mais barato') || pNorm.includes('menor preco') || pNorm.includes('baratinho')) {
-    return [...produtosDisponiveis]
-      .sort((a, b) => Number(a.preco_promocional || a.preco_venda_varejo || 0) - Number(b.preco_promocional || b.preco_venda_varejo || 0))
-      .slice(0, limite);
+    return {
+      itens: [...produtosDisponiveis].sort(
+        (a, b) =>
+          Number(a.preco_promocional || a.preco_venda_varejo || 0) -
+          Number(b.preco_promocional || b.preco_venda_varejo || 0)
+      ),
+      ehBuscaGenerica: true,
+      palavrasTermo: []
+    };
   }
 
   if (pNorm.includes('promocao') || pNorm.includes('oferta') || pNorm.includes('desconto')) {
-    const promo = produtosDisponiveis.filter(p => p.preco_promocional && Number(p.preco_promocional) < Number(p.preco_venda_varejo));
+    const promo = produtosDisponiveis.filter(
+      p => p.preco_promocional && Number(p.preco_promocional) < Number(p.preco_venda_varejo)
+    );
     if (promo.length > 0) {
-      return promo.slice(0, limite);
+      return { itens: promo, ehBuscaGenerica: true, palavrasTermo: [] };
     }
   }
 
   if (pNorm.includes('novidade') || pNorm.includes('lancamento') || pNorm.includes('recente')) {
-    return [...produtosDisponiveis]
-      .sort((a, b) => new Date(b.criado_em || '').getTime() - new Date(a.criado_em || '').getTime())
-      .slice(0, limite);
+    return {
+      itens: [...produtosDisponiveis].sort(
+        (a, b) => new Date(b.criado_em || '').getTime() - new Date(a.criado_em || '').getTime()
+      ),
+      ehBuscaGenerica: true,
+      palavrasTermo: []
+    };
   }
 
   // 2. Extrair palavras relevantes (filtrando saudações e verbos genéricos) e expandir sinônimos
-  const stopWordsBusca = new Set([
-    'oi', 'ola', 'rubi', 'ruby', 'bom', 'boa', 'dia', 'tarde', 'noite', 'quero', 'queria',
-    'gostaria', 'saber', 'mais', 'sobre', 'tem', 'voce', 'voces', 'bota', 'botar', 'coloca',
-    'colocar', 'poe', 'adiciona', 'adicionar', 'cesta', 'sacola', 'carrinho', 'para', 'pra',
-    'mim', 'por', 'favor', 'hoje', 'catalogo', 'loja', 'qual', 'quais', 'como', 'onde',
-    'esse', 'essa', 'este', 'esta', 'isso', 'aquilo', 'uma', 'uns', 'umas', 'dois', 'duas',
-    'tres', 'quatro', 'cinco', 'quilo', 'quilos', 'kilo', 'kilos', 'litro', 'litros', 'unidade', 'unidades'
-  ]);
-
   const palavrasTermo = pNorm
     .split(/[\s,.;:!?\-+]+/)
-    .filter(w => w.length >= 3 && !stopWordsBusca.has(w) && !/^\d+$/.test(w));
+    .filter(w => w.length >= 3 && !STOPWORDS_BUSCA_PRODUTOS.has(w) && !/^\d+$/.test(w));
   const palavrasExpandidas = new Set<string>();
   palavrasTermo.forEach(w => {
     palavrasExpandidas.add(w);
@@ -324,10 +373,12 @@ export const buscarProdutosPorIntencao = (
     }
   }
 
-  const ehBuscaGenericaDestaque = /\b(destaque|sugestao|sugestoes|indica|indicacao|mais\s+vendido|recomend)\b/.test(pNorm);
-
   if (palavrasExpandidas.size === 0) {
-    return ehBuscaGenericaDestaque ? produtosDisponiveis.slice(0, limite) : [];
+    return {
+      itens: ehBuscaGenericaDestaque ? produtosDisponiveis : [],
+      ehBuscaGenerica: ehBuscaGenericaDestaque,
+      palavrasTermo: []
+    };
   }
 
   const pontuados = produtosDisponiveis.map(prod => {
@@ -365,11 +416,121 @@ export const buscarProdutosPorIntencao = (
     .map(item => item.prod);
 
   if (filtrados.length > 0) {
-    return filtrados.slice(0, limite);
+    return { itens: filtrados, ehBuscaGenerica: false, palavrasTermo };
   }
 
   // Sem fallback de produtos aleatórios quando o termo buscado não existir na loja
-  return ehBuscaGenericaDestaque ? produtosDisponiveis.slice(0, limite) : [];
+  return {
+    itens: ehBuscaGenericaDestaque ? produtosDisponiveis : [],
+    ehBuscaGenerica: ehBuscaGenericaDestaque,
+    palavrasTermo
+  };
+};
+
+/**
+ * Busca inteligente de produtos no catálogo por relevância
+ */
+export const buscarProdutosPorIntencao = (
+  termo: string,
+  produtos: Produto[],
+  limite: number = 4,
+  excluirIds: string[] = [],
+  segmento: string = 'geral'
+): Produto[] => {
+  return buscarTodosProdutosPorIntencao(termo, produtos, excluirIds, segmento).itens.slice(0, limite);
+};
+
+interface MetadadosFiltroVerTodas {
+  termoBusca: string;
+  rotulo: string;
+  categoriaId?: string;
+}
+
+const extrairMetadadosFiltroVerTodas = (
+  palavrasTermo: string[],
+  itensCorrespondentes: Produto[],
+  categorias: Categoria[]
+): MetadadosFiltroVerTodas | null => {
+  if (itensCorrespondentes.length === 0) return null;
+
+  const palavrasValidas = palavrasTermo.filter(w => w.length >= 3);
+  if (palavrasValidas.length === 0) return null;
+
+  // Tenta encontrar o token singularizado que mais aparece diretamente no nome dos itens
+  // (ex.: "shampoos" -> "shampoo" funciona direto no campo de busca da vitrine).
+  let melhorTokenNome = '';
+  let melhorContagemNome = 0;
+  for (const w of palavrasValidas) {
+    const tokSing = singularizarPalavra(w);
+    const contagem = itensCorrespondentes.filter(p =>
+      normalizarTexto(p.nome || '').includes(tokSing)
+    ).length;
+    if (contagem > melhorContagemNome) {
+      melhorContagemNome = contagem;
+      melhorTokenNome = tokSing;
+    }
+  }
+
+  // Também checa se o termo corresponde diretamente a uma categoria/subcategoria/sub-subcategoria
+  const mapaCatsLocal = criarMapaCategorias(categorias);
+  let categoriaIdMatch: string | undefined;
+  let rotuloCategoria: string | undefined;
+  const idsCandidatos = new Set<string>();
+  for (const item of itensCorrespondentes) {
+    for (const cid of [item.categoria_id, item.subcategoria_id, item.sub_subcategoria_id]) {
+      if (cid) idsCandidatos.add(String(cid));
+    }
+  }
+  for (const cid of idsCandidatos) {
+    const nomeCat = mapaCatsLocal.get(cid);
+    if (!nomeCat) continue;
+    const catNorm = normalizarTexto(nomeCat);
+    if (palavrasValidas.some(tok => catNorm.includes(tok) || catNorm.includes(singularizarPalavra(tok)))) {
+      categoriaIdMatch = cid;
+      rotuloCategoria = nomeCat.trim().toLowerCase();
+      break;
+    }
+  }
+
+  // Se o token aparece na maioria dos itens pelo nome, prioriza o filtro textual na vitrine
+  // (assim pega todos os itens com "shampoo" mesmo em categorias diferentes).
+  if (melhorTokenNome && melhorContagemNome >= Math.ceil(itensCorrespondentes.length * 0.6)) {
+    return {
+      termoBusca: melhorTokenNome,
+      rotulo: rotuloCategoria && melhorContagemNome < itensCorrespondentes.length ? rotuloCategoria : melhorTokenNome
+    };
+  }
+
+  if (categoriaIdMatch && rotuloCategoria) {
+    return {
+      termoBusca: '',
+      rotulo: rotuloCategoria,
+      categoriaId: categoriaIdMatch
+    };
+  }
+
+  if (melhorTokenNome) {
+    return {
+      termoBusca: melhorTokenNome,
+      rotulo: melhorTokenNome
+    };
+  }
+
+  return null;
+};
+
+const criarAcaoCtaVerTodasOpcoes = (
+  meta: MetadadosFiltroVerTodas | null
+): AcaoCtaRubiCatalogo | undefined => {
+  if (!meta) return undefined;
+  const sufixo = meta.rotulo ? ` de ${meta.rotulo}` : '';
+  return {
+    tipo: 'ver_opcoes_busca',
+    label: `Ver todas as opções${sufixo} no catálogo`,
+    termoBusca: meta.termoBusca || undefined,
+    categoriaId: meta.categoriaId || undefined,
+    posicionarAbaixoCards: true
+  };
 };
 
 const STOPWORDS_AGENDAMENTO = new Set([
@@ -562,34 +723,56 @@ export const buscarServicosCompativeisPorIntencao = (
 
     let score = 0;
     let matchPrincipal = false;
+    let tokensNoNome = 0;
+    let tokensEspecificosNoNome = 0;
+    let tokensNaCategoria = 0;
 
-    for (const token of tokensPrincipais) {
-      const regexPalavraInteira = new RegExp(`\\b${escaparRx(token)}\\b`);
-      const bateNomeExato = palavrasNome.includes(token) || palavrasNomeSing.includes(token);
-      const bateNomeSub = token.length >= 4 && regexPalavraInteira.test(nomeNorm);
-      const bateCatExato = palavrasCat.includes(token) || palavrasCatSing.includes(token);
-      const bateCatSub = token.length >= 4 && regexPalavraInteira.test(trilha.combinado);
+    for (const tokenRaw of tokensRaw) {
+      const tokenSing = singularizarPalavra(tokenRaw);
+      const variantes = Array.from(new Set([tokenRaw, tokenSing]));
 
-      if (bateNomeExato) {
-        score += 65;
+      const bateNome = variantes.some((t) => {
+        const rx = new RegExp(`\\b${escaparRx(t)}\\b`);
+        return (
+          palavrasNome.includes(t) ||
+          palavrasNomeSing.includes(t) ||
+          (t.length >= 4 && rx.test(nomeNorm))
+        );
+      });
+      const bateCat = variantes.some((t) => {
+        const rx = new RegExp(`\\b${escaparRx(t)}\\b`);
+        return (
+          palavrasCat.includes(t) ||
+          palavrasCatSing.includes(t) ||
+          (t.length >= 4 && rx.test(trilha.combinado))
+        );
+      });
+      const bateDesc =
+        !bateNome &&
+        !bateCat &&
+        variantes.some((t) => t.length >= 4 && new RegExp(`\\b${escaparRx(t)}\\b`).test(descNorm));
+
+      if (bateNome) {
+        tokensNoNome++;
         matchPrincipal = true;
-        if (palavrasNomeSing[0] === token) {
+        score += 65;
+        if (variantes.some((t) => palavrasNomeSing[0] === t)) {
           score += 20;
         }
-      } else if (bateNomeSub) {
-        score += 40;
-        matchPrincipal = true;
+        // Token específico = bate no nome do serviço e NÃO é apenas o nome da própria categoria/subcategoria
+        if (!bateCat) {
+          tokensEspecificosNoNome++;
+          score += 50;
+        }
       }
 
-      if (bateCatExato) {
-        score += 55;
+      if (bateCat) {
+        tokensNaCategoria++;
         matchPrincipal = true;
-      } else if (bateCatSub) {
-        score += 35;
-        matchPrincipal = true;
+        score += 45;
       }
 
-      if (!bateNomeExato && !bateNomeSub && !bateCatExato && !bateCatSub && token.length >= 4 && regexPalavraInteira.test(descNorm)) {
+      if (bateDesc) {
         score += 8;
       }
     }
@@ -605,14 +788,42 @@ export const buscarServicosCompativeisPorIntencao = (
       }
     }
 
-    return { serv, score, matchPrincipal };
+    return { serv, score, matchPrincipal, tokensNoNome, tokensEspecificosNoNome, tokensNaCategoria };
   });
 
   const pontuadosPositivos = pontuados
     .filter((x) => x.score > 0)
-    .sort((a, b) => b.score - a.score || (a.serv.nome || '').localeCompare(b.serv.nome || '', 'pt-BR'));
+    .sort(
+      (a, b) =>
+        b.tokensEspecificosNoNome - a.tokensEspecificosNoNome ||
+        b.tokensNoNome - a.tokensNoNome ||
+        b.score - a.score ||
+        (a.serv.nome || '').localeCompare(b.serv.nome || '', 'pt-BR')
+    );
 
-  // Preserva TODOS os itens que deram match principal em nome, categoria, subcategoria OU sub-subcategoria
+  // 1. PRIORIDADE MÁXIMA: se o cliente informou palavra(s) específica(s) além do nome da categoria/subcategoria
+  //    (ex.: "depilação a laser" -> "laser" não é o nome da subcategoria "DEPILAÇÃO"),
+  //    mantém apenas os serviços que atingem o maior número de tokens específicos no nome.
+  const maxEspecificos = pontuadosPositivos.reduce(
+    (max, x) => Math.max(max, x.tokensEspecificosNoNome),
+    0
+  );
+  if (maxEspecificos > 0) {
+    const maisEspecificos = pontuadosPositivos.filter(
+      (x) => x.tokensEspecificosNoNome === maxEspecificos
+    );
+    const maxNomeNosEspecificos = maisEspecificos.reduce(
+      (max, x) => Math.max(max, x.tokensNoNome),
+      0
+    );
+    return maisEspecificos
+      .filter((x) => x.tokensNoNome === maxNomeNosEspecificos)
+      .map((x) => x.serv)
+      .slice(0, limite);
+  }
+
+  // 2. Termo genérico sem especificador adicional (ex.: apenas "depilação"):
+  //    preserva TODOS os itens que bateram por nome, categoria, subcategoria OU sub-subcategoria.
   const ordenados = (
     pontuadosPositivos.some((x) => x.matchPrincipal)
       ? pontuadosPositivos.filter((x) => x.matchPrincipal)
@@ -624,6 +835,109 @@ export const buscarServicosCompativeisPorIntencao = (
   }
 
   return [];
+};
+
+const resumirNomeCurtoParaFala = (nome: string): string => {
+  return String(nome || '')
+    .replace(/\s*\([^)]*\)/g, '') // Remove parênteses técnicos como (LIP), (500ml), etc.
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+};
+
+const formatarListaEmProsaNatural = (nomes: string[]): string => {
+  const limpos = nomes.map(resumirNomeCurtoParaFala).filter(Boolean);
+  if (limpos.length === 0) return '';
+  if (limpos.length === 1) return limpos[0];
+  if (limpos.length === 2) return `${limpos[0]} e ${limpos[1]}`;
+  return `${limpos.slice(0, -1).join(', ')} e ${limpos[limpos.length - 1]}`;
+};
+
+const extrairOpcoesListadasUltimaMsgRubi = (
+  ultimaMsgRubi: string,
+  produtos: Produto[]
+): Produto[] => {
+  if (!ultimaMsgRubi) return [];
+  const linhas = ultimaMsgRubi.split(/\r?\n/);
+  const servicosAtivos = (produtos || []).filter(
+    (p) =>
+      p.ativo !== false &&
+      p.exibir_catalogo !== false &&
+      p.exclusivo_combo !== true &&
+      String(p.tipo_item || '').toLowerCase() === 'servico'
+  );
+  if (servicosAtivos.length === 0) return [];
+
+  const encontrados: Array<{ ordem: number; prod: Produto }> = [];
+  for (const linha of linhas) {
+    const m = linha.match(/^\s*(\d+)[.)]\s+\*\*([^*]+)\*\*/);
+    if (!m) continue;
+    const ordem = Number(m[1]);
+    const nomeItemNorm = normalizarTexto(m[2] || '');
+    if (!nomeItemNorm) continue;
+    const prod = servicosAtivos.find((s) => normalizarTexto(s.nome || '') === nomeItemNorm);
+    if (prod) {
+      encontrados.push({ ordem, prod });
+    }
+  }
+  return encontrados.sort((a, b) => a.ordem - b.ordem).map((e) => e.prod);
+};
+
+const resolverEscolhaDaListaAnterior = (
+  pergunta: string,
+  opcoesAnteriores: Produto[]
+): Produto | null => {
+  if (opcoesAnteriores.length < 2) return null;
+  const pNorm = normalizarTexto(pergunta || '');
+  if (!pNorm) return null;
+
+  // 1. Por número ou ordinal ("1", "a 1", "a primeira", "opção 2", "número 3", "quero a 1")
+  const matchNum = pNorm.match(
+    /^(?:quero\s+|pode\s+ser\s+|escolho\s+|prefiro\s+|marcar\s+|agendar\s+)?(?:a\s+|o\s+|opcao\s+|numero\s+|n\s*)?(\d+)\b/
+  );
+  if (matchNum) {
+    const idx = Number(matchNum[1]) - 1;
+    // Evitar confundir horário ("9:00", "9h") com índice de lista
+    const aposNumero = pNorm.slice((matchNum.index || 0) + matchNum[0].length);
+    if (!/^\s*(?::\d{2}|h\b|hs\b|horas?\b)/i.test(aposNumero) && idx >= 0 && idx < opcoesAnteriores.length) {
+      return opcoesAnteriores[idx];
+    }
+  }
+
+  const mapaOrdinais: Record<string, number> = {
+    primeira: 0, primeiro: 0,
+    segunda: 1, segundo: 1,
+    terceira: 2, terceiro: 2,
+    quarta: 3, quarto: 3,
+    quinta: 4, quinto: 4,
+    sexta: 5, sexto: 5
+  };
+  for (const [palavra, idx] of Object.entries(mapaOrdinais)) {
+    if (idx < opcoesAnteriores.length && new RegExp(`\\b${palavra}\\b`).test(pNorm)) {
+      return opcoesAnteriores[idx];
+    }
+  }
+
+  // 2. Por parte do nome ("a laser", "cera", "linha", "lip") — somente se corresponder a EXATAMENTE 1 item da lista anterior
+  const tokens = pNorm
+    .split(/[\s,.;:!?\-+()\/]+/)
+    .filter((w) => w.length >= 3 && !STOPWORDS_AGENDAMENTO.has(w) && !/^\d+$/.test(w));
+  if (tokens.length > 0) {
+    const candidatos = opcoesAnteriores.filter((srv) => {
+      const nServ = normalizarTexto(srv.nome || '');
+      return tokens.every((t) => {
+        const sing = singularizarPalavra(t);
+        return (
+          new RegExp(`\\b${t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(nServ) ||
+          new RegExp(`\\b${sing.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(nServ)
+        );
+      });
+    });
+    if (candidatos.length === 1) {
+      return candidatos[0];
+    }
+  }
+
+  return null;
 };
 
 const obterServicosEmFocoDoHistorico = (
@@ -696,7 +1010,11 @@ const deveOcultarCardsNaResposta = (
 
   const listandoOpcoesNumeradas =
     /(?:^|\n)\s*1\.\s+/.test(textoLimpo) && /(?:^|\n)\s*2\.\s+/.test(textoLimpo);
-  if (listandoOpcoesNumeradas) {
+  const listandoOpcoesProsa =
+    /\b(?:temos\s+\d+\s+(?:opcoes|tipos)|qual\s+delas\s+voce\s+prefere|qual\s+deles\s+voce\s+prefere|qual\s+dessas\s+opcoes|qual\s+voce\s+prefere)\b/.test(
+      tNorm
+    );
+  if (listandoOpcoesNumeradas || listandoOpcoesProsa) {
     return false;
   }
 
@@ -821,16 +1139,218 @@ const extrairHoraInicioDoTexto = (texto: string): string | null => {
   const tNorm = normalizarTexto(texto || '');
   if (!tNorm) return null;
 
+  const ehTardeOuNoite = /\b(da\s+tarde|a\s+tarde|de\s+tarde|da\s+noite|a\s+noite|de\s+noite|pm)\b/.test(tNorm);
+
   const matches = Array.from(tNorm.matchAll(/\b(\d{1,2})(?::(\d{2})|\s*h(?:\s*(\d{2}))?)\b/g));
   for (let i = matches.length - 1; i >= 0; i--) {
     const m = matches[i];
-    const h = Number(m[1]);
+    let h = Number(m[1]);
     const min = Number(m[2] || m[3] || 0);
+    if (ehTardeOuNoite && h >= 1 && h <= 11) {
+      h += 12;
+    }
     if (Number.isFinite(h) && Number.isFinite(min) && h >= 0 && h <= 23 && min >= 0 && min <= 59) {
       return `${String(h).padStart(2, '0')}:${String(min).padStart(2, '0')}`;
     }
   }
+
+  // Também aceita "às 4" / "as 4 da tarde" / "para as 16"
+  const matchAs = tNorm.match(/\b(?:as|para\s+as|pra\s+as)\s+(\d{1,2})\b/);
+  if (matchAs) {
+    let h = Number(matchAs[1]);
+    if (ehTardeOuNoite && h >= 1 && h <= 11) {
+      h += 12;
+    }
+    if (Number.isFinite(h) && h >= 0 && h <= 23) {
+      return `${String(h).padStart(2, '0')}:00`;
+    }
+  }
+
   return null;
+};
+
+const ehHoraAmbiguaTarde = (horaHHMM: string): boolean => {
+  const h = Number(horaHHMM.split(':')[0]);
+  return Number.isFinite(h) && h >= 1 && h <= 6;
+};
+
+const converterHoraParaTarde = (horaHHMM: string): string => {
+  const [hStr, mStr] = horaHHMM.split(':');
+  return `${String(Number(hStr) + 12).padStart(2, '0')}:${mStr || '00'}`;
+};
+
+const tentarPreReservarHorarioCatalogo = async (params: {
+  servico: Produto;
+  dataYmd: string;
+  horaInformada: string;
+  profissionalTextoRef: string;
+  contexto: ContextoLojaCatalogo;
+}): Promise<{
+  ok: boolean;
+  texto: string;
+  preReservaAtiva?: PreReservaAgendamentoAtiva | null;
+}> => {
+  const { servico, dataYmd, horaInformada, profissionalTextoRef, contexto } = params;
+  const { loja, clienteAtual, nomeClienteAtual, catalogoSessaoId, preReservaAtiva } = contexto;
+  const duracaoMin = Number(servico.duracao_estimada_minutos || 30);
+  const antecedenciaMinimaHoras = obterAntecedenciaMinimaAgendamentoHoras(loja);
+  const profissionais = await agendamentoService
+    .listarProfissionaisHabilitadosPorServico(loja.id, servico.id)
+    .catch(() => [] as UsuarioLoja[]);
+
+  if (profissionais.length === 0) {
+    return {
+      ok: false,
+      texto: `Não encontrei profissionais habilitados no sistema para **${servico.nome}** no momento. Gostaria de escolher outro serviço?`
+    };
+  }
+
+  const tNorm = normalizarTexto(profissionalTextoRef || '');
+  let profissionalPreferido: UsuarioLoja | null = null;
+  for (const prof of profissionais) {
+    const nomeCompNorm = normalizarTexto(prof.nome_completo || '');
+    const primeiroNome = nomeCompNorm.split(/\s+/)[0] || '';
+    if (
+      (nomeCompNorm && new RegExp(`\\b${nomeCompNorm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(tNorm)) ||
+      (primeiroNome.length >= 3 && new RegExp(`\\b${primeiroNome.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`).test(tNorm))
+    ) {
+      profissionalPreferido = prof;
+      break;
+    }
+  }
+
+  const candidatosHora = ehHoraAmbiguaTarde(horaInformada)
+    ? [converterHoraParaTarde(horaInformada), horaInformada]
+    : [horaInformada];
+  const candidatosProf = profissionalPreferido ? [profissionalPreferido] : profissionais;
+  const ignorarProprioId =
+    preReservaAtiva && preReservaAtiva.servicoId === servico.id
+      ? preReservaAtiva.agendamentoId
+      : undefined;
+
+  let horaEscolhida: string | null = null;
+  let profEscolhido: UsuarioLoja | null = null;
+  let ultimoMotivo: MotivoIndisponibilidadeSlot | undefined;
+  let ultimaMensagem: string | undefined;
+  let alternativos: string[] = [];
+
+  for (const horaCand of candidatosHora) {
+    for (const prof of candidatosProf) {
+      const val = await agendamentoService.validarDisponibilidadeHorarioProfissional({
+        lojaId: loja.id,
+        produtoId: servico.id,
+        profissionalId: prof.id,
+        dataStr: dataYmd,
+        horaInicio: horaCand,
+        duracaoMinutos: duracaoMin,
+        antecedenciaMinimaHoras,
+        ignorarAgendamentoId: ignorarProprioId
+      });
+      if (val.disponivel) {
+        horaEscolhida = horaCand;
+        profEscolhido = prof;
+        break;
+      }
+      if (!ultimoMotivo || val.motivo === 'ocupado') {
+        ultimoMotivo = val.motivo;
+        ultimaMensagem = val.mensagem;
+      }
+      if (alternativos.length === 0 && val.horariosAlternativos.length > 0) {
+        alternativos = val.horariosAlternativos;
+      }
+    }
+    if (profEscolhido) break;
+  }
+
+  if (!profEscolhido || !horaEscolhida) {
+    const dataFmt = formatarDataBrComDiaSemana(dataYmd);
+    const sufixoAlt =
+      alternativos.length > 0
+        ? ` Temos horários livres às ${alternativos.join(', ')}. Qual deles você prefere?`
+        : ' Gostaria de tentar outra data ou outro profissional?';
+    if (ultimoMotivo === 'antecedencia_minima' || ultimoMotivo === 'bloqueio_agenda' || ultimoMotivo === 'fora_expediente' || ultimoMotivo === 'erro_consulta') {
+      return {
+        ok: false,
+        texto: `${ultimaMensagem || `O horário das **${horaInformada}** não está disponível em ${dataFmt}.`}${ultimoMotivo === 'erro_consulta' ? '' : sufixoAlt}`
+      };
+    }
+    return {
+      ok: false,
+      texto: `O horário das **${horaInformada}**${profissionalPreferido ? ` com **${profissionalPreferido.nome_completo}**` : ''} não está livre em ${dataFmt}.${sufixoAlt}`
+    };
+  }
+
+  const horaFim = somarMinutosHora(horaEscolhida, duracaoMin);
+  const terceiroResolvido =
+    contexto.estadoAgendamentoTerceiro?.etapa === 'resolvido'
+      ? contexto.estadoAgendamentoTerceiro.terceiroSelecionado
+      : null;
+  const clienteNome =
+    terceiroResolvido?.clienteNome?.trim() ||
+    (nomeClienteAtual || clienteAtual?.nome || 'Cliente').trim() ||
+    'Cliente';
+  const clienteWhatsapp = terceiroResolvido
+    ? (terceiroResolvido.clienteWhatsapp || '').trim()
+    : (clienteAtual?.whatsapp || clienteAtual?.telefone || '').trim();
+  const ehUuidValido = (v?: string | null): v is string =>
+    Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
+  const clienteId = terceiroResolvido
+    ? (ehUuidValido(terceiroResolvido.clienteId) ? terceiroResolvido.clienteId : null)
+    : (ehUuidValido(clienteAtual?.id) ? clienteAtual!.id : null);
+
+  let novaPreReserva: PreReservaAgendamentoAtiva | null = null;
+
+  if (catalogoSessaoId) {
+    const resPre = await agendamentoService.preReservarHorarioCatalogo({
+      lojaId: loja.id,
+      catalogoSessaoId,
+      produtoId: servico.id,
+      profissionalId: profEscolhido.id,
+      dataAgendamento: dataYmd,
+      horaInicio: horaEscolhida,
+      horaFim,
+      clienteId,
+      clienteNome,
+      clienteWhatsapp,
+      modalidadeLocal: servico.local_prestacao_servico === 'externo' ? 'externo' : 'loja'
+    });
+
+    if (!resPre.sucesso && !resPre.rpcIndisponivel) {
+      const dataFmt = formatarDataBrComDiaSemana(dataYmd);
+      const sufixoAlt =
+        alternativos.length > 0
+          ? ` Temos horários livres às ${alternativos.join(', ')}. Qual deles você prefere?`
+          : ' Gostaria de escolher outro horário?';
+      return {
+        ok: false,
+        texto: `O horário das **${horaEscolhida}** com **${profEscolhido.nome_completo}** em ${dataFmt} acabou de ser reservado por outro cliente.${sufixoAlt}`
+      };
+    }
+
+    if (resPre.sucesso && resPre.agendamentoId) {
+      novaPreReserva = {
+        agendamentoId: resPre.agendamentoId,
+        servicoId: servico.id,
+        servicoNome: servico.nome,
+        profissionalId: profEscolhido.id,
+        profissionalNome: profEscolhido.nome_completo,
+        dataYmd,
+        horaInicio: horaEscolhida,
+        horaFim,
+        expiraEmIso: resPre.expiraEm || new Date(Date.now() + 5 * 60 * 1000).toISOString()
+      };
+    }
+  }
+
+  const textoPreReserva = novaPreReserva
+    ? `Deixei pré-reservado **${servico.nome}** com **${profEscolhido.nome_completo}** em ${formatarDataBrComDiaSemana(dataYmd)} às **${horaEscolhida}** (seguro seu horário por 5 minutos). Deseja incluir mais alguma coisa ou já posso confirmar?`
+    : `Perfeito! **${servico.nome}** com **${profEscolhido.nome_completo}** em ${formatarDataBrComDiaSemana(dataYmd)} às **${horaEscolhida}**. Posso confirmar ou deseja agendar mais algum serviço ou incluir algum produto?`;
+
+  return {
+    ok: true,
+    texto: textoPreReserva,
+    preReservaAtiva: novaPreReserva
+  };
 };
 
 const ehAutorizacaoConfirmacaoAgendamento = (pNorm: string, ultimaMsgRubi: string): boolean => {
@@ -1125,6 +1645,10 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
 
   const antecedenciaMinimaHoras = obterAntecedenciaMinimaAgendamentoHoras(loja);
   let livresNoHorarioParaFallback: string[] = [];
+  const ignorarPreReservaPropriaId =
+    contexto.preReservaAtiva && contexto.preReservaAtiva.servicoId === servico.id
+      ? contexto.preReservaAtiva.agendamentoId
+      : undefined;
 
   const montarMensagemIndisponibilidade = (paramsMsg: {
     motivo?: MotivoIndisponibilidadeSlot;
@@ -1160,7 +1684,28 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
       : `Não há mais vagas livres${refProf} em ${dataFmt}. Gostaria de tentar outro dia ou outro profissional?`;
   };
 
-  if (profissionalEscolhido) {
+  const mesmoSlotDaPreReserva = Boolean(
+    contexto.preReservaAtiva &&
+      contexto.catalogoSessaoId &&
+      contexto.preReservaAtiva.servicoId === servico.id &&
+      contexto.preReservaAtiva.dataYmd === dataYmd &&
+      contexto.preReservaAtiva.horaInicio === horaInicio
+  );
+
+  if (mesmoSlotDaPreReserva && !profissionalEscolhido) {
+    profissionalEscolhido =
+      profissionais.find((p) => p.id === contexto.preReservaAtiva!.profissionalId) || null;
+  }
+
+  const pulaValidacaoExternaPorPreReservaPropria = Boolean(
+    mesmoSlotDaPreReserva &&
+      profissionalEscolhido &&
+      profissionalEscolhido.id === contexto.preReservaAtiva!.profissionalId
+  );
+
+  if (pulaValidacaoExternaPorPreReservaPropria) {
+    // A validação atômica (incluindo checagem de expiração e bloqueios) será feita em rpc_confirmar_pre_reserva_agendamento_catalogo.
+  } else if (profissionalEscolhido) {
     const validacao = await agendamentoService.validarDisponibilidadeHorarioProfissional({
       lojaId: loja.id,
       produtoId: servico.id,
@@ -1168,7 +1713,8 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
       dataStr: dataYmd,
       horaInicio,
       duracaoMinutos: duracaoMin,
-      antecedenciaMinimaHoras
+      antecedenciaMinimaHoras,
+      ignorarAgendamentoId: ignorarPreReservaPropriaId
     });
     if (!validacao.disponivel) {
       return {
@@ -1204,7 +1750,8 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
         dataStr: dataYmd,
         horaInicio,
         duracaoMinutos: duracaoMin,
-        antecedenciaMinimaHoras
+        antecedenciaMinimaHoras,
+        ignorarAgendamentoId: ignorarPreReservaPropriaId
       });
       if (validacao.disponivel) {
         profissionalEscolhido = prof;
@@ -1241,6 +1788,13 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
         produtosSugeridos: [],
       };
     }
+  }
+
+  if (!profissionalEscolhido) {
+    return {
+      texto: `Não encontrei um profissional disponível para **${servico.nome}** em ${formatarDataBrComDiaSemana(dataYmd)} às **${horaInicio}**. Gostaria de tentar outro horário?`,
+      produtosSugeridos: [],
+    };
   }
 
   // 4. Gravar pedido + agendamento reais no Supabase (mesma RPC/serviço de CatalogoPublico)
@@ -1393,47 +1947,81 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
       itemPedidoId = itemIns?.id ? String(itemIns.id) : null;
     }
 
-    const agendamentoPayload: ItemAgendamentoInfo = {
-      profissional_id: profissionalEscolhido.id,
-      profissional_nome: profissionalEscolhido.nome_completo,
-      modo_atendimento: servico.modo_atendimento === 'equipe' ? 'equipe' : 'individual',
-      data_agendamento: dataYmd,
-      hora_inicio: horaInicio,
-      hora_fim: horaFim,
-      modalidade_local: servico.local_prestacao_servico === 'externo' ? 'externo' : 'loja',
-      cliente_id: clienteIdValido,
-      cliente_nome_avulso: clienteNome,
-      cliente_whatsapp_avulso: clienteWhatsapp || null,
-      observacoes: 'Agendamento realizado pelo chat Rubi IA no Catálogo Online',
-    };
-
-    const resAg = await agendamentoService.criarAgendamentosPedidoCatalogo({
-      loja,
-      pedidoId,
-      clienteId: clienteIdValido,
-      clienteNome,
-      clienteWhatsapp,
-      enderecoEntregaSnapshot: null,
-      itens: [
-        {
-          itemPedidoId,
-          produto: servico,
-          agendamento: agendamentoPayload,
-        },
-      ],
-    });
-
-    if (!resAg.inseridos || resAg.inseridos.length === 0) {
-      console.error('[RubiCatalogo] Pedido criado mas gravação em agendamentos_servicos retornou vazia:', {
+    let confirmadoViaPreReserva = false;
+    if (
+      contexto.preReservaAtiva &&
+      contexto.catalogoSessaoId &&
+      contexto.preReservaAtiva.servicoId === servico.id &&
+      contexto.preReservaAtiva.dataYmd === dataYmd &&
+      contexto.preReservaAtiva.horaInicio === horaInicio
+    ) {
+      const resConfPre = await agendamentoService.confirmarPreReservaAgendamentoCatalogo({
+        lojaId: loja.id,
+        catalogoSessaoId: contexto.catalogoSessaoId,
+        agendamentoId: contexto.preReservaAtiva.agendamentoId,
         pedidoId,
-        numeroPedido,
+        itemPedidoId,
+        clienteId: clienteIdValido,
+        clienteNome,
+        clienteWhatsapp,
       });
-      await supabase.from('itens_pedido').delete().eq('pedido_id', pedidoId).eq('loja_id', loja.id);
-      await supabase.from('pedidos').delete().eq('id', pedidoId).eq('loja_id', loja.id);
-      return {
-        texto: 'Não foi possível gravar o horário na agenda do profissional agora (possível conflito ou permissão). Por favor, tente novamente ou toque em **Agendar** no serviço.',
-        produtosSugeridos: [],
+
+      if (resConfPre.sucesso) {
+        confirmadoViaPreReserva = true;
+      } else if (resConfPre.motivo === 'expirado_e_ocupado') {
+        await supabase.from('itens_pedido').delete().eq('pedido_id', pedidoId).eq('loja_id', loja.id);
+        await supabase.from('pedidos').delete().eq('id', pedidoId).eq('loja_id', loja.id);
+        return {
+          texto: `Como passaram mais de 5 minutos, o horário das **${horaInicio}** em ${formatarDataBrComDiaSemana(dataYmd)} acabou de ser reservado por outro cliente. Quer que eu busque outro horário livre?`,
+          produtosSugeridos: [],
+          preReservaAtiva: null,
+        };
+      }
+    }
+
+    if (!confirmadoViaPreReserva) {
+      const agendamentoPayload: ItemAgendamentoInfo = {
+        profissional_id: profissionalEscolhido.id,
+        profissional_nome: profissionalEscolhido.nome_completo,
+        modo_atendimento: servico.modo_atendimento === 'equipe' ? 'equipe' : 'individual',
+        data_agendamento: dataYmd,
+        hora_inicio: horaInicio,
+        hora_fim: horaFim,
+        modalidade_local: servico.local_prestacao_servico === 'externo' ? 'externo' : 'loja',
+        cliente_id: clienteIdValido,
+        cliente_nome_avulso: clienteNome,
+        cliente_whatsapp_avulso: clienteWhatsapp || null,
+        observacoes: 'Agendamento realizado pelo chat Rubi IA no Catálogo Online',
       };
+
+      const resAg = await agendamentoService.criarAgendamentosPedidoCatalogo({
+        loja,
+        pedidoId,
+        clienteId: clienteIdValido,
+        clienteNome,
+        clienteWhatsapp,
+        enderecoEntregaSnapshot: null,
+        itens: [
+          {
+            itemPedidoId,
+            produto: servico,
+            agendamento: agendamentoPayload,
+          },
+        ],
+      });
+
+      if (!resAg.inseridos || resAg.inseridos.length === 0) {
+        console.error('[RubiCatalogo] Pedido criado mas gravação em agendamentos_servicos retornou vazia:', {
+          pedidoId,
+          numeroPedido,
+        });
+        await supabase.from('itens_pedido').delete().eq('pedido_id', pedidoId).eq('loja_id', loja.id);
+        await supabase.from('pedidos').delete().eq('id', pedidoId).eq('loja_id', loja.id);
+        return {
+          texto: 'Não foi possível gravar o horário na agenda do profissional agora (possível conflito ou permissão). Por favor, tente novamente ou toque em **Agendar** no serviço.',
+          produtosSugeridos: [],
+        };
+      }
     }
 
     return {
@@ -1448,6 +2036,7 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
         (numeroPedido ? `\n• **Pedido:** #${numeroPedido} (Pendente de pagamento)` : ''),
       produtosSugeridos: [],
       estadoAgendamentoTerceiro: null,
+      preReservaAtiva: null,
     };
   } catch (err) {
     console.error('[RubiCatalogo] Exceção ao gravar pedido/agendamento no catálogo:', err);
@@ -2088,29 +2677,29 @@ const montarRespostaPortfolioReal = (
 
   const listaGrande = listaAlvo.length > 12;
   const exibidos = listaAlvo.slice(0, listaGrande ? Math.min(3, limiteItens) : limiteItens);
-  const linhasNumeradas = exibidos.map((it, idx) => `${idx + 1}. **${it.nome}**`);
+  const listaProsa = formatarListaEmProsaNatural(exibidos.map((it) => it.nome));
 
   const apenasServicos = listaAlvo.every(isServicoItem);
   const cabecalho = apenasServicos
     ? listaGrande
-      ? `Na **${nomeLoja}**, temos ${listaAlvo.length} serviços no catálogo. Aqui estão os destaques:`
-      : `Na **${nomeLoja}**, temos os seguintes serviços:`
+      ? `Temos ${listaAlvo.length} serviços no catálogo, entre eles: ${listaProsa}.`
+      : `Temos estes serviços: ${listaProsa}.`
     : foco === 'produtos' && !apenasServicos
     ? listaGrande
-      ? `Na **${nomeLoja}**, temos ${listaAlvo.length} produtos disponíveis. Destaques:`
-      : `Na **${nomeLoja}**, temos estes produtos:`
+      ? `Temos ${listaAlvo.length} produtos disponíveis, entre eles: ${listaProsa}.`
+      : `Temos estes produtos: ${listaProsa}.`
     : listaGrande
-    ? `Na **${nomeLoja}**, temos ${listaAlvo.length} opções no catálogo. Destaques:`
-    : `Confira nossas principais opções na **${nomeLoja}**:`;
+    ? `Temos ${listaAlvo.length} opções no catálogo, entre elas: ${listaProsa}.`
+    : `Nossas principais opções são: ${listaProsa}.`;
 
   const fechamento = apenasServicos
     ? 'Você também pode conferir a lista completa ou me dizer qual procedimento procura.'
     : listaGrande
     ? 'Você também pode conferir a lista completa ou me dizer o que procura que eu encontro para você.'
-    : 'Qual dessas opções você gostaria de ver?';
+    : 'Qual dessas opções você prefere?';
 
   return {
-    texto: removerReferenciaCatalogoAcima(`${cabecalho}\n\n${linhasNumeradas.join('\n')}\n\n${fechamento}`),
+    texto: removerReferenciaCatalogoAcima(`${cabecalho} ${fechamento}`),
     produtosSugeridos: exibidos.slice(0, limiteItens),
     acaoCta:
       apenasServicos || (foco === 'servicos' && itensServicos.length > 0)
@@ -2872,6 +3461,57 @@ export const responderPerguntaClienteCatalogo = async (
     });
   }
 
+  // 3.92. RENOVAÇÃO AUTOMÁTICA DA PRÉ-RESERVA ATIVA ENQUANTO O CLIENTE CONVERSA
+  if (contexto.preReservaAtiva && contexto.catalogoSessaoId && loja?.id) {
+    void agendamentoService.renovarPreReservaCatalogo(loja.id, contexto.catalogoSessaoId);
+  }
+
+  // 3.95. PRÉ-RESERVA IMEDIATA DE 5 MINUTOS QUANDO O CLIENTE ESCOLHE UM HORÁRIO
+  const horaInformadaNaMsg = extrairHoraInicioDoTexto(perguntaCorrigida);
+  if (
+    horaInformadaNaMsg &&
+    (estavaEmAgendamentoHistorico || ehIntencaoAgendamentoServico) &&
+    contexto.catalogoSessaoId &&
+    loja?.id
+  ) {
+    const hojeRefPre = obterHojeBrasilYmd();
+    const servicosPre =
+      produtoAlvo && String(produtoAlvo.tipo_item || '').toLowerCase() === 'servico'
+        ? [produtoAlvo]
+        : obterServicosEmFocoDoHistorico(
+            [...historicoMensagens, { autor: 'cliente', texto: perguntaCorrigida }],
+            produtos,
+            ultimoProdutoSugerido
+          );
+    const servicoPre = servicosPre[0] || null;
+    if (servicoPre) {
+      let dataPre = extrairDataYmdDoTexto(perguntaCorrigida, hojeRefPre);
+      if (!dataPre) {
+        for (const m of [...historicoMensagens].slice(-8).reverse()) {
+          dataPre = extrairDataYmdDoTexto(m.texto || '', hojeRefPre);
+          if (dataPre) break;
+        }
+      }
+      if (dataPre) {
+        const resPre = await tentarPreReservarHorarioCatalogo({
+          servico: servicoPre,
+          dataYmd: dataPre,
+          horaInformada: horaInformadaNaMsg,
+          profissionalTextoRef: [
+            perguntaCorrigida,
+            ...historicoMensagens.slice(-4).reverse().map((m) => m.texto || '')
+          ].join(' '),
+          contexto
+        });
+        return {
+          texto: resPre.texto,
+          produtosSugeridos: [],
+          ...(resPre.preReservaAtiva !== undefined ? { preReservaAtiva: resPre.preReservaAtiva } : {})
+        };
+      }
+    }
+  }
+
   // 4. TRIAGEM OPERACIONAL INSTANTÂNEA VIA JEV (SYSTEM ONE - FASE 3)
   // Pula chamada remota JEV quando a intenção local de agendamento/serviço ou produto alvo já está clara
   const tTriagem0 = Date.now();
@@ -3011,10 +3651,65 @@ export const responderPerguntaClienteCatalogo = async (
     };
   }
 
-  // 7. BUSCA PRELIMINAR DE SERVIÇOS E PRODUTOS RECOMENDADOS (Sem trazer serviços aleatórios em continuações)
+  // 7. RESPOSTA A LISTA/CARDS ANTERIORES (ex.: "1", "a primeira", "a 1", "a laser", "cera", "fotodepilação")
+  const ultimaMsgRubiParaLista =
+    [...historicoMensagens].reverse().find((m) => m.autor === 'rubi')?.texto || '';
+  const opcoesDaListaAnterior =
+    Array.isArray(contexto.ultimosProdutosSugeridos) && contexto.ultimosProdutosSugeridos.length >= 2
+      ? contexto.ultimosProdutosSugeridos
+      : extrairOpcoesListadasUltimaMsgRubi(ultimaMsgRubiParaLista, produtos);
+  const escolhidoDaLista =
+    !produtoAlvo && opcoesDaListaAnterior.length >= 2
+      ? resolverEscolhaDaListaAnterior(perguntaCorrigida, opcoesDaListaAnterior)
+      : null;
+
+  if (escolhidoDaLista) {
+    const precoItem = Number(
+      escolhidoDaLista.promocao_ativa &&
+        escolhidoDaLista.preco_promocional &&
+        Number(escolhidoDaLista.preco_promocional) > 0
+        ? escolhidoDaLista.preco_promocional
+        : escolhidoDaLista.preco_venda_varejo || 0
+    );
+    const precoFmt = precoItem.toFixed(2).replace('.', ',');
+    const ehServicoEsc = String(escolhidoDaLista.tipo_item || '').toLowerCase() === 'servico';
+    if (!ehServicoEsc) {
+      return {
+        texto: `Perfeito! **${escolhidoDaLista.nome}** está por **R$ ${precoFmt}**. Toque em **+ Adicionar** no card abaixo para colocar na sua sacola.`,
+        produtosSugeridos: [escolhidoDaLista]
+      };
+    }
+    const dataNaMsg = extrairDataYmdDoTexto(perguntaCorrigida, obterHojeBrasilYmd());
+    const horaNaMsg = extrairHoraInicioDoTexto(perguntaCorrigida);
+    if (dataNaMsg && horaNaMsg) {
+      const resPreLista = await tentarPreReservarHorarioCatalogo({
+        servico: escolhidoDaLista,
+        dataYmd: dataNaMsg,
+        horaInformada: horaNaMsg,
+        profissionalTextoRef: perguntaCorrigida,
+        contexto
+      });
+      return {
+        texto: resPreLista.texto,
+        produtosSugeridos: resPreLista.ok ? [] : [escolhidoDaLista],
+        ...(resPreLista.preReservaAtiva !== undefined ? { preReservaAtiva: resPreLista.preReservaAtiva } : {})
+      };
+    }
+    return {
+      texto: `Perfeito! Você escolheu **${escolhidoDaLista.nome}** (R$ ${precoFmt}). Para qual dia você gostaria de agendar?`,
+      produtosSugeridos: [escolhidoDaLista]
+    };
+  }
+
+  // 7.1. BUSCA PRELIMINAR DE SERVIÇOS E PRODUTOS RECOMENDADOS (Sem trazer serviços aleatórios em continuações)
   const servicosCompativeisRaw = ehIntencaoAgendamentoServico
     ? buscarServicosCompativeisPorIntencao(perguntaCorrigida, produtos, 20, categorias)
     : [];
+
+  // Se houve match único específico (ex.: "depilação a laser" -> 1 serviço), avança direto sem re-listar a categoria!
+  if (!produtoAlvo && servicosCompativeisRaw.length === 1) {
+    produtoAlvo = servicosCompativeisRaw[0];
+  }
 
   // Regra quando houver 2+ serviços correspondentes (nome, categoria, subcategoria ou sub-subcategoria):
   // NÃO consultar horários nem escolher um arbitrariamente — listar todas as opções com nome e valor + cards Agendar.
@@ -3046,20 +3741,24 @@ export const responderPerguntaClienteCatalogo = async (
       }
     }
 
-    const linhasOpcoes = servicosCompativeisRaw.map((srv, idx) => {
-      const precoSrv = Number(
-        srv.promocao_ativa && srv.preco_promocional && Number(srv.preco_promocional) > 0
-          ? srv.preco_promocional
-          : srv.preco_venda_varejo || 0
-      );
-      const precoFmt = precoSrv.toFixed(2).replace('.', ',');
-      return `${idx + 1}. **${srv.nome}** — R$ ${precoFmt}`;
-    });
-
+    const exibidosServicos = servicosCompativeisRaw.slice(0, limiteLista);
+    const temMaisServicos = servicosCompativeisRaw.length > exibidosServicos.length;
+    const listaNatural = formatarListaEmProsaNatural(
+      exibidosServicos.map((srv) => srv.nome)
+    );
     const sufixoGrupo = rotuloGrupo ? ` de ${rotuloGrupo}` : '';
+    const metaVerTodos = temMaisServicos
+      ? extrairMetadadosFiltroVerTodas(tokensTermo, servicosCompativeisRaw, categorias)
+      : null;
+    const acaoCtaVerTodos = criarAcaoCtaVerTodasOpcoes(metaVerTodos);
+    const textoLista = temMaisServicos
+      ? `Temos ${servicosCompativeisRaw.length} opções${sufixoGrupo}, e separei as principais abaixo (${listaNatural}). As demais estão disponíveis no catálogo. Qual delas você prefere?`
+      : `Temos ${servicosCompativeisRaw.length} opções${sufixoGrupo}: ${listaNatural}. Qual delas você prefere?`;
+
     return {
-      texto: `Temos **${servicosCompativeisRaw.length} opções${sufixoGrupo}**:\n\n${linhasOpcoes.join('\n')}\n\nQual delas você prefere agendar?`,
-      produtosSugeridos: servicosCompativeisRaw
+      texto: textoLista,
+      produtosSugeridos: exibidosServicos,
+      acaoCta: acaoCtaVerTodos
     };
   }
   const ehContinuacaoSemNovoServico =
@@ -3075,6 +3774,11 @@ export const responderPerguntaClienteCatalogo = async (
       : [];
   const servicosCompativeis =
     servicosCompativeisRaw.length > 0 ? servicosCompativeisRaw : servicosDoHistorico;
+
+  const resultadoBuscaProdutosTotal =
+    !ehContinuacaoSemNovoServico && servicosCompativeis.length === 0
+      ? buscarTodosProdutosPorIntencao(perguntaCorrigida, produtos, [], segmento, true)
+      : { itens: [], ehBuscaGenerica: false, palavrasTermo: [] };
 
   const produtosSugeridosPre =
     servicosCompativeis.length > 0
@@ -3361,13 +4065,21 @@ TOM E CONDUÇÃO (PADRÃO WHATSAPP):
 - NÃO repita "Olá", NÃO diga "Sou a Rubi" e NÃO repita a apresentação nem o nome da loja quando já apresentada no chat. Se o cliente enviar saudação acompanhada de dúvida ou pedido (ex.: "Bom dia, tem escova?"), responda diretamente à solicitação sem repetir a apresentação.
 - NUNCA escreva "catálogo acima" ou "no catálogo logo acima" (o cliente já está navegando dentro do próprio catálogo).
 - Sempre termine com uma pergunta clara que conduza o próximo passo.
-- Serviço genérico (ex.: "marcar um corte"): liste apenas os nomes sem preço/duração e pergunte diretamente: "Qual deles você gostaria de marcar?"
+- Quando exibir cards com [PRODUTOS_RECOMENDADOS: id1, id2], NÃO escreva lista numerada nem repita preços individuais no texto do balão (os valores já aparecem nos cards abaixo). Escreva apenas uma frase curta e natural citando os nomes sem parênteses técnicos (ex.: "Temos 4 opções de depilação: depilação a laser, com cera, fotodepilação e linha egípcia. Qual delas você prefere?").
+- Informe o preço individual SOMENTE quando o cliente escolher um item específico ou no resumo/total do agendamento/pedido.
 - Serviço escolhido sem dia (ex.: "Corte feminino", "Corte masculino"): NÃO diga "Toque no botão abaixo para Agendar". Pergunte diretamente: "Para qual dia você gostaria de marcar?"
 - Dia informado ou disponibilidade pedida: use APENAS os dados reais de AGENDA REAL / SERVIÇO (ex.: "Para amanhã, quarta-feira, dia 23, temos vagas com Martinha, Netinha e Nira. Você tem preferência por alguma delas e qual horário gostaria?").
 - Horário informado no agendamento (ex.: "Às 9:00."): resuma serviço, dia, profissional (ou "sem preferência") e horário, e ANTES de confirmar pergunte exatamente no estilo WhatsApp: "Posso confirmar ou deseja agendar mais algum serviço ou incluir algum produto?"
 - Se o cliente confirmar ou responder que não quer mais itens ("sim", "pode confirmar", "não", "só isso") após essa pergunta, peça apenas a confirmação final curta caso falte algum dado — NUNCA responda "Agendamento confirmado com sucesso!" por conta própria antes da gravação real no sistema.
 - NUNCA invente itens, preços, profissionais ou horários fora dos dados acima.
-- Emita [PRODUTOS_RECOMENDADOS: id1, id2] (até ${limiteLista}) SOMENTE quando estiver listando opções para o cliente escolher ou em uma nova busca. NÃO emita essa tag ao perguntar data/profissional/horário, ao perguntar sobre adicionar mais itens ou ao confirmar.
+- Emita [PRODUTOS_RECOMENDADOS: id1, id2] (até ${limiteLista}) SOMENTE quando estiver listando opções para o cliente escolher ou em uma nova busca. NÃO emita essa tag ao perguntar data/profissional/horário, ao perguntar sobre adicionar mais itens ou ao confirmar.${
+        !ehContinuacaoSemNovoServico &&
+        !produtoAlvo &&
+        !resultadoBuscaProdutosTotal.ehBuscaGenerica &&
+        resultadoBuscaProdutosTotal.itens.length > limiteLista
+          ? `\n- Há ${resultadoBuscaProdutosTotal.itens.length} opções correspondentes no catálogo (mais do que os ${limiteLista} cards exibidos). Informe de forma curta que existem mais opções disponíveis no catálogo, SEM listar todos os nomes nem preços.`
+          : ''
+      }
 
 Cliente: "${perguntaCorrigida}"`;
 
@@ -3421,9 +4133,55 @@ Cliente: "${perguntaCorrigida}"`;
                 ? [produtoAlvo]
                 : [];
 
+        let textoFinal = removerReferenciaCatalogoAcima(textoLimpo);
+        let acaoCtaFinal: AcaoCtaRubiCatalogo | undefined;
+
+        const totalOpcoesCorrespondentes =
+          servicosCompativeis.length > 0
+            ? servicosCompativeis.length
+            : resultadoBuscaProdutosTotal.itens.length;
+
+        if (
+          !ocultarCards &&
+          !produtoAlvo &&
+          !ehContinuacaoSemNovoServico &&
+          sugeridosFinais.length >= 2 &&
+          totalOpcoesCorrespondentes > sugeridosFinais.length
+        ) {
+          const itensParaMeta =
+            servicosCompativeis.length > 0
+              ? servicosCompativeis
+              : resultadoBuscaProdutosTotal.itens;
+          const palavrasParaMeta =
+            servicosCompativeis.length > 0
+              ? pNorm
+                  .split(/[\s,.;:!?\-+()\/]+/)
+                  .filter((w) => w.length >= 3 && !STOPWORDS_AGENDAMENTO.has(w) && !/^\d+$/.test(w))
+              : resultadoBuscaProdutosTotal.ehBuscaGenerica
+                ? []
+                : resultadoBuscaProdutosTotal.palavrasTermo;
+          const metaVerTodos = extrairMetadadosFiltroVerTodas(
+            palavrasParaMeta,
+            itensParaMeta,
+            categorias
+          );
+          acaoCtaFinal = criarAcaoCtaVerTodasOpcoes(metaVerTodos);
+
+          if (
+            acaoCtaFinal &&
+            !/mais\s+opcoes|demais\s+opcoes|outras\s+opcoes|disponiveis\s+no\s+catalogo|no\s+catalogo/i.test(
+              normalizarTexto(textoFinal)
+            )
+          ) {
+            const sufixoMais = metaVerTodos?.rotulo ? ` de ${metaVerTodos.rotulo}` : '';
+            textoFinal = `${textoFinal.trim()} Também temos mais opções${sufixoMais} disponíveis no catálogo.`;
+          }
+        }
+
         return {
-          texto: removerReferenciaCatalogoAcima(textoLimpo),
+          texto: textoFinal,
           produtosSugeridos: sugeridosFinais,
+          acaoCta: acaoCtaFinal,
           dadosCadastroDetectados: Object.keys(dadosCadastro).length > 0 ? dadosCadastro : undefined
         };
       }
@@ -3498,19 +4256,44 @@ Cliente: "${perguntaCorrigida}"`;
   // D. Serviços compatíveis ou produtos encontrados por relevância (fallback resiliente)
   if (servicosCompativeis.length > 0) {
     const exibidos = servicosCompativeis.slice(0, limiteLista);
-    const listaNumerada = exibidos.map((srv, idx) => `${idx + 1}. **${srv.nome}**`).join('\n');
+    const temMaisServicos = servicosCompativeis.length > exibidos.length;
+    const tokensServ = pNorm
+      .split(/[\s,.;:!?\-+()\/]+/)
+      .filter((w) => w.length >= 3 && !STOPWORDS_AGENDAMENTO.has(w) && !/^\d+$/.test(w));
+    const metaVerTodos = temMaisServicos
+      ? extrairMetadadosFiltroVerTodas(tokensServ, servicosCompativeis, categorias)
+      : null;
+    const listaNatural = formatarListaEmProsaNatural(exibidos.map((srv) => srv.nome));
+    const textoFallbackServ = temMaisServicos
+      ? `Temos ${servicosCompativeis.length} opções${metaVerTodos?.rotulo ? ` de ${metaVerTodos.rotulo}` : ''}, e separei as principais abaixo (${listaNatural}). As demais estão disponíveis no catálogo. Qual delas você prefere?`
+      : `Temos ${servicosCompativeis.length} opções: ${listaNatural}. Qual delas você prefere?`;
     return {
-      texto: `Encontrei estas opções de atendimento na **${nomeLoja}**:\n\n${listaNumerada}\n\nQual deles você deseja agendar? Você também pode tocar em **Agendar** no card correspondente abaixo.`,
+      texto: textoFallbackServ,
       produtosSugeridos: exibidos,
+      acaoCta: criarAcaoCtaVerTodasOpcoes(metaVerTodos),
       dadosCadastroDetectados: Object.keys(dadosCadastro).length > 0 ? dadosCadastro : undefined
     };
   }
 
   if (produtosSugeridosPre.length > 0) {
     const exibidos = produtosSugeridosPre.slice(0, limiteLista);
+    const temMaisProdutos =
+      !resultadoBuscaProdutosTotal.ehBuscaGenerica &&
+      resultadoBuscaProdutosTotal.itens.length > exibidos.length;
+    const metaVerTodos = temMaisProdutos
+      ? extrairMetadadosFiltroVerTodas(
+          resultadoBuscaProdutosTotal.palavrasTermo,
+          resultadoBuscaProdutosTotal.itens,
+          categorias
+        )
+      : null;
+    const textoFallbackProd = temMaisProdutos
+      ? `Temos mais opções${metaVerTodos?.rotulo ? ` de ${metaVerTodos.rotulo}` : ''} disponíveis no catálogo. Separei os principais destaques logo abaixo — quer adicionar alguma na sacola?`
+      : `Separei estas opções do catálogo logo abaixo. Quer que eu adicione alguma na sua cesta?`;
     return {
-      texto: `Separei estas opções do catálogo logo abaixo. Quer que eu adicione alguma na sua cesta?`,
+      texto: textoFallbackProd,
       produtosSugeridos: exibidos,
+      acaoCta: criarAcaoCtaVerTodasOpcoes(metaVerTodos),
       dadosCadastroDetectados: Object.keys(dadosCadastro).length > 0 ? dadosCadastro : undefined
     };
   }

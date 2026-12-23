@@ -5093,24 +5093,69 @@ async function buscarServicosCorrespondentesNoBanco(
     const exato = listaLimpa.find((p: any) => normalizarTextoSimples(p.nome || "") === alvoNorm);
     if (exato) return [exato];
 
-    // Busca em nome, categoria, subcategoria e sub-subcategoria (não para no primeiro match)
-    const correspondentes = listaLimpa.filter((p: any) => {
-      const pNorm = normalizarTextoSimples(p.nome || "");
-      const catNorm = p.categoria_id ? (mapaCats.get(String(p.categoria_id)) || "") : "";
-      const subNorm = p.subcategoria_id ? (mapaCats.get(String(p.subcategoria_id)) || "") : "";
-      const subSubNorm = p.sub_subcategoria_id ? (mapaCats.get(String(p.sub_subcategoria_id)) || "") : "";
-      const trilha = [catNorm, subNorm, subSubNorm].filter(Boolean).join(" ");
+    // Prioridade do match mais específico no nome do serviço antes de cair na listagem da categoria/subcategoria
+    const stopWordsServico = new Set([
+      "eu", "quero", "queria", "gostaria", "preciso", "marcar", "agendar", "reservar", "fazer",
+      "uma", "um", "uns", "umas", "para", "pra", "pro", "de", "da", "do", "das", "dos",
+      "a", "o", "as", "os", "em", "no", "na", "por", "favor", "com", "horario", "horarios",
+      "servico", "servicos", "procedimento", "hoje", "amanha", "dia"
+    ]);
+    const tokensBusca = alvoNorm
+      .split(/[\s,.;:!?\-+()\/]+/)
+      .filter((w) => w.length >= 3 && !stopWordsServico.has(w) && !/^\d+$/.test(w));
 
-      return (
-        pNorm.includes(alvoNorm) ||
-        alvoNorm.includes(pNorm) ||
-        (catNorm && catNorm.includes(alvoNorm)) ||
-        (subNorm && subNorm.includes(alvoNorm)) ||
-        (subSubNorm && subSubNorm.includes(alvoNorm)) ||
-        (trilha && trilha.includes(alvoNorm))
-      );
-    });
-    if (correspondentes.length > 0) return correspondentes;
+    const escaparRxWpp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const pontuados = listaLimpa
+      .map((p: any) => {
+        const pNorm = normalizarTextoSimples(p.nome || "");
+        const catNorm = p.categoria_id ? (mapaCats.get(String(p.categoria_id)) || "") : "";
+        const subNorm = p.subcategoria_id ? (mapaCats.get(String(p.subcategoria_id)) || "") : "";
+        const subSubNorm = p.sub_subcategoria_id ? (mapaCats.get(String(p.sub_subcategoria_id)) || "") : "";
+        const trilha = [catNorm, subNorm, subSubNorm].filter(Boolean).join(" ");
+
+        let tokensNoNome = 0;
+        let tokensEspecificosNoNome = 0;
+        let tokensNaCategoria = 0;
+
+        for (const tok of tokensBusca) {
+          const tokSing = tok.endsWith("s") && tok.length > 4 ? tok.slice(0, -1) : tok;
+          const variantes = Array.from(new Set([tok, tokSing]));
+          const bateNome = variantes.some((t) => new RegExp(`\\b${escaparRxWpp(t)}\\b`).test(pNorm) || (t.length >= 4 && pNorm.includes(t)));
+          const bateCat = variantes.some((t) => Boolean(trilha) && (new RegExp(`\\b${escaparRxWpp(t)}\\b`).test(trilha) || (t.length >= 4 && trilha.includes(t))));
+
+          if (bateNome) {
+            tokensNoNome++;
+            if (!bateCat) {
+              tokensEspecificosNoNome++;
+            }
+          }
+          if (bateCat) {
+            tokensNaCategoria++;
+          }
+        }
+
+        const bateFallback =
+          tokensNoNome > 0 ||
+          tokensNaCategoria > 0 ||
+          pNorm.includes(alvoNorm) ||
+          alvoNorm.includes(pNorm) ||
+          (trilha && trilha.includes(alvoNorm));
+
+        return { p, bateFallback, tokensNoNome, tokensEspecificosNoNome, tokensNaCategoria };
+      })
+      .filter((x: any) => x.bateFallback);
+
+    if (pontuados.length > 0) {
+      const maxEspecificos = pontuados.reduce((m: number, x: any) => Math.max(m, x.tokensEspecificosNoNome), 0);
+      if (maxEspecificos > 0) {
+        const maisEspecificos = pontuados.filter((x: any) => x.tokensEspecificosNoNome === maxEspecificos);
+        const maxNome = maisEspecificos.reduce((m: number, x: any) => Math.max(m, x.tokensNoNome), 0);
+        return maisEspecificos
+          .filter((x: any) => x.tokensNoNome === maxNome)
+          .map((x: any) => x.p);
+      }
+      return pontuados.map((x: any) => x.p);
+    }
   }
 
   const { data: fallbackIlike } = await supabaseAdmin

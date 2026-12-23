@@ -7056,5 +7056,192 @@ Qualquer dúvida, estamos à disposição!`.trim();
     } catch {
       return padrao;
     }
+  },
+
+  /**
+   * Pré-reserva temporária de horário por 5 minutos (status 'pre_agendado') no Catálogo Online.
+   * Impede que outro chat reserve o mesmo horário antes da confirmação.
+   */
+  async preReservarHorarioCatalogo(params: {
+    lojaId: string;
+    catalogoSessaoId: string;
+    produtoId: string;
+    profissionalId: string;
+    dataAgendamento: string;
+    horaInicio: string;
+    horaFim: string;
+    clienteId?: string | null;
+    clienteNome?: string;
+    clienteWhatsapp?: string;
+    modalidadeLocal?: 'loja' | 'externo';
+  }): Promise<{
+    sucesso: boolean;
+    agendamentoId?: string;
+    expiraEm?: string;
+    motivo?: string;
+    rpcIndisponivel?: boolean;
+  }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_pre_reservar_horario_catalogo', {
+        p_loja_id: params.lojaId,
+        p_catalogo_sessao_id: params.catalogoSessaoId,
+        p_produto_id: params.produtoId,
+        p_profissional_id: params.profissionalId,
+        p_data_agendamento: params.dataAgendamento,
+        p_hora_inicio: params.horaInicio,
+        p_hora_fim: params.horaFim,
+        p_cliente_id: params.clienteId || null,
+        p_cliente_nome: params.clienteNome || 'Cliente',
+        p_cliente_whatsapp: params.clienteWhatsapp || '',
+        p_modalidade_local: params.modalidadeLocal || 'loja'
+      });
+
+      if (error) {
+        if (error.code === 'PGRST202' || error.code === '42883') {
+          return { sucesso: false, rpcIndisponivel: true, motivo: 'rpc_indisponivel' };
+        }
+        console.warn('[agendamentoService] Erro em rpc_pre_reservar_horario_catalogo:', error.message);
+        return { sucesso: false, motivo: 'erro_rpc' };
+      }
+
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row?.sucesso) {
+        return { sucesso: false, motivo: row?.motivo || 'ocupado' };
+      }
+      return {
+        sucesso: true,
+        agendamentoId: row.agendamento_id ? String(row.agendamento_id) : undefined,
+        expiraEm: row.expira_em ? String(row.expira_em) : undefined
+      };
+    } catch (err: any) {
+      console.warn('[agendamentoService] Exceção ao pré-reservar horário:', err?.message);
+      return { sucesso: false, motivo: 'erro_rpc' };
+    }
+  },
+
+  /**
+   * Renova por +5 minutos o TTL das pré-reservas vigentes ('pre_agendado' e 'pre_venda') da sessão.
+   */
+  async renovarPreReservaCatalogo(
+    lojaId: string,
+    catalogoSessaoId: string
+  ): Promise<{ renovado: boolean; novoExpiraEm?: string }> {
+    if (!lojaId || !catalogoSessaoId) return { renovado: false };
+    try {
+      const { data, error } = await supabase.rpc('rpc_renovar_pre_reserva_catalogo', {
+        p_loja_id: lojaId,
+        p_catalogo_sessao_id: catalogoSessaoId
+      });
+      if (error) {
+        if (error.code !== 'PGRST202' && error.code !== '42883') {
+          console.warn('[agendamentoService] Aviso ao renovar pré-reserva:', error.message);
+        }
+        return { renovado: false };
+      }
+      const row = Array.isArray(data) ? data[0] : data;
+      const total = Number(row?.agendamentos_renovados || 0) + Number(row?.pedidos_renovados || 0);
+      return {
+        renovado: total > 0,
+        novoExpiraEm: row?.novo_expira_em ? String(row.novo_expira_em) : undefined
+      };
+    } catch {
+      return { renovado: false };
+    }
+  },
+
+  /**
+   * Cria/atualiza pré-venda de produto (TTL 5 min, status 'pre_venda') e renova pré-agendamentos da sessão.
+   */
+  async preReservarProdutoCatalogo(params: {
+    lojaId: string;
+    catalogoSessaoId: string;
+    produtoId: string;
+    quantidade?: number;
+    clienteId?: string | null;
+    clienteNome?: string;
+    clienteWhatsapp?: string;
+  }): Promise<{
+    sucesso: boolean;
+    pedidoId?: string;
+    expiraEm?: string;
+    motivo?: string;
+  }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_pre_reservar_produto_catalogo', {
+        p_loja_id: params.lojaId,
+        p_catalogo_sessao_id: params.catalogoSessaoId,
+        p_produto_id: params.produtoId,
+        p_quantidade: params.quantidade ?? 1,
+        p_cliente_id: params.clienteId || null,
+        p_cliente_nome: params.clienteNome || 'Cliente',
+        p_cliente_whatsapp: params.clienteWhatsapp || ''
+      });
+      if (error) {
+        if (error.code !== 'PGRST202' && error.code !== '42883') {
+          console.warn('[agendamentoService] Aviso ao pré-reservar produto:', error.message);
+        }
+        return { sucesso: false, motivo: 'erro_rpc' };
+      }
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row?.sucesso) {
+        return { sucesso: false, motivo: row?.motivo || 'indisponivel' };
+      }
+      return {
+        sucesso: true,
+        pedidoId: row.pedido_id ? String(row.pedido_id) : undefined,
+        expiraEm: row.expira_em ? String(row.expira_em) : undefined
+      };
+    } catch {
+      return { sucesso: false, motivo: 'erro_rpc' };
+    }
+  },
+
+  /**
+   * Promove atomicamente uma pré-reserva ('pre_agendado' -> 'agendado') ao confirmar no chat.
+   */
+  async confirmarPreReservaAgendamentoCatalogo(params: {
+    lojaId: string;
+    catalogoSessaoId: string;
+    agendamentoId: string;
+    pedidoId: string;
+    itemPedidoId?: string | null;
+    clienteId?: string | null;
+    clienteNome?: string;
+    clienteWhatsapp?: string;
+  }): Promise<{
+    sucesso: boolean;
+    agendamentoId?: string;
+    motivo?: string;
+    rpcIndisponivel?: boolean;
+  }> {
+    try {
+      const { data, error } = await supabase.rpc('rpc_confirmar_pre_reserva_agendamento_catalogo', {
+        p_loja_id: params.lojaId,
+        p_catalogo_sessao_id: params.catalogoSessaoId,
+        p_agendamento_id: params.agendamentoId,
+        p_pedido_id: params.pedidoId,
+        p_item_pedido_id: params.itemPedidoId || null,
+        p_cliente_id: params.clienteId || null,
+        p_cliente_nome: params.clienteNome || null,
+        p_cliente_whatsapp: params.clienteWhatsapp || null
+      });
+      if (error) {
+        if (error.code === 'PGRST202' || error.code === '42883') {
+          return { sucesso: false, rpcIndisponivel: true, motivo: 'rpc_indisponivel' };
+        }
+        console.warn('[agendamentoService] Erro ao confirmar pré-reserva:', error.message);
+        return { sucesso: false, motivo: 'erro_rpc' };
+      }
+      const row = Array.isArray(data) ? data[0] : data;
+      if (!row?.sucesso) {
+        return { sucesso: false, motivo: row?.motivo || 'nao_encontrado' };
+      }
+      return {
+        sucesso: true,
+        agendamentoId: row.agendamento_id ? String(row.agendamento_id) : params.agendamentoId
+      };
+    } catch {
+      return { sucesso: false, motivo: 'erro_rpc' };
+    }
   }
 };

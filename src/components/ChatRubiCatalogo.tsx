@@ -23,7 +23,9 @@ import {
   Radio,
   Calendar,
   Play,
-  Pause
+  Pause,
+  Search,
+  ChevronRight
 } from 'lucide-react';
 import { audioService } from '../services/audioService';
 import {
@@ -35,8 +37,10 @@ import {
   AcaoCtaRubiCatalogo,
   ContextoLojaCatalogo,
   EstadoAgendamentoTerceiro,
+  PreReservaAgendamentoAtiva,
   PERSONAS_SEGMENTO
 } from '../services/rubiCatalogoService';
+import { agendamentoService } from '../services/agendamentoService';
 import { DescricaoFormatadaProduto } from './DescricaoFormatadaProduto';
 import { Produto, VariacaoProduto } from '../types';
 import { useTheme } from '../contexts/ThemeContext';
@@ -66,6 +70,7 @@ interface ChatRubiCatalogoProps {
   onFecharExterno?: () => void;
   ocultarBotaoFlutuante?: boolean;
   onExecutarAcaoCta?: (acao: AcaoCtaRubiCatalogo) => void;
+  onRenovarPreReserva?: () => void;
 }
 
 const RUBI_FAB_POS_STORAGE_KEY = 'hubi_rubi_fab_pos_v1';
@@ -302,7 +307,8 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   abertoExterno,
   onFecharExterno,
   ocultarBotaoFlutuante = false,
-  onExecutarAcaoCta
+  onExecutarAcaoCta,
+  onRenovarPreReserva
 }) => {
   const { isDark } = useTheme();
   const [aberto, setAberto] = useState<boolean>(false);
@@ -313,6 +319,12 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   const [produtoEmFoco, setProdutoEmFoco] = useState<Produto | null>(null);
   const [produtoModalDetalhe, setProdutoModalDetalhe] = useState<Produto | null>(null);
   const estadoAgendamentoTerceiroRef = useRef<EstadoAgendamentoTerceiro | null>(null);
+  const preReservaAtivaRef = useRef<PreReservaAgendamentoAtiva | null>(null);
+  const catalogoSessaoIdRef = useRef<string>(
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : '00000000-0000-4000-8000-' + Math.random().toString(16).slice(2, 14).padEnd(12, '0')
+  );
 
   // Nome do cliente e identificação
   const [nomeCliente, setNomeCliente] = useState<string>(
@@ -1144,13 +1156,22 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     ultimoMomentoInteracaoRef.current = Date.now();
 
     try {
+      const ultimaMsgRubiObj = [...mensagens].reverse().find((m) => m.remetente === 'rubi');
+      const ultimosSugeridosMsg =
+        ultimaMsgRubiObj?.produtosSugeridos && ultimaMsgRubiObj.produtosSugeridos.length >= 2
+          ? ultimaMsgRubiObj.produtosSugeridos
+          : undefined;
+
       const contextoAtualizado: ContextoLojaCatalogo = {
         ...contexto,
         nomeClienteAtual: nomeCliente,
         ultimoProdutoSugerido: produtoAtivo || ultimoProdutoSugerido,
+        ultimosProdutosSugeridos: ultimosSugeridosMsg,
         produtoConsultado: produtoAtivo || undefined,
         modoVozAtivo: audioAtivoRef.current,
         estadoAgendamentoTerceiro: estadoAgendamentoTerceiroRef.current || undefined,
+        catalogoSessaoId: catalogoSessaoIdRef.current,
+        preReservaAtiva: preReservaAtivaRef.current,
         historicoMensagens: mensagens.slice(-8).map(m => ({
           autor: m.remetente === 'user' ? 'cliente' : 'rubi',
           texto: m.texto
@@ -1169,6 +1190,11 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
       // Atualiza estado do fluxo de agendamento para terceiros (sem alterar o cliente logado)
       if (respostaRubi.estadoAgendamentoTerceiro !== undefined) {
         estadoAgendamentoTerceiroRef.current = respostaRubi.estadoAgendamentoTerceiro;
+      }
+
+      // Atualiza estado local da pré-reserva de 5 minutos
+      if (respostaRubi.preReservaAtiva !== undefined) {
+        preReservaAtivaRef.current = respostaRubi.preReservaAtiva;
       }
 
       // Se novos dados de cadastro foram detectados
@@ -1285,6 +1311,55 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
       if (onAdicionarAoCarrinho) {
         onAdicionarAoCarrinho(produto, null, 1);
         mostrarToastFeedback(`"${produto.nome}" adicionado à sacola! 🛍️`);
+
+        const preReservaExistente = preReservaAtivaRef.current;
+        const temPreReservaVigente = Boolean(
+          preReservaExistente && new Date(preReservaExistente.expiraEmIso).getTime() > Date.now()
+        );
+
+        const msgId = `rubi-add-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const textoConfirmacao = temPreReservaVigente
+          ? `Perfeito! Adicionei o ${produto.nome} à sua sacola e renovei seu horário pré-reservado por mais 5 minutos. Deseja incluir mais alguma coisa ou já posso confirmar o pedido?`
+          : `Perfeito! Adicionei o ${produto.nome} à sua sacola. Deseja incluir mais alguma coisa ou já posso confirmar o pedido?`;
+        const deveSintetizarVoz = audioAtivoRef.current;
+
+        const msgConfirmacao: MensagemChat = {
+          id: msgId,
+          remetente: 'rubi',
+          texto: textoConfirmacao,
+          carregandoAudio: false,
+          data: new Date()
+        };
+
+        setMensagens(prev => [...prev, msgConfirmacao]);
+
+        if (deveSintetizarVoz) {
+          void falarMensagemGemini(msgId, textoConfirmacao);
+        }
+
+        // Pré-reserva produto ('pre_venda' 5 min) e renova eventuais pré-agendamentos ativos desta sessão
+        if (contexto?.loja?.id && catalogoSessaoIdRef.current) {
+          void agendamentoService
+            .preReservarProdutoCatalogo({
+              lojaId: contexto.loja.id,
+              catalogoSessaoId: catalogoSessaoIdRef.current,
+              produtoId: produto.id,
+              quantidade: 1,
+              clienteId: contexto.clienteAtual?.id || null,
+              clienteNome: nomeCliente || contexto.clienteAtual?.nome || 'Cliente',
+              clienteWhatsapp: contexto.clienteAtual?.whatsapp || contexto.clienteAtual?.telefone || ''
+            })
+            .then((res) => {
+              if (res.expiraEm && preReservaAtivaRef.current) {
+                preReservaAtivaRef.current = {
+                  ...preReservaAtivaRef.current,
+                  expiraEmIso: res.expiraEm
+                };
+              }
+            });
+        }
+
+        onRenovarPreReserva?.();
       }
     }
   };
@@ -1482,7 +1557,9 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                           ? renderizarConteudoMensagem(msg.texto)
                           : msg.texto}
 
-                        {msg.remetente === 'rubi' && msg.acaoCta && (
+                        {msg.remetente === 'rubi' &&
+                          msg.acaoCta &&
+                          (!msg.acaoCta.posicionarAbaixoCards || !msg.produtosSugeridos?.length) && (
                           <div className="mt-2.5 pt-2 border-t border-slate-200/70 dark:border-slate-700/70">
                             <button
                               type="button"
@@ -1562,7 +1639,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
 
                   {/* CARDS INTERATIVOS DE PRODUTOS / SERVIÇOS SUGERIDOS */}
                   {msg.produtosSugeridos && msg.produtosSugeridos.length > 0 && (
-                    <div className="pl-9 pr-2 space-y-2 animate-in fade-in">
+                    <div className="pl-9 pr-1 space-y-1.5 animate-in fade-in">
                       <span className={`text-[10px] font-bold uppercase tracking-wider block ${
                         isDark ? 'text-slate-400' : 'text-slate-600'
                       }`}>
@@ -1576,15 +1653,19 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                           ? 'Opções Encontradas:'
                           : 'Produtos Recomendados:'}
                       </span>
-                      <div className={`grid ${telaCheia ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3' : 'grid-cols-1'} gap-2.5`}>
+                      <div className={`grid ${telaCheia ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3' : 'grid-cols-1'} gap-1.5`}>
                         {msg.produtosSugeridos.map(prod => {
-                          const precoEfetivo = Number(prod.preco_promocional || prod.preco_venda_varejo || 0);
+                          const precoEfetivo = Number(
+                            prod.promocao_ativa && prod.preco_promocional && Number(prod.preco_promocional) > 0
+                              ? prod.preco_promocional
+                              : prod.preco_venda_varejo || 0
+                          );
                           const temAtacado = Number(prod.preco_venda_atacado || 0) > 0;
                           const fotoUrl = prod.fotos_urls && prod.fotos_urls.length > 0 ? prod.fotos_urls[0] : null;
                           return (
                             <div
                               key={prod.id}
-                              className={`rounded-2xl p-2.5 flex items-center justify-between gap-2.5 shadow-xs group transition border ${
+                              className={`rounded-xl p-2 flex items-center justify-between gap-2 shadow-xs group transition border ${
                                 isDark
                                   ? 'bg-slate-950/90 border-slate-800 hover:border-emerald-500/50'
                                   : 'bg-white border-slate-200 hover:border-emerald-500/50 shadow-2xs'
@@ -1592,36 +1673,36 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                             >
                               <div
                                 onClick={() => handleAbrirDetalhesProduto(prod)}
-                                className="flex items-center gap-2.5 min-w-0 flex-1 cursor-pointer"
+                                className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer"
                                 title={String(prod.tipo_item || '').toLowerCase() === 'servico' ? 'Toque para ver detalhes deste serviço' : 'Toque para ver fotos e detalhes deste produto'}
                               >
                                 {fotoUrl ? (
                                   <img
                                     src={fotoUrl}
                                     alt={prod.nome}
-                                    className={`w-12 h-12 object-cover rounded-xl shrink-0 border transition ${
+                                    className={`w-10 h-10 object-cover rounded-lg shrink-0 border transition ${
                                       isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'
                                     }`}
                                   />
                                 ) : (
-                                  <div className={`w-12 h-12 rounded-xl border flex items-center justify-center p-1 select-none shrink-0 ${
+                                  <div className={`w-10 h-10 rounded-lg border flex items-center justify-center p-1 select-none shrink-0 ${
                                     isDark ? 'bg-slate-800 border-slate-700 text-slate-500' : 'bg-slate-100 border-slate-200 text-slate-400'
                                   }`}>
-                                    <span className="text-[10px] font-medium text-center leading-tight select-none">Sem foto</span>
+                                    <span className="text-[9px] font-medium text-center leading-tight select-none">Sem foto</span>
                                   </div>
                                 )}
                                 <div className="min-w-0 flex-1">
-                                  <span className={`font-bold text-xs block truncate transition ${
+                                  <span className={`font-bold text-xs block truncate leading-tight transition ${
                                     isDark ? 'text-slate-100 group-hover:text-emerald-300' : 'text-slate-900 group-hover:text-emerald-700'
                                   }`}>
                                     {prod.nome}
                                   </span>
-                                  <div className="flex items-center gap-1.5 mt-1">
-                                    <span className={`text-xs font-black ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
-                                      R$ {precoEfetivo.toFixed(2)}
+                                  <div className="flex items-center gap-1.5 mt-0.5 flex-wrap">
+                                    <span className={`text-xs font-black whitespace-nowrap ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>
+                                      R$ {precoEfetivo.toFixed(2).replace('.', ',')}
                                     </span>
                                     {temAtacado && (
-                                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border ${
+                                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${
                                         isDark
                                           ? 'bg-amber-500/20 text-amber-300 border-amber-500/30'
                                           : 'bg-amber-50 text-amber-800 border-amber-300'
@@ -1671,6 +1752,23 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                           );
                         })}
                       </div>
+                      {msg.remetente === 'rubi' && msg.acaoCta?.posicionarAbaixoCards && (
+                        <div className="pt-0.5 flex justify-start">
+                          <button
+                            type="button"
+                            onClick={() => executarAcaoCta(msg.acaoCta!)}
+                            className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+                              isDark
+                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200'
+                                : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800'
+                            }`}
+                          >
+                            <Search className="w-3 h-3 shrink-0" />
+                            <span>{msg.acaoCta.label}</span>
+                            <ChevronRight className="w-3 h-3 shrink-0" />
+                          </button>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>

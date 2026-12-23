@@ -4088,7 +4088,31 @@ Fico no aguardo da confirmação! ✨`;
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleAcaoCtaRubi = (acao: { tipo: 'ver_servicos' | 'escolher_servico_agendar' | 'ver_equipe' | 'ver_carrinho' }) => {
+  const handleAcaoCtaRubi = (acao: {
+    tipo: 'ver_servicos' | 'escolher_servico_agendar' | 'ver_equipe' | 'ver_carrinho' | 'ver_opcoes_busca';
+    label?: string;
+    termoBusca?: string;
+    categoriaId?: string;
+  }) => {
+    if (acao.tipo === 'ver_opcoes_busca') {
+      setProdutoDetalhesModal(null);
+      setCorInicialDetalhesModal(null);
+      setFiltroTipoCatalogo('todos');
+      setCategoriaSelecionada(acao.categoriaId || 'todas');
+      setBusca((acao.termoBusca || '').trim());
+      setForcarVitrineCompleta(true);
+
+      window.setTimeout(() => {
+        const vitrineEl = document.getElementById('catalogo-vitrine');
+        if (vitrineEl) {
+          vitrineEl.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else {
+          window.scrollTo({ top: 0, behavior: 'smooth' });
+        }
+      }, 100);
+      return;
+    }
+
     if (acao.tipo === 'ver_carrinho') {
       setDrawerCarrinhoAberto(true);
       return;

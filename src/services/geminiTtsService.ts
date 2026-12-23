@@ -106,6 +106,7 @@ export const prepararTextoParaVozCatalogo = (textoOriginal: string, maxChars = 2
     .replace(/\[PRODUTOS(?:_RECOMENDADOS)?:\s*(?:\[[^\]]*\]|[^\]]+)\]/gi, '')
     .replace(/\[([^\]]+)\]\(([^)]+)\)/g, '$1')
     .replace(/https?:\/\/\S+/gi, '')
+    .replace(/\s*\([^)]*\)/g, '') // Remove parênteses técnicos (ex.: (LIP), (500ml)) na fala
     .trim();
 
   const linhas = semTags.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
