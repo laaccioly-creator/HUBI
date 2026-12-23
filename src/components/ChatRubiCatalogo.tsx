@@ -21,13 +21,17 @@ import {
   Package,
   ExternalLink,
   Radio,
-  Calendar
+  Calendar,
+  Play,
+  Pause
 } from 'lucide-react';
 import { audioService } from '../services/audioService';
+import { supabase, supabaseAnonKey, supabaseFunctionsBaseUrl } from '../lib/supabase';
 import {
+  base64AudioToBlobUrl,
+  MODELOS_GEMINI_TTS_ISOLADOS,
   pararGeminiTTS,
-  reproduzirAudioUrlExistente,
-  sintetizarEReproduzirGeminiTTS
+  prepararTextoParaVozCatalogo
 } from '../services/geminiTtsService';
 import {
   responderPerguntaClienteCatalogo,
@@ -65,6 +69,135 @@ interface ChatRubiCatalogoProps {
 
 const RUBI_FAB_POS_STORAGE_KEY = 'hubi_rubi_fab_pos_v1';
 const RUBI_VOZ_ATIVA_STORAGE_KEY = 'hubi_rubi_voz_ativa_v1';
+
+const formatarTempoAudio = (segundos: number): string => {
+  if (!Number.isFinite(segundos) || segundos <= 0) return '0:00';
+  const total = Math.floor(segundos);
+  const mins = Math.floor(total / 60);
+  const secs = total % 60;
+  return `${mins}:${String(secs).padStart(2, '0')}`;
+};
+
+interface MiniPlayerAudioWhatsAppProps {
+  audioUrl: string;
+  msgId: string;
+  isDark: boolean;
+  onStartPlay: (msgId: string, audioEl: HTMLAudioElement) => void;
+  onStopPlay: (msgId: string) => void;
+}
+
+const MiniPlayerAudioWhatsApp: React.FC<MiniPlayerAudioWhatsAppProps> = ({
+  audioUrl,
+  msgId,
+  isDark,
+  onStartPlay,
+  onStopPlay
+}) => {
+  const audioRef = useRef<HTMLAudioElement | null>(null);
+  const [tocando, setTocando] = useState(false);
+  const [tempoAtual, setTempoAtual] = useState(0);
+  const [duracao, setDuracao] = useState(0);
+
+  const alternarPlayPause = () => {
+    const el = audioRef.current;
+    if (!el) return;
+    if (!el.paused) {
+      el.pause();
+      return;
+    }
+    onStartPlay(msgId, el);
+    el.play().catch((err) => {
+      console.warn('[ChatRubi] Não foi possível reproduzir o áudio:', err);
+      setTocando(false);
+      onStopPlay(msgId);
+    });
+  };
+
+  const buscarPosicao = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const el = audioRef.current;
+    const novoTempo = Number(e.target.value);
+    if (!el || !Number.isFinite(novoTempo)) return;
+    el.currentTime = novoTempo;
+    setTempoAtual(novoTempo);
+  };
+
+  const progressoPercent = duracao > 0 ? Math.min(100, (tempoAtual / duracao) * 100) : 0;
+
+  return (
+    <div
+      className={`mt-2 flex items-center gap-2.5 px-2.5 py-2 rounded-xl border w-full max-w-[260px] ${
+        isDark
+          ? 'bg-slate-900/90 border-slate-700/90 text-slate-200'
+          : 'bg-emerald-50/70 border-emerald-200 text-slate-800'
+      }`}
+    >
+      <audio
+        ref={audioRef}
+        src={audioUrl}
+        preload="metadata"
+        onLoadedMetadata={(e) => {
+          const d = e.currentTarget.duration;
+          if (Number.isFinite(d) && d > 0) setDuracao(d);
+        }}
+        onDurationChange={(e) => {
+          const d = e.currentTarget.duration;
+          if (Number.isFinite(d) && d > 0) setDuracao(d);
+        }}
+        onTimeUpdate={(e) => setTempoAtual(e.currentTarget.currentTime)}
+        onPlay={() => setTocando(true)}
+        onPause={() => {
+          setTocando(false);
+          onStopPlay(msgId);
+        }}
+        onEnded={() => {
+          setTocando(false);
+          setTempoAtual(0);
+          onStopPlay(msgId);
+        }}
+      />
+
+      <button
+        type="button"
+        onClick={alternarPlayPause}
+        aria-label={tocando ? 'Pausar áudio' : 'Reproduzir áudio'}
+        className="w-8 h-8 rounded-full bg-emerald-600 hover:bg-emerald-500 text-white flex items-center justify-center shrink-0 transition cursor-pointer shadow-xs"
+      >
+        {tocando ? <Pause className="w-3.5 h-3.5 fill-current" /> : <Play className="w-3.5 h-3.5 fill-current ml-0.5" />}
+      </button>
+
+      <div className="flex-1 min-w-0 flex flex-col gap-1">
+        <div className="relative h-2 flex items-center">
+          <div
+            className={`w-full h-1.5 rounded-full overflow-hidden ${
+              isDark ? 'bg-slate-700' : 'bg-emerald-200/80'
+            }`}
+          >
+            <div
+              className="h-full bg-emerald-500 rounded-full transition-all duration-100"
+              style={{ width: `${progressoPercent}%` }}
+            />
+          </div>
+          <input
+            type="range"
+            min={0}
+            max={duracao > 0 ? duracao : 1}
+            step={0.1}
+            value={Math.min(tempoAtual, duracao > 0 ? duracao : 1)}
+            onChange={buscarPosicao}
+            aria-label="Posição do áudio"
+            className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
+          />
+        </div>
+        <div className={`flex items-center justify-between text-[10px] font-medium tabular-nums ${
+          isDark ? 'text-slate-400' : 'text-slate-600'
+        }`}>
+          <span>{formatarTempoAudio(tempoAtual)}</span>
+          <span>{formatarTempoAudio(duracao)}</span>
+        </div>
+      </div>
+    </div>
+  );
+};
 const RUBI_FAB_MARGEM_PX = 12;
 const RUBI_FAB_DRAG_THRESHOLD_PX = 6;
 
@@ -198,6 +331,9 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   const audioAtivoRef = useRef<boolean>(false);
   const [rubiFalando, setRubiFalando] = useState<boolean>(false);
   const [mensagemReproduzindoId, setMensagemReproduzindoId] = useState<string | null>(null);
+  const audioElementoAtivoRef = useRef<HTMLAudioElement | null>(null);
+  const abortControllersAudioRef = useRef<Map<string, AbortController>>(new Map());
+  const cacheAudioUrlsRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     audioAtivoRef.current = audioAtivo;
@@ -686,65 +822,145 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     }
   };
 
+  const iniciarPlayNoPlayer = (msgId: string, audioEl: HTMLAudioElement) => {
+    if (audioElementoAtivoRef.current && audioElementoAtivoRef.current !== audioEl) {
+      try {
+        audioElementoAtivoRef.current.pause();
+      } catch {}
+    }
+    if (recognitionRef.current && escutandoVoz) {
+      try {
+        recognitionRef.current.stop();
+      } catch {}
+    }
+    audioElementoAtivoRef.current = audioEl;
+    setRubiFalando(true);
+    rubiFalandoRef.current = true;
+    setMensagemReproduzindoId(msgId);
+  };
+
+  const pararPlayNoPlayer = (msgId: string) => {
+    setMensagemReproduzindoId(prev => {
+      if (prev === msgId) {
+        setRubiFalando(false);
+        rubiFalandoRef.current = false;
+        audioElementoAtivoRef.current = null;
+        retomarWakeWordPosFala();
+        return null;
+      }
+      return prev;
+    });
+  };
+
+  // Gera o MP3 via Gemini TTS sem autoplay, exibindo mini player estilo WhatsApp na bolha
   const falarMensagemGemini = async (msgId: string, texto: string, audioUrlExistente?: string) => {
     if (!audioAtivoRef.current) return;
+
+    if (audioUrlExistente) {
+      setMensagens(prev =>
+        prev.map(m =>
+          m.id === msgId
+            ? { ...m, carregandoAudio: false, audioUrl: audioUrlExistente, erroAudio: undefined }
+            : m
+        )
+      );
+      return;
+    }
+
+    const textoFalado = prepararTextoParaVozCatalogo(texto);
+    if (!textoFalado) {
+      setMensagens(prev => prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: false } : m)));
+      return;
+    }
+
+    const lojaId = contexto?.loja?.id ? String(contexto.loja.id) : undefined;
+    const chaveCache = `${lojaId || 'anon'}::Aoede::${textoFalado}`;
+    const urlCacheada = cacheAudioUrlsRef.current.get(chaveCache);
+    if (urlCacheada) {
+      setMensagens(prev =>
+        prev.map(m =>
+          m.id === msgId
+            ? { ...m, carregandoAudio: false, audioUrl: urlCacheada, autoplayBloqueado: false, erroAudio: undefined }
+            : m
+        )
+      );
+      return;
+    }
+
+    // Cancela requisição anterior desta mesma mensagem se houver
+    const controllerAnterior = abortControllersAudioRef.current.get(msgId);
+    if (controllerAnterior) {
+      try { controllerAnterior.abort(); } catch {}
+    }
+
+    const controller = new AbortController();
+    abortControllersAudioRef.current.set(msgId, controller);
+    const timeoutId = window.setTimeout(() => controller.abort(), 22000);
+
+    setMensagens(prev =>
+      prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: true, erroAudio: undefined } : m))
+    );
+
     try {
-      if (audioUrlExistente) {
-        const iniciou = await reproduzirAudioUrlExistente(audioUrlExistente, {
-          onStart: () => {
-            setRubiFalando(true);
-            rubiFalandoRef.current = true;
-            setMensagemReproduzindoId(msgId);
-            setMensagens(prev =>
-              prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: false, autoplayBloqueado: false } : m))
-            );
-            if (recognitionRef.current) {
-              try {
-                recognitionRef.current.stop();
-              } catch {}
-            }
-          },
-          onEnd: retomarWakeWordPosFala,
-          onError: retomarWakeWordPosFala
-        });
-        if (iniciou) {
-          setMensagens(prev => prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: false, autoplayBloqueado: false } : m)));
-        }
-        return;
+      let token = '';
+      try {
+        const { data } = await supabase.auth.getSession();
+        token = data?.session?.access_token || '';
+      } catch {
+        token = '';
       }
 
-      setMensagens(prev =>
-        prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: true, erroAudio: undefined } : m))
-      );
-
-      const res = await sintetizarEReproduzirGeminiTTS(texto, {
-        loja: contexto?.loja,
-        voiceName: 'Aoede',
-        onStart: () => {
-          setRubiFalando(true);
-          rubiFalandoRef.current = true;
-          setMensagemReproduzindoId(msgId);
-          setMensagens(prev =>
-            prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: false, autoplayBloqueado: false } : m))
-          );
-          if (recognitionRef.current) {
-            try {
-              recognitionRef.current.stop();
-            } catch {}
-          }
+      const resp = await fetch(`${supabaseFunctionsBaseUrl}/gemini-proxy`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          apikey: supabaseAnonKey,
+          Authorization: `Bearer ${token || supabaseAnonKey}`
         },
-        onEnd: retomarWakeWordPosFala,
-        onError: (err) => {
-          console.warn('[ChatRubi] Falha na síntese de voz Gemini Flash TTS:', err);
-          setMensagens(prev => prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: false } : m)));
-          retomarWakeWordPosFala();
-        }
+        signal: controller.signal,
+        body: JSON.stringify({
+          loja_id: lojaId || undefined,
+          model: MODELOS_GEMINI_TTS_ISOLADOS[0],
+          perfil: 'tts',
+          acao: 'tts',
+          formatoAudio: 'mp3',
+          requestBody: {
+            contents: [{ role: 'user', parts: [{ text: textoFalado }] }],
+            generationConfig: {
+              responseModalities: ['AUDIO'],
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName: 'Aoede'
+                  }
+                }
+              }
+            }
+          }
+        })
       });
 
-      if (!audioAtivoRef.current) {
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data || data.error) {
+        throw new Error(data?.error || `Falha HTTP ${resp.status} ao gerar áudio.`);
+      }
+
+      const parts = data?.candidates?.[0]?.content?.parts || [];
+      const audioPart = parts.find((p: any) => p?.inlineData?.data);
+      if (!audioPart?.inlineData?.data) {
+        throw new Error('A resposta de voz não retornou dados de áudio.');
+      }
+
+      if (controller.signal.aborted || !audioAtivoRef.current) {
         setMensagens(prev => prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: false } : m)));
         return;
       }
+
+      const blobUrl = base64AudioToBlobUrl(
+        String(audioPart.inlineData.data),
+        String(audioPart.inlineData.mimeType || 'audio/mpeg')
+      );
+      cacheAudioUrlsRef.current.set(chaveCache, blobUrl);
 
       setMensagens(prev =>
         prev.map(m =>
@@ -752,16 +968,19 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
             ? {
                 ...m,
                 carregandoAudio: false,
-                audioUrl: res.blobUrl || m.audioUrl,
-                autoplayBloqueado: Boolean(res.autoplayBloqueado),
-                erroAudio: res.sucesso ? undefined : res.erro
+                audioUrl: blobUrl,
+                autoplayBloqueado: false,
+                erroAudio: undefined
               }
             : m
         )
       );
     } catch (err: any) {
-      console.warn('Falha na síntese de voz da Rubi:', err);
-      retomarWakeWordPosFala();
+      if (err?.name === 'AbortError' || !audioAtivoRef.current) {
+        setMensagens(prev => prev.map(m => (m.id === msgId ? { ...m, carregandoAudio: false } : m)));
+        return;
+      }
+      console.warn('[ChatRubi] Falha ao preparar áudio Gemini Flash TTS:', err?.message || err);
       setMensagens(prev =>
         prev.map(m =>
           m.id === msgId
@@ -769,10 +988,28 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
             : m
         )
       );
+    } finally {
+      window.clearTimeout(timeoutId);
+      if (abortControllersAudioRef.current.get(msgId) === controller) {
+        abortControllersAudioRef.current.delete(msgId);
+      }
     }
   };
 
   const pararFalaRubi = () => {
+    abortControllersAudioRef.current.forEach((ctrl) => {
+      try { ctrl.abort(); } catch {}
+    });
+    abortControllersAudioRef.current.clear();
+
+    if (audioElementoAtivoRef.current) {
+      try {
+        audioElementoAtivoRef.current.pause();
+        audioElementoAtivoRef.current.currentTime = 0;
+      } catch {}
+      audioElementoAtivoRef.current = null;
+    }
+
     pararGeminiTTS();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
       window.speechSynthesis.cancel();
@@ -862,6 +1099,10 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   useEffect(() => {
     return () => {
       pararEscutaEAudio();
+      cacheAudioUrlsRef.current.forEach((url) => {
+        try { URL.revokeObjectURL(url); } catch {}
+      });
+      cacheAudioUrlsRef.current.clear();
     };
   }, []);
 
@@ -1224,6 +1465,25 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                         {msg.remetente === 'rubi'
                           ? renderizarConteudoMensagem(msg.texto)
                           : msg.texto}
+
+                        {msg.remetente === 'rubi' && audioAtivo && msg.carregandoAudio && (
+                          <div className={`mt-2 inline-flex items-center gap-1.5 text-[11px] font-medium ${
+                            isDark ? 'text-emerald-400' : 'text-emerald-700'
+                          }`}>
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            <span>Preparando áudio...</span>
+                          </div>
+                        )}
+
+                        {msg.remetente === 'rubi' && audioAtivo && !msg.carregandoAudio && msg.audioUrl && (
+                          <MiniPlayerAudioWhatsApp
+                            audioUrl={msg.audioUrl}
+                            msgId={msg.id}
+                            isDark={isDark}
+                            onStartPlay={iniciarPlayNoPlayer}
+                            onStopPlay={pararPlayNoPlayer}
+                          />
+                        )}
                       </div>
 
                       {msg.remetente === 'rubi' && (
@@ -1257,28 +1517,6 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                             >
                               <Volume2 className="w-3 h-3 shrink-0" />
                               <span className="whitespace-nowrap">Ativar voz</span>
-                            </button>
-                          )}
-
-                          {audioAtivo && msg.carregandoAudio && (
-                            <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium ${
-                              isDark ? 'text-emerald-400' : 'text-emerald-700'
-                            }`}>
-                              <Loader2 className="w-3 h-3 animate-spin" />
-                              <span>Gerando áudio...</span>
-                            </span>
-                          )}
-
-                          {audioAtivo && !msg.carregandoAudio && msg.autoplayBloqueado && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                void falarMensagemGemini(msg.id, msg.texto, msg.audioUrl);
-                              }}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer bg-amber-500/15 border-amber-500/40 text-amber-700 dark:text-amber-300 hover:bg-amber-500/25"
-                            >
-                              <Volume2 className="w-3 h-3 shrink-0" />
-                              <span>Toque para ouvir áudio</span>
                             </button>
                           )}
 
