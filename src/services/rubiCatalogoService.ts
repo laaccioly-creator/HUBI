@@ -149,6 +149,30 @@ const compactarTextoComparacao = (str: string): string => {
   return normalizarTexto(str || '').replace(/[^\p{L}\p{N}]+/gu, '');
 };
 
+const PREPOSICOES_FRASE_SERVICO = new Set(['de', 'da', 'do', 'das', 'dos']);
+
+const normalizarFraseSemPreposicoes = (str: string): string => {
+  return normalizarTextoLimpo(str || '')
+    .split(' ')
+    .filter((t) => t && !PREPOSICOES_FRASE_SERVICO.has(t))
+    .join(' ')
+    .trim();
+};
+
+const formatarRotuloCategoriaNatural = (nome: string): string => {
+  const limpo = String(nome || '').trim();
+  if (!limpo) return '';
+  if (limpo === limpo.toUpperCase() && /[A-ZÀ-Ý]/.test(limpo)) {
+    const prep = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'para', 'com']);
+    return limpo
+      .toLowerCase()
+      .split(/\s+/)
+      .map((p, i) => (i > 0 && prep.has(p) ? p : p.charAt(0).toUpperCase() + p.slice(1)))
+      .join(' ');
+  }
+  return limpo;
+};
+
 export const singularizarPalavra = (palavra: string): string => {
   const p = normalizarTexto(palavra);
   if (p.length <= 3) return p;
@@ -557,7 +581,13 @@ const STOPWORDS_AGENDAMENTO = new Set([
   'onde', 'como', 'meu', 'minha', 'seu', 'sua', 'esse', 'essa', 'este', 'esta', 'isso',
   'pelo', 'pela', 'sem', 'ate', 'ja', 'so', 'bem', 'mais', 'menos', 'aqui', 'ali', 'la',
   'algum', 'alguma', 'disponivel', 'disponiveis', 'tem', 'voce',
-  'voces', 'poderia', 'pode', 'consegue', 'saber', 'ver', 'profissional', 'profissionais'
+  'voces', 'poderia', 'pode', 'consegue', 'saber', 'ver', 'profissional', 'profissionais',
+  'nao', 'nem', 'nunca', 'nada', 'ainda', 'tambem',
+  'trabalha', 'trabalham', 'trabalhamos', 'trabalhar', 'trabalhando',
+  'oferece', 'oferecem', 'faz', 'fazem', 'realiza', 'realizam',
+  'vende', 'vendem', 'atende', 'atendem', 'possui', 'possuem', 'existe', 'existem',
+  'opcao', 'opcoes', 'pacote', 'pacotes', 'combo', 'combos',
+  'quer', 'querer', 'quiser', 'procuro', 'procurando', 'busco', 'buscando'
 ]);
 
 const EXPANSAO_TERMOS_SERVICO: Record<string, string[]> = {
@@ -641,11 +671,40 @@ export const detectarIntencaoAgendamentoOuServico = (
   }
 
   const mapaCats = criarMapaCategorias(categorias);
+  const fraseConsultaSemPrep = normalizarFraseSemPreposicoes(texto || '');
   const tokensNorm = new Set(norm.split(/[\s,.;:!?\-+()\/]+/).filter((w) => w.length >= 4 && !STOPWORDS_AGENDAMENTO.has(w)));
   const temSinalHorario = /\b(hoje|amanha|agora|horario|horarios|vaga|vagas|disponivel|disponiveis|livre|livres|proximo|mais\s+cedo)\b/.test(
     norm
   );
+
+  // Expressões compostas de categoria/serviço (preserva "dia" em "dia da noiva", "dia de spa", etc.)
+  if (fraseConsultaSemPrep.length >= 6) {
+    const escaparRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const mencionaFraseComposta = (produtos || []).some((p) => {
+      if (p.ativo === false || p.exibir_catalogo === false || p.exclusivo_combo === true) return false;
+      if (String(p.tipo_item || '').toLowerCase() !== 'servico') return false;
+      const nomesCandidatos = [
+        p.categoria_id ? mapaCats.get(String(p.categoria_id)) : undefined,
+        p.subcategoria_id ? mapaCats.get(String(p.subcategoria_id)) : undefined,
+        p.sub_subcategoria_id ? mapaCats.get(String(p.sub_subcategoria_id)) : undefined,
+        p.categoria?.nome,
+      ].filter((n): n is string => Boolean(n && n.trim()));
+      return nomesCandidatos.some((n) => {
+        const fCat = normalizarFraseSemPreposicoes(n);
+        return (
+          fCat.split(' ').length >= 2 &&
+          fCat.length >= 6 &&
+          new RegExp(`\\b${escaparRx(fCat)}\\b`).test(fraseConsultaSemPrep)
+        );
+      });
+    });
+    if (mencionaFraseComposta) {
+      return true;
+    }
+  }
+
   if (tokensNorm.size > 0) {
+    const tokensNormSing = new Set(Array.from(tokensNorm).map(singularizarPalavra));
     const mencionaCategoriaOuNomeServico = (produtos || []).some((p) => {
       if (p.ativo === false || p.exibir_catalogo === false || p.exclusivo_combo === true) return false;
       if (String(p.tipo_item || '').toLowerCase() !== 'servico') return false;
@@ -654,7 +713,11 @@ export const detectarIntencaoAgendamentoOuServico = (
       const textoAlvo = temSinalHorario ? `${nomeNormSrv} ${trilha.combinado}` : trilha.combinado;
       return textoAlvo
         .split(/[\s,.;:!?\-+()\/]+/)
-        .some((tok) => tok.length >= 4 && tokensNorm.has(tok));
+        .some(
+          (tok) =>
+            tok.length >= 4 &&
+            (tokensNorm.has(tok) || tokensNormSing.has(singularizarPalavra(tok)))
+        );
     });
     if (mencionaCategoriaOuNomeServico) {
       return true;
@@ -691,9 +754,98 @@ export const buscarServicosCompativeisPorIntencao = (
 
   const norm = normalizarTextoLimpo(pergunta || '');
   const compactoPergunta = compactarTextoComparacao(pergunta || '');
+  const fraseConsultaSemPrep = normalizarFraseSemPreposicoes(pergunta || '');
+  const querPacoteOuCombo = /\b(?:pacote|pacotes|combo|combos|complet[oa]s?|dia\s+(?:de|da|do)\s+[a-z]+)\b/.test(
+    norm
+  );
   const tokensRaw = norm
     .split(' ')
     .filter((w) => w.length >= 3 && !STOPWORDS_AGENDAMENTO.has(w) && !/^\d+$/.test(w));
+
+  if (tokensRaw.length === 0 && fraseConsultaSemPrep.length < 6) {
+    return [];
+  }
+
+  const escaparRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const mapaCategorias = criarMapaCategorias(categorias);
+
+  // 0. PRIORIDADE MÁXIMA: match de expressão composta de CATEGORIA/SUBCATEGORIA/GRUPO
+  //    normalizando preposições ("dia da noiva" <-> "DIA DE NOIVA", preservando "dia"!)
+  if (fraseConsultaSemPrep.length >= 6) {
+    const categoriasCompostasMap = new Map<string, { catSemPrep: string; original: string }>();
+    for (const serv of servicosAtivos) {
+      const nomesCats = [
+        serv.categoria_id ? mapaCategorias.get(String(serv.categoria_id)) : undefined,
+        serv.subcategoria_id ? mapaCategorias.get(String(serv.subcategoria_id)) : undefined,
+        serv.sub_subcategoria_id ? mapaCategorias.get(String(serv.sub_subcategoria_id)) : undefined,
+        serv.categoria?.nome,
+      ].filter((n): n is string => Boolean(n && n.trim()));
+      for (const orig of nomesCats) {
+        const semPrep = normalizarFraseSemPreposicoes(orig);
+        if (semPrep.split(' ').length >= 2 && semPrep.length >= 6 && !categoriasCompostasMap.has(semPrep)) {
+          categoriasCompostasMap.set(semPrep, { catSemPrep: semPrep, original: orig });
+        }
+      }
+    }
+
+    const catsCasadas = Array.from(categoriasCompostasMap.values())
+      .filter((c) => new RegExp(`\\b${escaparRx(c.catSemPrep)}\\b`).test(fraseConsultaSemPrep))
+      .sort((a, b) => b.catSemPrep.length - a.catSemPrep.length);
+
+    if (catsCasadas.length > 0) {
+      const catAlvo = catsCasadas[0];
+      const tokensCatAlvo = new Set(catAlvo.catSemPrep.split(' ').filter(Boolean));
+      const doGrupo = servicosAtivos
+        .filter((serv) => {
+          const nomesCats = [
+            serv.categoria_id ? mapaCategorias.get(String(serv.categoria_id)) : undefined,
+            serv.subcategoria_id ? mapaCategorias.get(String(serv.subcategoria_id)) : undefined,
+            serv.sub_subcategoria_id ? mapaCategorias.get(String(serv.sub_subcategoria_id)) : undefined,
+            serv.categoria?.nome,
+          ].filter((n): n is string => Boolean(n && n.trim()));
+          const pertenceCategoria = nomesCats.some(
+            (orig) => normalizarFraseSemPreposicoes(orig) === catAlvo.catSemPrep
+          );
+          const nomeSemPrep = normalizarFraseSemPreposicoes(serv.nome || '');
+          const contemFraseNoNome =
+            nomeSemPrep.length >= 6 &&
+            new RegExp(`\\b${escaparRx(catAlvo.catSemPrep)}\\b`).test(nomeSemPrep);
+          return pertenceCategoria || contemFraseNoNome;
+        })
+        .sort((a, b) => {
+          const aCat = [a.categoria_id, a.subcategoria_id, a.sub_subcategoria_id]
+            .some((cid) => cid && normalizarFraseSemPreposicoes(mapaCategorias.get(String(cid)) || '') === catAlvo.catSemPrep);
+          const bCat = [b.categoria_id, b.subcategoria_id, b.sub_subcategoria_id]
+            .some((cid) => cid && normalizarFraseSemPreposicoes(mapaCategorias.get(String(cid)) || '') === catAlvo.catSemPrep);
+          if (aCat !== bCat) return aCat ? -1 : 1;
+          if (querPacoteOuCombo && Boolean(a.eh_combo) !== Boolean(b.eh_combo)) {
+            return a.eh_combo ? -1 : 1;
+          }
+          return (a.nome || '').localeCompare(b.nome || '', 'pt-BR');
+        });
+
+      if (doGrupo.length > 0) {
+        // Se o cliente especificou palavras extras além da categoria (ex.: "dia da noiva dourado"), refina
+        const tokensExtras = tokensRaw.filter((t) => !tokensCatAlvo.has(t) && !tokensCatAlvo.has(singularizarPalavra(t)));
+        if (tokensExtras.length > 0) {
+          const refinados = doGrupo.filter((serv) => {
+            const nLimpo = normalizarTextoLimpo(serv.nome || '');
+            return tokensExtras.every((t) => {
+              const s = singularizarPalavra(t);
+              return (
+                new RegExp(`\\b${escaparRx(t)}\\b`).test(nLimpo) ||
+                new RegExp(`\\b${escaparRx(s)}\\b`).test(nLimpo)
+              );
+            });
+          });
+          if (refinados.length > 0) {
+            return refinados.slice(0, limite);
+          }
+        }
+        return doGrupo.slice(0, limite);
+      }
+    }
+  }
 
   if (tokensRaw.length === 0) {
     return [];
@@ -737,7 +889,6 @@ export const buscarServicosCompativeisPorIntencao = (
     return [matchesCompactosContidos[0].serv];
   }
 
-  const mapaCategorias = criarMapaCategorias(categorias);
   const tokensPrincipais = new Set<string>();
   const tokensSecundarios = new Set<string>();
 
@@ -752,8 +903,6 @@ export const buscarServicosCompativeisPorIntencao = (
       tokensSecundarios.add(singularizarPalavra(rel));
     }
   }
-
-  const escaparRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
   const pontuados = servicosAtivos.map((serv) => {
     const nomeNorm = normalizarTexto(serv.nome || '');
@@ -802,8 +951,10 @@ export const buscarServicosCompativeisPorIntencao = (
         if (variantes.some((t) => palavrasNomeSing[0] === t)) {
           score += 20;
         }
-        // Token específico = bate no nome do serviço e NÃO é apenas o nome da própria categoria/subcategoria
-        if (!bateCat) {
+        // Só trata como especificador além da categoria quando há 2+ tokens na consulta
+        // (ex.: "depilação a laser" -> "laser"). Em busca de 1 termo (ex.: "noiva"),
+        // não penaliza itens cuja própria categoria já contém o termo.
+        if (tokensRaw.length >= 2 && !bateCat) {
           tokensEspecificosNoNome++;
           score += 50;
         }
@@ -812,11 +963,29 @@ export const buscarServicosCompativeisPorIntencao = (
       if (bateCat) {
         tokensNaCategoria++;
         matchPrincipal = true;
-        score += 45;
+        score += 55;
       }
 
       if (bateDesc) {
         score += 8;
+      }
+    }
+
+    if (querPacoteOuCombo && serv.eh_combo) {
+      score += 35;
+    }
+
+    // Bônus se uma expressão composta de "dia ..." da pergunta aparece no nome do serviço
+    const matchDiaExpresso = fraseConsultaSemPrep.match(/\bdia\s+([a-z0-9]{3,})\b/);
+    if (matchDiaExpresso) {
+      const expressaoDia = `dia ${matchDiaExpresso[1]}`;
+      if (normalizarFraseSemPreposicoes(serv.nome || '').includes(expressaoDia)) {
+        score += 90;
+        matchPrincipal = true;
+      }
+      if (normalizarFraseSemPreposicoes(trilha.combinado).includes(expressaoDia)) {
+        score += 90;
+        matchPrincipal = true;
       }
     }
 
@@ -4552,25 +4721,42 @@ export const responderPerguntaClienteCatalogo = async (
     !detectarPerguntaComoAgendar(pNorm) &&
     !detectarPerguntaEquipeProfissionais(pNorm)
   ) {
-    const tokensTermo = pNorm
-      .split(/[\s,.;:!?\-+()\/]+/)
+    const tokensTermo = normalizarTextoLimpo(perguntaCorrigida)
+      .split(' ')
       .filter((w) => w.length >= 3 && !STOPWORDS_AGENDAMENTO.has(w) && !/^\d+$/.test(w));
+    const frasePerguntaSemPrep = normalizarFraseSemPreposicoes(perguntaCorrigida);
     const mapaCatsLocal = criarMapaCategorias(categorias);
     let rotuloGrupo = tokensTermo.join(' ').trim();
 
-    // Se algum nome de categoria/subcategoria/sub-subcategoria bater com o termo, usa o nome oficial em minúsculo
+    // Prioriza categoria/subcategoria/grupo cuja frase (sem preposições) bate exatamente na pergunta
     const nomesCatsUnicos = new Set<string>();
     for (const s of servicosCompativeisRaw) {
       for (const cid of [s.categoria_id, s.subcategoria_id, s.sub_subcategoria_id]) {
         const nomeCat = cid ? mapaCatsLocal.get(String(cid)) : undefined;
         if (nomeCat) nomesCatsUnicos.add(nomeCat.trim());
       }
+      if (s.categoria?.nome) nomesCatsUnicos.add(s.categoria.nome.trim());
     }
-    for (const nomeCat of nomesCatsUnicos) {
-      const catNorm = normalizarTexto(nomeCat);
-      if (tokensTermo.some((tok) => catNorm.includes(tok) || catNorm.includes(singularizarPalavra(tok)))) {
-        rotuloGrupo = nomeCat.toLowerCase();
-        break;
+    const escaparRxRot = (str: string) => str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const catsFraseExata = Array.from(nomesCatsUnicos)
+      .map((nomeCat) => ({ nomeCat, semPrep: normalizarFraseSemPreposicoes(nomeCat) }))
+      .filter(
+        (c) =>
+          c.semPrep.length >= 4 &&
+          frasePerguntaSemPrep &&
+          new RegExp(`\\b${escaparRxRot(c.semPrep)}\\b`).test(frasePerguntaSemPrep)
+      )
+      .sort((a, b) => b.semPrep.length - a.semPrep.length);
+
+    if (catsFraseExata.length > 0) {
+      rotuloGrupo = formatarRotuloCategoriaNatural(catsFraseExata[0].nomeCat);
+    } else {
+      for (const nomeCat of nomesCatsUnicos) {
+        const catNorm = normalizarTextoLimpo(nomeCat);
+        if (tokensTermo.some((tok) => catNorm.includes(tok) || catNorm.includes(singularizarPalavra(tok)))) {
+          rotuloGrupo = formatarRotuloCategoriaNatural(nomeCat);
+          break;
+        }
       }
     }
 

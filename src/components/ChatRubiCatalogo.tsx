@@ -1597,54 +1597,6 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                           </div>
                         )}
                       </div>
-
-                      {/* Controle logo abaixo da bolha de texto */}
-                      {msg.remetente === 'rubi' && (
-                        <div className="flex flex-wrap items-center gap-2 pl-1">
-                          {audioAtivo ? (
-                            <button
-                              type="button"
-                              onClick={voltarParaModoTexto}
-                              aria-pressed={true}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
-                                isDark
-                                  ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300 hover:bg-emerald-900/60'
-                                  : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
-                              }`}
-                              title="Parar áudio e voltar para o modo texto"
-                            >
-                              <VolumeX className="w-3 h-3 shrink-0" />
-                              <span className="whitespace-nowrap">Voltar para texto</span>
-                            </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => ativarModoVozNaMensagem(msg)}
-                              aria-pressed={false}
-                              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
-                                isDark
-                                  ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:text-emerald-300 hover:border-emerald-500/40'
-                                  : 'bg-slate-100 border-slate-300 text-slate-700 hover:text-emerald-700 hover:bg-slate-200'
-                              }`}
-                              title="Ativar respostas por voz"
-                            >
-                              <Volume2 className="w-3 h-3 shrink-0" />
-                              <span className="whitespace-nowrap">Ativar voz</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
-
-                      {/* Bolha 2 separada: Player de áudio estilo WhatsApp (exibido somente quando pronto e voz ativa) */}
-                      {msg.remetente === 'rubi' && audioAtivo && msg.audioUrl && (
-                        <MiniPlayerAudioWhatsApp
-                          audioUrl={msg.audioUrl}
-                          msgId={msg.id}
-                          isDark={isDark}
-                          onStartPlay={iniciarPlayNoPlayer}
-                          onStopPlay={pararPlayNoPlayer}
-                        />
-                      )}
                     </div>
 
                     {msg.remetente === 'user' && (
@@ -1785,6 +1737,55 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                             <ChevronRight className="w-3 h-3 shrink-0" />
                           </button>
                         </div>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Controle de voz e player TTS sempre após os cards recomendados (evita layout shift) */}
+                  {msg.remetente === 'rubi' && (
+                    <div className="pl-9 flex flex-col items-start gap-1 max-w-[85%]">
+                      <div className="flex flex-wrap items-center gap-2 pl-1">
+                        {audioAtivo ? (
+                          <button
+                            type="button"
+                            onClick={voltarParaModoTexto}
+                            aria-pressed={true}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                              isDark
+                                ? 'bg-emerald-950/60 border-emerald-500/40 text-emerald-300 hover:bg-emerald-900/60'
+                                : 'bg-emerald-50 border-emerald-300 text-emerald-800 hover:bg-emerald-100'
+                            }`}
+                            title="Parar áudio e voltar para o modo texto"
+                          >
+                            <VolumeX className="w-3 h-3 shrink-0" />
+                            <span className="whitespace-nowrap">Voltar para texto</span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => ativarModoVozNaMensagem(msg)}
+                            aria-pressed={false}
+                            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold transition cursor-pointer ${
+                              isDark
+                                ? 'bg-slate-800/80 border-slate-700 text-slate-300 hover:text-emerald-300 hover:border-emerald-500/40'
+                                : 'bg-slate-100 border-slate-300 text-slate-700 hover:text-emerald-700 hover:bg-slate-200'
+                            }`}
+                            title="Ativar respostas por voz"
+                          >
+                            <Volume2 className="w-3 h-3 shrink-0" />
+                            <span className="whitespace-nowrap">Ativar voz</span>
+                          </button>
+                        )}
+                      </div>
+
+                      {audioAtivo && msg.audioUrl && (
+                        <MiniPlayerAudioWhatsApp
+                          audioUrl={msg.audioUrl}
+                          msgId={msg.id}
+                          isDark={isDark}
+                          onStartPlay={iniciarPlayNoPlayer}
+                          onStopPlay={pararPlayNoPlayer}
+                        />
                       )}
                     </div>
                   )}
