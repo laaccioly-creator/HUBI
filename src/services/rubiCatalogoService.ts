@@ -1691,17 +1691,21 @@ export const responderPerguntaClienteCatalogo = async (
         const tAgenda0 = Date.now();
         const consultaAgendaPromise = Promise.allSettled(
           servicosParaAgenda.map(async (srv) => {
-            const [profs, disp] = await Promise.all([
-              agendamentoService.listarProfissionaisHabilitadosPorServico(loja.id, srv.id).catch(() => []),
-              agendamentoService
-                .buscarProximaDisponibilidadeServico(
-                  loja.id,
-                  srv.id,
-                  Number(srv.duracao_estimada_minutos || 30),
-                  2
-                )
-                .catch(() => null)
-            ]);
+            const profs = await agendamentoService
+              .listarProfissionaisHabilitadosPorServico(loja.id, srv.id)
+              .catch(() => []);
+            const disp =
+              profs.length > 0
+                ? await agendamentoService
+                    .buscarProximaDisponibilidadeServico(
+                      loja.id,
+                      srv.id,
+                      Number(srv.duracao_estimada_minutos || 30),
+                      2,
+                      profs
+                    )
+                    .catch(() => null)
+                : null;
             const nomesProfs = profs
               .map((pr) => pr?.nome_completo)
               .filter(Boolean)
@@ -1716,7 +1720,7 @@ export const responderPerguntaClienteCatalogo = async (
         );
 
         const timeoutAgendaPromise = new Promise<null>((resolve) => {
-          setTimeout(() => resolve(null), 3500);
+          setTimeout(() => resolve(null), 1800);
         });
 
         const resultadosAgenda = await Promise.race([consultaAgendaPromise, timeoutAgendaPromise]);
@@ -1728,12 +1732,12 @@ export const responderPerguntaClienteCatalogo = async (
             .map((r) => r.value);
 
           if (linhasAgenda.length > 0) {
-            blocoAgendaServicos = `\nSERVIÇOS COMPATÍVEIS E DISPONIBILIDADE REAL NA AGENDA:\n${linhasAgenda.join('\n')}\n`;
+            blocoAgendaServicos = `\nAGENDA REAL:\n${linhasAgenda.join('\n')}\n`;
           }
         }
         if (!blocoAgendaServicos) {
           blocoAgendaServicos =
-            '\nDISPONIBILIDADE NA AGENDA: Horários exatos não carregados no momento — NÃO invente horários; oriente o cliente a tocar em **Agendar** no card abaixo para escolher dia, profissional e horário em tempo real.\n';
+            '\nAGENDA: Horários não carregados agora — NÃO invente horários; oriente a tocar em **Agendar** no card abaixo.\n';
         }
       }
 
@@ -1857,59 +1861,32 @@ INSTRUÇÃO CRÍTICA PARA RESPOSTA SOBRE ESTE PRODUTO:
           ? `${nomeClienteEfetivo} (Visitante)`
           : 'Não informado';
 
-      const prompt = `
-Você é a **Rubi**, assistente virtual e consultora oficial da loja **${nomeLoja}** no catálogo online, seguindo exatamente o mesmo padrão de atendimento humano e eficiente do WhatsApp.
-ISOLAMENTO ESTRITO DE LOJA E SEGMENTO:
-- loja_id: "${loja.id}"
-- nome_loja: "${nomeLoja}"
-- segmento: "${segmento}"
-${especialidade ? `- especialidade: "${especialidade}"` : ''}
-PROIBIÇÃO ABSOLUTA MULTI-TENANT: Atenda estritamente como "${nomeLoja}" (segmento "${segmento}"). Nunca invente ou mencione itens, profissionais, horários ou nomes de outras lojas.
-
-CLIENTE: ${clienteLogadoResumo} | PRIMEIRA MENSAGEM: ${ehPrimeiraMensagem ? 'SIM' : 'NÃO'}
-CANAL ATUAL: ${modoVozAtivo ? 'MODO VOZ ATIVO (respostas ainda mais concisas e naturais para leitura falada, até 4 itens em listas)' : 'CHAT TEXTO (respostas claras, até 6 itens em listas)'}
+      const prompt = `Você é a Rubi, consultora virtual da loja "${nomeLoja}" (loja_id="${loja.id}", segmento="${segmento}"). Nunca mencione itens, profissionais ou horários de outras lojas.
+Cliente: ${clienteLogadoResumo} | 1ª msg: ${ehPrimeiraMensagem ? 'SIM' : 'NÃO'} | Canal: ${modoVozAtivo ? 'VOZ (frases curtas, máx 4 itens)' : 'TEXTO (objetivo, máx 6 itens)'}
 ${infoCarrinhoTexto}
+Histórico: ${historicoTexto || '(Início)'}
+${infoProdutoAlvo}${blocoAgendaServicos}
+CATÁLOGO (${catalogoResumo.length} itens): ${JSON.stringify(catalogoResumo)}
 
-HISTÓRICO RECENTE:
-${historicoTexto || '(Início)'}
+REGRAS:
+- Seja direta e simpática (máx 2 frases curtas + lista numerada se houver opções). Cumprimente só na 1ª msg.
+- Agendamento: liste serviços compatíveis sem preço/duração antes da escolha; com 1 serviço escolhido ou vaga em AGENDA REAL, informe apenas dados reais e convide a tocar em **Agendar**.
+- NUNCA invente itens, preços, profissionais ou horários fora dos dados acima.
+- Se listar itens reais (até ${limiteLista}), termine com nova linha isolada: [PRODUTOS_RECOMENDADOS: id1, id2]
 
-${infoProdutoAlvo}
-${blocoAgendaServicos}
-
-CATÁLOGO REAL DA LOJA ATIVA (${nomeLoja}):
-${JSON.stringify(catalogoResumo)}
-
-🚨 REGRAS UNIFICADAS DE ATENDIMENTO (PADRÃO WHATSAPP RUBI IA):
-1. ENTENDA A INTENÇÃO NATURAL DO CLIENTE (agendar serviço, buscar produto/serviço, tirar dúvida, consultar profissionais/pagamentos, montar pedido/carrinho). Jamais trate uma frase inteira (ex.: "Eu queria marcar um corte de cabelo") como nome literal de um produto inexistente!
-2. AGENDAMENTO DE SERVIÇOS:
-   - Se o cliente quiser marcar/agendar um serviço (ex.: corte de cabelo), localize os serviços compatíveis no catálogo real e apresente as opções em lista numerada clara (ex.: 1. Corte Feminino, 2. Corte Masculino...).
-   - OMITA preços e durações em excesso nas listagens iniciais antes de o cliente escolher o serviço específico (informe valores/durações apenas quando o cliente escolher ou perguntar explicitamente).
-   - Se houver 1 serviço exato ou quando o cliente escolher, informe os profissionais e próximos horários reais de "SERVIÇOS COMPATÍVEIS E DISPONIBILIDADE REAL NA AGENDA" e convide o cliente a tocar em **Agendar** no card abaixo ou dizer qual serviço/profissional/horário prefere.
-   - NUNCA invente ou chute horários (ex.: 14:00, 15:30) ou nomes de profissionais que não estejam literalmente listados nos dados reais acima.
-3. LIMITES DE LISTAGEM:
-   - Em texto: lista numerada com no máximo **6 itens** (ou **3 destaques** + orientação de que o catálogo completo está na página quando houver muitas opções).
-   - Em voz (MODO VOZ ATIVO): lista numerada com no máximo **4 itens**, frases curtas e fáceis de ouvir.
-4. PEDIDOS E CONFIRMAÇÕES:
-   - Confirme intenções de pedido/agendamento de forma clara e direta (esclarecendo que pedidos criados no catálogo ficam com status **Pendente** até o fechamento/conclusão, permitindo editar se necessário).
-   - NUNCA diga que já adicionou produtos ou concluiu o agendamento sem ação explícita do cliente nos cards/carrinho; nunca invente itens ou horários que não estejam nos dados reais acima.
-5. SAUDAÇÃO: Cumprimente apenas na primeira mensagem. A partir da segunda mensagem, vá direto ao ponto sem repetir saudações.
-6. RECOMENDAÇÃO DE CARDS: Quando apresentar opções específicas de serviços ou produtos compatíveis (até ${limiteLista} itens), adicione na última linha isolada [PRODUTOS_RECOMENDADOS: id1, id2, ...] com os IDs reais do catálogo. Em perguntas puramente gerais/institucionais sem itens específicos, não inclua a tag.
-
-MENSAGEM ATUAL DO CLIENTE:
-"${perguntaCorrigida}"
-`;
+Cliente: "${perguntaCorrigida}"`;
 
       const requestBody = {
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: {
-          temperature: 0.3,
-          maxOutputTokens: 600,
+          temperature: 0.25,
+          maxOutputTokens: 280,
           thinkingConfig: { thinkingBudget: 0 }
         }
       };
 
       const tGemini0 = Date.now();
-      const resData = await executarRequisicaoGemini('', requestBody, loja.id, 'economico', 10000);
+      const resData = await executarRequisicaoGemini('', requestBody, loja.id, 'economico', 8000);
       geminiMs = Date.now() - tGemini0;
       const totalMs = Date.now() - tInicioTotal;
       console.info('[RubiCatalogo ⏱️]', {

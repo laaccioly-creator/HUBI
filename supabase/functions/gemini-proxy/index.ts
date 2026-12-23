@@ -3,6 +3,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import * as lamejs from "https://esm.sh/@breezystack/lamejs@1.2.7";
 import {
   PerfilModeloGemini,
   obterModelosGeminiPorPerfil,
@@ -36,6 +37,85 @@ interface ResultadoChamadaGoogle {
   status: number;
   timeout: boolean;
   data: Record<string, unknown>;
+}
+
+function base64ToUint8Array(base64: string): Uint8Array {
+  const limpo = base64.replace(/\s+/g, "");
+  const bin = atob(limpo);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) {
+    bytes[i] = bin.charCodeAt(i);
+  }
+  return bytes;
+}
+
+function uint8ArrayToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function comprimirPcmParaMp3Base64(
+  base64Data: string,
+  mimeType: string
+): { data: string; mimeType: string } | null {
+  try {
+    const mimeLower = mimeType.toLowerCase();
+    if (!mimeLower.includes("pcm") && !mimeLower.includes("l16")) {
+      return null;
+    }
+    const Mp3Encoder = (lamejs as any)?.Mp3Encoder || (lamejs as any)?.default?.Mp3Encoder;
+    if (!Mp3Encoder) return null;
+
+    const pcmBytes = base64ToUint8Array(base64Data);
+    const evenLen = pcmBytes.byteLength - (pcmBytes.byteLength % 2);
+    if (evenLen <= 0) return null;
+
+    const rateMatch = mimeType.match(/rate=(\d+)/i);
+    const sampleRate = rateMatch?.[1] ? parseInt(rateMatch[1], 10) : 24000;
+    const samples = new Int16Array(pcmBytes.buffer, pcmBytes.byteOffset, evenLen / 2);
+
+    const mp3enc = new Mp3Encoder(1, sampleRate, 64);
+    const blockSize = 1152 * 8;
+    const chunks: Uint8Array[] = [];
+    for (let i = 0; i < samples.length; i += blockSize) {
+      const buf = mp3enc.encodeBuffer(samples.subarray(i, i + blockSize));
+      if (buf && buf.length > 0) {
+        chunks.push(
+          ArrayBuffer.isView(buf)
+            ? new Uint8Array(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength))
+            : new Uint8Array(buf)
+        );
+      }
+    }
+    const endBuf = mp3enc.flush();
+    if (endBuf && endBuf.length > 0) {
+      chunks.push(
+        ArrayBuffer.isView(endBuf)
+          ? new Uint8Array(endBuf.buffer.slice(endBuf.byteOffset, endBuf.byteOffset + endBuf.byteLength))
+          : new Uint8Array(endBuf)
+      );
+    }
+
+    const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+    if (totalLen <= 0) return null;
+    const mp3Bytes = new Uint8Array(totalLen);
+    let offset = 0;
+    for (const c of chunks) {
+      mp3Bytes.set(c, offset);
+      offset += c.length;
+    }
+    return {
+      data: uint8ArrayToBase64(mp3Bytes),
+      mimeType: "audio/mpeg",
+    };
+  } catch (err) {
+    console.warn("[gemini-proxy] Falha ao comprimir PCM para MP3 (usando PCM original):", err);
+    return null;
+  }
 }
 
 function jsonResponse(payload: Record<string, unknown>, status: number): Response {
@@ -265,6 +345,7 @@ serve(async (req: Request) => {
     lojaId,
     requestBody,
     forcarAtualizacao,
+    formatoAudio,
   } = body;
 
   const acaoNormalizadaPre = String(acao || action || "").trim().toLowerCase();
@@ -572,6 +653,21 @@ serve(async (req: Request) => {
           );
 
           if (res.ok) {
+            const querMp3 =
+              ehRequisicaoTts && String(formatoAudio || "").trim().toLowerCase() === "mp3";
+            if (querMp3 && Array.isArray((res.data as any)?.candidates?.[0]?.content?.parts)) {
+              const parts = (res.data as any).candidates[0].content.parts;
+              const audioPart = parts.find((p: any) => p?.inlineData?.data);
+              if (audioPart?.inlineData?.data) {
+                const convertido = comprimirPcmParaMp3Base64(
+                  String(audioPart.inlineData.data),
+                  String(audioPart.inlineData.mimeType || "audio/L16;codec=pcm;rate=24000")
+                );
+                if (convertido) {
+                  audioPart.inlineData = convertido;
+                }
+              }
+            }
             return jsonResponse(
               {
                 ...res.data,

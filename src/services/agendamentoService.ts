@@ -5493,13 +5493,17 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     lojaId: string,
     produtoId: string,
     duracaoMinutos = 30,
-    diasBusca = 14
+    diasBusca = 14,
+    profissionaisPreCarregados?: UsuarioLoja[]
   ): Promise<ProximaDisponibilidadeServico> {
     if (!lojaId || !produtoId) {
       return { temProfissionais: false, disponivelHoje: false, horariosExemplo: [] };
     }
 
-    const profissionais = await this.listarProfissionaisHabilitadosPorServico(lojaId, produtoId);
+    const profissionais =
+      Array.isArray(profissionaisPreCarregados) && profissionaisPreCarregados.length > 0
+        ? profissionaisPreCarregados
+        : await this.listarProfissionaisHabilitadosPorServico(lojaId, produtoId);
     if (!profissionais || profissionais.length === 0) {
       return { temProfissionais: false, disponivelHoje: false, horariosExemplo: [] };
     }
@@ -5515,6 +5519,47 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
     ];
     const hojeYmd = obterDataHojeBrasilYmd();
     const totalDias = Math.max(1, diasBusca);
+
+    const montarResultadoDia = (offset: number, dataYmd: string, horariosLivres: Set<string>): ProximaDisponibilidadeServico | null => {
+      if (horariosLivres.size === 0) return null;
+      const horariosOrdenados = Array.from(horariosLivres).sort();
+      const [ano, mes, dia] = dataYmd.split('-').map(Number);
+      const diaSemana = ano && mes && dia ? new Date(ano, mes - 1, dia, 12, 0, 0).getDay() : 0;
+      return {
+        temProfissionais: true,
+        disponivelHoje: offset === 0,
+        dataYmd,
+        dataFormatada: formatarDataPtBr(dataYmd),
+        diaSemanaLabel: nomesDiasSemana[diaSemana] || '',
+        primeiroHorario: horariosOrdenados[0],
+        horariosExemplo: horariosOrdenados.slice(0, 4),
+      };
+    };
+
+    if (totalDias <= 3) {
+      const resultadosDias = await Promise.all(
+        Array.from({ length: totalDias }, async (_, offset) => {
+          const dataYmd = offset === 0 ? hojeYmd : somarDiasYmd(hojeYmd, offset);
+          const resultados = await Promise.all(
+            profissionais.map((prof) =>
+              this.calcularSlotsDisponiveis(lojaId, produtoId, prof.id, dataYmd, duracaoMinutos).catch(() => [])
+            )
+          );
+          const horariosLivres = new Set<string>();
+          for (const slots of resultados) {
+            for (const s of slots) {
+              if (s.disponivel && s.hora_inicio) {
+                horariosLivres.add(s.hora_inicio);
+              }
+            }
+          }
+          return montarResultadoDia(offset, dataYmd, horariosLivres);
+        })
+      );
+      const primeiroEncontrado = resultadosDias.find(Boolean);
+      if (primeiroEncontrado) return primeiroEncontrado;
+      return { temProfissionais: true, disponivelHoje: false, horariosExemplo: [] };
+    }
 
     for (let offset = 0; offset < totalDias; offset++) {
       const dataYmd = offset === 0 ? hojeYmd : somarDiasYmd(hojeYmd, offset);
@@ -5533,20 +5578,8 @@ Caso queira reagendar em um novo horário disponível, responda esta mensagem ou
         }
       }
 
-      if (horariosLivres.size > 0) {
-        const horariosOrdenados = Array.from(horariosLivres).sort();
-        const [ano, mes, dia] = dataYmd.split('-').map(Number);
-        const diaSemana = ano && mes && dia ? new Date(ano, mes - 1, dia, 12, 0, 0).getDay() : 0;
-        return {
-          temProfissionais: true,
-          disponivelHoje: offset === 0,
-          dataYmd,
-          dataFormatada: formatarDataPtBr(dataYmd),
-          diaSemanaLabel: nomesDiasSemana[diaSemana] || '',
-          primeiroHorario: horariosOrdenados[0],
-          horariosExemplo: horariosOrdenados.slice(0, 4),
-        };
-      }
+      const encontrado = montarResultadoDia(offset, dataYmd, horariosLivres);
+      if (encontrado) return encontrado;
     }
 
     return { temProfissionais: true, disponivelHoje: false, horariosExemplo: [] };

@@ -61,7 +61,8 @@ export const limparTextoParaAudio = (texto: string): string => {
     .replace(/\*\*([^*]+)\*\*/g, '$1') // Remove negrito
     .replace(/\*([^*]+)\*/g, '$1') // Remove itálico
     .replace(/#{1,6}\s*/g, '') // Remove títulos markdown
-    .replace(/•|\*|-/g, '') // Remove bullets
+    .replace(/[•*]/g, '') // Remove bullets
+    .replace(/-/g, ' ') // Preserva palavras compostas (ex.: quarta-feira -> quarta feira)
     .replace(/R\$\s*(\d+)[.,](\d{2})/g, (_m, reais, centavos) => {
       const cent = parseInt(centavos, 10);
       if (cent === 0) return `${reais} reais`;
@@ -82,7 +83,7 @@ export const limparTextoParaAudio = (texto: string): string => {
  * - Limita listas numeradas/bullets a no máximo 4 itens falados.
  * - Humaniza valores monetários (R$ 80,00 -> 80 reais).
  */
-export const prepararTextoParaVozCatalogo = (textoOriginal: string, maxChars = 420): string => {
+export const prepararTextoParaVozCatalogo = (textoOriginal: string, maxChars = 220): string => {
   if (!textoOriginal) return '';
 
   const semTags = String(textoOriginal)
@@ -253,8 +254,17 @@ const executarFallbackWebSpeech = (texto: string, config?: GeminiTtsConfig) => {
 const reproduzirBlobAudio = async (
   blobUrl: string,
   config?: Pick<GeminiTtsConfig, 'onStart' | 'onEnd' | 'onError'>
-): Promise<{ iniciado: boolean; autoplayBloqueado: boolean }> => {
+): Promise<{ iniciado: boolean; autoplayBloqueado: boolean; tempoAtePlayMs?: number }> => {
+  const tPlay0 = Date.now();
   return new Promise((resolve) => {
+    let resolvido = false;
+    const concluir = (res: { iniciado: boolean; autoplayBloqueado: boolean; tempoAtePlayMs?: number }) => {
+      if (!resolvido) {
+        resolvido = true;
+        resolve(res);
+      }
+    };
+
     try {
       const audio = new Audio(blobUrl);
       audioAtivo = audio;
@@ -262,13 +272,14 @@ const reproduzirBlobAudio = async (
       audio.onplay = () => {
         falandoAtualmente = true;
         config?.onStart?.();
+        concluir({ iniciado: true, autoplayBloqueado: false, tempoAtePlayMs: Date.now() - tPlay0 });
       };
 
       audio.onended = () => {
         falandoAtualmente = false;
         audioAtivo = null;
         config?.onEnd?.();
-        resolve({ iniciado: true, autoplayBloqueado: false });
+        concluir({ iniciado: true, autoplayBloqueado: false, tempoAtePlayMs: Date.now() - tPlay0 });
       };
 
       audio.onerror = (e) => {
@@ -276,7 +287,7 @@ const reproduzirBlobAudio = async (
         audioAtivo = null;
         config?.onError?.(e);
         config?.onEnd?.();
-        resolve({ iniciado: false, autoplayBloqueado: false });
+        concluir({ iniciado: false, autoplayBloqueado: false });
       };
 
       audio.play().catch((playErr: any) => {
@@ -284,14 +295,14 @@ const reproduzirBlobAudio = async (
         falandoAtualmente = false;
         audioAtivo = null;
         config?.onEnd?.();
-        resolve({ iniciado: false, autoplayBloqueado: true });
+        concluir({ iniciado: false, autoplayBloqueado: true });
       });
     } catch (e) {
       falandoAtualmente = false;
       audioAtivo = null;
       config?.onError?.(e);
       config?.onEnd?.();
-      resolve({ iniciado: false, autoplayBloqueado: false });
+      concluir({ iniciado: false, autoplayBloqueado: false });
     }
   });
 };
@@ -385,6 +396,7 @@ const requisitarAudioGeminiViaProxy = async (
       model: MODELOS_GEMINI_TTS_ISOLADOS[0],
       perfil: 'tts',
       acao: 'tts',
+      formatoAudio: 'mp3',
       requestBody: {
         contents: [{ role: 'user', parts: [{ text: texto }] }],
         generationConfig: {
@@ -412,16 +424,21 @@ const requisitarAudioGeminiViaProxy = async (
     throw new Error('A resposta de voz não retornou dados de áudio.');
   }
 
+  const base64Data = String(audioPart.inlineData.data);
+  const mimeType = String(audioPart.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000');
+
   console.info('[GeminiTTS ⏱️]', {
     ttsMs: Date.now() - tTts0,
     voiceName: voiceName || 'Aoede',
     modelo: data?._meta?.modeloUsado || data?.modeloUsado || MODELOS_GEMINI_TTS_ISOLADOS[0],
-    chars: texto.length
+    mimeType,
+    b64Chars: base64Data.length,
+    charsTexto: texto.length
   });
 
   return {
-    base64Data: String(audioPart.inlineData.data),
-    mimeType: String(audioPart.inlineData.mimeType || 'audio/L16;codec=pcm;rate=24000'),
+    base64Data,
+    mimeType,
     modeloUsado: data?._meta?.modeloUsado
       ? String(data._meta.modeloUsado)
       : data?.modeloUsado
