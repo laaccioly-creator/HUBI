@@ -20,6 +20,7 @@ import {
   classificarTipoLojaShopping,
   ehCompraInternacional,
   ehOfertaKitOuMultipack,
+  extrairQuantidadeMultipack,
   ofertaCorrespondeAoModeloPesquisado,
   SerpApiQuotaError,
   SerpApiAuthError,
@@ -4062,7 +4063,50 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     const aprovadas = avaliacaoJev.aprovadas.map(({ scoreJev: _s, ...oferta }) => oferta);
     const confiancaJev = avaliacaoJev.confiancaMediaPercentual || 0;
 
+    // Tenta derivar preço unitário real a partir de packs/fardos com quantidade explícita (ex.: "12 latas", "fardo 12x350ml", "c/ 15")
+    const derivarUnitariosDePacks = (): ItemShoppingSerpApi[] => {
+      if (!ehBebidaUnitariaRadar) return [];
+      const mapaLojasPack = new Map<string, ItemShoppingSerpApi>();
+      for (const oferta of ofertasBrutas) {
+        const qtd = extrairQuantidadeMultipack(oferta.titulo || '');
+        if (!qtd) continue;
+        if (marcaObrigatoria && !tituloContemMarcaObrigatoria(oferta.titulo, marcaObrigatoria)) continue;
+        if (!ofertaCorrespondeAoModeloPesquisado(queryComercialPrincipal, oferta.titulo, oferta.url)) continue;
+        const unit = Number((oferta.preco / qtd).toFixed(2));
+        if (unit < 1.5 || unit > 22) continue;
+        const chaveLoja = (oferta.loja || '').trim().toLowerCase();
+        if (!chaveLoja) continue;
+        const existente = mapaLojasPack.get(chaveLoja);
+        if (!existente || unit < existente.preco) {
+          mapaLojasPack.set(chaveLoja, {
+            ...oferta,
+            titulo: `${oferta.titulo} (÷ ${qtd} un)`,
+            preco: unit,
+            precoTexto: `R$ ${unit.toFixed(2)}`,
+            tipo: `Unitário est. (pack ${qtd})`
+          });
+        }
+      }
+      const result = Array.from(mapaLojasPack.values())
+        .sort((a, b) => a.preco - b.preco)
+        .slice(0, 5);
+      if (result.length > 0) {
+        registrarDiagnosticoMobile({
+          origem: 'IA-Produto',
+          contexto: 'preco_unitario_de_pack',
+          nivel: 'INFO',
+          detalhe: `${result.length} preços unitários estimados via divisão explícita de pack/fardo (ex.: R$ ${result[0].preco.toFixed(2)}/un) para "${queryComercialPrincipal}"`,
+          lojaId
+        });
+      }
+      return result;
+    };
+
     if (aprovadas.length === 0) {
+      const unitariosDePack = derivarUnitariosDePacks();
+      if (unitariosDePack.length > 0) {
+        return unitariosDePack;
+      }
       registrarDiagnosticoMobile({
         origem: 'IA-Produto',
         contexto: 'preco_unico_suspeito',
@@ -4084,6 +4128,10 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       : limpasBase;
 
     if (ehBebidaUnitariaRadar && limpasBase.length > 0 && limpas.length === 0) {
+      const unitariosDePack = derivarUnitariosDePacks();
+      if (unitariosDePack.length > 0) {
+        return unitariosDePack;
+      }
       registrarDiagnosticoMobile({
         origem: 'IA-Produto',
         contexto: 'preco_unico_suspeito',
@@ -4097,6 +4145,10 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     if (limpas.length <= 1) {
       const precoUnico = limpas[0]?.preco || 0;
       if (confiancaJev < 60 || (ehBebidaUnitariaRadar && precoUnico >= 25)) {
+        const unitariosDePack = derivarUnitariosDePacks();
+        if (unitariosDePack.length > 0) {
+          return unitariosDePack;
+        }
         registrarDiagnosticoMobile({
           origem: 'IA-Produto',
           contexto: 'preco_unico_suspeito',

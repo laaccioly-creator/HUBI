@@ -161,8 +161,10 @@ import {
   buscarPrecosShoppingSerpApi,
   ehCompraInternacional,
   ehOfertaKitOuMultipack,
+  extrairQuantidadeMultipack,
   extrairTermoPrincipalProduto,
-  produtoCombinaComSegmentoLoja
+  produtoCombinaComSegmentoLoja,
+  revalidarItensCacheUnitario
 } from '../services/serpApiService';
 import {
   catalogJevService,
@@ -460,7 +462,50 @@ export const montarChaveCacheRadar = (
       .trim()
       .replace(/\s+/g, ' ');
   const tipo = contexto?.tipoItem === 'servico' ? 'servico' : 'produto';
-  return `hubi_radar_precos_cache_v6_${tipo}_${normalizar(termo)}`;
+  return `hubi_radar_precos_cache_v7_${tipo}_${normalizar(termo)}`;
+};
+
+const sanitizarDadosRadarCache = (
+  termo: string,
+  dados: DadosMercadoIA | null | undefined,
+  tipoItem?: 'produto' | 'servico'
+): DadosMercadoIA | null => {
+  if (!dados || !Array.isArray(dados.concorrentes) || dados.concorrentes.length === 0) {
+    return null;
+  }
+  if ((dados.tipoItem || tipoItem) === 'servico') {
+    return dados.totalPesquisados > 0 ? dados : null;
+  }
+  const validos = revalidarItensCacheUnitario(
+    termo,
+    dados.concorrentes.map((c) => ({
+      titulo: termo,
+      loja: c.loja,
+      preco: c.preco,
+      precoTexto: `R$ ${Number(c.preco || 0).toFixed(2)}`,
+      url: c.url || '',
+      tipo: c.tipo || 'Varejo'
+    }))
+  );
+  if (validos.length === 0) return null;
+  const ordenados = validos
+    .map((v) => ({ loja: v.loja, preco: v.preco, tipo: v.tipo, url: v.url || undefined }))
+    .sort((a, b) => a.preco - b.preco);
+  const meio = Math.floor(ordenados.length / 2);
+  const mediana =
+    ordenados.length % 2 === 0
+      ? (ordenados[meio - 1].preco + ordenados[meio].preco) / 2
+      : ordenados[meio].preco;
+  return {
+    ...dados,
+    precoMedio: Number(mediana.toFixed(2)),
+    menorPreco: ordenados[0].preco,
+    maiorPreco: ordenados[ordenados.length - 1].preco,
+    totalPesquisados: ordenados.length,
+    concorrentes: ordenados,
+    menoresPrecos: ordenados.slice(0, 5),
+    maioresPrecos: [...ordenados].reverse().slice(0, 5)
+  };
 };
 
 export const obterCacheRadarMercado = (
@@ -482,15 +527,18 @@ export const obterCacheRadarMercado = (
   const TTL_MS = 1000 * 60 * 60 * 6; // 6 horas
   const emMem = cacheRadarMercadoMemoria.get(chave);
   if (emMem && Date.now() - emMem.timestamp < TTL_MS && emMem.dados.totalPesquisados > 0) {
-    return emMem.dados;
+    return sanitizarDadosRadarCache(termo, emMem.dados, contexto?.tipoItem);
   }
   try {
     const salvo = localStorage.getItem(chave) || sessionStorage.getItem(chave);
     if (salvo) {
       const parsed = JSON.parse(salvo);
       if (Date.now() - parsed.timestamp < TTL_MS && parsed.dados?.totalPesquisados > 0) {
-        cacheRadarMercadoMemoria.set(chave, parsed);
-        return parsed.dados;
+        const sanitizado = sanitizarDadosRadarCache(termo, parsed.dados, contexto?.tipoItem);
+        if (sanitizado) {
+          cacheRadarMercadoMemoria.set(chave, { timestamp: parsed.timestamp, dados: sanitizado });
+          return sanitizado;
+        }
       }
     }
   } catch {}

@@ -1346,22 +1346,90 @@ export interface ItemShoppingSerpApi {
   entrega?: string;
 }
 
+/**
+ * Extrai a quantidade explícita de unidades de um título de pack/fardo/caixa
+ * (ex.: "Pack 12 Latas 350ml" -> 12, "Fardo 12x350ml" -> 12, "c/ 15" -> 15).
+ * Retorna null quando não houver quantidade explícita válida entre 2 e 60.
+ */
+export const extrairQuantidadeMultipack = (titulo: string): number | null => {
+  const norm = (titulo || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!norm) return null;
+
+  const padroes: RegExp[] = [
+    /\b(?:pack|multipack|fardo|fardinho|caixa|cx\.?|engradado|bandeja|cartela|kit|combo|lote)\s*(?:com|c\/|de)?\s*(\d{1,2})\b/i,
+    /\b(\d{1,2})\s*[x×]\s*\d+(?:[.,]\d+)?\s*(?:ml|l|lt|lts|g|gr|kg)\b/i,
+    /\bc\/\s*(\d{1,2})\s*(?:un|und|unid|unidades?|latas?|garrafas?|long\s*necks?|pets?)?\b/i,
+    /\bcom\s+(\d{1,2})\s*(?:un|und|unid|unidades?|latas?|garrafas?|long\s*necks?|pets?)\b/i,
+    /\b(\d{1,2})\s*(?:latas?|garrafas?|long\s*necks?|unid\.?|unidades)\b/i,
+    /\b(\d{1,2})[\s-]*pack\b/i,
+  ];
+
+  for (const regex of padroes) {
+    const match = norm.match(regex);
+    if (match?.[1]) {
+      const qtd = Number(match[1]);
+      if (Number.isInteger(qtd) && qtd >= 2 && qtd <= 60) {
+        return qtd;
+      }
+    }
+  }
+  return null;
+};
+
+const REGEX_BEBIDA_UNITARIA_CACHE =
+  /\b(cerveja|chopp|refrigerante|refri|suco|agua|energetico|isotonico|leite|lata|latao|long\s*neck|garrafa\s*pet|269ml|310ml|330ml|350ml|473ml|500ml|550ml|600ml)\b/i;
+
+/**
+ * Revalida itens de cache do Radar/Shopping contra regras atuais de pack/fardo
+ * antes de renderizar no modal (impede exibir preços antigos de R$ 68,99 para lata unitária).
+ */
+export const revalidarItensCacheUnitario = (
+  termo: string,
+  itens: ItemShoppingSerpApi[]
+): ItemShoppingSerpApi[] => {
+  if (!Array.isArray(itens) || itens.length === 0) return [];
+  const termoNorm = normalizarSemAcentos(termo || '');
+  const ehProdutoUnitario = !ehOfertaKitOuMultipack(termo || '');
+  const ehBebidaUnitaria = ehProdutoUnitario && REGEX_BEBIDA_UNITARIA_CACHE.test(termoNorm);
+
+  return itens.filter((it) => {
+    const preco = Number(it?.preco) || 0;
+    if (preco <= 0) return false;
+    if (ehProdutoUnitario && !/est\.\s*\(pack/i.test(it?.tipo || '') && ehOfertaKitOuMultipack(it?.titulo || '', it?.loja)) {
+      return false;
+    }
+    if (ehBebidaUnitaria && preco >= 25) {
+      return false;
+    }
+    return true;
+  });
+};
+
 const cacheShoppingSerpMemoria = new Map<string, { timestamp: number; itens: ItemShoppingSerpApi[] }>();
 
 export const obterCacheShoppingSerp = (termo: string): ItemShoppingSerpApi[] | null => {
-  const chave = `hubi_serp_shopping_cache_v21_${termo.toLowerCase().trim()}`;
+  const chave = `hubi_serp_shopping_cache_v22_${termo.toLowerCase().trim()}`;
   const TTL_MS = 1000 * 60 * 60 * 6; // 6 horas
   const emMemoria = cacheShoppingSerpMemoria.get(chave);
   if (emMemoria && Date.now() - emMemoria.timestamp < TTL_MS) {
-    return emMemoria.itens;
+    const validos = revalidarItensCacheUnitario(termo, emMemoria.itens);
+    return validos.length > 0 ? validos : null;
   }
   try {
     const salvo = localStorage.getItem(chave) || sessionStorage.getItem(chave);
     if (salvo) {
       const item = JSON.parse(salvo);
       if (Date.now() - item.timestamp < TTL_MS && Array.isArray(item.itens) && item.itens.length > 0) {
-        cacheShoppingSerpMemoria.set(chave, item);
-        return item.itens;
+        const validos = revalidarItensCacheUnitario(termo, item.itens);
+        if (validos.length > 0) {
+          cacheShoppingSerpMemoria.set(chave, { timestamp: item.timestamp, itens: validos });
+          return validos;
+        }
       }
     }
   } catch {}
@@ -1370,7 +1438,7 @@ export const obterCacheShoppingSerp = (termo: string): ItemShoppingSerpApi[] | n
 
 export const salvarCacheShoppingSerp = (termo: string, itens: ItemShoppingSerpApi[]) => {
   if (!itens || itens.length === 0) return;
-  const chave = `hubi_serp_shopping_cache_v21_${termo.toLowerCase().trim()}`;
+  const chave = `hubi_serp_shopping_cache_v22_${termo.toLowerCase().trim()}`;
   const item = { timestamp: Date.now(), itens };
   cacheShoppingSerpMemoria.set(chave, item);
   const serializado = JSON.stringify(item);
