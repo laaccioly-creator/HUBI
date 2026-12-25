@@ -99,7 +99,7 @@ export const limparTextoParaAudio = (texto: string): string => {
  * - Limita listas numeradas/bullets a no máximo 4 itens falados.
  * - Humaniza valores monetários (R$ 80,00 -> 80 reais).
  */
-export const prepararTextoParaVozCatalogo = (textoOriginal: string, maxChars = 220): string => {
+export const prepararTextoParaVozCatalogo = (textoOriginal: string, maxChars = 420): string => {
   if (!textoOriginal) return '';
 
   const semTags = String(textoOriginal)
@@ -163,8 +163,15 @@ export const prepararTextoParaVozCatalogo = (textoOriginal: string, maxChars = 2
   let limpo = limparTextoParaAudio(linhasSelecionadas.join('\n'));
   if (limpo.length > maxChars) {
     const corte = limpo.slice(0, maxChars);
-    const ultimoEspaco = corte.lastIndexOf(' ');
-    limpo = `${(ultimoEspaco > 180 ? corte.slice(0, ultimoEspaco) : corte).replace(/[,:;.\s]+$/, '')}.`;
+    // Prioriza encerrar no fim da última frase completa para nunca cortar palavras no meio
+    const matchesFimFrase = [...corte.matchAll(/[.!?](?=\s|$)/g)];
+    const ultimoFimFrase = matchesFimFrase.length > 0 ? matchesFimFrase[matchesFimFrase.length - 1].index ?? -1 : -1;
+    if (ultimoFimFrase >= 120) {
+      limpo = corte.slice(0, ultimoFimFrase + 1).trim();
+    } else {
+      const ultimoEspaco = corte.lastIndexOf(' ');
+      limpo = `${(ultimoEspaco > 180 ? corte.slice(0, ultimoEspaco) : corte).replace(/[,:;.\s]+$/, '')}.`;
+    }
   }
 
   return limpo;

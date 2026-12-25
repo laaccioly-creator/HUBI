@@ -3,6 +3,8 @@ export interface MensagemRubi {
   remetente: 'usuario' | 'ia';
   texto: string;
   data: string;
+  intencaoFeedback?: 'erro' | 'sugestao' | 'elogio' | null;
+  mensagemUsuarioOrigem?: string;
 }
 
 const STORAGE_KEY = 'hubi_rubi_chat_historico';

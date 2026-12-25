@@ -5,7 +5,7 @@ import { Loja, UsuarioLoja } from '../types';
 export interface ArtigoTutorial {
   id: string;
   titulo: string;
-  categoria: 'impressao' | 'vendas' | 'pedidos' | 'relatorios' | 'usuarios' | 'estoque' | 'catalogo' | 'financas' | 'fiado' | 'geral' | 'ia';
+  categoria: 'impressao' | 'vendas' | 'pedidos' | 'relatorios' | 'usuarios' | 'estoque' | 'catalogo' | 'financas' | 'fiado' | 'agenda' | 'geral' | 'ia';
   resumo: string;
   conteudo: string;
   passos: string[];
@@ -39,22 +39,58 @@ export const TUTORIAIS_HUBI: ArtigoTutorial[] = [
   },
   {
     id: 'cadastrar-produtos-grade',
-    titulo: 'Como cadastrar produtos com variações (Cores, Tamanhos, Sabores)',
+    titulo: 'Como cadastrar produtos com variações (Grade de até 2 eixos)',
     categoria: 'estoque',
-    resumo: 'Crie grades de produtos com controle de estoque individual por variação.',
-    conteudo: `Para produtos que possuem tamanhos, cores ou modelos diferentes:
-1. Acesse Produtos & Estoque > Novo Produto.
-2. Preencha Nome, Categoria e Preço base.
-3. Ative a opção 'Tem variações'.
-4. Defina os atributos (ex: Tamanho: P, M, G, GG | Cor: Preto, Branco, Azul).
-5. A Rubi gera a matriz de variações com controle de estoque, código de barras e foto individual para cada combinação.`,
+    resumo: 'Crie grades de produtos com até 2 eixos de variação (ex.: Cor e Tamanho) e estoque individual por combinação.',
+    conteudo: `Para produtos com cores, tamanhos, voltagens ou sabores diferentes, você pode montar uma grade com até **2 eixos de variação**:
+1. No menu **Produtos & Serviços**, clique em **Novo Produto**.
+2. Preencha Nome, Categoria, Preço base e demais dados principais.
+3. Ative a opção **Tem variações**.
+4. Configure o **1º eixo** (ex.: Cor → Preto, Branco, Azul) e, se precisar, o **2º eixo** (ex.: Tamanho → P, M, G, GG).
+5. A Rubi gera automaticamente todas as combinações da grade (ex.: Preto/P, Preto/M...), permitindo definir **estoque**, **preço** e **código de barras** individual (e foto) para cada variação.`,
     passos: [
-      'Acesse Produtos & Estoque > Cadastrar Produto',
-      'Ative a opção "Tem variações"',
-      'Adicione as opções de tamanho, cor ou sabor',
-      'Informe a quantidade em estoque de cada variação e clique em Salvar'
+      'Acesse o menu "Produtos & Serviços" e clique em "Novo Produto"',
+      'Preencha Nome, Categoria e Preço base do produto',
+      'Ative a chave "Tem variações"',
+      'Adicione o 1º eixo (ex.: Cor) e, se necessário, o 2º eixo (ex.: Tamanho)',
+      'Informe o estoque e o código de barras individual de cada combinação gerada e clique em "Salvar"'
     ],
-    tags: ['produto', 'variacao', 'grade', 'tamanho', 'cor', 'estoque', 'matriz']
+    tags: ['produto', 'variacao', 'variacoes', 'grade', '2 eixos', 'dois eixos', 'tamanho', 'cor', 'sabor', 'estoque', 'matriz', 'sku']
+  },
+  {
+    id: 'cadastrar-servico',
+    titulo: 'Como cadastrar um Serviço para venda e agendamento',
+    categoria: 'estoque',
+    resumo: 'Cadastre serviços com valor, duração estimada e habilite para agendamento com sua equipe.',
+    conteudo: `Se sua loja presta serviços (ex.: corte, manicure, manutenção, consulta, instalação), cadastre o item como **Serviço**:
+• Ele aparece no PDV, no Catálogo Online e pode ser vinculado aos colaboradores da equipe na Agenda.
+• Por não exigir controle de estoque físico, o sistema controla o atendimento por **duração** e disponibilidade do profissional.`,
+    passos: [
+      'Acesse o menu "Produtos & Serviços" e clique em "Novo Produto" (ou Novo Serviço)',
+      'Selecione o tipo como "Serviço" em vez de produto físico',
+      'Informe Nome do serviço, Categoria, Valor e a Duração estimada (ex.: 30 min, 60 min)',
+      'Salve o cadastro',
+      'Depois, vá em "Colaboradores" → botão "Serviços" no card do profissional para vincular quais colaboradores realizam esse serviço'
+    ],
+    tags: ['servico', 'serviços', 'cadastrar servico', 'como cadastrar servico', 'duracao', 'agendamento', 'mao de obra', 'atendimento']
+  },
+  {
+    id: 'cadastrar-item-por-peso',
+    titulo: 'Como cadastrar e vender produto por peso (kg, g, litro)',
+    categoria: 'estoque',
+    resumo: 'Configure itens fracionados por peso ou volume para calcular o preço automaticamente na venda.',
+    conteudo: `Para itens vendidos por peso ou medida (ex.: açougue, hortifruti, ração a granel, confeitaria, líquidos):
+• No cadastro do produto, defina a **unidade de medida** adequada (ex.: \`kg\`, \`g\`, \`L\`, \`ml\`) e informe o **preço por unidade/quilo**.
+• Ao vender no PDV, você informa a quantidade pesada/fracionada (ex.: 0,350 kg) e o sistema calcula o valor exato automaticamente.
+• No Catálogo Online com pesagem prévia ativa, o pedido aguarda a confirmação do peso antes do pagamento final.`,
+    passos: [
+      'Acesse o menu "Produtos & Serviços" e clique em "Novo Produto"',
+      'Preencha Nome, Categoria e Preço referente à unidade de peso (ex.: preço por kg)',
+      'Ative/selecione a unidade de medida por peso ou venda fracionada (kg, g, L)',
+      'Informe o estoque na mesma unidade e clique em "Salvar"',
+      'No PDV ("Vender (PDV)"), ao adicionar o item, informe o peso exato para o cálculo automático'
+    ],
+    tags: ['peso', 'por peso', 'kg', 'quilo', 'grama', 'litro', 'granel', 'fracionado', 'balanca', 'pesagem', 'item por peso']
   },
   {
     id: 'tabelas-preco-atacado',
@@ -83,7 +119,7 @@ export const TUTORIAIS_HUBI: ArtigoTutorial[] = [
 • Selecione os itens que compõem o kit e as respectivas quantidades.
 • Quando o combo é vendido no PDV ou Catálogo, a Rubi abate automaticamente o estoque dos produtos individuais que o compõem.`,
     passos: [
-      'Acesse Produtos & Estoque > Novo Produto',
+      'Acesse o menu "Produtos & Serviços" e clique em "Novo Produto"',
       'Ative a opção "É um Combo / Kit"',
       'Selecione os produtos que fazem parte do pacote e quantidades',
       'Defina o preço promocional do combo e salve'
@@ -266,18 +302,53 @@ export const TUTORIAIS_HUBI: ArtigoTutorial[] = [
     id: 'cadastrar-clientes',
     titulo: 'Como cadastrar clientes, dados de contato e limite de fiado',
     categoria: 'geral',
-    resumo: 'Cadastre nomes, telefones, WhatsApp e defina limite de crédito fiado.',
-    conteudo: `Cadastrar clientes na Rubi agiliza o atendimento e previne inadimplência:
-• Acesse a aba Clientes e clique em 'Novo Cliente'.
-• Preencha Nome, Telefone / WhatsApp e endereço.
-• Defina se o cliente tem permissão para comprar no Fiado e estipule um Limite de Crédito seguro em R$.`,
+    resumo: 'Cadastre nomes, telefones, WhatsApp, endereço e defina limite de crédito para fiado e caderneta.',
+    conteudo: `Cadastrar clientes na Rubi agiliza o atendimento, permite histórico de compras e previne inadimplência:
+• Acesse o menu **Clientes** e clique em **+ Novo Cliente**.
+• Preencha **Nome completo**, **WhatsApp (com DDD)**, e-mail/CPF se desejar e endereço para entrega.
+• Defina o **Limite de Crédito (R$)** se esse cliente puder comprar no **Fiado** ou na **Caderneta**.`,
     passos: [
-      'Acesse o menu Clientes no menu lateral ou inferior',
+      'Acesse o menu "Clientes" no menu principal',
       'Clique no botão "+ Novo Cliente"',
-      'Preencha nome e WhatsApp (com DDD)',
-      'Defina o limite de fiado e clique em Salvar'
+      'Preencha nome e WhatsApp (com DDD) e, se precisar, o endereço de entrega',
+      'Configure o limite de crédito para fiado/caderneta e clique em "Salvar"'
     ],
     tags: ['cliente', 'cadastrar cliente', 'novo cliente', 'como cadastrar cliente', 'telefone', 'whatsapp', 'limite fiado']
+  },
+  {
+    id: 'importar-clientes-lote',
+    titulo: 'Como importar vários clientes em lote (Planilha CSV/Excel)',
+    categoria: 'geral',
+    resumo: 'Suba sua lista de clientes de uma só vez usando importação em lote na tela de Clientes.',
+    conteudo: `Para trazer sua base de clientes rapidamente sem digitar um por um:
+• Na tela **Clientes**, use o botão **Importar** (que abre o assistente de importação em lote).
+• Baixe/siga o modelo de colunas esperado (Nome, Telefone/WhatsApp, E-mail, Endereço, Limite de crédito).
+• Confira a prévia antes de confirmar para evitar cadastros duplicados.`,
+    passos: [
+      'Acesse o menu "Clientes"',
+      'Clique no botão "Importar" para abrir o modal de importação em lote',
+      'Selecione sua planilha (.csv / Excel) com os dados dos clientes',
+      'Revise a pré-visualização e o mapeamento das colunas',
+      'Clique em confirmar para concluir a importação'
+    ],
+    tags: ['importar clientes', 'importacao em lote', 'planilha clientes', 'csv clientes', 'excel clientes', 'lote', 'subir clientes']
+  },
+  {
+    id: 'configurar-caderneta-fiado',
+    titulo: 'Como configurar Fiado e Caderneta (Ciclos, Vencimento e Cobrança)',
+    categoria: 'fiado',
+    resumo: 'Entenda como usar o Fiado tradicional e a Caderneta recorrente com vencimento, extrato e lembrete no WhatsApp.',
+    conteudo: `A Rubi oferece duas formas seguras de vender a prazo para clientes cadastrados:
+1. **Fiado**: lança o saldo devedor direto na ficha do cliente com controle de limite em R$, permitindo pagamentos totais ou parciais a qualquer momento.
+2. **Caderneta**: organiza compras recorrentes em ciclos (ex.: mensal/quinzenal/semanal) com dia de vencimento padrão, extrato detalhado por período e cobrança rápida.
+• Em **Clientes**, você pode filtrar por **Fiado**, **Vencido** ou **Caderneta**, abrir o extrato da caderneta e enviar lembrete amigável pelo WhatsApp em 1 clique.`,
+    passos: [
+      'Acesse "Configurações" para ativar a Caderneta e definir o ciclo e dia de vencimento padrão da loja',
+      'No menu "Clientes", abra a ficha do cliente desejado e defina o limite de crédito permitido',
+      'Ao vender no PDV ou fechar pedido, selecione "Fiado" ou "Caderneta" e vincule o cliente',
+      'Para acompanhar ou cobrar, volte em "Clientes", filtre por "Fiado", "Vencido" ou "Caderneta", abra o extrato e clique em enviar lembrete por WhatsApp'
+    ],
+    tags: ['caderneta', 'fiado', 'ciclo caderneta', 'vencimento caderneta', 'extrato caderneta', 'configurar fiado', 'lembrete whatsapp', 'credito cliente']
   },
 
   // 5. CATÁLOGO ONLINE & WHATSAPP
@@ -316,22 +387,66 @@ export const TUTORIAIS_HUBI: ArtigoTutorial[] = [
     tags: ['link', 'andamento', 'rastreamento', 'cliente', 'whatsapp', 'compartilhar', 'tracking']
   },
 
-  // 6. USUÁRIOS & PERMISSÕES
+  // 6. USUÁRIOS, EQUIPE & COLABORADORES
   {
     id: 'usuarios-permissoes',
-    titulo: 'Como cadastrar, inativar e apagar usuários / operadores',
+    titulo: 'Como cadastrar colaboradores, definir perfis e permissões',
     categoria: 'usuarios',
-    resumo: 'Controle de operadores, níveis de acesso (Admin, Gerente, Vendedor) e permissões de segurança.',
-    conteudo: `O controle de usuários da Rubi permite definir exatamente o que cada operador pode fazer:
-• Perfis disponíveis: Owner (Dono), Admin (Acesso total), Gerente (Financeiro e relatórios) e Vendedor/Comum (Frente de caixa e pedidos próprios).
-• Permissões individuais: Bloqueio de uso em celular pessoal, permissão para dar desconto, visualização de transações de outros operadores e permissão de gerenciar estoque.`,
+    resumo: 'Controle de equipe, níveis de acesso (Owner, Admin, Gerente, Vendedor e Profissional) e permissões individuais.',
+    conteudo: `No menu **Colaboradores** você gerencia toda a equipe da loja com segurança:
+• **Perfis disponíveis**:
+  - **Owner (Dono)**: acesso total à loja, assinatura e filiais.
+  - **Admin**: administração completa do dia a dia (configurações, relatórios e equipe).
+  - **Gerente**: acompanha financeiro, relatórios, vendas e agenda da equipe.
+  - **Vendedor**: foco em frente de caixa (PDV) e pedidos/vendas autorizados.
+  - **Profissional**: colaborador que presta serviços na agenda (atendimentos e horários próprios).
+• **Permissões individuais**: controle fino para ver preço de custo, exportar relatórios, editar vendas passadas, dar desconto, cadastrar/alterar produtos, gerenciar estoque, abrir/fechar caixa, ativar fiado, uso em celular pessoal, ver transações de outros e gerenciar agenda/combos da equipe.`,
     passos: [
-      'Acesse o menu Mais > Gestão de Usuários (ou /users)',
-      'Clique em "Novo Usuário" para cadastrar nome, e-mail, perfil e permissões',
-      'Para inativar, desmarque a opção "Ativo" no cartão do operador',
-      'Usuários inativos perdem o acesso ao sistema imediatamente'
+      'Acesse o menu "Colaboradores" no menu principal',
+      'Clique para adicionar um novo colaborador e preencha Nome completo, WhatsApp/e-mail e senha',
+      'Escolha o Perfil adequado: Admin, Gerente, Vendedor ou Profissional',
+      'Marque ou desmarque as permissões individuais e, se ele atender na agenda, ative a opção de prestar serviços',
+      'Clique em Salvar; para retirar o acesso imediatamente, basta inativar o colaborador'
     ],
-    tags: ['usuarios', 'operadores', 'permissoes', 'vendedores', 'acesso', 'senha', 'inativar', 'seguranca']
+    tags: ['usuarios', 'colaboradores', 'equipe', 'operadores', 'permissoes', 'admin', 'gerente', 'vendedor', 'profissional', 'acesso', 'senha', 'inativar', 'seguranca']
+  },
+
+  // 6.1 AGENDA, EXPEDIENTE E AUSÊNCIAS
+  {
+    id: 'agenda-servicos-expediente',
+    titulo: 'Como configurar os serviços atendidos e o expediente semanal do colaborador',
+    categoria: 'agenda',
+    resumo: 'Vincule os serviços que cada profissional executa e defina os dias e horários de trabalho de Domingo a Sábado.',
+    conteudo: `Para que um colaborador apareça com horários disponíveis na **Agenda** e no Catálogo Online:
+1. Primeiro, o colaborador precisa estar marcado como prestador de serviços no cadastro em **Colaboradores**.
+2. No card do colaborador, clique em **Serviços** para marcar exatamente quais serviços ele está habilitado a atender.
+3. Depois, clique em **Expediente** (abre a janela de **Expediente de Atendimento** — \`ModalExpedienteProfissional\`) e defina os dias trabalhados de Domingo a Sábado, horário de início/fim, intervalos e quais dias são **Folga / Fechado**.`,
+    passos: [
+      'Acesse o menu "Colaboradores"',
+      'No card do colaborador que presta serviços, clique em "Serviços" e marque todos os serviços que ele atende',
+      'Salve a lista de serviços habilitados',
+      'No mesmo card, clique em "Expediente" para abrir a grade semanal (Dom a Sáb)',
+      'Ajuste horários de entrada, saída e intervalos (marque como "Folga / Fechado" os dias sem atendimento) e clique em Salvar'
+    ],
+    tags: ['expediente', 'horario trabalho', 'servicos colaborador', 'servicos habilitados', 'modal expediente', 'grade semanal', 'profissional', 'folga semanal', 'agenda']
+  },
+  {
+    id: 'agenda-colaborador-bloqueios',
+    titulo: 'Como consultar a agenda individual e registrar faltas, folgas, bloqueios e férias',
+    categoria: 'agenda',
+    resumo: 'Veja os horários livres de cada colaborador e lance ausências ou bloqueios com opção de remanejamento.',
+    conteudo: `Você pode acompanhar e bloquear a disponibilidade de qualquer profissional diretamente em **Colaboradores**:
+• **Agenda individual (botão "Agenda")**: abre a visualização exclusiva do colaborador (\`ModalAgendaColaborador\`) mostrando agendamentos marcados, bloqueios ativos e horários livres.
+• **Ausências, Faltas, Folgas e Férias (botão "Ausência")**: registra bloqueios de período na agenda do profissional (\`profissional_bloqueios_agenda\`) — seja por falta, folga, bloqueio pontual, férias ou desligamento — impedindo novos agendamentos no período e permitindo remanejar horários já marcados.
+• A exibição do botão **Ausência** fica disponível para quem tem permissão de gerenciar a agenda da equipe (Owner, Admin, Gerente ou permissão específica).`,
+    passos: [
+      'Acesse o menu "Colaboradores"',
+      'Para consultar a agenda individual: clique em "Agenda" no card do colaborador e navegue pelas datas para ver horários ocupados e livres',
+      'Para registrar falta, folga, bloqueio ou férias: clique em "Ausência" no card do colaborador',
+      'Informe o motivo/tipo da ausência, a data/hora inicial e final (e remaneje agendamentos conflitantes se houver)',
+      'Confirme para gravar o bloqueio e atualizar automaticamente os horários disponíveis'
+    ],
+    tags: ['agenda colaborador', 'agenda individual', 'ausencia', 'falta', 'folga', 'ferias', 'bloqueio agenda', 'remanejar agenda', 'desligamento', 'horarios livres', 'profissional bloqueios']
   },
 
   // 7. FINANÇAS & FLUXO DE CAIXA
@@ -369,7 +484,45 @@ export const TUTORIAIS_HUBI: ArtigoTutorial[] = [
     tags: ['sangria', 'suprimento', 'retirada', 'reforco', 'troco', 'gaveta', 'despesa', 'como fazer sangria']
   },
 
-  // 8. RELATÓRIOS & EXPORTAÇÃO
+  // 8. DASHBOARD, COCKPIT EXECUTIVO, ESTATÍSTICAS & EXPORTAÇÃO
+  {
+    id: 'dashboard-cockpit-executivo',
+    titulo: 'Como usar o Dashboard (Cockpit Executivo F1) e o Drawer Analítico',
+    categoria: 'relatorios',
+    resumo: 'Entenda cada velocímetro do Cockpit Executivo F1 e clique nos indicadores para abrir o detalhamento analítico.',
+    conteudo: `O **Dashboard** traz o **Cockpit Executivo F1**, com velocímetros de meta e leitura rápida da saúde da loja:
+• **Faturamento Bruto**: soma total das vendas realizadas no período, comparado à sua meta.
+• **Volume de Pedidos**: quantidade de pedidos concluídos/pendentes, taxa de conversão e horários de pico.
+• **Lucro Líquido Real (Mini DRE Analítico)**: cálculo real \`Faturamento (-) CMV (-) Taxas (-) Despesas\` mostrando quanto realmente sobrou no bolso.
+• **Ticket Médio**: valor médio gasto por compra e distribuição de itens por cesta.
+• **Inadimplência** *(escala invertida — quanto menor, melhor)*: percentual e títulos em atraso no fiado/caderneta para cobrança preventiva.
+• **Giro de Estoque / Saúde do Estoque** *(escala invertida para ruptura/excesso)*: acompanha produtos parados, rupturas e necessidade de reposição.
+• **Drawer Analítico**: ao clicar em qualquer indicador/velocímetro do Cockpit, abre-se a gaveta lateral (Drawer analítico) com a auditoria detalhada, decomposição por canal/forma de pagamento, Mini DRE e listas práticas.`,
+    passos: [
+      'Acesse o menu "Dashboard" no topo/lateral',
+      'Selecione o período desejado para atualizar todos os indicadores do Cockpit Executivo F1',
+      'Observe as cores e zonas dos velocímetros (em Inadimplência e Saúde/Ruptura do Estoque, quanto menor o valor, melhor)',
+      'Clique sobre qualquer velocímetro/card (Faturamento Bruto, Volume de Pedidos, Lucro Líquido Real, Ticket Médio, Inadimplência ou Estoque) para abrir o Drawer analítico com a auditoria completa',
+      'Para ajustar as metas dos velocímetros, acesse "Configurações" → "Metas da Loja (Cockpit Executivo)"'
+    ],
+    tags: ['dashboard', 'cockpit', 'cockpit executivo', 'f1', 'faturamento bruto', 'volume de pedidos', 'lucro liquido real', 'dre', 'mini dre', 'ticket medio', 'inadimplencia', 'giro de estoque', 'saude do estoque', 'drawer', 'drawer analitico', 'velocimetro', 'metas']
+  },
+  {
+    id: 'estatisticas-graficos',
+    titulo: 'Como consultar gráficos e análises na tela de Estatísticas',
+    categoria: 'relatorios',
+    resumo: 'Visualize a evolução de vendas, produtos mais vendidos e comparativos por período.',
+    conteudo: `A tela **Estatísticas** complementa o Dashboard com gráficos e rankings do período:
+• Acompanhe a evolução do faturamento dia a dia, compare períodos e veja quais produtos/serviços e categorias mais vendem.
+• Combine com os filtros de data para identificar dias de pico, sazonalidade e oportunidades de promoção.`,
+    passos: [
+      'Acesse o menu "Estatísticas"',
+      'Escolha o período de análise nos filtros do topo',
+      'Analise os gráficos de desempenho, rankings de produtos e comparativos',
+      'Use essas informações para repor itens campeões e planejar promoções'
+    ],
+    tags: ['estatisticas', 'graficos', 'ranking', 'mais vendidos', 'comparativo', 'analise', 'indicadores']
+  },
   {
     id: 'exportar-relatorios',
     titulo: 'Exporte os relatórios de seu negócio em Excel/CSV',
@@ -491,6 +644,56 @@ export const encontrarTutorialMaisRelevante = (pergunta: string): ArtigoTutorial
   if (normQuery.includes('concluir') && (normQuery.includes('pedido') || normQuery.includes('venda'))) {
     const tConc = TUTORIAIS_HUBI.find(t => t.id === 'concluir-pedido-venda');
     if (tConc) return tConc;
+  }
+
+  if (normQuery.includes('import') && normQuery.includes('client')) {
+    const tImpCli = TUTORIAIS_HUBI.find(t => t.id === 'importar-clientes-lote');
+    if (tImpCli) return tImpCli;
+  }
+
+  if (normQuery.includes('caderneta')) {
+    const tCad = TUTORIAIS_HUBI.find(t => t.id === 'configurar-caderneta-fiado');
+    if (tCad) return tCad;
+  }
+
+  if (
+    normQuery.includes('cockpit') ||
+    normQuery.includes('mini dre') ||
+    normQuery.includes('drawer analitico') ||
+    normQuery.includes('giro de estoque') ||
+    normQuery.includes('lucro liquido real') ||
+    (normQuery.includes('dashboard') && (normQuery.includes('indicador') || normQuery.includes('como') || normQuery.includes('f1')))
+  ) {
+    const tDash = TUTORIAIS_HUBI.find(t => t.id === 'dashboard-cockpit-executivo');
+    if (tDash) return tDash;
+  }
+
+  if (normQuery.includes('por peso') || normQuery.includes('kg') || normQuery.includes('fracionado') || normQuery.includes('balanca')) {
+    const tPeso = TUTORIAIS_HUBI.find(t => t.id === 'cadastrar-item-por-peso');
+    if (tPeso) return tPeso;
+  }
+
+  if (normQuery.includes('expediente') || (normQuery.includes('servico') && normQuery.includes('colaborador'))) {
+    const tExp = TUTORIAIS_HUBI.find(t => t.id === 'agenda-servicos-expediente');
+    if (tExp) return tExp;
+  }
+
+  if (
+    normQuery.includes('ausencia') ||
+    normQuery.includes('ferias') ||
+    normQuery.includes('folga') ||
+    normQuery.includes('falta') ||
+    normQuery.includes('bloqueio') ||
+    normQuery.includes('agenda do colaborador') ||
+    normQuery.includes('agenda individual')
+  ) {
+    const tBloq = TUTORIAIS_HUBI.find(t => t.id === 'agenda-colaborador-bloqueios');
+    if (tBloq) return tBloq;
+  }
+
+  if (normQuery.includes('servico') && (normQuery.includes('cadastr') || normQuery.includes('criar') || normQuery.includes('novo'))) {
+    const tServ = TUTORIAIS_HUBI.find(t => t.id === 'cadastrar-servico');
+    if (tServ) return tServ;
   }
 
   // 2. Pontuação dinâmica com base em tags, título e conteúdo

@@ -36,6 +36,7 @@ import {
   PayloadCockpitAreaHubi
 } from '../services/areaHubiService';
 import { CardMonitorFiscalAreaHubi } from '../components/fiscal/CardMonitorFiscalAreaHubi';
+import { CardFeedbacksAreaHubi } from '../components/areaHubi/CardFeedbacksAreaHubi';
 import { DrawerComercialAreaHubi } from '../components/areaHubi/DrawerComercialAreaHubi';
 import { ModalConfigurarMetasHubi } from '../components/areaHubi/ModalConfigurarMetasHubi';
 import { ModalEditarLojaSuperAdmin } from '../components/areaHubi/ModalEditarLojaSuperAdmin';
@@ -570,6 +571,9 @@ export const AreaHubiCockpit: React.FC = () => {
           monitor={monitorFiscal}
           carregando={carregando && !monitorFiscal}
         />
+
+        {/* Central de Feedbacks com IA — Fila Priorizada */}
+        <CardFeedbacksAreaHubi />
 
         {/* Atalhos Rápidos dos 4 Estágios Comerciais */}
         <div

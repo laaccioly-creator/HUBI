@@ -207,7 +207,7 @@ const MiniPlayerAudioWhatsApp: React.FC<MiniPlayerAudioWhatsAppProps> = ({
 };
 const RUBI_FAB_MARGEM_PX = 12;
 const RUBI_FAB_DRAG_THRESHOLD_PX = 6;
-const SILENCIO_DEBOUNCE_VOZ_MS = 2500;
+const SILENCIO_DEBOUNCE_VOZ_MS = 3000;
 
 const juntarTranscricaoSemDuplicar = (base: string, trecho: string): string => {
   const b = (base || '').trim();
@@ -711,6 +711,10 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
             } catch (err) {
               console.warn('[Rubi Voice] Não foi possível retomar escuta:', err);
             }
+          }
+          if (silencioTimerRef.current) {
+            clearTimeout(silencioTimerRef.current);
+            silencioTimerRef.current = null;
           }
           setEscutandoVoz(false);
           deveContinuarOuvindoRef.current = false;

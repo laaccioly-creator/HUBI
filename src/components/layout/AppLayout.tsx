@@ -32,7 +32,8 @@ import {
   AlertTriangle,
   Wallet,
   ArrowLeft,
-  CheckCircle2
+  CheckCircle2,
+  MessageSquarePlus
 } from 'lucide-react';
 import { useAuth } from '../../contexts/AuthContext';
 import { useTheme, ModoTema } from '../../contexts/ThemeContext';
@@ -49,6 +50,7 @@ import { DesktopAppPrompt, DesktopInstallButton } from '../DesktopAppPrompt';
 import { MobileMenuDrawer } from './MobileMenuDrawer';
 import { ModalSeletorDataOperacao } from '../ModalSeletorDataOperacao';
 import { ModalAdicionarLoja } from '../lojas/ModalAdicionarLoja';
+import { ModalFeedbackIA } from '../feedback/ModalFeedbackIA';
 import { BannerDataOperacao } from '../BannerDataOperacao';
 import { TelaBloqueioAssinatura } from '../assinatura/TelaBloqueioAssinatura';
 import { useAssinaturaStatus } from '../../hooks/useAssinaturaStatus';
@@ -114,6 +116,7 @@ export const AppLayout: React.FC = () => {
   const [storeDropdownOpen, setStoreDropdownOpen] = useState<boolean>(false);
   const [mobileStoreDropdownOpen, setMobileStoreDropdownOpen] = useState<boolean>(false);
   const [modalAdicionarLojaAberto, setModalAdicionarLojaAberto] = useState<boolean>(false);
+  const [modalFeedbackAberto, setModalFeedbackAberto] = useState<boolean>(false);
   const [listaUsuariosLoja, setListaUsuariosLoja] = useState<UsuarioLoja[]>([]);
   const [modalQuestionarioOnboardingAberto, setModalQuestionarioOnboardingAberto] = useState<boolean>(false);
   const [etapaDestaqueOnboarding, setEtapaDestaqueOnboarding] = useState<EtapaOnboardingId | null>(null);
@@ -1008,6 +1011,20 @@ export const AppLayout: React.FC = () => {
           {/* LADO DIREITO: MENU DO USUÁRIO & ALTERNADOR DE TEMA */}
           <div className="flex items-center gap-1.5 shrink-0 justify-end">
             <BadgeStatusCaixaTopo />
+            {/* Atalho rápido de Feedback / Reportar Erro */}
+            <button
+              type="button"
+              onClick={() => setModalFeedbackAberto(true)}
+              className={`p-2 rounded-xl transition flex items-center justify-center cursor-pointer text-xs shadow-xs ${
+                isDark
+                  ? 'bg-slate-800/80 hover:bg-slate-700/80 text-slate-300 hover:text-emerald-400 border-2 border-slate-400'
+                  : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-900 border border-slate-300/80'
+              }`}
+              title="Feedback / Reportar Erro"
+              aria-label="Feedback / Reportar Erro"
+            >
+              <MessageSquarePlus className="w-4 h-4" />
+            </button>
             {/* Alternador Rápido de Tema (Sol / Lua) */}
             <button
               type="button"
@@ -1148,6 +1165,20 @@ export const AppLayout: React.FC = () => {
                     </div>
                     <ExternalLink className={`w-3 h-3 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
                   </a>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setUserMenuOpen(false);
+                      setModalFeedbackAberto(true);
+                    }}
+                    className={`flex items-center gap-2.5 w-full px-3 py-2 rounded-xl text-xs transition text-left cursor-pointer ${
+                      isDark ? 'text-slate-300 hover:bg-slate-800 hover:text-white' : 'text-slate-800 hover:bg-slate-100 hover:text-slate-900 font-medium'
+                    }`}
+                  >
+                    <MessageSquarePlus className={`w-3.5 h-3.5 ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`} />
+                    <span>Feedback / Reportar Erro</span>
+                  </button>
 
                   {podeAlternarOuCriarLoja && (
                     <div className="pt-2 pb-1 border-t border-slate-700/50">
@@ -1405,6 +1436,14 @@ export const AppLayout: React.FC = () => {
         isOpen={modalAdicionarLojaAberto}
         onClose={() => setModalAdicionarLojaAberto(false)}
       />
+
+      {/* MODAL DA CENTRAL DE FEEDBACKS COM IA */}
+      {loja && (
+        <ModalFeedbackIA
+          isOpen={modalFeedbackAberto}
+          onClose={() => setModalFeedbackAberto(false)}
+        />
+      )}
 
       {/* OVERLAY ÚNICO E ESTÁVEL DE CONFIRMAÇÃO DE RETORNO DO MERCADO PAGO */}
       {confirmandoRetornoPagamento && (

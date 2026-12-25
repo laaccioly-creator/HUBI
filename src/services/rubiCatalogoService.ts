@@ -1266,12 +1266,41 @@ const obterServicosEmFocoDoHistorico = (
   return [];
 };
 
+const textoOrientaBotaoAgendar = (texto: string): boolean => {
+  const tNorm = normalizarTexto(texto || '');
+  if (!tNorm) return false;
+  return (
+    /\b(?:botao|card|opcao)\s+(?:\*\*)?agendar(?:\*\*)?\b/.test(tNorm) ||
+    /\b(?:toque|clique|aperte|acesse)\s+(?:em|no\s+botao|no\s+card)\s+(?:\*\*)?agendar(?:\*\*)?\b/.test(tNorm) ||
+    /\bagendar\s+logo\s+abaixo\b/.test(tNorm)
+  );
+};
+
+const removerSufixoConfirmacaoIndevido = (texto: string): string => {
+  if (!texto) return texto;
+  const tNorm = normalizarTexto(texto);
+  const ehFallbackOuSemHorario =
+    textoOrientaBotaoAgendar(texto) ||
+    /\b(?:nao\s+tenho\s+horarios?\s+carregados?|horarios?\s+nao\s+carregados?|nao\s+foi\s+possivel|nao\s+consegui|indisponivel\s+no\s+momento|falha\s+tecnica)\b/.test(
+      tNorm
+    );
+  if (!ehFallbackOuSemHorario) return texto;
+
+  return texto
+    .replace(/\s*(?:posso\s+confirmar|j[áa]\s+posso\s+confirmar|deseja\s+confirmar|deseja\s+incluir\s+algum\s+produto)[^.!?]*\?\s*$/i, '')
+    .trim();
+};
+
 const deveOcultarCardsNaResposta = (
   textoLimpo: string,
   ehEtapaSemOpcoes: boolean,
   temProdutosSugeridosExplicitos: boolean = false
 ): boolean => {
   if (temProdutosSugeridosExplicitos) {
+    return false;
+  }
+
+  if (textoOrientaBotaoAgendar(textoLimpo)) {
     return false;
   }
 
@@ -2054,6 +2083,67 @@ const sanitizarClienteComoProfissionalNaResposta = (
     const rx = new RegExp(`\\bcom\\s+(?:a\\s+|o\\s+)?\\*{0,2}${escapar(alvo)}\\*{0,2}\\b`, 'gi');
     resultado = resultado.replace(rx, substituto);
   }
+  return resultado;
+};
+
+const PALAVRAS_COMUNS_APOS_COM = new Set([
+  'gente', 'equipe', 'loja', 'nos', 'nossa', 'nosso', 'voce', 'voces',
+  'agendamento', 'atendimento', 'servico', 'servicos', 'horario', 'horarios',
+  'botao', 'card', 'profissional', 'profissionais', 'especialista', 'especialistas',
+  'dia', 'data', 'mesma', 'mesmo', 'preferencia', 'segunda', 'terca', 'quarta',
+  'quinta', 'sexta', 'sabado', 'domingo', 'amanha', 'hoje', 'mais', 'menos',
+  'antecedencia', 'cuidado', 'carinho', 'atencao', 'desconto', 'valor', 'preco',
+  'forma', 'opcao', 'ajuda', 'apoio', 'seguranca', 'qualidade', 'prazer', 'sucesso',
+  'todos', 'todas', 'alguem', 'outro', 'outra', 'cliente', 'pessoal', 'casa',
+  'cartão', 'cartao', 'pix', 'dinheiro', 'entrega', 'retirada', 'pagamento', 'cera', 'linha', 'laser'
+]);
+
+const sanitizarProfissionalInvalidoNaResposta = (
+  texto: string,
+  nomesProfissionaisValidos: string[],
+  listaProfsCarregada: boolean
+): string => {
+  if (!texto || !listaProfsCarregada) return texto;
+
+  const profsNormSet = new Set<string>();
+  for (const np of nomesProfissionaisValidos) {
+    const n = normalizarTextoLimpo(np);
+    if (n) profsNormSet.add(n);
+    const prim = n.split(' ')[0];
+    if (prim && prim.length >= 2) profsNormSet.add(prim);
+  }
+
+  let nomeInvalidoDetectado: string | null = null;
+  let resultado = texto.replace(
+    /(,?\s*)\bcom\s+(?:a|o)\s+\*{0,2}([A-ZÀ-Ý][a-zà-ÿ]+(?:\s+[A-ZÀ-Ý][a-zà-ÿ]+)?)\*{0,2}(?=[,.;:!?)\s]|$)/g,
+    (match, prefixo, nomeCitado) => {
+      const nLimpo = normalizarTextoLimpo(nomeCitado);
+      const primeiro = nLimpo.split(' ')[0];
+      if (!nLimpo || PALAVRAS_COMUNS_APOS_COM.has(nLimpo) || PALAVRAS_COMUNS_APOS_COM.has(primeiro)) {
+        return match;
+      }
+      if (profsNormSet.has(nLimpo) || (primeiro && profsNormSet.has(primeiro))) {
+        return match;
+      }
+      nomeInvalidoDetectado = nomeCitado;
+      return prefixo && prefixo.includes(',') ? ',' : '';
+    }
+  );
+
+  if (nomeInvalidoDetectado) {
+    resultado = resultado
+      .replace(/^\s*(?:Perfeito!|Ótimo!|Claro!|Certo!)\s*/i, '')
+      .replace(/,\s*,/g, ',')
+      .replace(/\s+,/g, ',')
+      .replace(/\s{2,}/g, ' ')
+      .trim();
+    const jaAvisoNaoEncontrado = /\bnao\s+encontrei\b/.test(normalizarTexto(resultado));
+    if (!jaAvisoNaoEncontrado) {
+      const prefixoAviso = `Não encontrei **${nomeInvalidoDetectado}** na nossa equipe.`;
+      resultado = resultado ? `${prefixoAviso} ${resultado}` : prefixoAviso;
+    }
+  }
+
   return resultado;
 };
 const formatarRotuloCandidatoTerceiro = (cand: CandidatoClienteTerceiro): string => {
@@ -4869,6 +4959,7 @@ export const responderPerguntaClienteCatalogo = async (
       // Consultar profissionais e próxima disponibilidade apenas quando a mensagem pedir horário/profissional ou focar 1 serviço
       let blocoAgendaServicos = '';
       const nomesProfsAgendaSet = new Set<string>();
+      let profsAgendaCarregados = false;
       const pediuHorarioOuProfissional =
         /\b(hoje|amanha|agora|horario|horarios|vaga|vagas|disponib|disponivel|livre|proximo|mais\s+cedo|segunda|terca|quarta|quinta|sexta|sabado|domingo|\d{1,2}h|\d{1,2}:\d{2}|profissiona|quem\s+atende|cabeleireir|manicure|barbeir)\b/i.test(
           pNorm
@@ -4906,6 +4997,7 @@ export const responderPerguntaClienteCatalogo = async (
               .map((pr) => pr?.nome_completo)
               .filter(Boolean)
               .slice(0, 6);
+            if (profs.length > 0) profsAgendaCarregados = true;
             for (const np of nomesProfs) nomesProfsAgendaSet.add(np);
             const listaHorariosDisp =
               disp?.horariosExemplo && disp.horariosExemplo.length > 0
@@ -4985,6 +5077,7 @@ export const responderPerguntaClienteCatalogo = async (
 
         if (ehServicoAlvo) {
           const { textoDisponibilidade, textoLocal, nomesProfs } = await obterResumoDisponibilidadeServico(loja, produtoAlvo);
+          if (nomesProfs.length > 0) profsAgendaCarregados = true;
           for (const np of nomesProfs) nomesProfsAgendaSet.add(np);
           const duracaoMin = Number(produtoAlvo.duracao_estimada_minutos || 30);
 
@@ -5094,8 +5187,8 @@ INSTRUÇÃO CRÍTICA PARA RESPOSTA SOBRE ESTE PRODUTO:
           : null;
       const nomesProfsAgenda = Array.from(nomesProfsAgendaSet);
       const blocoPapeisAtendimento = terceiroAlvoAtivo
-        ? `\nPAPÉIS DO AGENDAMENTO (NUNCA CONFUNDIR):\n- CLIENTE ALVO (PARA QUEM será o atendimento): "${terceiroAlvoAtivo.clienteNome}" — use SEMPRE "para ${terceiroAlvoAtivo.clienteNome}", NUNCA "com a/o ${terceiroAlvoAtivo.clienteNome}".\n- PROFISSIONAIS HABILITADOS (COM QUEM será o atendimento): ${nomesProfsAgenda.length > 0 ? nomesProfsAgenda.join(', ') : 'EXCLUSIVAMENTE os nomes em Profissionais / AGENDA REAL'}.\n- PROIBIDO colocar "${terceiroAlvoAtivo.clienteNome}" ou "${nomeClienteEfetivo || ''}" como profissional!\n`
-        : `\nREGRA DE PAPÉIS: NUNCA use o nome do cliente ("${nomeClienteEfetivo || ''}") como profissional. Profissional ("com a/o ...") é EXCLUSIVAMENTE um nome em Profissionais / AGENDA REAL.\n`;
+        ? `\nPAPÉIS DO AGENDAMENTO (NUNCA CONFUNDIR):\n- CLIENTE ALVO (PARA QUEM será o atendimento): "${terceiroAlvoAtivo.clienteNome}" — use SEMPRE "para ${terceiroAlvoAtivo.clienteNome}", NUNCA "com a/o ${terceiroAlvoAtivo.clienteNome}".\n- PROFISSIONAIS HABILITADOS (COM QUEM será o atendimento): ${nomesProfsAgenda.length > 0 ? nomesProfsAgenda.join(', ') : 'EXCLUSIVAMENTE os nomes em Profissionais / AGENDA REAL'}.\n- PROIBIDO colocar "${terceiroAlvoAtivo.clienteNome}", "${nomeClienteEfetivo || ''}" ou qualquer nome fora dessa lista (ex.: erro de voz) como profissional!\n`
+        : `\nREGRA DE PAPÉIS: NUNCA use o nome do cliente ("${nomeClienteEfetivo || ''}") nem qualquer nome não listado em Profissionais / AGENDA REAL como profissional. Se o cliente mencionar um nome inexistente na equipe, informe que não encontrou essa pessoa na equipe e siga o fluxo normal.\n`;
 
       const prompt = `${blocoIdentidade}
 Você é a Rubi, atendente da "${nomeLoja}" (loja_id="${loja.id}"). Nunca cite itens, profissionais ou horários de outras lojas.
@@ -5116,6 +5209,7 @@ TOM E CONDUÇÃO (PADRÃO WHATSAPP):
 - Dia informado ou disponibilidade pedida: use APENAS os dados reais de AGENDA REAL / SERVIÇO. Se for para hoje, diga apenas "para hoje" (SEM data numérica como "23/12/2026"). NUNCA diga "a partir das" e NUNCA corte ou omita horários livres (inclusive os da tarde): apresente TODOS os horários livres agrupados por turno/faixa (manhã e tarde) e cite SEMPRE os nomes dos profissionais disponíveis antes de perguntar a preferência (ex.: "Para amanhã, temos horários livres com a Graça: de manhã às 08:00, 10:00 e 11:00, e à tarde das 13:00 às 17:00. Qual horário você prefere?").
 - Para datas futuras, prefira termos naturais ("amanhã", "na próxima terça-feira", "na próxima quarta-feira") em vez de data completa com dia/mês/ano.
 - Horário informado no agendamento (ex.: "Às 9:00."): resuma serviço, dia, profissional (ou "sem preferência") e horário, e ANTES de confirmar pergunte exatamente no estilo WhatsApp: "Posso confirmar ou deseja agendar mais algum serviço ou incluir algum produto?"
+- IMPORTANTE: NUNCA pergunte "Posso confirmar..." ou "deseja incluir algum produto..." quando NÃO houver horário carregado, quando houver erro/indisponibilidade ou quando orientar o cliente a tocar em **Agendar**. Nesse caso, encerre a mensagem de forma limpa e objetiva.
 - Se o cliente confirmar ou responder que não quer mais itens ("sim", "pode confirmar", "não", "só isso") após essa pergunta, peça apenas a confirmação final curta caso falte algum dado — NUNCA responda "Agendamento confirmado com sucesso!" por conta própria antes da gravação real no sistema.
 - NUNCA invente itens, preços, profissionais ou horários fora dos dados acima.
 - Emita [PRODUTOS_RECOMENDADOS: id1, id2] (até ${limiteLista}) SEMPRE que estiver sugerindo ou listando produtos/serviços específicos para o cliente escolher ou em uma nova busca (inclusive quando já houver uma pré-reserva de serviço ativa). NÃO emita essa tag apenas ao perguntar data/profissional/horário ou ao confirmar o agendamento sem sugerir novos produtos.${
@@ -5195,7 +5289,46 @@ Cliente: "${perguntaCorrigida}"`;
           temProdutosExplicitosParaExibir
         );
 
-        const sugeridosFinais = ocultarCards
+        const nomesClientesProibidos = [
+          terceiroAlvoAtivo?.clienteNome || '',
+          nomeClienteEfetivo || '',
+          clienteAtual?.nome || '',
+        ].filter(Boolean);
+
+        // Garante validação real da equipe mesmo se o carregamento completo da agenda tiver dado timeout
+        let profsValidadosParaFiltro = nomesProfsAgenda;
+        let listaProfsFoiCarregada = profsAgendaCarregados;
+        if (!listaProfsFoiCarregada && /\bcom\s+(?:a|o)\s+\*{0,2}[A-ZÀ-Ý]/.test(textoLimpo)) {
+          const servRefEquipe =
+            produtoAlvo && String(produtoAlvo.tipo_item || '').toLowerCase() === 'servico'
+              ? produtoAlvo
+              : servicosCompativeis[0] || servicosDoHistorico[0] || null;
+          if (servRefEquipe) {
+            const profsReais = await agendamentoService
+              .listarProfissionaisHabilitadosPorServico(loja.id, servRefEquipe.id)
+              .catch(() => [] as UsuarioLoja[]);
+            if (profsReais.length > 0) {
+              profsValidadosParaFiltro = profsReais
+                .map((pr) => (pr?.nome_completo || '').trim())
+                .filter(Boolean);
+              listaProfsFoiCarregada = true;
+            }
+          }
+        }
+
+        let textoFinal = removerSufixoConfirmacaoIndevido(
+          sanitizarProfissionalInvalidoNaResposta(
+            sanitizarClienteComoProfissionalNaResposta(
+              removerReferenciaCatalogoAcima(textoLimpo),
+              nomesClientesProibidos,
+              profsValidadosParaFiltro
+            ),
+            profsValidadosParaFiltro,
+            listaProfsFoiCarregada
+          )
+        );
+
+        const sugeridosBase = ocultarCards
           ? []
           : prodsSincronizados.length > 0
             ? prodsSincronizados.slice(0, limiteLista)
@@ -5209,16 +5342,26 @@ Cliente: "${perguntaCorrigida}"`;
                     ? [produtoAlvo]
                     : [];
 
-        const nomesClientesProibidos = [
-          terceiroAlvoAtivo?.clienteNome || '',
-          nomeClienteEfetivo || '',
-          clienteAtual?.nome || '',
-        ].filter(Boolean);
-        let textoFinal = sanitizarClienteComoProfissionalNaResposta(
-          removerReferenciaCatalogoAcima(textoLimpo),
-          nomesClientesProibidos,
-          nomesProfsAgenda
-        );
+        // Sempre que a resposta mandar tocar em "Agendar", garante o card do serviço ativo logo abaixo
+        const servicosAtivosParaAgendar = (() => {
+          if (produtoAlvo && String(produtoAlvo.tipo_item || '').toLowerCase() === 'servico') {
+            return [produtoAlvo];
+          }
+          if (servicosCompativeis.length > 0) {
+            return servicosCompativeis.slice(0, limiteLista);
+          }
+          if (servicosDoHistorico.length > 0) {
+            return servicosDoHistorico.slice(0, limiteLista);
+          }
+          if (ultimoProdutoSugerido && String(ultimoProdutoSugerido.tipo_item || '').toLowerCase() === 'servico') {
+            return [ultimoProdutoSugerido];
+          }
+          return obterServicosEmFocoDoHistorico(historicoMensagens, produtos, ultimoProdutoSugerido).slice(0, limiteLista);
+        })();
+        const sugeridosFinais =
+          textoOrientaBotaoAgendar(textoFinal) && sugeridosBase.length === 0
+            ? servicosAtivosParaAgendar
+            : sugeridosBase;
         let acaoCtaFinal: AcaoCtaRubiCatalogo | undefined;
 
         const buscaProdutosParaCta =
