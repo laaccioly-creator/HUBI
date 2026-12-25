@@ -1987,7 +1987,7 @@ export const catalogJevService = {
         estadoAuditoria,
         perguntas,
         'jev-latest',
-        4500
+        2500
       );
 
       let melhorCand: CandidatoEanSerper | null = null;

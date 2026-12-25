@@ -984,7 +984,7 @@ REGRAS OBRIGATÓRIAS:
       safetySettings: SAFETY_SETTINGS_VAREJO,
       generationConfig: {
         temperature: 0.1,
-        maxOutputTokens: 384,
+        maxOutputTokens: 700,
         responseMimeType: 'application/json'
       }
     };
@@ -997,18 +997,38 @@ REGRAS OBRIGATÓRIAS:
       }),
       lojaIdObrigatorio
     );
+    const finishReason = String(resData?.candidates?.[0]?.finishReason || '');
+    const partesResposta = resData?.candidates?.[0]?.content?.parts || [];
+    const rawText = Array.isArray(partesResposta)
+      ? partesResposta
+          .filter((p: any) => !p?.thought && typeof p?.text === 'string')
+          .map((p: any) => p.text)
+          .join('\n')
+          .trim()
+      : '';
     console.log(
-      `[IA-Produto] Etapa 2: ${resData?.modeloUsado || 'Gemini'} (tentativa ${resData?.tentativaNumero ?? '?'}) em ${Math.round(performance.now() - tEtapa2)}ms`
+      `[IA-Produto] Etapa 2: ${resData?.modeloUsado || 'Gemini'} (tentativa ${resData?.tentativaNumero ?? '?'} | finishReason: ${finishReason || 'ok'} | chars: ${rawText.length}) em ${Math.round(performance.now() - tEtapa2)}ms`
     );
 
     if (resData) {
-      const rawText = resData?.candidates?.[0]?.content?.parts?.[0]?.text;
       if (rawText) {
         const parsed = extrairJsonDoTexto(rawText);
         if (parsed) {
           const tipoEfetivo: 'produto' | 'servico' = opcoes?.tipoItem === 'servico' ? 'servico' : 'produto';
+          const nomeBrutoParsed = String(parsed.nome || '').trim();
+          const termoBrutoParsed = String(parsed.termo_nucleo || '').trim();
+          const pareceTruncadoOuCorrompido =
+            (finishReason === 'MAX_TOKENS' && nomeBrutoParsed.length < 4) ||
+            (nomeBrutoParsed.length < 3 && termoBrutoParsed.length < 3);
+
+          if (pareceTruncadoOuCorrompido) {
+            throw new Error(
+              'A leitura da foto foi interrompida antes de identificar o produto completo. Tente novamente com a embalagem bem iluminada.'
+            );
+          }
+
           const volumetriaDetectadaRaw = String(parsed.volumetria_detectada || '').trim();
-          const volumetriaNoNome = extrairVolumetriaTexto(String(parsed.nome || ''));
+          const volumetriaNoNome = extrairVolumetriaTexto(nomeBrutoParsed);
           const volumetriaNitida =
             parsed.volumetria_nitida === true &&
             Boolean(volumetriaDetectadaRaw || volumetriaNoNome);
@@ -1023,10 +1043,16 @@ REGRAS OBRIGATÓRIAS:
               .trim();
 
           const marcaIdentificada = String(parsed.marca || '').trim();
-          let termoNucleo = String(parsed.termo_nucleo || parsed.nome || '').trim();
+          let termoNucleo = String(termoBrutoParsed || nomeBrutoParsed).trim();
           let nomeIdentificado = sanitizarNomeComercialProduto(
-            String(parsed.nome || termoNucleo || 'Produto Identificado').trim()
+            String(nomeBrutoParsed || (termoBrutoParsed.length >= 3 ? termoBrutoParsed : '') || '').trim()
           );
+
+          if (!nomeIdentificado || nomeIdentificado.length < 3) {
+            throw new Error(
+              'Não foi possível ler o nome completo do produto nesta foto. Tente novamente enquadrando melhor o rótulo.'
+            );
+          }
 
           if (!volumetriaNitida) {
             const semVolNucleo = limparVolumetriaNaoNitida(termoNucleo);
@@ -1080,9 +1106,11 @@ REGRAS OBRIGATÓRIAS:
             !fotoIdentificadaComClareza &&
             tipoEfetivo === 'produto' &&
             termoNucleo &&
+            termoNucleo.length >= 3 &&
             termoNucleo !== 'Produto Identificado' &&
             Boolean(loja?.id)
           ) {
+            const tEtapaCand = performance.now();
             try {
               const candidatosJev = await catalogJevService.buscarCandidatosReaisPorFoto({
                 termoNucleo,
@@ -1140,6 +1168,7 @@ REGRAS OBRIGATÓRIAS:
             } catch (errCand) {
               console.warn('[IA-Produto] Aviso ao buscar candidatos Serper + Jev por foto:', errCand);
             }
+            console.log(`[IA-Produto] Etapa 2.5: Candidatos Serper+Jev em ${Math.round(performance.now() - tEtapaCand)}ms (${candidatosMapeados.length})`);
           }
 
           // Abre automaticamente o modal de seleção existente SOMENTE quando a embalagem não estiver clara e houver 2+ candidatos distintos
@@ -1185,74 +1214,112 @@ REGRAS OBRIGATÓRIAS:
           const volumetriaCandidatoUnico =
             volumetriaDetectada || (candidatoUnico?.nome ? extrairVolumetriaTexto(candidatoUnico.nome) : '') || undefined;
 
-          if (!pesoKgFinal || !alturaFinal || !larguraFinal || !compFinal) {
-            const tEtapa3 = performance.now();
-            try {
-              const dimsJev = await catalogJevService.estimarDimensoesComJev(
-                nomeIdentificado,
-                parsed.categoria_sugerida,
-                descricaoIdentificada
-              );
-              pesoKgFinal = pesoKgFinal || dimsJev.peso_kg;
-              alturaFinal = alturaFinal || dimsJev.altura_cm;
-              larguraFinal = larguraFinal || dimsJev.largura_cm;
-              compFinal = compFinal || dimsJev.comprimento_cm;
-            } catch {}
-            console.log(`[IA-Produto] Etapa 3: Jev TypeSafe em ${Math.round(performance.now() - tEtapa3)}ms`);
-          }
-
+          const precisaDimensoes = !pesoKgFinal || !alturaFinal || !larguraFinal || !compFinal;
           const precisaDesc = nomeIdentificado !== 'Produto Identificado' && descricaoEhGenericaOuCurta(descricaoIdentificada);
           const podeConsultarWeb = nomeIdentificado !== 'Produto Identificado' && Boolean(loja?.id);
+          const itensRadarExistentes = Array.isArray(candidatoUnico?.itens_radar) ? candidatoUnico!.itens_radar : [];
+          const precisaBuscarRadar = podeConsultarWeb && itensRadarExistentes.length < 4;
           const locLojaFoto = obterLocalizacaoLoja(loja);
           const especialidadeLojaFoto = obterEspecialidadeLoja(loja);
 
-          const [descProf, itensRadarFoto, eanDescoberto] = await Promise.all([
+          const limitarTempo = <T,>(promessa: Promise<T>, ms: number, fallback: T): Promise<T> =>
+            Promise.race([
+              promessa,
+              new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms))
+            ]);
+
+          const tEtapa3Paralelo = performance.now();
+          const [dimsJevRes, descProf, itensRadarFoto, eanDescoberto] = await Promise.all([
+            precisaDimensoes
+              ? (() => {
+                  const tDim = performance.now();
+                  return catalogJevService
+                    .estimarDimensoesComJev(nomeIdentificado, parsed.categoria_sugerida, descricaoIdentificada)
+                    .then((res) => {
+                      console.log(`[IA-Produto] Etapa 3a: Dimensões Jev em ${Math.round(performance.now() - tDim)}ms`);
+                      return res;
+                    })
+                    .catch(() => null);
+                })()
+              : Promise.resolve(null),
             precisaDesc
-              ? gerarDescricaoComercialProfissional({
-                  nome: nomeIdentificado,
-                  tipo: tipoEfetivo,
-                  marca: parsed.marca || undefined,
-                  categoriaNome: candidatoUnico?.categoria_sugerida || parsed.categoria_sugerida || undefined,
-                  descricaoAtual: descricaoIdentificada || undefined,
-                  codigoBarras: parsed.codigo_barras || undefined,
-                  pesoKg: pesoKgFinal,
-                  alturaCm: alturaFinal,
-                  larguraCm: larguraFinal,
-                  comprimentoCm: compFinal,
-                  segmentoLoja,
-                  especialidadeLoja: especialidadeLojaFoto || undefined,
-                  loja,
-                  canal: 'cadastro',
-                }).catch(() => '')
+              ? (() => {
+                  const tDesc = performance.now();
+                  return limitarTempo(
+                    gerarDescricaoComercialProfissional({
+                      nome: nomeIdentificado,
+                      tipo: tipoEfetivo,
+                      marca: parsed.marca || undefined,
+                      categoriaNome: candidatoUnico?.categoria_sugerida || parsed.categoria_sugerida || undefined,
+                      descricaoAtual: descricaoIdentificada || undefined,
+                      codigoBarras: parsed.codigo_barras || undefined,
+                      pesoKg: pesoKgFinal,
+                      alturaCm: alturaFinal,
+                      larguraCm: larguraFinal,
+                      comprimentoCm: compFinal,
+                      segmentoLoja,
+                      especialidadeLoja: especialidadeLojaFoto || undefined,
+                      loja,
+                      canal: 'cadastro',
+                    }).catch(() => ''),
+                    5000,
+                    ''
+                  ).then((res) => {
+                    console.log(`[IA-Produto] Etapa 3b: Descrição IA em ${Math.round(performance.now() - tDesc)}ms (${res.length} chars)`);
+                    return res;
+                  });
+                })()
               : Promise.resolve(''),
-            podeConsultarWeb
-              ? pesquisarPrecosRadarUnificadoProxy({
-                  nomeItem: nomeIdentificado,
-                  marca: marcaIdentificada || undefined,
-                  tipoItem: tipoEfetivo,
-                  volumetria: volumetriaCandidatoUnico,
-                  segmento: segmentoLoja,
-                  especialidade: especialidadeLojaFoto || undefined,
-                  cidade: locLojaFoto.cidade || undefined,
-                  estado: locLojaFoto.estado || undefined,
-                  categoriaNome: candidatoUnico?.categoria_sugerida || parsed.categoria_sugerida || undefined,
-                  loja
-                })
-                  .then((itensUnificados) =>
-                    itensUnificados.length > 0 ? itensUnificados : (candidatoUnico?.itens_radar || [])
-                  )
-                  .catch(() => candidatoUnico?.itens_radar || ([] as ItemShoppingSerpApi[]))
-              : Promise.resolve(candidatoUnico?.itens_radar || ([] as ItemShoppingSerpApi[])),
-            podeConsultarWeb && tipoEfetivo === 'produto' && !parsed.codigo_barras
-              ? catalogJevService
-                  .descobrirEAuditarEanComSerperJev({
-                    nomeProduto: nomeIdentificado,
-                    categoriaNome: parsed.categoria_sugerida || undefined,
-                    loja,
+            precisaBuscarRadar
+              ? (() => {
+                  const tRadar = performance.now();
+                  return pesquisarPrecosRadarUnificadoProxy({
+                    nomeItem: nomeIdentificado,
+                    marca: marcaIdentificada || undefined,
+                    tipoItem: tipoEfetivo,
+                    volumetria: volumetriaCandidatoUnico,
+                    segmento: segmentoLoja,
+                    especialidade: especialidadeLojaFoto || undefined,
+                    cidade: locLojaFoto.cidade || undefined,
+                    estado: locLojaFoto.estado || undefined,
+                    categoriaNome: candidatoUnico?.categoria_sugerida || parsed.categoria_sugerida || undefined,
+                    loja
                   })
-                  .catch(() => null)
+                    .then((itensUnificados) => {
+                      console.log(`[IA-Produto] Etapa 3c: Radar Serper+Jev em ${Math.round(performance.now() - tRadar)}ms (${itensUnificados.length} itens)`);
+                      return itensUnificados.length > 0 ? itensUnificados : itensRadarExistentes;
+                    })
+                    .catch(() => itensRadarExistentes);
+                })()
+              : Promise.resolve(itensRadarExistentes),
+            podeConsultarWeb && tipoEfetivo === 'produto' && !parsed.codigo_barras
+              ? (() => {
+                  const tEan = performance.now();
+                  return limitarTempo(
+                    catalogJevService
+                      .descobrirEAuditarEanComSerperJev({
+                        nomeProduto: nomeIdentificado,
+                        categoriaNome: parsed.categoria_sugerida || undefined,
+                        loja,
+                      })
+                      .catch(() => null),
+                    4500,
+                    null
+                  ).then((res) => {
+                    console.log(`[IA-Produto] Etapa 3d: EAN Serper+Jev em ${Math.round(performance.now() - tEan)}ms`);
+                    return res;
+                  });
+                })()
               : Promise.resolve(null),
           ]);
+          console.log(`[IA-Produto] Etapa 3 (paralelo) total em ${Math.round(performance.now() - tEtapa3Paralelo)}ms`);
+
+          if (dimsJevRes) {
+            pesoKgFinal = pesoKgFinal || dimsJevRes.peso_kg;
+            alturaFinal = alturaFinal || dimsJevRes.altura_cm;
+            larguraFinal = larguraFinal || dimsJevRes.largura_cm;
+            compFinal = compFinal || dimsJevRes.comprimento_cm;
+          }
 
           if (descProf && descProf.trim().length >= 350) {
             descricaoIdentificada = descProf;
@@ -2126,8 +2193,9 @@ interface GeminiProxyResponse {
   modeloUsado?: string;
   tentativaNumero?: number;
   candidates?: Array<{
+    finishReason?: string;
     content?: {
-      parts?: Array<{ text?: string }>;
+      parts?: Array<{ text?: string; thought?: boolean }>;
     };
   }>;
   error?: string | { message?: string };

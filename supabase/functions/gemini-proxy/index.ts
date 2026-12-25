@@ -162,7 +162,7 @@ function sanitizarPayloadParaModelo(
       genCfgAtual.temperature = 0.1;
       const maxAtual = Number(genCfgAtual.maxOutputTokens);
       genCfgAtual.maxOutputTokens = Number.isFinite(maxAtual) && maxAtual > 0
-        ? Math.min(maxAtual, 512)
+        ? Math.min(maxAtual, 768)
         : 512;
     } else {
       if (genCfgAtual.temperature === undefined) {

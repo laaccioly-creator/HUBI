@@ -435,6 +435,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   };
 
   const aplicarTipoItemMobile = useCallback((novoTipo: 'produto' | 'servico') => {
+    tipoItemAtualRef.current = novoTipo;
     setTipoItemDefinidoPeloUsuario(true);
     setFormData(prev =>
       novoTipo === 'servico'
@@ -1226,6 +1227,10 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
   // Estado para Câmera In-App Unificada (ModalCameraCapturaMobile - anti-OOM)
   const [modoCameraCaptura, setModoCameraCaptura] = useState<'produto' | 'ia' | null>(null);
   const modoCameraCapturaRef = useRef<'produto' | 'ia' | null>(null);
+  const tipoItemAtualRef = useRef<'produto' | 'servico'>('produto');
+  useEffect(() => {
+    tipoItemAtualRef.current = formData.tipoItem === 'servico' ? 'servico' : 'produto';
+  }, [formData.tipoItem]);
   const [origemScannerParaIA, setOrigemScannerParaIA] = useState<boolean>(false);
   const cacheVisaoIARef = useRef<Map<string, PayloadBase64IA>>(new Map());
   const [fotoPrincipalBase64IA, setFotoPrincipalBase64IA] = useState<{
@@ -3641,22 +3646,62 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
   // =========================================================================
   const handleFotoCapturadaMobile = async (resultado: CompressResult) => {
     const modoAtual = modoCameraCapturaRef.current;
+    const tipoItemCapturado: 'produto' | 'servico' =
+      tipoItemAtualRef.current === 'servico' ? 'servico' : 'produto';
     registrarPreviewUrl(resultado.previewUrl);
 
+    const tInicioFoto = performance.now();
     try {
       audioService.playBeep();
+      const tComp = performance.now();
       const payloadVisaoIA = await gerarPayloadBase64IA(resultado.blob);
-      const urlFinal = await ProdutoService.uploadFotoDataUrl(resultado.dataUrl, loja?.id);
-      registrarPayloadVisaoIA(urlFinal, payloadVisaoIA, resultado.dataUrl);
+      const tamanhoKb = Math.round((payloadVisaoIA.base64Limpo.length * 0.75) / 1024);
+      console.log(`[IA-Produto] Captura/Base64IA em ${Math.round(performance.now() - tComp)}ms (~${tamanhoKb} KB)`);
+
+      const fotoLocal = resultado.dataUrl;
+      registrarPayloadVisaoIA(fotoLocal, payloadVisaoIA, fotoLocal);
 
       setFormData(prev => ({
         ...prev,
-        fotos: [urlFinal, ...prev.fotos.filter(f => f !== urlFinal)].slice(0, 7)
+        fotos: [fotoLocal, ...prev.fotos.filter(f => f !== fotoLocal)].slice(0, 7)
       }));
 
       if (modoAtual === 'ia') {
-        await processarPreenchimentoIA('foto', urlFinal, urlFinal, payloadVisaoIA);
+        setProcessandoIA(true);
+        setMensagemStatusIA('Analisando foto do produto com Inteligência Artificial...');
+        const tUpload = performance.now();
+        const uploadPromise = ProdutoService.uploadFotoDataUrl(fotoLocal, loja?.id)
+          .then((urlFinal) => {
+            console.log(`[IA-Produto] Upload Storage paralelo em ${Math.round(performance.now() - tUpload)}ms`);
+            if (urlFinal && urlFinal !== fotoLocal) {
+              registrarPayloadVisaoIA(urlFinal, payloadVisaoIA, fotoLocal);
+              setFormData(prev => ({
+                ...prev,
+                fotos: prev.fotos.map(f => (f === fotoLocal ? urlFinal : f))
+              }));
+            }
+            return urlFinal;
+          })
+          .catch(() => fotoLocal);
+
+        await Promise.all([
+          processarPreenchimentoIA('foto', fotoLocal, fotoLocal, payloadVisaoIA, {
+            tipoItem: tipoItemCapturado
+          }),
+          uploadPromise
+        ]);
+        console.log(`[IA-Produto] Fluxo foto+IA total em ${Math.round(performance.now() - tInicioFoto)}ms`);
       } else {
+        const tUpload = performance.now();
+        const urlFinal = await ProdutoService.uploadFotoDataUrl(fotoLocal, loja?.id);
+        console.log(`[IA-Produto] Upload Storage (Sem foto) em ${Math.round(performance.now() - tUpload)}ms`);
+        if (urlFinal && urlFinal !== fotoLocal) {
+          registrarPayloadVisaoIA(urlFinal, payloadVisaoIA, fotoLocal);
+          setFormData(prev => ({
+            ...prev,
+            fotos: prev.fotos.map(f => (f === fotoLocal ? urlFinal : f))
+          }));
+        }
         setMensagemFeedback({ texto: 'Foto capturada e salva com sucesso!', tipo: 'sucesso' });
       }
     } catch (e: unknown) {
