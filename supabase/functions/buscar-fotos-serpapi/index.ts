@@ -97,6 +97,23 @@ function ehErroPadraoQuerySerperFree(msg?: string): boolean {
   return lower.includes("not allowed for free accounts") || lower.includes("query pattern");
 }
 
+const REGEX_PRODUTO_BEBIDA_ALIMENTO =
+  /\b(cerveja|chopp|refrigerante|refri|suco|agua\s+mineral|energetico|isotonico|vinho|whisky|vodka|cachaca|gin|tequila|espumante|lata|latao|long\s*neck|garrafa\s*pet|arroz|feijao|macarrao|acucar|cafe|leite|biscoito|bolacha|chocolate|salgadinho|pilsen|ipa|lager|puro\s+malte)\b/i;
+
+const REGEX_SEGMENTO_ALIMENTOS_BEBIDAS =
+  /\b(mercado|mercadinho|supermercado|mercearia|emporio|adega|distribuidora|bebida|restaurante|bar|lanchonete|padaria|conveniencia|hortifruti|acougue|delivery|gastronomia)\b/i;
+
+function produtoCombinaComSegmentoLoja(termoProduto: string, segmento: string): boolean {
+  const segNorm = normalizarSemAcentos(segmento);
+  if (!segNorm) return false;
+  const prodNorm = normalizarSemAcentos(termoProduto);
+  if (!prodNorm) return true;
+  if (REGEX_PRODUTO_BEBIDA_ALIMENTO.test(prodNorm) && !REGEX_SEGMENTO_ALIMENTOS_BEBIDAS.test(segNorm)) {
+    return false;
+  }
+  return true;
+}
+
 function extrairRamoCurto(ramoBruto: string): string {
   const primeiro = String(ramoBruto || "").split("/")[0].trim();
   if (!primeiro) return "";
@@ -171,11 +188,17 @@ function montarQueryHierarquicaFotos(
     }
   };
 
+  const segmentoEhCompativel = produtoCombinaComSegmentoLoja(
+    termoLimpo,
+    `${contexto.segmento || ""} ${contexto.especialidade || ""}`
+  );
   adicionar(contexto.grupo);
   adicionar(contexto.subcategoria);
   adicionar(contexto.categoria, { ignorarGenericas: true });
-  adicionar(extrairRamoCurto(contexto.segmento || ""), { ignorarGenericas: true });
-  adicionar(contexto.especialidade, { ignorarGenericas: true, maxCampo: 3 });
+  if (segmentoEhCompativel) {
+    adicionar(extrairRamoCurto(contexto.segmento || ""), { ignorarGenericas: true });
+    adicionar(contexto.especialidade, { ignorarGenericas: true, maxCampo: 3 });
+  }
 
   const bruta = complemento.length > 0 ? `${termoLimpo} ${complemento.join(" ")}` : termoLimpo;
   return sanitizarQuerySerperFree(bruta, 90);
@@ -481,6 +504,7 @@ serve(async (req: Request) => {
       if (
         tipoItem !== "servico" &&
         ramoCurto &&
+        produtoCombinaComSegmentoLoja(queryFinal, ramoCurto) &&
         !normalizarSemAcentos(queryFinal).includes(normalizarSemAcentos(ramoCurto))
       ) {
         queryFinal = sanitizarQuerySerperFree(`${queryFinal} ${ramoCurto}`, 90);

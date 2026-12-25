@@ -12,6 +12,7 @@ import {
   limparTermoParaBuscaGoogle,
   extrairRamoCurtoLoja,
   montarQueryHierarquicaFotos,
+  produtoCombinaComSegmentoLoja,
   sanitizarQuerySerperFree,
   extrairPrecoNumericoBr,
   normalizarNomeLojaBr,
@@ -1339,7 +1340,7 @@ REGRAS OBRIGATÓRIAS:
                       setTimeout(() => {
                         descTimeout = true;
                         resolve('');
-                      }, 3500)
+                      }, 4500)
                     )
                   ]).then((res) => {
                     registrarDiagnosticoMobile({
@@ -1349,7 +1350,7 @@ REGRAS OBRIGATÓRIAS:
                       tempoMs: performance.now() - tDesc,
                       tamanhoKb: tamanhoImagemKb,
                       codigoErro: descTimeout ? 'TIMEOUT' : undefined,
-                      detalhe: descTimeout ? 'Descrição excedeu 3500ms (mantida descrição curta)' : `chars=${res.length}`,
+                      detalhe: descTimeout ? 'Descrição excedeu 4500ms (mantida descrição curta)' : `chars=${res.length}`,
                       lojaId: lojaIdLog,
                       imediato: descTimeout
                     });
@@ -1374,7 +1375,7 @@ REGRAS OBRIGATÓRIAS:
                       categoriaNome: candidatoUnico?.categoria_sugerida || parsed.categoria_sugerida || undefined,
                       loja,
                       modoRapido: true,
-                      timeoutMs: 2500
+                      timeoutMs: 4500
                     }).catch((radarErr) => {
                       registrarDiagnosticoMobile({
                         origem: 'IA-Produto',
@@ -1393,7 +1394,7 @@ REGRAS OBRIGATÓRIAS:
                       setTimeout(() => {
                         radarTimeout = true;
                         resolve(itensRadarExistentes);
-                      }, 3500)
+                      }, 5000)
                     )
                   ]).then((itensUnificados) => {
                     registrarDiagnosticoMobile({
@@ -1404,7 +1405,7 @@ REGRAS OBRIGATÓRIAS:
                       tamanhoKb: tamanhoImagemKb,
                       codigoErro: radarTimeout ? 'TIMEOUT' : undefined,
                       detalhe: radarTimeout
-                        ? 'Radar excedeu 3500ms (evitando travar cadastro)'
+                        ? 'Radar excedeu 5000ms (evitando travar cadastro)'
                         : `itens=${itensUnificados.length}`,
                       lojaId: lojaIdLog,
                       imediato: radarTimeout
@@ -1429,7 +1430,7 @@ REGRAS OBRIGATÓRIAS:
                       setTimeout(() => {
                         eanTimeout = true;
                         resolve(null);
-                      }, 3000)
+                      }, 4500)
                     )
                   ]).then((res) => {
                     registrarDiagnosticoMobile({
@@ -1439,7 +1440,7 @@ REGRAS OBRIGATÓRIAS:
                       tempoMs: performance.now() - tEan,
                       tamanhoKb: tamanhoImagemKb,
                       codigoErro: eanTimeout ? 'TIMEOUT' : undefined,
-                      detalhe: eanTimeout ? 'Auditoria EAN excedeu 3000ms' : `encontrado=${Boolean(res?.ean)}`,
+                      detalhe: eanTimeout ? 'Auditoria EAN excedeu 4500ms' : `encontrado=${Boolean(res?.ean)}`,
                       lojaId: lojaIdLog,
                       imediato: eanTimeout
                     });
@@ -3077,8 +3078,8 @@ Campos obrigatórios do JSON:
         contents: [{ parts: [{ text: promptTexto }] }],
         safetySettings: SAFETY_SETTINGS_VAREJO,
         generationConfig: {
-          temperature: 0.3,
-          maxOutputTokens: modoPromptCompacto ? 220 : 450,
+          temperature: 0.2,
+          maxOutputTokens: modoPromptCompacto ? 380 : 600,
           thinkingConfig: {
             thinkingBudget: 0
           },
@@ -3091,17 +3092,40 @@ Campos obrigatórios do JSON:
         }
       };
 
-      const resData = await invocarGeminiPreencherViaEdgeProxy(
-        anexarIdentidadeLojaNoRequestBody(requestBody, dados.loja),
-        dados.loja?.id
-      );
-      const rawText = resData?.candidates?.[0]?.content?.parts?.[0]?.text;
+      const extrairTextoSemThought = (resp: GeminiProxyResponse | null | undefined): string => {
+        const parts = resp?.candidates?.[0]?.content?.parts;
+        if (!Array.isArray(parts)) return '';
+        return parts
+          .filter((p) => !p?.thought && typeof p?.text === 'string')
+          .map((p) => p.text)
+          .join('\n')
+          .trim();
+      };
+
+      const payloadComIdentidade = anexarIdentidadeLojaNoRequestBody(requestBody, dados.loja);
+      let resData = await invocarGeminiPreencherViaEdgeProxy(payloadComIdentidade, dados.loja?.id);
+      let rawText = extrairTextoSemThought(resData);
+      let parsedResposta = rawText ? (extrairJsonDoTexto(rawText) as RespostaGeminiPreencherIA | null) : null;
+
+      if (!parsedResposta) {
+        registrarDiagnosticoMobile({
+          origem: 'IA-Produto',
+          contexto: 'fallback_json_economico',
+          nivel: 'WARN',
+          tempoMs: performance.now() - tGemini,
+          detalhe: `JSON inválido em ${resData?.modeloUsado || 'principal'} (chars=${rawText.length}) — retrying em perfil economico`,
+          lojaId: dados.loja?.id
+        });
+        resData = await invocarGeminiPreencherViaEdgeProxy(payloadComIdentidade, dados.loja?.id, 'economico');
+        rawText = extrairTextoSemThought(resData);
+        parsedResposta = rawText ? (extrairJsonDoTexto(rawText) as RespostaGeminiPreencherIA | null) : null;
+      }
+
       console.log(
         `%c[HUBI PERF ⏱️]%c [PREENCHER_IA] Gemini Proxy concluído em ${Math.round(performance.now() - tGemini)}ms (modelo: ${resData?.modeloUsado || 'padrao'} | tentativa: ${resData?.tentativaNumero ?? 1} | imagens desacopladas: ${jaPossuiImagens})`,
         'color: #0ea5e9; font-weight: bold;',
         'color: #38bdf8;'
       );
-      const parsedResposta = rawText ? (extrairJsonDoTexto(rawText) as RespostaGeminiPreencherIA | null) : null;
       if (parsedResposta) {
         salvarCacheHibridoSessao(cacheGeminiTextoPreencherMemoria, chaveCacheGemini, parsedResposta);
       }
@@ -3798,7 +3822,10 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     !ehServico && marcaObrigatoria && !tituloContemMarcaObrigatoria(queryPrincipalBase, marcaObrigatoria)
       ? `${marcaObrigatoria} ${queryPrincipalBase}`.trim()
       : queryPrincipalBase;
-  const ehModaVestuario = !ehServico && ehSegmentoModaOuVestuario(segmento, especialidade);
+  const ehModaVestuario =
+    !ehServico &&
+    ehSegmentoModaOuVestuario(segmento, especialidade) &&
+    produtoCombinaComSegmentoLoja(termoProdutoParaBusca, `${segmento} ${especialidade}`);
   const termoCompactoModa = ehModaVestuario
     ? extrairTermoCompactoModaVestuario(termoProdutoParaBusca, 5)
     : '';
@@ -4012,19 +4039,52 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
 
     const avaliacaoJev = await catalogJevService.pontuarOfertasShoppingComJev(
       queryComercialPrincipal,
-      [segmento, especialidade].filter(Boolean).join(' - ') || undefined,
+      produtoCombinaComSegmentoLoja(queryComercialPrincipal, `${segmento} ${especialidade}`)
+        ? [segmento, especialidade].filter(Boolean).join(' - ') || undefined
+        : undefined,
       ofertasBrutas,
       'RADAR_PRECOS'
     );
 
-    const aprovadas = avaliacaoJev.aprovadas.length > 0
-      ? avaliacaoJev.aprovadas.map(({ scoreJev: _s, ...oferta }) => oferta)
-      : ofertasBrutas;
+    const aprovadas = avaliacaoJev.aprovadas.map(({ scoreJev: _s, ...oferta }) => oferta);
+    const confiancaJev = avaliacaoJev.confiancaMediaPercentual || 0;
 
-    return filtrarOfertasRadarLimpas(aprovadas, queryComercialPrincipal, volumetriaEfetiva, {
+    if (aprovadas.length === 0) {
+      registrarDiagnosticoMobile({
+        origem: 'IA-Produto',
+        contexto: 'preco_unico_suspeito',
+        nivel: 'WARN',
+        detalhe: `Nenhuma oferta aprovada pelo JEV (avaliadas=${avaliacaoJev.totalAvaliados}, confianca=${confiancaJev}%) para "${queryComercialPrincipal}"`,
+        lojaId
+      });
+      return [];
+    }
+
+    const limpas = filtrarOfertasRadarLimpas(aprovadas, queryComercialPrincipal, volumetriaEfetiva, {
       ehModaVestuario,
       marcaObrigatoria: marcaObrigatoria || undefined
     }).slice(0, 10);
+
+    if (limpas.length <= 1) {
+      const precoUnico = limpas[0]?.preco || 0;
+      const ehBebidaUnitaria =
+        ehProdutoPesquisadoUnitario(queryComercialPrincipal) &&
+        /\b(cerveja|chopp|refrigerante|refri|suco|agua|energetico|isotonico|leite|lata|latao|long\s*neck|garrafa\s*pet|269ml|310ml|330ml|350ml|473ml|500ml|550ml|600ml)\b/i.test(
+          normalizarTextoFiltroRadar(queryComercialPrincipal)
+        );
+      if (confiancaJev < 60 || (ehBebidaUnitaria && precoUnico >= 25)) {
+        registrarDiagnosticoMobile({
+          origem: 'IA-Produto',
+          contexto: 'preco_unico_suspeito',
+          nivel: 'WARN',
+          detalhe: `Oferta única descartada (R$ ${precoUnico.toFixed(2)}, confianca=${confiancaJev}%) para "${queryComercialPrincipal}"`,
+          lojaId
+        });
+        return [];
+      }
+    }
+
+    return limpas;
   }
 
   // =========================================================================

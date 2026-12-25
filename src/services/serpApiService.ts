@@ -74,6 +74,30 @@ const normalizarSemAcentos = (texto: string): string =>
     .toLowerCase()
     .trim();
 
+const REGEX_PRODUTO_BEBIDA_ALIMENTO =
+  /\b(cerveja|chopp|refrigerante|refri|suco|agua\s+mineral|energetico|isotonico|vinho|whisky|vodka|cachaca|gin|tequila|espumante|lata|latao|long\s*neck|garrafa\s*pet|arroz|feijao|macarrao|acucar|cafe|leite|biscoito|bolacha|chocolate|salgadinho|refrigerado|pilsen|ipa|lager|puro\s+malte)\b/i;
+
+const REGEX_SEGMENTO_ALIMENTOS_BEBIDAS =
+  /\b(mercado|mercadinho|supermercado|mercearia|emporio|adega|distribuidora|bebida|restaurante|bar|lanchonete|padaria|conveniencia|hortifruti|acougue|delivery|gastronomia)\b/i;
+
+/**
+ * Evita concatenar nicho/especialidade da loja (ex.: "Beleza Profissionais") quando o produto
+ * claramente pertence a outra vertical (ex.: cerveja/bebida/alimento pesquisado em salão).
+ */
+export const produtoCombinaComSegmentoLoja = (
+  termoProduto?: string,
+  segmentoOuEspecialidade?: string
+): boolean => {
+  const segNorm = normalizarSemAcentos(segmentoOuEspecialidade || '');
+  if (!segNorm) return false;
+  const prodNorm = normalizarSemAcentos(termoProduto || '');
+  if (!prodNorm) return true;
+  if (REGEX_PRODUTO_BEBIDA_ALIMENTO.test(prodNorm) && !REGEX_SEGMENTO_ALIMENTOS_BEBIDAS.test(segNorm)) {
+    return false;
+  }
+  return true;
+};
+
 /**
  * Extrai o rótulo curto do ramo de atividade da loja (ex: "Sex Shop / Produtos Eróticos" -> "Sex Shop").
  */
@@ -258,17 +282,23 @@ export const montarContextoHierarquicoBusca = (
     });
   }
 
-  // 5º: Segmento / Especialidade da Loja
-  const segmentoCurto = extrairRamoCurtoLoja(contexto.segmentoLoja);
-  adicionarCandidato(segmentoCurto, tokensComplementares, {
-    ignorarGenericas: true,
-    maxTotalComplemento: 4
-  });
-  adicionarCandidato(contexto.especialidadeLoja, tokensComplementares, {
-    ignorarGenericas: true,
-    maxTokensCampo: 3,
-    maxTotalComplemento: 4
-  });
+  // 5º: Segmento / Especialidade da Loja (apenas quando compatível com o produto)
+  const segmentoEhCompativel = produtoCombinaComSegmentoLoja(
+    principalNorm,
+    `${contexto.segmentoLoja || ''} ${contexto.especialidadeLoja || ''}`
+  );
+  if (segmentoEhCompativel) {
+    const segmentoCurto = extrairRamoCurtoLoja(contexto.segmentoLoja);
+    adicionarCandidato(segmentoCurto, tokensComplementares, {
+      ignorarGenericas: true,
+      maxTotalComplemento: 4
+    });
+    adicionarCandidato(contexto.especialidadeLoja, tokensComplementares, {
+      ignorarGenericas: true,
+      maxTokensCampo: 3,
+      maxTotalComplemento: 4
+    });
+  }
 
   return tokensComplementares.join(' ').trim();
 };

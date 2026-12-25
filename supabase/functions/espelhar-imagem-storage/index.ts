@@ -55,13 +55,11 @@ serve(async (req: Request) => {
     let autorizadoParaLoja = false;
 
     if (authHeader.toLowerCase().startsWith("bearer ")) {
-      const supabaseUserClient = createClient(supabaseUrl, supabaseServiceRoleKey, {
-        global: { headers: { Authorization: authHeader } },
-      });
+      const jwt = authHeader.slice(7).trim();
       const {
         data: { user },
         error: erroUser,
-      } = await supabaseUserClient.auth.getUser();
+      } = jwt ? await supabaseAdmin.auth.getUser(jwt) : { data: { user: null }, error: new Error("Token vazio") };
 
       if (!erroUser && user) {
         const { data: usuarioLoja, error: erroVinculo } = await supabaseAdmin
