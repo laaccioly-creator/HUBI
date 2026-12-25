@@ -349,8 +349,15 @@ export interface ContextoRadarPrecos {
 export const montarTextoContextoRadar = (ctx: ContextoRadarPrecos): string => {
   const partes: string[] = [ctx.tipoItem === 'servico' ? 'Serviço' : 'Produto'];
 
-  const seg = (ctx.segmento || '').trim();
-  const esp = (ctx.especialidade || '').trim();
+  const limparTelefoneContexto = (txt: string) =>
+    txt
+      .replace(/(?:\+?55\s*)?(?:\(\d{2}\)|\[\d{2}\]|\d{2})\s*9?\d{4}[-\s]?\d{4}/g, '')
+      .replace(/\(\s*\)|\[\s*\]/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const seg = limparTelefoneContexto((ctx.segmento || '').trim());
+  const esp = limparTelefoneContexto((ctx.especialidade || '').trim());
   if (seg && esp) {
     partes.push(`${seg} (${esp})`);
   } else if (seg) {
@@ -3866,39 +3873,33 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     /\b(cerveja|chopp|refrigerante|refri|suco|agua|energetico|isotonico|leite|lata|latao|long\s*neck|garrafa\s*pet|269ml|310ml|330ml|350ml|473ml|500ml|550ml|600ml)\b/i.test(
       normalizarTextoFiltroRadar(nomeItemLimpo)
     );
-  const termoComUnidadeSeBebida = ehBebidaUnitariaRadar
-    ? `${queryComercialPrincipal} unidade`.trim()
-    : queryComercialPrincipal;
 
-  // 1. Queries comerciais limpas (4 a 5 termos essenciais) compatíveis com Serper Free
-  let querySerper = '';
-  if (ehServico) {
-    const localQuery = [cidade, estado].filter(Boolean).join(' ').trim();
-    if (perfilPublico === 'feminino_estetica') {
-      querySerper = sanitizarQuerySerperFree(`${nomeItem} ${taxonomiaParaQuery} preco salao beleza ${localQuery}`, 95);
-    } else if (perfilPublico === 'masculino') {
-      querySerper = sanitizarQuerySerperFree(`${nomeItem} ${taxonomiaParaQuery} preco barbearia ${localQuery}`, 95);
-    } else {
-      querySerper = sanitizarQuerySerperFree(`${nomeItem} ${taxonomiaParaQuery} preco ${ramoCurto || 'salao'} ${localQuery}`, 95);
-    }
-  } else if (ehModaVestuario) {
-    const termoPrincipalModa = termoCompactoModa || queryComercialPrincipal;
-    querySerper = sanitizarQuerySerperFree(`${termoPrincipalModa} ${pistaEspecialidadeModa} preco`, 95);
-  } else {
-    querySerper = sanitizarQuerySerperFree(`${termoComUnidadeSeBebida} preco`, 95);
-  }
+  const querySerper = ehServico
+    ? (() => {
+        const localQuery = [cidade, estado].filter(Boolean).join(' ').trim();
+        if (perfilPublico === 'feminino_estetica') {
+          return sanitizarQuerySerperFree(`${nomeItem} ${taxonomiaParaQuery} preco salao beleza ${localQuery}`, 95);
+        }
+        if (perfilPublico === 'masculino') {
+          return sanitizarQuerySerperFree(`${nomeItem} ${taxonomiaParaQuery} preco barbearia ${localQuery}`, 95);
+        }
+        return sanitizarQuerySerperFree(`${nomeItem} ${taxonomiaParaQuery} preco ${ramoCurto || 'salao'} ${localQuery}`, 95);
+      })()
+    : ehModaVestuario
+      ? sanitizarQuerySerperFree(`${termoCompactoModa || queryComercialPrincipal} ${pistaEspecialidadeModa} preco`, 95)
+      : sanitizarQuerySerperFree(queryComercialPrincipal, 95);
 
   const querySecundaria = !ehServico
     ? ehModaVestuario
       ? sanitizarQuerySerperFree(`${termoCompactoModa || queryComercialPrincipal} ${pistaEspecialidadeModa} comprar loja online brasil`, 95)
       : ehBebidaUnitariaRadar
-        ? sanitizarQuerySerperFree(`${queryComercialPrincipal} lata avulsa`, 95)
+        ? sanitizarQuerySerperFree(`${queryComercialPrincipal} preco`, 95)
         : sanitizarQuerySerperFree(`${queryComercialPrincipal} comprar`.trim(), 95)
     : '';
 
   const queryShoppingPura = !ehServico
     ? sanitizarQuerySerperFree(
-        ehModaVestuario ? (termoCompactoModa || queryComercialPrincipal) : termoComUnidadeSeBebida,
+        ehModaVestuario ? (termoCompactoModa || queryComercialPrincipal) : queryComercialPrincipal,
         95
       )
     : '';

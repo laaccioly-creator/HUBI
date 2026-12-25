@@ -1413,7 +1413,7 @@ export const revalidarItensCacheUnitario = (
 const cacheShoppingSerpMemoria = new Map<string, { timestamp: number; itens: ItemShoppingSerpApi[] }>();
 
 export const obterCacheShoppingSerp = (termo: string): ItemShoppingSerpApi[] | null => {
-  const chave = `hubi_serp_shopping_cache_v22_${termo.toLowerCase().trim()}`;
+  const chave = `hubi_serp_shopping_cache_v23_${termo.toLowerCase().trim()}`;
   const TTL_MS = 1000 * 60 * 60 * 6; // 6 horas
   const emMemoria = cacheShoppingSerpMemoria.get(chave);
   if (emMemoria && Date.now() - emMemoria.timestamp < TTL_MS) {
@@ -1438,7 +1438,7 @@ export const obterCacheShoppingSerp = (termo: string): ItemShoppingSerpApi[] | n
 
 export const salvarCacheShoppingSerp = (termo: string, itens: ItemShoppingSerpApi[]) => {
   if (!itens || itens.length === 0) return;
-  const chave = `hubi_serp_shopping_cache_v22_${termo.toLowerCase().trim()}`;
+  const chave = `hubi_serp_shopping_cache_v23_${termo.toLowerCase().trim()}`;
   const item = { timestamp: Date.now(), itens };
   cacheShoppingSerpMemoria.set(chave, item);
   const serializado = JSON.stringify(item);
@@ -1461,7 +1461,8 @@ export const extrairPrecoNumericoBr = (valor: any, exigirSimboloRs = false): num
   const str = String(valor).trim();
 
   // Varre todas as ocorrências com R$ ignorando parcelas (ex: "12x R$ 350", "parcelas de R$ 299")
-  const regexRsGlobal = /(?<!\d+\s*x\s*(?:de\s*)?)R\$\s*(\d{1,3}(?:\.\d{3})+(?:,\d{2})?|\d{2,}(?:,\d{2})?)/gi;
+  // Suporta preços abaixo de R$ 10,00 (ex: R$ 3,78, R$ 4,39, R$ 4,49) usando \d+
+  const regexRsGlobal = /(?<!\d+\s*x\s*(?:de\s*)?)R\$\s*(\d{1,3}(?:\.\d{3})+(?:,\d{2})?|\d+(?:,\d{2})?)/gi;
   const regexIgnorarPrefixo = /(?:\d+\s*x\s*(?:de\s*)?|parcelas?\s*(?:de\s*)?|juros\s*(?:de\s*)?|frete\s*(?:de|acima\s+de)?\s*|cupom\s*(?:de)?\s*|desconto\s*(?:de)?\s*)$/i;
   const valoresValidos: number[] = [];
 
@@ -2500,21 +2501,29 @@ export const buscarSnippetsRadarSerper = async (params: {
     resultados.push(item);
   };
 
-  // 1. Itens estruturados do Google Shopping (quando incluirShopping=true)
+  // 1. Itens estruturados do Google Shopping, Ads e Inline Products (/shopping + /search)
   const shoppingBrutos = [
     ...(Array.isArray(dataShopping?.shopping) ? dataShopping.shopping : []),
     ...(Array.isArray(dataShopping?.shopping_results) ? dataShopping.shopping_results : []),
+    ...(Array.isArray(dataShopping?.ads) ? dataShopping.ads : []),
     ...(Array.isArray(dataSearch?.shopping) ? dataSearch.shopping : []),
+    ...(Array.isArray(dataSearch?.inline_products) ? dataSearch.inline_products : []),
+    ...(Array.isArray(dataSearch?.inlineProducts) ? dataSearch.inlineProducts : []),
+    ...(Array.isArray(dataSearch?.ads) ? dataSearch.ads : []),
   ];
+
+  console.log(
+    `[SERPER RADAR] q="${queryLimpa}" | shoppingQ="${queryShoppingLimpa}" | gl=br hl=pt-br | rawShopping=${shoppingBrutos.length} | rawOrganic=${Array.isArray(dataSearch?.organic) ? dataSearch.organic.length : 0}`
+  );
 
   for (const s of shoppingBrutos) {
     if (!s || typeof s !== 'object') continue;
-    const titulo = String(s.title || '').trim();
-    const url = String(s.link || '').trim();
-    const fonteBruta = String(s.source || '').trim();
+    const titulo = String(s.title || s.name || '').trim();
+    const url = String(s.link || s.product_link || '').trim();
+    const fonteBruta = String(s.source || s.merchant || s.displayLink || '').trim();
     const fonte = normalizarNomeLojaBr(fonteBruta, url);
     if (!queryPesquisadaEhKit && ehOfertaKitOuMultipack(titulo, `${fonteBruta} ${fonte}`)) continue;
-    const precoTexto = String(s.price || '').trim();
+    const precoTexto = String(s.price || s.extracted_price || '').trim();
     const precoNum = extrairPrecoNumericoBr(precoTexto || s.extracted_price) ?? undefined;
     if (!titulo || !precoNum || precoNum <= 0) continue;
     adicionarItem({
@@ -2545,7 +2554,7 @@ export const buscarSnippetsRadarSerper = async (params: {
     }
   }
 
-  // 3. Resultados orgânicos (estabelecimentos locais, plataformas de agendamento e lojas)
+  // 3. Resultados orgânicos (supermercados, lojas, priceRange, richSnippet e attributes)
   const organicos = Array.isArray(dataSearch?.organic) ? dataSearch.organic : [];
   for (const org of organicos) {
     if (!org || typeof org !== 'object') continue;
@@ -2555,8 +2564,22 @@ export const buscarSnippetsRadarSerper = async (params: {
     const fonteRaw = String(org.source || org.displayLink || '');
     const fonte = normalizarNomeLojaBr(fonteRaw, url);
     const priceRange = org.priceRange ? String(org.priceRange) : '';
-    const textoPreco = `${priceRange} ${snippet} ${titulo}`;
-    const precoNum = extrairPrecoNumericoBr(textoPreco) ?? undefined;
+    const richExt = Array.isArray(org.richSnippet?.top?.extensions)
+      ? org.richSnippet.top.extensions.join(' ')
+      : '';
+    const richPrice =
+      org.richSnippet?.top?.detectedExtensions?.price ||
+      org.richSnippet?.bottom?.detectedExtensions?.price ||
+      '';
+    const attrPrice = org.attributes?.['Preço'] || org.attributes?.Preco || org.attributes?.Price || '';
+    const precoNum =
+      extrairPrecoNumericoBr(org.price) ||
+      extrairPrecoNumericoBr(richPrice) ||
+      extrairPrecoNumericoBr(attrPrice) ||
+      extrairPrecoNumericoBr(priceRange, true) ||
+      extrairPrecoNumericoBr(richExt, true) ||
+      extrairPrecoNumericoBr(`${snippet} ${titulo}`, true) ||
+      undefined;
     if (!titulo && !snippet) continue;
     if (precoNum && precoNum > 0 && !queryPesquisadaEhKit && ehOfertaKitOuMultipack(titulo, `${fonteRaw} ${fonte}`)) {
       continue;
@@ -2571,5 +2594,5 @@ export const buscarSnippetsRadarSerper = async (params: {
     });
   }
 
-  return resultados.slice(0, 25);
+  return resultados.slice(0, 30);
 };

@@ -676,12 +676,24 @@ serve(async (req: Request) => {
         : Array.isArray(serperData.organic_results)
         ? serperData.organic_results
         : [];
+      const adsList = Array.isArray(serperData.ads) ? serperData.ads : [];
+      const inlineProductsList = Array.isArray(serperData.inline_products)
+        ? serperData.inline_products
+        : Array.isArray(serperData.inlineProducts)
+        ? serperData.inlineProducts
+        : [];
+
+      console.info(
+        `[buscar-fotos-serpapi] engine=${engine} gl=br hl=pt-br q="${queryFinal}" shopping=${shoppingList.length} organic=${organicList.length} ads=${adsList.length} inline=${inlineProductsList.length}`
+      );
 
       return new Response(
         JSON.stringify({
           shopping: shoppingList,
           shopping_results: shoppingList,
           organic: organicList,
+          ads: adsList,
+          inline_products: inlineProductsList,
           answerBox: serperData.answerBox || null,
           knowledgeGraph: serperData.knowledgeGraph || null,
           results: shoppingList.length > 0 ? shoppingList : organicList,
