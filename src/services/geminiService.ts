@@ -60,6 +60,7 @@ import {
 } from '../utils/imageCompressor';
 import { obterTermoEspecificoTaxonomia } from '../utils/categoriasHierarquia';
 import { obterTokenSessaoCacheado } from './typesafeService';
+import { registrarDiagnosticoMobile } from './loggerService';
 import { formatarDataLocal } from '../utils/dateTime';
 import { validarGtinGs1 } from '../utils/gdmMercadoLivreMapper';
 import {
@@ -938,6 +939,9 @@ export const identificarProdutoPorFoto = async (
   payloadPronto?: PayloadBase64IA | null,
   opcoes?: { tipoItem?: 'produto' | 'servico' }
 ): Promise<ProdutoSugeridoIA> => {
+  const tInicioIdentFoto = performance.now();
+  const lojaIdLog = String(loja?.id || '').trim() || null;
+  let tamanhoImagemKbLog: number | undefined;
   try {
     const lojaIdObrigatorio = String(loja?.id || '').trim();
     if (!lojaIdObrigatorio) {
@@ -953,7 +957,16 @@ export const identificarProdutoPorFoto = async (
       cleanBase64 = comprimida.base64;
       detectedMime = comprimida.mimeType || 'image/jpeg';
     }
-    console.log(`[IA-Produto] Etapa 1: Base64 pronto em ${Math.round(performance.now() - tEtapa1)}ms`);
+    const tamanhoImagemKb = Math.round((cleanBase64.length * 0.75) / 1024);
+    tamanhoImagemKbLog = tamanhoImagemKb;
+    registrarDiagnosticoMobile({
+      origem: 'IA-Produto',
+      contexto: 'captura_foto',
+      tempoMs: performance.now() - tEtapa1,
+      tamanhoKb: tamanhoImagemKb,
+      detalhe: `Base64 pronto (${detectedMime})`,
+      lojaId: lojaIdLog
+    });
 
     const promptInstrucao = `Analise APENAS o que está claramente legível na embalagem desta foto${segmentoLoja ? ` (segmento: "${segmentoLoja}")` : ''}.
 REGRAS OBRIGATÓRIAS:
@@ -1006,9 +1019,14 @@ REGRAS OBRIGATÓRIAS:
           .join('\n')
           .trim()
       : '';
-    console.log(
-      `[IA-Produto] Etapa 2: ${resData?.modeloUsado || 'Gemini'} (tentativa ${resData?.tentativaNumero ?? '?'} | finishReason: ${finishReason || 'ok'} | chars: ${rawText.length}) em ${Math.round(performance.now() - tEtapa2)}ms`
-    );
+    registrarDiagnosticoMobile({
+      origem: 'IA-Produto',
+      contexto: 'visao_gemini',
+      tempoMs: performance.now() - tEtapa2,
+      tamanhoKb: tamanhoImagemKb,
+      detalhe: `modelo=${resData?.modeloUsado || 'Gemini'} | tentativa=${resData?.tentativaNumero ?? '?'} | finishReason=${finishReason || 'ok'} | chars=${rawText.length}`,
+      lojaId: lojaIdLog
+    });
 
     if (resData) {
       if (rawText) {
@@ -1022,6 +1040,17 @@ REGRAS OBRIGATÓRIAS:
             (nomeBrutoParsed.length < 3 && termoBrutoParsed.length < 3);
 
           if (pareceTruncadoOuCorrompido) {
+            registrarDiagnosticoMobile({
+              origem: 'IA-Produto',
+              contexto: 'visao_gemini',
+              nivel: 'ERROR',
+              tempoMs: performance.now() - tEtapa2,
+              tamanhoKb: tamanhoImagemKb,
+              codigoErro: finishReason === 'MAX_TOKENS' ? 'MAX_TOKENS' : 'JSON_CURTO',
+              detalhe: `Resposta truncada/incompleta (nomeLen=${nomeBrutoParsed.length}, termoLen=${termoBrutoParsed.length}, rawLen=${rawText.length})`,
+              lojaId: lojaIdLog,
+              imediato: true
+            });
             throw new Error(
               'A leitura da foto foi interrompida antes de identificar o produto completo. Tente novamente com a embalagem bem iluminada.'
             );
@@ -1166,9 +1195,26 @@ REGRAS OBRIGATÓRIAS:
                   };
                 });
             } catch (errCand) {
-              console.warn('[IA-Produto] Aviso ao buscar candidatos Serper + Jev por foto:', errCand);
+              registrarDiagnosticoMobile({
+                origem: 'IA-Produto',
+                contexto: 'serper_candidatos',
+                nivel: 'ERROR',
+                tempoMs: performance.now() - tEtapaCand,
+                tamanhoKb: tamanhoImagemKb,
+                detalhe: 'Falha ao buscar candidatos Serper+Jev por foto',
+                erro: errCand,
+                lojaId: lojaIdLog,
+                imediato: true
+              });
             }
-            console.log(`[IA-Produto] Etapa 2.5: Candidatos Serper+Jev em ${Math.round(performance.now() - tEtapaCand)}ms (${candidatosMapeados.length})`);
+            registrarDiagnosticoMobile({
+              origem: 'IA-Produto',
+              contexto: 'serper_candidatos',
+              tempoMs: performance.now() - tEtapaCand,
+              tamanhoKb: tamanhoImagemKb,
+              detalhe: `Candidatos encontrados=${candidatosMapeados.length}`,
+              lojaId: lojaIdLog
+            });
           }
 
           // Abre automaticamente o modal de seleção existente SOMENTE quando a embalagem não estiver clara e houver 2+ candidatos distintos
@@ -1222,12 +1268,6 @@ REGRAS OBRIGATÓRIAS:
           const locLojaFoto = obterLocalizacaoLoja(loja);
           const especialidadeLojaFoto = obterEspecialidadeLoja(loja);
 
-          const limitarTempo = <T,>(promessa: Promise<T>, ms: number, fallback: T): Promise<T> =>
-            Promise.race([
-              promessa,
-              new Promise<T>((resolve) => setTimeout(() => resolve(fallback), ms))
-            ]);
-
           const tEtapa3Paralelo = performance.now();
           const [dimsJevRes, descProf, itensRadarFoto, eanDescoberto] = await Promise.all([
             precisaDimensoes
@@ -1236,16 +1276,37 @@ REGRAS OBRIGATÓRIAS:
                   return catalogJevService
                     .estimarDimensoesComJev(nomeIdentificado, parsed.categoria_sugerida, descricaoIdentificada)
                     .then((res) => {
-                      console.log(`[IA-Produto] Etapa 3a: Dimensões Jev em ${Math.round(performance.now() - tDim)}ms`);
+                      registrarDiagnosticoMobile({
+                        origem: 'IA-Produto',
+                        contexto: 'jev_dimensoes',
+                        tempoMs: performance.now() - tDim,
+                        tamanhoKb: tamanhoImagemKb,
+                        detalhe: 'Estimativa de dimensões Jev concluída',
+                        lojaId: lojaIdLog
+                      });
                       return res;
                     })
-                    .catch(() => null);
+                    .catch((dimErr) => {
+                      registrarDiagnosticoMobile({
+                        origem: 'IA-Produto',
+                        contexto: 'jev_dimensoes',
+                        nivel: 'ERROR',
+                        tempoMs: performance.now() - tDim,
+                        tamanhoKb: tamanhoImagemKb,
+                        detalhe: 'Falha em estimarDimensoesComJev',
+                        erro: dimErr,
+                        lojaId: lojaIdLog,
+                        imediato: true
+                      });
+                      return null;
+                    });
                 })()
               : Promise.resolve(null),
             precisaDesc
               ? (() => {
                   const tDesc = performance.now();
-                  return limitarTempo(
+                  let descTimeout = false;
+                  return Promise.race([
                     gerarDescricaoComercialProfissional({
                       nome: nomeIdentificado,
                       tipo: tipoEfetivo,
@@ -1262,10 +1323,24 @@ REGRAS OBRIGATÓRIAS:
                       loja,
                       canal: 'cadastro',
                     }).catch(() => ''),
-                    5000,
-                    ''
-                  ).then((res) => {
-                    console.log(`[IA-Produto] Etapa 3b: Descrição IA em ${Math.round(performance.now() - tDesc)}ms (${res.length} chars)`);
+                    new Promise<string>((resolve) =>
+                      setTimeout(() => {
+                        descTimeout = true;
+                        resolve('');
+                      }, 5000)
+                    )
+                  ]).then((res) => {
+                    registrarDiagnosticoMobile({
+                      origem: 'IA-Produto',
+                      contexto: descTimeout ? 'timeout_descricao_ia' : 'descricao_ia',
+                      nivel: descTimeout ? 'ERROR' : 'INFO',
+                      tempoMs: performance.now() - tDesc,
+                      tamanhoKb: tamanhoImagemKb,
+                      codigoErro: descTimeout ? 'TIMEOUT' : undefined,
+                      detalhe: descTimeout ? 'Descrição excedeu 5000ms (mantida descrição curta)' : `chars=${res.length}`,
+                      lojaId: lojaIdLog,
+                      imediato: descTimeout
+                    });
                     return res;
                   });
                 })()
@@ -1286,16 +1361,37 @@ REGRAS OBRIGATÓRIAS:
                     loja
                   })
                     .then((itensUnificados) => {
-                      console.log(`[IA-Produto] Etapa 3c: Radar Serper+Jev em ${Math.round(performance.now() - tRadar)}ms (${itensUnificados.length} itens)`);
+                      registrarDiagnosticoMobile({
+                        origem: 'IA-Produto',
+                        contexto: 'radar_serper_jev',
+                        tempoMs: performance.now() - tRadar,
+                        tamanhoKb: tamanhoImagemKb,
+                        detalhe: `itens=${itensUnificados.length}`,
+                        lojaId: lojaIdLog
+                      });
                       return itensUnificados.length > 0 ? itensUnificados : itensRadarExistentes;
                     })
-                    .catch(() => itensRadarExistentes);
+                    .catch((radarErr) => {
+                      registrarDiagnosticoMobile({
+                        origem: 'IA-Produto',
+                        contexto: 'radar_serper_jev',
+                        nivel: 'ERROR',
+                        tempoMs: performance.now() - tRadar,
+                        tamanhoKb: tamanhoImagemKb,
+                        detalhe: 'Falha ao consultar radar Serper+Jev',
+                        erro: radarErr,
+                        lojaId: lojaIdLog,
+                        imediato: true
+                      });
+                      return itensRadarExistentes;
+                    });
                 })()
               : Promise.resolve(itensRadarExistentes),
             podeConsultarWeb && tipoEfetivo === 'produto' && !parsed.codigo_barras
               ? (() => {
                   const tEan = performance.now();
-                  return limitarTempo(
+                  let eanTimeout = false;
+                  return Promise.race([
                     catalogJevService
                       .descobrirEAuditarEanComSerperJev({
                         nomeProduto: nomeIdentificado,
@@ -1303,16 +1399,37 @@ REGRAS OBRIGATÓRIAS:
                         loja,
                       })
                       .catch(() => null),
-                    4500,
-                    null
-                  ).then((res) => {
-                    console.log(`[IA-Produto] Etapa 3d: EAN Serper+Jev em ${Math.round(performance.now() - tEan)}ms`);
+                    new Promise<null>((resolve) =>
+                      setTimeout(() => {
+                        eanTimeout = true;
+                        resolve(null);
+                      }, 4500)
+                    )
+                  ]).then((res) => {
+                    registrarDiagnosticoMobile({
+                      origem: 'IA-Produto',
+                      contexto: eanTimeout ? 'timeout_ean_jev' : 'ean_serper_jev',
+                      nivel: eanTimeout ? 'ERROR' : 'INFO',
+                      tempoMs: performance.now() - tEan,
+                      tamanhoKb: tamanhoImagemKb,
+                      codigoErro: eanTimeout ? 'TIMEOUT' : undefined,
+                      detalhe: eanTimeout ? 'Auditoria EAN excedeu 4500ms' : `encontrado=${Boolean(res?.ean)}`,
+                      lojaId: lojaIdLog,
+                      imediato: eanTimeout
+                    });
                     return res;
                   });
                 })()
               : Promise.resolve(null),
           ]);
-          console.log(`[IA-Produto] Etapa 3 (paralelo) total em ${Math.round(performance.now() - tEtapa3Paralelo)}ms`);
+          registrarDiagnosticoMobile({
+            origem: 'IA-Produto',
+            contexto: 'promise_all_final',
+            tempoMs: performance.now() - tEtapa3Paralelo,
+            tamanhoKb: tamanhoImagemKb,
+            detalhe: `Total identificarProdutoPorFoto=${Math.round(performance.now() - tInicioIdentFoto)}ms`,
+            lojaId: lojaIdLog
+          });
 
           if (dimsJevRes) {
             pesoKgFinal = pesoKgFinal || dimsJevRes.peso_kg;
@@ -1378,7 +1495,20 @@ REGRAS OBRIGATÓRIAS:
       }
     }
   } catch (err: any) {
-    console.warn('Erro ao chamar Gemini Vision API:', err);
+    const msgErr = err instanceof Error ? err.message : String(err?.message || err);
+    const ehTimeout = /timeout|tempo limite|demorou mais|aborterror/i.test(msgErr);
+    registrarDiagnosticoMobile({
+      origem: 'IA-Produto',
+      contexto: ehTimeout ? 'timeout_total' : 'visao_gemini',
+      nivel: 'ERROR',
+      tempoMs: performance.now() - tInicioIdentFoto,
+      tamanhoKb: tamanhoImagemKbLog,
+      codigoErro: ehTimeout ? 'TIMEOUT' : 'ERRO_VISAO',
+      detalhe: 'Exceção em identificarProdutoPorFoto',
+      erro: err,
+      lojaId: lojaIdLog,
+      imediato: true
+    });
     throw err;
   }
 

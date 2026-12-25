@@ -93,6 +93,7 @@ import {
   CategoriaFiltroConsolidada
 } from '../utils/categoriasHierarquia';
 import { audioService } from '../services/audioService';
+import { registrarDiagnosticoMobile } from '../services/loggerService';
 import { MobileHeader } from './layout/MobileHeader';
 import { ModalEntradaEstoque } from './ModalEntradaEstoque';
 import { ModalDetalhesProduto } from './ModalDetalhesProduto';
@@ -3534,10 +3535,20 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         }
       }
     } catch (err: any) {
-      console.warn('Erro ao processar IA:', err);
       const msgErro =
         (err instanceof Error ? err.message : String(err?.message || '')).trim() ||
         'Não foi possível identificar o produto com a IA. Tente novamente.';
+      const ehTimeout = /timeout|tempo limite|demorou mais|aborterror/i.test(msgErro);
+      registrarDiagnosticoMobile({
+        origem: 'IA-Produto',
+        contexto: ehTimeout ? 'timeout_total' : 'erro_fluxo',
+        nivel: 'ERROR',
+        codigoErro: ehTimeout ? 'TIMEOUT' : 'ERRO_IA',
+        detalhe: `Falha em processarPreenchimentoIA (tipo=${tipo})`,
+        erro: err,
+        lojaId: loja?.id,
+        imediato: true
+      });
       setMensagemFeedback({ texto: msgErro, tipo: 'erro' });
       mostrarErro(msgErro, 'Preenchimento com IA');
     } finally {
@@ -3651,12 +3662,22 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
     registrarPreviewUrl(resultado.previewUrl);
 
     const tInicioFoto = performance.now();
+    let tamanhoKbLog: number | undefined;
     try {
       audioService.playBeep();
       const tComp = performance.now();
       const payloadVisaoIA = await gerarPayloadBase64IA(resultado.blob);
+      const tempoCompMs = performance.now() - tComp;
       const tamanhoKb = Math.round((payloadVisaoIA.base64Limpo.length * 0.75) / 1024);
-      console.log(`[IA-Produto] Captura/Base64IA em ${Math.round(performance.now() - tComp)}ms (~${tamanhoKb} KB)`);
+      tamanhoKbLog = tamanhoKb;
+      registrarDiagnosticoMobile({
+        origem: 'IA-Produto',
+        contexto: 'captura_foto',
+        tempoMs: tempoCompMs,
+        tamanhoKb,
+        detalhe: `Modo=${modoAtual || 'desconhecido'} | tipoItem=${tipoItemCapturado}`,
+        lojaId: loja?.id
+      });
 
       const fotoLocal = resultado.dataUrl;
       registrarPayloadVisaoIA(fotoLocal, payloadVisaoIA, fotoLocal);
@@ -3672,7 +3693,14 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         const tUpload = performance.now();
         const uploadPromise = ProdutoService.uploadFotoDataUrl(fotoLocal, loja?.id)
           .then((urlFinal) => {
-            console.log(`[IA-Produto] Upload Storage paralelo em ${Math.round(performance.now() - tUpload)}ms`);
+            registrarDiagnosticoMobile({
+              origem: 'IA-Produto',
+              contexto: 'upload_storage',
+              tempoMs: performance.now() - tUpload,
+              tamanhoKb,
+              detalhe: `Upload paralelo concluído (remoto=${urlFinal !== fotoLocal})`,
+              lojaId: loja?.id
+            });
             if (urlFinal && urlFinal !== fotoLocal) {
               registrarPayloadVisaoIA(urlFinal, payloadVisaoIA, fotoLocal);
               setFormData(prev => ({
@@ -3682,7 +3710,20 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
             }
             return urlFinal;
           })
-          .catch(() => fotoLocal);
+          .catch((uploadErr) => {
+            registrarDiagnosticoMobile({
+              origem: 'IA-Produto',
+              contexto: 'upload_storage',
+              nivel: 'ERROR',
+              tempoMs: performance.now() - tUpload,
+              tamanhoKb,
+              detalhe: 'Falha no upload paralelo da foto para Storage',
+              erro: uploadErr,
+              lojaId: loja?.id,
+              imediato: true
+            });
+            return fotoLocal;
+          });
 
         await Promise.all([
           processarPreenchimentoIA('foto', fotoLocal, fotoLocal, payloadVisaoIA, {
@@ -3690,11 +3731,25 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           }),
           uploadPromise
         ]);
-        console.log(`[IA-Produto] Fluxo foto+IA total em ${Math.round(performance.now() - tInicioFoto)}ms`);
+        registrarDiagnosticoMobile({
+          origem: 'IA-Produto',
+          contexto: 'promise_all_final',
+          tempoMs: performance.now() - tInicioFoto,
+          tamanhoKb,
+          detalhe: 'Fluxo mobile foto + IA + upload finalizado',
+          lojaId: loja?.id
+        });
       } else {
         const tUpload = performance.now();
         const urlFinal = await ProdutoService.uploadFotoDataUrl(fotoLocal, loja?.id);
-        console.log(`[IA-Produto] Upload Storage (Sem foto) em ${Math.round(performance.now() - tUpload)}ms`);
+        registrarDiagnosticoMobile({
+          origem: 'IA-Produto',
+          contexto: 'upload_storage',
+          tempoMs: performance.now() - tUpload,
+          tamanhoKb,
+          detalhe: `Upload fluxo Sem foto concluído (remoto=${urlFinal !== fotoLocal})`,
+          lojaId: loja?.id
+        });
         if (urlFinal && urlFinal !== fotoLocal) {
           registrarPayloadVisaoIA(urlFinal, payloadVisaoIA, fotoLocal);
           setFormData(prev => ({
@@ -3706,7 +3761,17 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       }
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Erro ao processar foto capturada.';
-      console.error('Erro ao capturar foto:', e);
+      registrarDiagnosticoMobile({
+        origem: 'IA-Produto',
+        contexto: 'captura_foto',
+        nivel: 'ERROR',
+        tempoMs: performance.now() - tInicioFoto,
+        tamanhoKb: tamanhoKbLog,
+        detalhe: 'Erro ao processar foto capturada',
+        erro: e,
+        lojaId: loja?.id,
+        imediato: true
+      });
       setMensagemFeedback({ texto: msg, tipo: 'erro' });
     } finally {
       revogarPreviewUrl(resultado.previewUrl);

@@ -1,4 +1,5 @@
 import { typesafeService, PerguntaTypeSafe } from './typesafeService';
+import { registrarDiagnosticoMobile } from './loggerService';
 import {
   buscarPrecosShoppingSerpApi,
   buscarCandidatosEanSerper,
@@ -1232,6 +1233,7 @@ export const catalogJevService = {
     }
 
     // Se só falta peso ou só falta dimensões, Jev classifica a faixa de porte
+    const tInicioDimJev = performance.now();
     try {
       const perguntas: Record<string, PerguntaTypeSafe> = {
         porte: typesafeService.criarChoice(
@@ -1276,7 +1278,15 @@ export const catalogJevService = {
         };
       }
     } catch (err) {
-      console.warn('[catalogJevService] Fallback gracioso nas dimensões:', (err as Error).message);
+      registrarDiagnosticoMobile({
+        origem: 'IA-Produto',
+        contexto: 'jev_dimensoes',
+        nivel: 'ERROR',
+        tempoMs: performance.now() - tInicioDimJev,
+        detalhe: 'Fallback gracioso em estimarDimensoesComJev',
+        erro: err,
+        imediato: true
+      });
     }
 
     // Fallback padrão seguro para os Correios / Melhor Envio
@@ -1549,6 +1559,7 @@ export const catalogJevService = {
         };
       });
 
+      const tInicioPontuarJev = performance.now();
       try {
         const resultado = await typesafeService.avaliar(
           {
@@ -1570,7 +1581,15 @@ export const catalogJevService = {
           });
         }
       } catch (err) {
-        console.warn('[catalogJevService] Fallback determinístico ao pontuar ofertas no Jev:', (err as Error).message);
+        registrarDiagnosticoMobile({
+          origem: 'IA-Produto',
+          contexto: 'jev_pontuar_ofertas',
+          nivel: 'ERROR',
+          tempoMs: performance.now() - tInicioPontuarJev,
+          detalhe: `Fallback determinístico em pontuarOfertasShoppingComJev (${etapa})`,
+          erro: err,
+          imediato: true
+        });
       }
     }
 
@@ -1982,6 +2001,7 @@ export const catalogJevService = {
       };
     });
 
+    const tInicioEanJev = performance.now();
     try {
       const resultadoJev = await typesafeService.avaliar(
         estadoAuditoria,
@@ -2036,7 +2056,17 @@ export const catalogJevService = {
         valor: reprovado,
       });
       return reprovado;
-    } catch {
+    } catch (err) {
+      registrarDiagnosticoMobile({
+        origem: 'IA-Produto',
+        contexto: 'jev_auditar_ean',
+        nivel: 'ERROR',
+        tempoMs: performance.now() - tInicioEanJev,
+        detalhe: 'Falha/timeout ao auditar candidatos EAN no Jev',
+        erro: err,
+        lojaId: params.loja?.id,
+        imediato: true
+      });
       return {
         ean: null,
         confiancaPercentual: 0,
@@ -2172,6 +2202,7 @@ export const catalogJevService = {
         };
       });
 
+      const tInicioCandJev = performance.now();
       try {
         const resJev = await typesafeService.avaliar(
           {
@@ -2195,7 +2226,16 @@ export const catalogJevService = {
           });
         }
       } catch (err) {
-        console.warn('[catalogJevService] Fallback determinístico nos candidatos de foto Jev:', (err as Error).message);
+        registrarDiagnosticoMobile({
+          origem: 'IA-Produto',
+          contexto: 'serper_candidatos',
+          nivel: 'ERROR',
+          tempoMs: performance.now() - tInicioCandJev,
+          detalhe: 'Fallback determinístico em buscarCandidatosReaisPorFoto (Jev)',
+          erro: err,
+          lojaId: params.loja?.id,
+          imediato: true
+        });
       }
     }
 

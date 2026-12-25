@@ -320,12 +320,43 @@ function traduzirErroGooglePtBr(status: number, detalhe: string): { statusHttp: 
   };
 }
 
+async function registrarErroSistemaLogProxy(params: {
+  lojaId?: string | null;
+  contexto: string;
+  mensagem: string;
+  codigoErro?: string | null;
+}): Promise<void> {
+  try {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    if (!supabaseUrl || !serviceKey) return;
+    const supabaseAdmin = createClient(supabaseUrl, serviceKey);
+    const mensagemLimpa = String(params.mensagem || "")
+      .replace(/(Bearer\s+)[a-zA-Z0-9\-._~+/]+=*/gi, "$1[TOKEN_REDACTED]")
+      .slice(0, 1000);
+    await supabaseAdmin.from("sistema_logs").insert({
+      loja_id: params.lojaId && params.lojaId.trim() ? params.lojaId.trim() : null,
+      nivel: "ERROR",
+      origem: "IA-Produto",
+      contexto: String(params.contexto || "gemini_proxy").slice(0, 120),
+      mensagem: mensagemLimpa,
+      codigo_erro: params.codigoErro ? String(params.codigoErro).slice(0, 50) : null,
+      rota_url: "/functions/v1/gemini-proxy",
+      dispositivo_info: "supabase-edge-deno",
+    });
+  } catch {
+    // Nunca interrompe a resposta principal por falha de auditoria
+  }
+}
+
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
     return new Response("ok", { headers: corsHeaders, status: 200 });
   }
 
+  const tInicioProxy = Date.now();
   let etapaAtual = "inicio";
+  let lojaIdParaLog: string | null = null;
 
   if (req.method !== "POST") {
     return jsonResponse({ ok: false, error: "Método não permitido.", detalhe: "method_not_allowed" }, 405);
@@ -353,6 +384,7 @@ serve(async (req: Request) => {
   } = body;
 
   const acaoNormalizadaPre = String(acao || action || "").trim().toLowerCase();
+  lojaIdParaLog = String(lojaId || loja_id || "").trim() || null;
   const requestedModelPre = String(model || "").replace(/^models\//i, "").trim();
   const ehRequisicaoTts =
     String(perfil || "").trim().toLowerCase() === "tts" ||
@@ -753,6 +785,13 @@ serve(async (req: Request) => {
       }
 
       if (ultimoResultado?.timeout) {
+        const ms = Date.now() - tInicioProxy;
+        void registrarErroSistemaLogProxy({
+          lojaId: lojaIdParaLog,
+          contexto: "timeout_total",
+          codigoErro: "TIMEOUT_504",
+          mensagem: `[${ms}ms] Timeout Gemini na etapa=${etapaAtual} (tentativas=${tentativaGlobal})`,
+        });
         return jsonResponse(
           {
             ok: false,
@@ -770,6 +809,12 @@ serve(async (req: Request) => {
         ? extrairDetalheErroGoogle(ultimoResultado.data, statusFinal)
         : "modelo_indisponivel";
       const traduzidoFinal = traduzirErroGooglePtBr(statusFinal, detalheFinal);
+      void registrarErroSistemaLogProxy({
+        lojaId: lojaIdParaLog,
+        contexto: "visao_gemini",
+        codigoErro: `HTTP_${statusFinal}`,
+        mensagem: `[${Date.now() - tInicioProxy}ms] Falha proxy Gemini (etapa=${etapaAtual}, tentativas=${tentativaGlobal}): ${detalheFinal.slice(0, 220)}`,
+      });
 
       return jsonResponse(
         {
@@ -783,6 +828,12 @@ serve(async (req: Request) => {
     } catch (err: unknown) {
       const detalhe = err instanceof Error ? err.message : String(err);
       console.error("[gemini-proxy] Erro ao processar requisição:", err);
+      void registrarErroSistemaLogProxy({
+        lojaId: lojaIdParaLog,
+        contexto: "visao_gemini",
+        codigoErro: "EXCECAO_PROXY",
+        mensagem: `[${Date.now() - tInicioProxy}ms] Exceção proxy Gemini (etapa=${etapaAtual}): ${detalhe.slice(0, 220)}`,
+      });
       return jsonResponse(
         {
           ok: false,
@@ -798,6 +849,12 @@ serve(async (req: Request) => {
   let timerGlobalId: number | undefined;
   const timeoutGlobalPromise = new Promise<Response>((resolve) => {
     timerGlobalId = setTimeout(() => {
+      void registrarErroSistemaLogProxy({
+        lojaId: lojaIdParaLog,
+        contexto: "timeout_total",
+        codigoErro: "TIMEOUT_GLOBAL",
+        mensagem: `[${Date.now() - tInicioProxy}ms] Timeout global (${timeoutGlobalMs}ms) na etapa=${etapaAtual}`,
+      });
       resolve(
         jsonResponse(
           {

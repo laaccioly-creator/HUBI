@@ -22,6 +22,29 @@ export interface ContextoGlobalLogger {
   usuarioId?: string | null;
 }
 
+export interface OpcoesDiagnostico {
+  /** Módulo ou fluxo auditado (ex.: 'IA-Produto') */
+  origem: string;
+  /** Identificador curto da etapa (ex.: 'captura_foto', 'visao_gemini', 'timeout_total') */
+  contexto: string;
+  /** Nível do evento persistido em `public.sistema_logs` (padrão: 'INFO') */
+  nivel?: 'INFO' | 'WARN' | 'ERROR';
+  /** Duração medida da etapa em milissegundos */
+  tempoMs?: number;
+  /** Tamanho da imagem/payload em KB, quando aplicável */
+  tamanhoKb?: number;
+  /** Descrição objetiva da etapa ou resultado (texto puro, sem JSONB/PII) */
+  detalhe?: string;
+  /** Tenant opcional; se omitido usa o contexto global do logger */
+  lojaId?: string | null;
+  /** Código curto de erro/timeout (ex.: 'TIMEOUT', 'MAX_TOKENS', 'HTTP_504') */
+  codigoErro?: string | null;
+  /** Objeto de erro original (mensagem e stack são sanitizados) */
+  erro?: unknown;
+  /** Força flush imediato (automático quando nivel === 'ERROR' ou timeout) */
+  imediato?: boolean;
+}
+
 /**
  * Sanitizador de PII e Segredos para conformidade estrita com LGPD (pii-leak-detector)
  */
@@ -68,7 +91,7 @@ class LoggerService {
   }
 
   /**
-   * Registra um erro crítico ou exceção no sistema
+   * Registra um erro crítico ou exceção no sistema com despacho imediato
    */
   public error(
     origem: string,
@@ -76,7 +99,7 @@ class LoggerService {
     erro: unknown,
     opcoes?: Partial<EntradaLog>
   ): void {
-    this.registrar('ERROR', origem, contexto, erro, opcoes);
+    this.registrar('ERROR', origem, contexto, erro, opcoes, true);
   }
 
   /**
@@ -113,6 +136,87 @@ class LoggerService {
     opcoes?: Partial<EntradaLog>
   ): void {
     this.registrar('INFO', origem, contexto, mensagem, opcoes);
+  }
+
+  /**
+   * Registra diagnóstico estruturado em texto puro em `public.sistema_logs` (sem JSONB)
+   * e espelha sempre no console para facilitar depuração no mobile.
+   *
+   * Exemplo de uso:
+   * ```ts
+   * registrarDiagnosticoMobile({
+   *   origem: 'IA-Produto',
+   *   contexto: 'captura_foto',
+   *   tempoMs: 142,
+   *   tamanhoKb: 38,
+   *   detalhe: 'Compressão concluída',
+   *   lojaId: loja?.id
+   * });
+   * ```
+   */
+  public diagnostico(opcoes: OpcoesDiagnostico): void {
+    const nivel = opcoes.nivel ?? 'INFO';
+    const prefixos: string[] = [];
+    if (typeof opcoes.tempoMs === 'number' && Number.isFinite(opcoes.tempoMs)) {
+      prefixos.push(`${Math.round(opcoes.tempoMs)}ms`);
+    }
+    if (typeof opcoes.tamanhoKb === 'number' && Number.isFinite(opcoes.tamanhoKb)) {
+      prefixos.push(`${Math.round(opcoes.tamanhoKb)} KB`);
+    }
+
+    const erroMsg =
+      opcoes.erro instanceof Error
+        ? opcoes.erro.message
+        : typeof opcoes.erro === 'string'
+        ? opcoes.erro
+        : '';
+    const corpo = [opcoes.detalhe, erroMsg].filter((p) => Boolean(p && p.trim())).join(' | ') || opcoes.contexto;
+    const mensagemFinal = prefixos.length > 0 ? `[${prefixos.join(' | ')}] ${corpo}` : corpo;
+
+    const linhaConsole = `[${opcoes.origem}] ${opcoes.contexto}: ${mensagemFinal}`;
+    if (nivel === 'ERROR') {
+      console.error(linhaConsole, opcoes.erro ?? '');
+    } else if (nivel === 'WARN') {
+      console.warn(linhaConsole);
+    } else {
+      console.log(linhaConsole);
+    }
+
+    const ehTimeout =
+      Boolean(opcoes.codigoErro && opcoes.codigoErro.toUpperCase().includes('TIMEOUT')) ||
+      /timeout|tempo limite|demorou mais|aborterror/i.test(mensagemFinal);
+    const deveFlushImediato = opcoes.imediato ?? (nivel === 'ERROR' || ehTimeout);
+
+    const conteudo: unknown =
+      opcoes.erro instanceof Error
+        ? Object.assign(new Error(mensagemFinal), {
+            stack: opcoes.erro.stack,
+            code: opcoes.codigoErro || (opcoes.erro as { code?: string }).code || (ehTimeout ? 'TIMEOUT' : undefined),
+          })
+        : mensagemFinal;
+
+    this.registrar(
+      nivel,
+      opcoes.origem,
+      opcoes.contexto,
+      conteudo,
+      {
+        loja_id: opcoes.lojaId,
+        codigo_erro: opcoes.codigoErro || (ehTimeout ? 'TIMEOUT' : null),
+      },
+      deveFlushImediato
+    );
+  }
+
+  /**
+   * Dispara imediatamente o envio da fila pendente para `public.sistema_logs`.
+   */
+  public async flush(): Promise<void> {
+    if (this.timeoutEnvio) {
+      clearTimeout(this.timeoutEnvio);
+      this.timeoutEnvio = null;
+    }
+    await this.despacharFila();
   }
 
   /**
@@ -183,7 +287,11 @@ class LoggerService {
     this.filaLogs.push(entrada);
 
     if (imediato || this.filaLogs.length >= 10) {
-      this.despacharFila();
+      if (this.timeoutEnvio) {
+        clearTimeout(this.timeoutEnvio);
+        this.timeoutEnvio = null;
+      }
+      void this.despacharFila();
     } else if (!this.timeoutEnvio) {
       this.timeoutEnvio = setTimeout(() => {
         this.timeoutEnvio = null;
@@ -230,3 +338,11 @@ class LoggerService {
 }
 
 export const logger = LoggerService.getInstance();
+
+/**
+ * Helper reutilizável para registrar etapas/tempos/falhas mobile em `public.sistema_logs`
+ * (sem JSONB genérico), espelhando no console e com flush imediato em erro/timeout.
+ */
+export function registrarDiagnosticoMobile(opcoes: OpcoesDiagnostico): void {
+  logger.diagnostico(opcoes);
+}
