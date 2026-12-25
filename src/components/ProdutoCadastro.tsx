@@ -161,7 +161,8 @@ import {
   buscarPrecosShoppingSerpApi,
   ehCompraInternacional,
   ehOfertaKitOuMultipack,
-  extrairTermoPrincipalProduto
+  extrairTermoPrincipalProduto,
+  produtoCombinaComSegmentoLoja
 } from '../services/serpApiService';
 import {
   catalogJevService,
@@ -567,11 +568,12 @@ export const pesquisarPrecosMercadoIA = async (
     [categoriaNome, opcoesExtras?.subcategoriaNome, opcoesExtras?.grupoNome].filter(Boolean).join(' > ')
   ).trim();
 
+  const nichoCompativelRadar = produtoCombinaComSegmentoLoja(nomeOriginal, `${segmento} ${especialidade}`);
   const contextoCache = {
     tipoItem: tipoItemAtual,
     volumetria: volumetriaEfetiva,
-    segmento,
-    especialidade,
+    segmento: nichoCompativelRadar ? segmento : undefined,
+    especialidade: nichoCompativelRadar ? especialidade : undefined,
     categoriaNome: categoriaNome?.trim() || undefined,
     subcategoriaNome: opcoesExtras?.subcategoriaNome?.trim() || undefined,
     grupoNome: opcoesExtras?.grupoNome?.trim() || undefined,
@@ -6911,9 +6913,11 @@ export const ProdutoCadastro: React.FC = () => {
                       : 'Pesquisa de preços na internet'}
                   </p>
                   <div className="flex flex-wrap items-center gap-1.5 mt-1.5">
-                    <span className="inline-flex items-center text-[11px] bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 px-2 py-0.5 rounded-lg font-medium max-w-full truncate">
-                      {dadosMercado?.contextoPesquisa || contextoRadarTexto}
-                    </span>
+                    {produtoCombinaComSegmentoLoja(nome, dadosMercado?.contextoPesquisa || contextoRadarTexto) && (
+                      <span className="inline-flex items-center text-[11px] bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 px-2 py-0.5 rounded-lg font-medium max-w-full truncate">
+                        {dadosMercado?.contextoPesquisa || contextoRadarTexto}
+                      </span>
+                    )}
                     {tipoItem === 'produto' &&
                       (dadosMercado?.volumetriaPesquisada || volumetriaAtivaRadar || extrairVolumetriaDoNome(nome)) && (
                         <span className="inline-flex items-center text-[11px] bg-emerald-300 text-black border border-emerald-400 dark:bg-emerald-600 dark:text-white dark:border-emerald-500 px-2 py-0.5 rounded-lg font-bold shrink-0">
@@ -6964,6 +6968,18 @@ export const ProdutoCadastro: React.FC = () => {
               ) : dadosMercado ? (
                 <>
                   {/* CARD DE RESUMO GERAL (MÉDIA & DESTAQUES) */}
+                  {dadosMercado.totalPesquisados === 0 || dadosMercado.precoMedio <= 0 ? (
+                    <div className="p-4 rounded-xl border border-amber-300 dark:border-amber-700/60 bg-amber-50/70 dark:bg-amber-950/20 text-center space-y-1.5">
+                      <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 mx-auto" />
+                      <p className="text-sm font-bold text-slate-800 dark:text-slate-100">
+                        Nenhuma oferta unitária confiável encontrada para este item.
+                      </p>
+                      <p className="text-xs text-slate-600 dark:text-slate-400">
+                        Informe o preço manualmente ou tente atualizar a pesquisa.
+                      </p>
+                    </div>
+                  ) : (
+                  <>
                   <div className={`p-4 rounded-xl border space-y-3 shadow-xs ${
                     dadosMercado.totalPesquisados <= 1
                       ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-300 dark:border-amber-700/60'
@@ -7168,6 +7184,8 @@ export const ProdutoCadastro: React.FC = () => {
                       </div>
                     </div>
                   </div>
+                  </>
+                  )}
                 </>
               ) : (
                 <div className="text-center py-12 text-slate-500 dark:text-slate-400 space-y-2">

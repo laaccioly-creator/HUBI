@@ -3859,6 +3859,16 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     ? detectarPerfilPublicoServico(nomeItem, trilhaCompleta || categoriaLimpa)
     : 'neutro';
 
+  const ehBebidaUnitariaRadar =
+    !ehServico &&
+    ehProdutoPesquisadoUnitario(nomeItemLimpo) &&
+    /\b(cerveja|chopp|refrigerante|refri|suco|agua|energetico|isotonico|leite|lata|latao|long\s*neck|garrafa\s*pet|269ml|310ml|330ml|350ml|473ml|500ml|550ml|600ml)\b/i.test(
+      normalizarTextoFiltroRadar(nomeItemLimpo)
+    );
+  const termoComUnidadeSeBebida = ehBebidaUnitariaRadar
+    ? `${queryComercialPrincipal} unidade`.trim()
+    : queryComercialPrincipal;
+
   // 1. Queries comerciais limpas (4 a 5 termos essenciais) compatíveis com Serper Free
   let querySerper = '';
   if (ehServico) {
@@ -3874,26 +3884,25 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     const termoPrincipalModa = termoCompactoModa || queryComercialPrincipal;
     querySerper = sanitizarQuerySerperFree(`${termoPrincipalModa} ${pistaEspecialidadeModa} preco`, 95);
   } else {
-    querySerper = sanitizarQuerySerperFree(`${queryComercialPrincipal} preco`, 95);
+    querySerper = sanitizarQuerySerperFree(`${termoComUnidadeSeBebida} preco`, 95);
   }
 
   const querySecundaria = !ehServico
     ? ehModaVestuario
       ? sanitizarQuerySerperFree(`${termoCompactoModa || queryComercialPrincipal} ${pistaEspecialidadeModa} comprar loja online brasil`, 95)
-      : sanitizarQuerySerperFree(
-          `${queryComercialPrincipal} comprar`.trim(),
-          95
-        )
+      : ehBebidaUnitariaRadar
+        ? sanitizarQuerySerperFree(`${queryComercialPrincipal} lata avulsa`, 95)
+        : sanitizarQuerySerperFree(`${queryComercialPrincipal} comprar`.trim(), 95)
     : '';
 
   const queryShoppingPura = !ehServico
     ? sanitizarQuerySerperFree(
-        ehModaVestuario ? (termoCompactoModa || queryComercialPrincipal) : queryComercialPrincipal,
+        ehModaVestuario ? (termoCompactoModa || queryComercialPrincipal) : termoComUnidadeSeBebida,
         95
       )
     : '';
 
-  const timeoutSerper = params.timeoutMs ?? (params.modoRapido ? 2500 : 8000);
+  const timeoutSerper = params.timeoutMs ?? (params.modoRapido ? 3500 : 3500);
   const [snippetsPrincipais, snippetsSecundarios, ofertasShoppingDireto] = await Promise.all([
     buscarSnippetsRadarSerper({
       query: querySerper,
@@ -3916,7 +3925,7 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     !ehServico && queryShoppingPura
       ? buscarPrecosShoppingSerpApi(queryShoppingPura, params.loja, 20, {
           timeoutMs: timeoutSerper,
-          pularFallbackSequencial: Boolean(params.modoRapido),
+          pularFallbackSequencial: true,
           ignorarCache: Boolean(params.ignorarCache)
         }).catch(() => [] as ItemShoppingSerpApi[])
       : Promise.resolve([] as ItemShoppingSerpApi[])
@@ -3932,21 +3941,23 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     }
   }
 
-  // Fallback rápido se a query inicial retornar poucos resultados (pulado em modoRapido para evitar latência em série)
-  const minimoSnippetsEsperado = ehModaVestuario ? 8 : 5;
-  if (!params.modoRapido && snippetsBrutos.length < minimoSnippetsEsperado) {
+  // Fallback único e rápido somente quando a 1ª onda veio vazia (evita ~18s de loops sequenciais)
+  if (!params.modoRapido && snippetsBrutos.length === 0 && ofertasShoppingDireto.length === 0) {
     const termoCurtoFallbackModa = extrairTermoCompactoModaVestuario(termoProdutoParaBusca, 3);
     const queryAmpla = ehServico
       ? sanitizarQuerySerperFree(`${nomeItem} ${taxonomiaParaQuery} preco ${[cidade, estado].filter(Boolean).join(' ')}`, 95)
       : ehModaVestuario
         ? sanitizarQuerySerperFree(`${termoCurtoFallbackModa || termoCompactoModa || termoProdutoParaBusca} ${pistaEspecialidadeModa} preco`, 95)
-        : sanitizarQuerySerperFree(`${termoProdutoParaBusca} preco`, 95);
+        : ehBebidaUnitariaRadar
+          ? sanitizarQuerySerperFree(`${queryComercialPrincipal} unidade preco`, 95)
+          : sanitizarQuerySerperFree(`${termoProdutoParaBusca} preco`, 95);
     if (queryAmpla && queryAmpla.toLowerCase() !== querySerper.toLowerCase()) {
       const extras = await buscarSnippetsRadarSerper({
         query: queryAmpla,
         incluirShopping: !ehServico,
         loja: params.loja,
-        num: 20
+        num: 20,
+        timeoutMs: timeoutSerper
       });
       const vistosUrls = new Set(snippetsBrutos.map((s) => `${s.url}|${s.titulo}`.toLowerCase()));
       for (const item of extras) {
@@ -3988,46 +3999,27 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       converterSnippetsEmOfertas(snippetsBrutos)
     );
 
-    // Fallback automático de ampliação quando a busca inicial retornar < 4 ofertas unitárias válidas (pulado em modoRapido)
-    if (!params.modoRapido && contarOfertasUnitariasValidas(ofertasBrutas, queryComercialPrincipal) < 4) {
-      const queriesAmpliacao = queriesAmpliacaoProduto.slice(1);
-      for (const queryAmpliada of queriesAmpliacao) {
-        if (contarOfertasUnitariasValidas(ofertasBrutas, queryComercialPrincipal) >= 4) break;
-        const queryAmpliadaLimpa = sanitizarQuerySerperFree(queryAmpliada, 95);
-        const [ofertasShoppingExtra, snippetsExtras] = await Promise.all([
-          buscarPrecosShoppingSerpApi(queryAmpliadaLimpa, params.loja, 20).catch(
-            () => [] as ItemShoppingSerpApi[]
-          ),
-          buscarSnippetsRadarSerper({
-            query: `${queryAmpliadaLimpa} preco`.trim(),
-            queryShopping: queryAmpliadaLimpa,
-            incluirShopping: true,
-            loja: params.loja,
-            num: 20
-          }).catch(() => [] as SnippetRadarSerper[])
-        ]);
-        const convertidosExtras = converterSnippetsEmOfertas(snippetsExtras);
-        ofertasBrutas = mesclarOfertasUnicasSerper(ofertasBrutas, [
-          ...ofertasShoppingExtra,
-          ...convertidosExtras
-        ]);
-      }
-
-      if (contarOfertasUnitariasValidas(ofertasBrutas, queryComercialPrincipal) < 4) {
-        const queryAmplaProduto = sanitizarQuerySerperFree(`${queryComercialPrincipal} comprar`, 95);
-        if (queryAmplaProduto) {
-          const snippetsExtras = await buscarSnippetsRadarSerper({
-            query: queryAmplaProduto,
-            queryShopping: queryShoppingPura || queryComercialPrincipal,
-            incluirShopping: true,
-            loja: params.loja,
-            num: 20
-          }).catch(() => [] as SnippetRadarSerper[]);
-          ofertasBrutas = mesclarOfertasUnicasSerper(
-            ofertasBrutas,
-            converterSnippetsEmOfertas(snippetsExtras)
-          );
-        }
+    // Fallback sequencial múltiplo removido: quando a 1ª onda já retornou ofertas, não atrasa o Radar em ~18s nem perde a volumetria.
+    if (!params.modoRapido && ofertasBrutas.length === 0) {
+      const queryAmplaProduto = sanitizarQuerySerperFree(
+        ehBebidaUnitariaRadar
+          ? `${queryComercialPrincipal} lata avulsa`
+          : `${queryComercialPrincipal} comprar`,
+        95
+      );
+      if (queryAmplaProduto) {
+        const snippetsExtras = await buscarSnippetsRadarSerper({
+          query: queryAmplaProduto,
+          queryShopping: queryShoppingPura || queryComercialPrincipal,
+          incluirShopping: true,
+          loja: params.loja,
+          num: 20,
+          timeoutMs: timeoutSerper
+        }).catch(() => [] as SnippetRadarSerper[]);
+        ofertasBrutas = mesclarOfertasUnicasSerper(
+          ofertasBrutas,
+          converterSnippetsEmOfertas(snippetsExtras)
+        );
       }
     }
 
@@ -4081,19 +4073,30 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       return [];
     }
 
-    const limpas = filtrarOfertasRadarLimpas(aprovadas, queryComercialPrincipal, volumetriaEfetiva, {
+    const limpasBase = filtrarOfertasRadarLimpas(aprovadas, queryComercialPrincipal, volumetriaEfetiva, {
       ehModaVestuario,
       marcaObrigatoria: marcaObrigatoria || undefined
     }).slice(0, 10);
 
+    // Blindagem extra contra fardos/packs de bebidas (ex.: 3 lojas concordando em R$ 67–71 para 12 latas 350ml)
+    const limpas = ehBebidaUnitariaRadar
+      ? limpasBase.filter((item) => item.preco < 25)
+      : limpasBase;
+
+    if (ehBebidaUnitariaRadar && limpasBase.length > 0 && limpas.length === 0) {
+      registrarDiagnosticoMobile({
+        origem: 'IA-Produto',
+        contexto: 'preco_unico_suspeito',
+        nivel: 'WARN',
+        detalhe: `Todas as ${limpasBase.length} ofertas descartadas por preço compatível com pack/fardo (>= R$ 25,00) para bebida unitária "${queryComercialPrincipal}"`,
+        lojaId
+      });
+      return [];
+    }
+
     if (limpas.length <= 1) {
       const precoUnico = limpas[0]?.preco || 0;
-      const ehBebidaUnitaria =
-        ehProdutoPesquisadoUnitario(queryComercialPrincipal) &&
-        /\b(cerveja|chopp|refrigerante|refri|suco|agua|energetico|isotonico|leite|lata|latao|long\s*neck|garrafa\s*pet|269ml|310ml|330ml|350ml|473ml|500ml|550ml|600ml)\b/i.test(
-          normalizarTextoFiltroRadar(queryComercialPrincipal)
-        );
-      if (confiancaJev < 60 || (ehBebidaUnitaria && precoUnico >= 25)) {
+      if (confiancaJev < 60 || (ehBebidaUnitariaRadar && precoUnico >= 25)) {
         registrarDiagnosticoMobile({
           origem: 'IA-Produto',
           contexto: 'preco_unico_suspeito',

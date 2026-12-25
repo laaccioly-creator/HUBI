@@ -1684,10 +1684,10 @@ export const ehOfertaKitOuMultipack = (titulo: string, loja?: string): boolean =
     .trim();
 
   if (
-    /\b(?:kit|combo|pack|multipack|caixa|cx|display|fardo|fardinho|engradado|cartela|bandeja|atacad(?:o|ao|ista)?|ultratadakado|ultratacado|lote|dupla|duo|trio)\b/i.test(
+    /\b(?:kits?|combos?|packs?|multipacks?|six[\s-]*pack|caixas?|cx|display|disp\.?\s*c\/|fardos?|fardinhos?|engradados?|cartelas?|bandejas?|atacad(?:o|ao|ista)?|ultratadakado|ultratacado|lotes?|dupla|duo|trio)\b/i.test(
       norm
     ) ||
-    /\b(?:ultra\s*atacad(?:o|ao)?|caixa\s+fechada|cx\.?\s+fechada|box\s+(?:com|c\/)\s*\d+)\b/i.test(norm)
+    /\b(?:ultra\s*atacad(?:o|ao)?|caixa\s+fechada|cx\.?\s+fechada|box\s+(?:com|c\/)\s*\d+|\d+[\s-]*pack)\b/i.test(norm)
   ) {
     return true;
   }

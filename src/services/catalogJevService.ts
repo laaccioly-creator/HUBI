@@ -1555,7 +1555,7 @@ export const catalogJevService = {
       candidatasJev.forEach((item) => {
         questions[`o_${item.idx}`] = {
           type: 'noul',
-          instructions: `Anúncio: "${item.oferta.titulo}" (R$ ${item.oferta.preco.toFixed(2)} em ${item.oferta.loja}). Trata-se de 1 unidade do produto "${nomeOriginalUsuario}"? APROVAR (score alto) se marca + linha + tipo baterem mesmo quando o título estiver truncado com "..." omitindo fragrância/ativo ou gramatura (ex.: "Creme Desodorante Antitranspirante Herbíssimo Care..."), desde que NÃO contradiga a medida com outra medida explícita (ex.: 200ml). REPROVAR IMEDIATAMENTE se for Kit, Combo, Caixa, 2+/3/4/6 un, Leve 2+, acessório ou peça avulsa.`
+          instructions: `Anúncio: "${item.oferta.titulo}" (R$ ${item.oferta.preco.toFixed(2)} em ${item.oferta.loja}). O anúncio vende APENAS 1 (UMA) unidade avulsa do produto "${nomeOriginalUsuario}" (NÃO é pack, fardo, caixa, engradado, kit, combo ou múltiplas latas/garrafas)? APROVAR (score alto) somente se for 1 unidade avulsa com marca + linha + tipo compatíveis mesmo com título truncado "...". REPROVAR IMEDIATAMENTE se for pack, fardo, caixa, kit, combo, c/ 2+, 2+/3/4/6/12/15/18/24 un/latas/garrafas, Leve 2+, acessório ou se o preço indicar claramente um fardo/pack em vez de 1 unidade.`
         };
       });
 
@@ -1565,7 +1565,7 @@ export const catalogJevService = {
           {
             produto_pesquisado: nomeOriginalUsuario,
             nicho: segmentoLoja || 'Varejo Geral',
-            diretriz: 'Aprovar anúncios unitários cuja marca+linha+tipo batam mesmo com título truncado "...". Reprovar rigorosamente Kits, Combos, Caixas, múltiplos frascos (3 un, 4 un, 6 un, Leve), acessórios e medidas explícitas contraditórias.'
+            diretriz: 'Aprovar EXCLUSIVAMENTE anúncios de 1 unidade avulsa real do produto. Reprovar rigorosamente packs, fardos, caixas, engradados, kits, combos, múltiplos frascos/latas/garrafas (6/12/15/18/24 un), acessórios e preços incompatíveis com 1 unidade.'
           },
           questions,
           'jev-latest',

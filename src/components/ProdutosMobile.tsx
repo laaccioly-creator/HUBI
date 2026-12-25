@@ -178,7 +178,7 @@ import { catalogJevService } from '../services/catalogJevService';
 import { ModalOnboardingSerpApi } from './ModalOnboardingSerpApi';
 import { SpinnerPesquisandoIA } from './SpinnerPesquisandoIA';
 import { ModalDuvidaProdutoIA } from './ModalDuvidaProdutoIA';
-import { obterSerpApiKey, obterOuBuscarSerpApiKey } from '../services/serpApiService';
+import { obterSerpApiKey, obterOuBuscarSerpApiKey, produtoCombinaComSegmentoLoja } from '../services/serpApiService';
 import {
   comprimirFotoProduto,
   gerarPayloadBase64IA,
@@ -8474,9 +8474,11 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                         : 'Pesquisa de mercado'}
                     </p>
                     <div className="flex flex-wrap items-center gap-1 mt-1">
-                      <span className="inline-block text-[10px] bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 px-2 py-0.5 rounded-lg font-medium max-w-[240px] truncate">
-                        {dadosMercado?.contextoPesquisa || contextoRadarTexto}
-                      </span>
+                      {produtoCombinaComSegmentoLoja(formData.nome, dadosMercado?.contextoPesquisa || contextoRadarTexto) && (
+                        <span className="inline-block text-[10px] bg-slate-100 dark:bg-slate-900 text-slate-700 dark:text-slate-300 border border-slate-200 dark:border-slate-800 px-2 py-0.5 rounded-lg font-medium max-w-[240px] truncate">
+                          {dadosMercado?.contextoPesquisa || contextoRadarTexto}
+                        </span>
+                      )}
                       {tipoItemAtual === 'produto' &&
                         (dadosMercado?.volumetriaPesquisada || volumetriaAtivaRadar || extrairVolumetriaDoNome(formData.nome)) && (
                           <span className="inline-block text-[10px] bg-emerald-300 text-black border border-emerald-400 dark:bg-emerald-600 dark:text-white dark:border-emerald-500 px-2 py-0.5 rounded-lg font-bold shrink-0">
@@ -8519,6 +8521,26 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                       className="px-3 py-1.5 bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold rounded-xl shadow-sm transition cursor-pointer"
                     >
                       Tentar Novamente
+                    </button>
+                  </div>
+                ) : dadosMercado && (dadosMercado.totalPesquisados === 0 || dadosMercado.precoMedio <= 0) ? (
+                  <div className="space-y-3">
+                    <div className="p-4 bg-amber-50/70 dark:bg-amber-950/20 border border-amber-300 dark:border-amber-700/60 rounded-2xl text-center space-y-1.5">
+                      <AlertCircle className="w-5 h-5 text-amber-600 dark:text-amber-400 mx-auto" />
+                      <p className="text-xs font-bold text-slate-800 dark:text-slate-100">
+                        Nenhuma oferta unitária confiável encontrada para este item.
+                      </p>
+                      <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                        Informe o preço manualmente ou tente atualizar a pesquisa.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => buscarConcorrentesMercado(true)}
+                      className="w-full py-2 bg-slate-100 hover:bg-slate-200 dark:bg-[#0B0F17] dark:hover:bg-[#0D111A] text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-[#1E293B] font-bold text-xs rounded-xl transition flex items-center justify-center gap-1.5 cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Atualizar Pesquisa</span>
                     </button>
                   </div>
                 ) : dadosMercado ? (
