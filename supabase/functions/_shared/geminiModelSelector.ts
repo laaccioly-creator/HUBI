@@ -5,7 +5,7 @@
 export type PerfilModeloGemini = "principal" | "economico";
 
 export const TTL_CACHE_MODELOS_MS = 60 * 60 * 1000;
-const TIMEOUT_DESCOBERTA_MODELOS_MS = 3000;
+const TIMEOUT_DESCOBERTA_MODELOS_MS = 1200;
 
 export const MODELOS_CONTINGENCIA_PRINCIPAL = [
   "gemini-2.5-flash",

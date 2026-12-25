@@ -1654,10 +1654,10 @@ export const ehOfertaKitOuMultipack = (titulo: string, loja?: string): boolean =
     .trim();
 
   if (
-    /\b(?:kit|combo|pack|multipack|caixa|cx|display|fardo|atacad(?:o|ao|ista)?|ultratadakado|ultratacado|lote|dupla|duo|trio)\b/i.test(
+    /\b(?:kit|combo|pack|multipack|caixa|cx|display|fardo|fardinho|engradado|cartela|bandeja|atacad(?:o|ao|ista)?|ultratadakado|ultratacado|lote|dupla|duo|trio)\b/i.test(
       norm
     ) ||
-    /\b(?:ultra\s*atacad(?:o|ao)?|caixa\s+fechada|cx\.?\s+fechada)\b/i.test(norm)
+    /\b(?:ultra\s*atacad(?:o|ao)?|caixa\s+fechada|cx\.?\s+fechada|box\s+(?:com|c\/)\s*\d+)\b/i.test(norm)
   ) {
     return true;
   }
@@ -1687,7 +1687,7 @@ export const ehOfertaKitOuMultipack = (titulo: string, loja?: string): boolean =
     return true;
   }
 
-  if (/\b(?:[2-9]|\d{2,})\s*(?:un|unid|unidades|pcs|pecas|frascos|potes|bisnagas|tubos)\b/i.test(norm)) {
+  if (/\b(?:[2-9]|\d{2,})\s*(?:un|unid|unidades|pcs|pecas|frascos|potes|bisnagas|tubos|latas|latao|garrafas|long\s*necks?|pets)\b/i.test(norm)) {
     return true;
   }
 
@@ -1818,7 +1818,8 @@ const formatarItensShoppingBrutos = (rawItems: any[], queryPadrao: string): Item
 export const buscarPrecosShoppingSerpApi = async (
   termo: string,
   loja?: any,
-  numResultados = 30
+  numResultados = 30,
+  opcoes?: { timeoutMs?: number; pularFallbackSequencial?: boolean }
 ): Promise<ItemShoppingSerpApi[]> => {
   const tInicioSerper = performance.now();
   const queryFinal = extrairTermoPrincipalProduto(termo) || limparTermoParaBuscaGoogle(termo) || (termo || '').trim();
@@ -1870,7 +1871,7 @@ export const buscarPrecosShoppingSerpApi = async (
       lojaId: lojaId || undefined,
       apiKey: chaveLimpa || undefined,
       num: engine === 'google_shopping' ? 20 : limite,
-      timeoutMs: 8000,
+      timeoutMs: opcoes?.timeoutMs ?? 8000,
     });
     const brutos = [
       ...(Array.isArray(edgeData?.shopping) ? edgeData.shopping : []),
@@ -1908,7 +1909,7 @@ export const buscarPrecosShoppingSerpApi = async (
     const lojasDistintasIniciais = new Set(todosItens.map(it => it.loja.toLowerCase().trim()));
 
     // Segunda busca orgânica complementar caso a soma das duas primeiras ainda tenha menos de 6 lojas únicas
-    if (lojasDistintasIniciais.size < 6) {
+    if (!opcoes?.pularFallbackSequencial && lojasDistintasIniciais.size < 6) {
       const queryComplementar = `${querySimples} loja`;
       const extras = await executarSerperEdge('google', queryComplementar, 20).catch(() => []);
       if (extras.length > 0) {
@@ -2330,6 +2331,7 @@ export const buscarSnippetsRadarSerper = async (params: {
   incluirShopping?: boolean;
   loja?: any;
   num?: number;
+  timeoutMs?: number;
 }): Promise<SnippetRadarSerper[]> => {
   const queryLimpa = sanitizarQuerySerperFree(params.query || '', 95);
   const queryShoppingLimpa = sanitizarQuerySerperFree(params.queryShopping || params.query || '', 95);
@@ -2363,7 +2365,7 @@ export const buscarSnippetsRadarSerper = async (params: {
         num: engine === 'google_shopping' ? 20 : limite,
         lojaId: params.loja?.id,
         apiKey: chaveLimpa || undefined,
-        timeoutMs: 8000,
+        timeoutMs: params.timeoutMs ?? 8000,
       });
     } catch (err) {
       if (err instanceof SerpApiAuthError || err instanceof SerpApiQuotaError) {

@@ -525,6 +525,8 @@ serve(async (req: Request) => {
 
       // 1. Consulta rápida das chaves candidatas e identidade da loja (cache em memória TTL 5 min)
       etapaAtual = "buscando_chave_db";
+      const tInicioDb = Date.now();
+      let tempoDbMs = 0;
       if (lojaIdResolvido) {
         const entradaCache = cacheChavesLoja.get(lojaIdResolvido);
         if (entradaCache && entradaCache.expiraEm > Date.now()) {
@@ -672,13 +674,17 @@ serve(async (req: Request) => {
 
       let ultimoResultado: ResultadoChamadaGoogle | null = null;
       let tentativaGlobal = 0;
+      let tempoDescobertaMs = 0;
+      tempoDbMs = Date.now() - tInicioDb;
 
       for (let kIdx = 0; kIdx < chavesCandidatas.length; kIdx++) {
         const chaveAtual = chavesCandidatas[kIdx];
         let filaModelos: string[];
 
         if (ehRequisicaoTts) {
+          const tDesc = Date.now();
           const modelosTts = await obterModelosGeminiTts(chaveAtual);
+          tempoDescobertaMs += Date.now() - tDesc;
           // Sempre segue a ordem dinâmica descoberta pelo seletor centralizado
           // (não força modelos antigos/preview enviados pelo cliente para o início da fila).
           filaModelos =
@@ -688,7 +694,9 @@ serve(async (req: Request) => {
               ? [requestedModel, ...modelosTts.filter((m) => m !== requestedModel)]
               : modelosTts;
         } else {
+          const tDesc = Date.now();
           const modelosDinamicos = await obterModelosGeminiPorPerfil(chaveAtual, perfilResolvido);
+          tempoDescobertaMs += Date.now() - tDesc;
           if (
             requestedModel &&
             !modelosLegadosFixos.has(requestedModel.toLowerCase()) &&
@@ -705,12 +713,14 @@ serve(async (req: Request) => {
           const modeloAtual = filaModelos[idx];
           tentativaGlobal++;
 
+          const tChamadaGoogle = Date.now();
           const res = await chamarGoogleGemini(
             modeloAtual,
             actionLimpa,
             chaveAtual,
             googlePayload
           );
+          const tempoGoogleMs = Date.now() - tChamadaGoogle;
 
           if (res.ok) {
             const querMp3 =
@@ -735,6 +745,9 @@ serve(async (req: Request) => {
                 modeloUsado: modeloAtual,
                 perfilUsado: ehRequisicaoTts ? "tts" : perfilResolvido,
                 tentativaNumero: tentativaGlobal,
+                tempoDbMs,
+                tempoDescobertaMs,
+                tempoGoogleMs,
               },
               200
             );

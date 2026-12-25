@@ -970,13 +970,13 @@ export const identificarProdutoPorFoto = async (
 
     const promptInstrucao = `Analise APENAS o que está claramente legível na embalagem desta foto${segmentoLoja ? ` (segmento: "${segmentoLoja}")` : ''}.
 REGRAS OBRIGATÓRIAS:
-1. Extraia em "nome" o NOME TÉCNICO COMPLETO E FIEL impresso na embalagem: Marca + Linha/Sublinha + Variante/Textura + Fator de proteção (ex.: FPS 50, SPF 50) + Volumetria exata (ex.: "Protetor Solar Facial Avène Mat Perfect Tri-Defense Ultra Fluido FPS 50 40g").
-2. NUNCA chute ou invente peso/volume (ex.: 100ml, 50g). Se peso/volume estiver nítido na embalagem, defina "volumetria_nitida": true e "volumetria_detectada": "40g" (com a unidade correta). Só defina "volumetria_nitida": false se a medida realmente estiver ilegível/cortada.
+1. Extraia em "nome" o NOME TÉCNICO COMPLETO E FIEL impresso na embalagem: Marca + Linha/Sublinha + Variante/Textura + Tipo de embalagem (Lata, Garrafa, Long Neck, Pet, Caixa, Sachê, se visível) + Fator de proteção (ex.: FPS 50, SPF 50) + Volumetria exata (ex.: "Cerveja Eisenbahn Pilsen Puro Malte Lata 473ml", "Protetor Solar Facial Avène Mat Perfect Tri-Defense Ultra Fluido FPS 50 40g").
+2. Observe atentamente a base/lateral de latas, garrafas e rótulos para ler peso/volume real (ex.: 473ml, 350ml, 269ml, 600ml, 1L, 40g). NUNCA chute ou invente peso/volume. Se estiver nítido na embalagem, defina "volumetria_nitida": true e "volumetria_detectada": "473ml". Só defina "volumetria_nitida": false se realmente estiver ilegível/cortado.
 3. NUNCA troque o tipo ou fator do produto impresso no rótulo (ex.: jamais trocar "Desodorante" por "Hidratante" ou "FPS 50" por "FPS 60").
 4. PROIBIDO incluir lixo comercial/promocional ("com menor preço", "menor preço", "oferta", "promoção", "barato", "desconto", "frete grátis", "original", "nova fórmula", "edição limitada").
-5. Extraia "termo_nucleo" com Marca + Linha/Sublinha + Fator (se houver) + Tipo para busca web limpa.
+5. Extraia "termo_nucleo" com Marca + Linha/Sublinha + Fator (se houver) + Tipo + Volumetria (se visível) para busca web limpa.
 6. Retorne APENAS JSON válido:
-{"termo_nucleo":"Marca + linha/sublinha + fator + tipo legível","nome":"Nome técnico completo fiel à embalagem (sem frases promocionais)","marca":"Marca","volumetria_nitida":true,"volumetria_detectada":"40g","unidade":"un","categoria_sugerida":"Categoria","descricao_curta":"Frase curta factual de 1 linha"}`;
+{"termo_nucleo":"Marca + linha/sublinha + tipo + volumetria legível","nome":"Nome técnico completo fiel à embalagem (sem frases promocionais)","marca":"Marca","volumetria_nitida":true,"volumetria_detectada":"473ml","unidade":"un","categoria_sugerida":"Categoria","descricao_curta":"Frase curta factual de 1 linha"}`;
 
     const contextoSistema = montarContextoSegmentoSistema(segmentoLoja, loja);
     const requestBody: Record<string, unknown> = {
@@ -1008,7 +1008,8 @@ REGRAS OBRIGATÓRIAS:
         tipoOferta: opcoes?.tipoItem === 'servico' ? 'servicos' : 'produtos',
         segmentoFallback: segmentoLoja,
       }),
-      lojaIdObrigatorio
+      lojaIdObrigatorio,
+      'economico'
     );
     const finishReason = String(resData?.candidates?.[0]?.finishReason || '');
     const partesResposta = resData?.candidates?.[0]?.content?.parts || [];
@@ -1019,12 +1020,16 @@ REGRAS OBRIGATÓRIAS:
           .join('\n')
           .trim()
       : '';
+    const breakdownProxy =
+      typeof resData?.tempoGoogleMs === 'number'
+        ? ` | db=${resData?.tempoDbMs ?? 0}ms | disc=${resData?.tempoDescobertaMs ?? 0}ms | google=${resData.tempoGoogleMs}ms`
+        : '';
     registrarDiagnosticoMobile({
       origem: 'IA-Produto',
       contexto: 'visao_gemini',
       tempoMs: performance.now() - tEtapa2,
       tamanhoKb: tamanhoImagemKb,
-      detalhe: `modelo=${resData?.modeloUsado || 'Gemini'} | tentativa=${resData?.tentativaNumero ?? '?'} | finishReason=${finishReason || 'ok'} | chars=${rawText.length}`,
+      detalhe: `modelo=${resData?.modeloUsado || 'Gemini'} | perfil=economico | tentativa=${resData?.tentativaNumero ?? '?'} | finishReason=${finishReason || 'ok'} | chars=${rawText.length}${breakdownProxy}`,
       lojaId: lojaIdLog
     });
 
@@ -1119,17 +1124,19 @@ REGRAS OBRIGATÓRIAS:
           let larguraFinal = Number(parsed.largura_cm) > 0 ? Number(parsed.largura_cm) : extraidos.largura_cm;
           let compFinal = Number(parsed.comprimento_cm) > 0 ? Number(parsed.comprimento_cm) : extraidos.comprimento_cm;
 
-          // Se a embalagem já foi identificada com clareza (marca + sublinha/fator + volumetria nítida), pula desambiguação e preenche direto
+          // Não bloqueia em série por 4s+ quando a visão já identificou marca/produto legível;
+          // só consulta candidatos em série se o texto lido for curto/ambíguo, com teto estrito de 2500ms.
           const tokensIdentificadosClaros = nomeIdentificado
             .split(/\s+/)
             .filter((t) => t.length >= 2);
+          const nomeReconhecivelSemDesambiguar =
+            tokensIdentificadosClaros.length >= 3 ||
+            (Boolean(marcaIdentificada) && nomeIdentificado.length >= 12);
           const fotoIdentificadaComClareza =
             tipoEfetivo === 'produto' &&
-            volumetriaNitida &&
             nomeIdentificado !== 'Produto Identificado' &&
-            tokensIdentificadosClaros.length >= 3;
+            ((volumetriaNitida && tokensIdentificadosClaros.length >= 3) || nomeReconhecivelSemDesambiguar);
 
-          // Se a volumetria não estiver legível na embalagem, consulta Serper Shopping + Jev para descobrir variações unitárias
           let candidatosMapeados: ProdutoSugeridoIA[] = [];
           if (
             !fotoIdentificadaComClareza &&
@@ -1141,16 +1148,21 @@ REGRAS OBRIGATÓRIAS:
           ) {
             const tEtapaCand = performance.now();
             try {
-              const candidatosJev = await catalogJevService.buscarCandidatosReaisPorFoto({
-                termoNucleo,
-                nomeCompleto: nomeIdentificado,
-                marca: marcaIdentificada || undefined,
-                categoriaSugerida: parsed.categoria_sugerida || 'Geral',
-                segmentoLoja,
-                volumetriaNitida,
-                volumetriaDetectada: volumetriaDetectada || undefined,
-                loja
-              });
+              const candidatosJev = await Promise.race([
+                catalogJevService.buscarCandidatosReaisPorFoto({
+                  termoNucleo,
+                  nomeCompleto: nomeIdentificado,
+                  marca: marcaIdentificada || undefined,
+                  categoriaSugerida: parsed.categoria_sugerida || 'Geral',
+                  segmentoLoja,
+                  volumetriaNitida,
+                  volumetriaDetectada: volumetriaDetectada || undefined,
+                  loja
+                }),
+                new Promise<never>((_, reject) =>
+                  setTimeout(() => reject(new Error('TIMEOUT_SERPER_CANDIDATOS_2500MS')), 2500)
+                )
+              ]);
 
               const nucleoEhKit = ehOfertaKitOuMultipack(termoNucleo);
               candidatosMapeados = candidatosJev
@@ -1327,7 +1339,7 @@ REGRAS OBRIGATÓRIAS:
                       setTimeout(() => {
                         descTimeout = true;
                         resolve('');
-                      }, 5000)
+                      }, 3500)
                     )
                   ]).then((res) => {
                     registrarDiagnosticoMobile({
@@ -1337,7 +1349,7 @@ REGRAS OBRIGATÓRIAS:
                       tempoMs: performance.now() - tDesc,
                       tamanhoKb: tamanhoImagemKb,
                       codigoErro: descTimeout ? 'TIMEOUT' : undefined,
-                      detalhe: descTimeout ? 'Descrição excedeu 5000ms (mantida descrição curta)' : `chars=${res.length}`,
+                      detalhe: descTimeout ? 'Descrição excedeu 3500ms (mantida descrição curta)' : `chars=${res.length}`,
                       lojaId: lojaIdLog,
                       imediato: descTimeout
                     });
@@ -1348,30 +1360,22 @@ REGRAS OBRIGATÓRIAS:
             precisaBuscarRadar
               ? (() => {
                   const tRadar = performance.now();
-                  return pesquisarPrecosRadarUnificadoProxy({
-                    nomeItem: nomeIdentificado,
-                    marca: marcaIdentificada || undefined,
-                    tipoItem: tipoEfetivo,
-                    volumetria: volumetriaCandidatoUnico,
-                    segmento: segmentoLoja,
-                    especialidade: especialidadeLojaFoto || undefined,
-                    cidade: locLojaFoto.cidade || undefined,
-                    estado: locLojaFoto.estado || undefined,
-                    categoriaNome: candidatoUnico?.categoria_sugerida || parsed.categoria_sugerida || undefined,
-                    loja
-                  })
-                    .then((itensUnificados) => {
-                      registrarDiagnosticoMobile({
-                        origem: 'IA-Produto',
-                        contexto: 'radar_serper_jev',
-                        tempoMs: performance.now() - tRadar,
-                        tamanhoKb: tamanhoImagemKb,
-                        detalhe: `itens=${itensUnificados.length}`,
-                        lojaId: lojaIdLog
-                      });
-                      return itensUnificados.length > 0 ? itensUnificados : itensRadarExistentes;
-                    })
-                    .catch((radarErr) => {
+                  let radarTimeout = false;
+                  return Promise.race([
+                    pesquisarPrecosRadarUnificadoProxy({
+                      nomeItem: nomeIdentificado,
+                      marca: marcaIdentificada || undefined,
+                      tipoItem: tipoEfetivo,
+                      volumetria: volumetriaCandidatoUnico,
+                      segmento: segmentoLoja,
+                      especialidade: especialidadeLojaFoto || undefined,
+                      cidade: locLojaFoto.cidade || undefined,
+                      estado: locLojaFoto.estado || undefined,
+                      categoriaNome: candidatoUnico?.categoria_sugerida || parsed.categoria_sugerida || undefined,
+                      loja,
+                      modoRapido: true,
+                      timeoutMs: 2500
+                    }).catch((radarErr) => {
                       registrarDiagnosticoMobile({
                         origem: 'IA-Produto',
                         contexto: 'radar_serper_jev',
@@ -1384,7 +1388,29 @@ REGRAS OBRIGATÓRIAS:
                         imediato: true
                       });
                       return itensRadarExistentes;
+                    }),
+                    new Promise<ItemShoppingSerpApi[]>((resolve) =>
+                      setTimeout(() => {
+                        radarTimeout = true;
+                        resolve(itensRadarExistentes);
+                      }, 3500)
+                    )
+                  ]).then((itensUnificados) => {
+                    registrarDiagnosticoMobile({
+                      origem: 'IA-Produto',
+                      contexto: radarTimeout ? 'timeout_radar_serper_jev' : 'radar_serper_jev',
+                      nivel: radarTimeout ? 'ERROR' : 'INFO',
+                      tempoMs: performance.now() - tRadar,
+                      tamanhoKb: tamanhoImagemKb,
+                      codigoErro: radarTimeout ? 'TIMEOUT' : undefined,
+                      detalhe: radarTimeout
+                        ? 'Radar excedeu 3500ms (evitando travar cadastro)'
+                        : `itens=${itensUnificados.length}`,
+                      lojaId: lojaIdLog,
+                      imediato: radarTimeout
                     });
+                    return itensUnificados.length > 0 ? itensUnificados : itensRadarExistentes;
+                  });
                 })()
               : Promise.resolve(itensRadarExistentes),
             podeConsultarWeb && tipoEfetivo === 'produto' && !parsed.codigo_barras
@@ -1403,7 +1429,7 @@ REGRAS OBRIGATÓRIAS:
                       setTimeout(() => {
                         eanTimeout = true;
                         resolve(null);
-                      }, 4500)
+                      }, 3000)
                     )
                   ]).then((res) => {
                     registrarDiagnosticoMobile({
@@ -1413,7 +1439,7 @@ REGRAS OBRIGATÓRIAS:
                       tempoMs: performance.now() - tEan,
                       tamanhoKb: tamanhoImagemKb,
                       codigoErro: eanTimeout ? 'TIMEOUT' : undefined,
-                      detalhe: eanTimeout ? 'Auditoria EAN excedeu 4500ms' : `encontrado=${Boolean(res?.ean)}`,
+                      detalhe: eanTimeout ? 'Auditoria EAN excedeu 3000ms' : `encontrado=${Boolean(res?.ean)}`,
                       lojaId: lojaIdLog,
                       imediato: eanTimeout
                     });
@@ -1448,16 +1474,47 @@ REGRAS OBRIGATÓRIAS:
             volumetriaCandidatoUnico,
             true
           );
-          const precoVendaFinal = resumoRadar.mediana > 0
-            ? resumoRadar.mediana
-            : (candidatoUnico?.preco_venda_estimado || 0);
+          const ehBebidaOuItemUnitarioMercadinho =
+            tipoEfetivo === 'produto' &&
+            ehProdutoPesquisadoUnitario(nomeIdentificado) &&
+            /\b(cerveja|chopp|refrigerante|refri|suco|agua|energetico|isotônico|isotonico|leite|achocolatado|iogurte|lata|latao|long\s*neck|garrafa\s*pet|269ml|310ml|330ml|350ml|473ml|500ml|550ml|600ml)\b/i.test(
+              normalizarTextoFiltroRadar(nomeIdentificado)
+            );
+          const precoUnicoCandidato =
+            resumoRadar.mediana > 0
+              ? resumoRadar.mediana
+              : (candidatoUnico?.preco_venda_estimado || 0);
+          const precoUnicoSuspeitoMultipack =
+            resumoRadar.itensValidos.length <= 1 &&
+            precoUnicoCandidato > 0 &&
+            ((resumoRadar.itensValidos[0] &&
+              ehOfertaKitOuMultipack(
+                resumoRadar.itensValidos[0].titulo,
+                resumoRadar.itensValidos[0].loja
+              )) ||
+              (ehBebidaOuItemUnitarioMercadinho && precoUnicoCandidato >= 25));
+
+          if (precoUnicoSuspeitoMultipack) {
+            registrarDiagnosticoMobile({
+              origem: 'IA-Produto',
+              contexto: 'preco_unico_suspeito',
+              nivel: 'WARN',
+              tamanhoKb: tamanhoImagemKb,
+              detalhe: `Preço único bloqueado (R$ ${precoUnicoCandidato.toFixed(2)}) por suspeita de pack/fardo para "${nomeIdentificado}"`,
+              lojaId: lojaIdLog
+            });
+          }
+
+          const precoVendaFinal = precoUnicoSuspeitoMultipack ? 0 : precoUnicoCandidato;
           const precoCustoFinal =
-            tipoEfetivo === 'servico'
-              ? calcularCustoEstimadoServico(precoVendaFinal)
-              : calcularCustoConservadorPorRadar(
-                  precoVendaFinal,
-                  resumoRadar.menorPreco > 0 ? resumoRadar.menorPreco : undefined
-                );
+            precoVendaFinal <= 0
+              ? 0
+              : tipoEfetivo === 'servico'
+                ? calcularCustoEstimadoServico(precoVendaFinal)
+                : calcularCustoConservadorPorRadar(
+                    precoVendaFinal,
+                    resumoRadar.menorPreco > 0 ? resumoRadar.menorPreco : undefined
+                  );
           const codigoBarrasFinal =
             parsed.codigo_barras ||
             (tipoEfetivo === 'produto' && eanDescoberto?.ean && validarGtinGs1(eanDescoberto.ean)
@@ -1472,15 +1529,18 @@ REGRAS OBRIGATÓRIAS:
             nome: nomeIdentificado,
             categoria_sugerida: candidatoUnico?.categoria_sugerida || parsed.categoria_sugerida || 'Geral',
             preco_venda_estimado: precoVendaFinal,
-            preco_custo_estimado: precoCustoFinal || Number(parsed.preco_custo_estimado) || 0,
+            preco_custo_estimado: precoUnicoSuspeitoMultipack
+              ? 0
+              : (precoCustoFinal || Number(parsed.preco_custo_estimado) || 0),
             descricao: descricaoIdentificada,
             tipo_unidade: normalizarSiglaUnidade(
               candidatoUnico?.tipo_unidade || parsed.unidade || parsed.tipo_unidade || 'un',
               'lower'
             ),
             codigo_barras: codigoBarrasFinal,
-            itens_radar:
-              resumoRadar.itensValidos.length > 0
+            itens_radar: precoUnicoSuspeitoMultipack
+              ? undefined
+              : resumoRadar.itensValidos.length > 0
                 ? resumoRadar.itensValidos
                 : itensRadarFoto.length > 0
                   ? itensRadarFoto
@@ -2322,6 +2382,9 @@ interface GeminiProxyResponse {
   ok?: boolean;
   modeloUsado?: string;
   tentativaNumero?: number;
+  tempoDbMs?: number;
+  tempoDescobertaMs?: number;
+  tempoGoogleMs?: number;
   candidates?: Array<{
     finishReason?: string;
     content?: {
@@ -3667,6 +3730,8 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
   cidade?: string;
   estado?: string;
   loja?: any;
+  modoRapido?: boolean;
+  timeoutMs?: number;
 }): Promise<ItemShoppingSerpApi[]> => {
   const nomeItem = sanitizarNomeComercialProduto(params.nomeItem || '');
   if (!nomeItem) return [];
@@ -3781,27 +3846,31 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       )
     : '';
 
+  const timeoutSerper = params.timeoutMs ?? (params.modoRapido ? 2500 : 8000);
   const [snippetsPrincipais, snippetsSecundarios, ofertasShoppingDireto] = await Promise.all([
     buscarSnippetsRadarSerper({
       query: querySerper,
       queryShopping: queryShoppingPura || undefined,
       incluirShopping: !ehServico,
       loja: params.loja,
-      num: 20
+      num: 20,
+      timeoutMs: timeoutSerper
     }),
-    querySecundaria && querySecundaria.toLowerCase() !== querySerper.toLowerCase()
+    !params.modoRapido && querySecundaria && querySecundaria.toLowerCase() !== querySerper.toLowerCase()
       ? buscarSnippetsRadarSerper({
           query: querySecundaria,
           queryShopping: ehModaVestuario ? queryShoppingPura : undefined,
           incluirShopping: ehModaVestuario,
           loja: params.loja,
-          num: 20
+          num: 20,
+          timeoutMs: timeoutSerper
         }).catch(() => [] as SnippetRadarSerper[])
       : Promise.resolve([] as SnippetRadarSerper[]),
     !ehServico && queryShoppingPura
-      ? buscarPrecosShoppingSerpApi(queryShoppingPura, params.loja, 20).catch(
-          () => [] as ItemShoppingSerpApi[]
-        )
+      ? buscarPrecosShoppingSerpApi(queryShoppingPura, params.loja, 20, {
+          timeoutMs: timeoutSerper,
+          pularFallbackSequencial: Boolean(params.modoRapido)
+        }).catch(() => [] as ItemShoppingSerpApi[])
       : Promise.resolve([] as ItemShoppingSerpApi[])
   ]);
 
@@ -3815,9 +3884,9 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     }
   }
 
-  // Fallback rápido se a query inicial retornar poucos resultados
+  // Fallback rápido se a query inicial retornar poucos resultados (pulado em modoRapido para evitar latência em série)
   const minimoSnippetsEsperado = ehModaVestuario ? 8 : 5;
-  if (snippetsBrutos.length < minimoSnippetsEsperado) {
+  if (!params.modoRapido && snippetsBrutos.length < minimoSnippetsEsperado) {
     const termoCurtoFallbackModa = extrairTermoCompactoModaVestuario(termoProdutoParaBusca, 3);
     const queryAmpla = ehServico
       ? sanitizarQuerySerperFree(`${nomeItem} ${taxonomiaParaQuery} preco ${[cidade, estado].filter(Boolean).join(' ')}`, 95)
@@ -3871,8 +3940,8 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       converterSnippetsEmOfertas(snippetsBrutos)
     );
 
-    // Fallback automático de ampliação quando a busca inicial retornar < 4 ofertas unitárias válidas
-    if (contarOfertasUnitariasValidas(ofertasBrutas, queryComercialPrincipal) < 4) {
+    // Fallback automático de ampliação quando a busca inicial retornar < 4 ofertas unitárias válidas (pulado em modoRapido)
+    if (!params.modoRapido && contarOfertasUnitariasValidas(ofertasBrutas, queryComercialPrincipal) < 4) {
       const queriesAmpliacao = queriesAmpliacaoProduto.slice(1);
       for (const queryAmpliada of queriesAmpliacao) {
         if (contarOfertasUnitariasValidas(ofertasBrutas, queryComercialPrincipal) >= 4) break;
