@@ -3874,6 +3874,20 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       normalizarTextoFiltroRadar(nomeItemLimpo)
     );
 
+  const removerPalavrasEmbalagem = (txt: string): string =>
+    txt
+      .replace(/\b(?:pote|frasco|bisnaga|tubo|caixa|embalagem)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+  const queryBaseLimpa = sanitizarQuerySerperFree(
+    ehModaVestuario ? (termoCompactoModa || queryComercialPrincipal) : queryComercialPrincipal,
+    95
+  );
+  const querySemEmbalagem = !ehServico && !ehModaVestuario
+    ? sanitizarQuerySerperFree(removerPalavrasEmbalagem(queryBaseLimpa), 95)
+    : '';
+
   const querySerper = ehServico
     ? (() => {
         const localQuery = [cidade, estado].filter(Boolean).join(' ').trim();
@@ -3887,21 +3901,20 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
       })()
     : ehModaVestuario
       ? sanitizarQuerySerperFree(`${termoCompactoModa || queryComercialPrincipal} ${pistaEspecialidadeModa} preco`, 95)
-      : sanitizarQuerySerperFree(queryComercialPrincipal, 95);
+      : queryBaseLimpa;
 
   const querySecundaria = !ehServico
     ? ehModaVestuario
       ? sanitizarQuerySerperFree(`${termoCompactoModa || queryComercialPrincipal} ${pistaEspecialidadeModa} comprar loja online brasil`, 95)
       : ehBebidaUnitariaRadar
-        ? sanitizarQuerySerperFree(`${queryComercialPrincipal} preco`, 95)
-        : sanitizarQuerySerperFree(`${queryComercialPrincipal} comprar`.trim(), 95)
+        ? sanitizarQuerySerperFree(`${queryBaseLimpa} preco`, 95)
+        : querySemEmbalagem && querySemEmbalagem.toLowerCase() !== querySerper.toLowerCase()
+          ? querySemEmbalagem
+          : sanitizarQuerySerperFree(`${queryBaseLimpa} preco`.trim(), 95)
     : '';
 
   const queryShoppingPura = !ehServico
-    ? sanitizarQuerySerperFree(
-        ehModaVestuario ? (termoCompactoModa || queryComercialPrincipal) : queryComercialPrincipal,
-        95
-      )
+    ? (querySemEmbalagem || queryBaseLimpa)
     : '';
 
   const timeoutSerper = params.timeoutMs ?? (params.modoRapido ? 3500 : 3500);
@@ -3917,8 +3930,8 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     !params.modoRapido && querySecundaria && querySecundaria.toLowerCase() !== querySerper.toLowerCase()
       ? buscarSnippetsRadarSerper({
           query: querySecundaria,
-          queryShopping: ehModaVestuario ? queryShoppingPura : undefined,
-          incluirShopping: ehModaVestuario,
+          queryShopping: querySecundaria,
+          incluirShopping: !ehServico,
           loja: params.loja,
           num: 20,
           timeoutMs: timeoutSerper

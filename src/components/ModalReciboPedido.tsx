@@ -323,7 +323,7 @@ export const ModalReciboPedido: React.FC<ModalReciboPedidoProps> = ({
         </div>
 
         {/* Corpo do Recibo Rolável */}
-        <div className={`flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 flex justify-center items-start custom-scrollbar ${
+        <div className={`flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:[scrollbar-width:auto] md:[&::-webkit-scrollbar]:block p-4 sm:p-6 flex justify-center items-start md:custom-scrollbar ${
           isDark ? 'bg-slate-950' : 'bg-slate-100'
         }`}>
           {carregando && (!pedAtual.itens || pedAtual.itens.length === 0) ? (

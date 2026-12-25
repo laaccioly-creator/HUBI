@@ -22,7 +22,8 @@ import {
   ArrowLeft,
   Receipt,
   Upload,
-  BookOpen
+  BookOpen,
+  Clock
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -596,6 +597,17 @@ export const ClientesFiado: React.FC = () => {
   }, [clientes, vencidosPorCliente]);
 
   const cadernetaAtivaLoja = Boolean(loja?.caderneta_ativa ?? loja?.configuracoes_extras?.pagamentos?.caderneta_ativa);
+  const fiadoAtivoLoja = !cadernetaAtivaLoja && (
+    (loja?.configuracoes_extras?.pagamentos?.permitir_fiado ?? true) !== false
+  );
+  const creditoAtivoLoja = cadernetaAtivaLoja || fiadoAtivoLoja;
+  const desktopColSpan = 3 + (fiadoAtivoLoja ? 2 : cadernetaAtivaLoja ? 1 : 0);
+  const gridColsKpiMobile =
+    fiadoAtivoLoja
+      ? 'grid-cols-3'
+      : cadernetaAtivaLoja
+      ? 'grid-cols-2'
+      : 'grid-cols-1';
   const totalClientesComFiado = clientes.filter(c => Number(c.saldo_devedor_fiado || 0) > 0).length;
   const totalClientesVencidos = clientes.filter(c => Number(c.saldo_devedor_fiado || 0) > 0 && ((vencidosPorCliente[c.id] || 0) > 0 || vencidosClienteIds.has(c.id))).length;
   const totalClientesCaderneta = clientes.filter(c => Boolean(c.permite_caderneta) || Number(c.saldo_devedor_caderneta || 0) > 0).length;
@@ -664,6 +676,7 @@ export const ClientesFiado: React.FC = () => {
           acoesDireita={
             <div className="flex items-center gap-1.5">
               {/* Botão (CADERNETA / FIADO) */}
+              {creditoAtivoLoja && (
               <button
                 type="button"
                 onClick={() => {
@@ -688,6 +701,7 @@ export const ClientesFiado: React.FC = () => {
                   </span>
                 )}
               </button>
+              )}
 
               {/* Botão Ordenação A-Z Mobile */}
               <button
@@ -756,7 +770,7 @@ export const ClientesFiado: React.FC = () => {
             <Search className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 ${isDark ? 'text-slate-400' : 'text-slate-500'}`} />
             <input
               type="text"
-              placeholder="Buscar por nome, telefone, email..."
+              placeholder="Buscar por nome ou telefone..."
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
               className={`w-full rounded-xl pl-9 pr-8 py-2 text-xs transition focus:outline-none focus:ring-1 focus:ring-emerald-500 font-semibold ${
@@ -777,14 +791,14 @@ export const ClientesFiado: React.FC = () => {
         </div>
 
         {/* Resumo de Débito / Fiado: Indicadores de Topo */}
-        <div className={`p-3 grid ${cadernetaAtivaLoja ? 'grid-cols-4' : 'grid-cols-3'} gap-2 shrink-0 ${isDark ? 'bg-[#08131A]' : 'bg-slate-100'}`}>
+        <div className={`p-3 grid ${gridColsKpiMobile} gap-2 shrink-0 ${isDark ? 'bg-[#08131A]' : 'bg-slate-100'}`}>
           {/* Card 1: Clientes */}
           <div
             onClick={() => {
               setFiltroStatus('todos');
               setFiltroApenasFiado(false);
             }}
-            className={`p-2.5 rounded-2xl border transition cursor-pointer flex flex-col justify-between ${
+            className={`p-2.5 rounded-2xl border transition cursor-pointer flex ${creditoAtivoLoja ? 'flex-col justify-between' : 'items-center justify-between'} ${
               filtroStatus === 'todos'
                 ? isDark
                   ? 'bg-[#000000] border-2 border-slate-400 shadow-sm'
@@ -794,9 +808,11 @@ export const ClientesFiado: React.FC = () => {
                 : 'bg-white border-2 border-slate-300 hover:border-slate-400'
             }`}
           >
-            <div className="flex items-center justify-between">
-              <span className={`text-xs font-bold uppercase truncate ${isDark ? 'text-slate-300' : 'text-black'}`}>Clientes</span>
-              {filtroStatus === 'todos' && (
+            <div className="flex items-center justify-between gap-1.5">
+              <span className={`text-xs font-bold uppercase truncate ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                {creditoAtivoLoja ? 'Clientes' : 'Total de Clientes'}
+              </span>
+              {creditoAtivoLoja && filtroStatus === 'todos' && (
                 <span className={`w-1.5 h-1.5 rounded-full ${isDark ? 'bg-white' : 'bg-black'}`}></span>
               )}
             </div>
@@ -806,6 +822,7 @@ export const ClientesFiado: React.FC = () => {
           </div>
 
           {/* Card 2: Fiado (somatório a vencer) */}
+          {fiadoAtivoLoja && (
           <div
             onClick={() => {
               const novo = filtroStatus === 'fiado' ? 'todos' : 'fiado';
@@ -832,8 +849,10 @@ export const ClientesFiado: React.FC = () => {
               R$ {totalFiadoAVencer.toFixed(2)}
             </p>
           </div>
+          )}
 
           {/* Card 3: Vencido (somatório vencidos e não pagos) */}
+          {fiadoAtivoLoja && (
           <div
             onClick={() => {
               const novo = filtroStatus === 'vencido' ? 'todos' : 'vencido';
@@ -860,6 +879,7 @@ export const ClientesFiado: React.FC = () => {
               R$ {totalFiadoVencido.toFixed(2)}
             </p>
           </div>
+          )}
 
           {/* Card 4: Caderneta (Visível se ativa na loja) */}
           {cadernetaAtivaLoja && (
@@ -945,7 +965,7 @@ export const ClientesFiado: React.FC = () => {
                             emDebitoCaderneta &&
                             Boolean(cliente.permite_caderneta) &&
                             cadernetaVenceNaData(cliente, loja, dataOp);
-                          const infoFiadoHoje = !cadernetaAtivaLoja ? fiadoVenceHojePorCliente[cliente.id] : undefined;
+                          const infoFiadoHoje = fiadoAtivoLoja ? fiadoVenceHojePorCliente[cliente.id] : undefined;
                           const venceHoje = venceCadHoje || Boolean(infoFiadoHoje);
                           if (!venceHoje) return null;
 
@@ -984,8 +1004,9 @@ export const ClientesFiado: React.FC = () => {
                       </div>
                     </div>
 
+                    {creditoAtivoLoja && (
                     <div className="text-right shrink-0 flex flex-col items-end gap-1">
-                      {emDebitoCaderneta ? (
+                      {cadernetaAtivaLoja && emDebitoCaderneta ? (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -999,7 +1020,7 @@ export const ClientesFiado: React.FC = () => {
                             {formatarMoeda(cliente.saldo_devedor_caderneta || 0)}
                           </span>
                         </button>
-                      ) : cliente.permite_caderneta ? (
+                      ) : cadernetaAtivaLoja && cliente.permite_caderneta ? (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1011,7 +1032,7 @@ export const ClientesFiado: React.FC = () => {
                           <BookOpen className="w-3 h-3" />
                           <span>Caderneta</span>
                         </button>
-                      ) : emDebito ? (
+                      ) : fiadoAtivoLoja && emDebito ? (
                         <button
                           type="button"
                           onClick={(e) => {
@@ -1040,6 +1061,7 @@ export const ClientesFiado: React.FC = () => {
                         <span className={`text-sm font-bold ${isDark ? 'text-slate-300' : 'text-black'}`}>Em dia</span>
                       )}
                     </div>
+                    )}
                   </div>
                 </div>
               );
@@ -1147,6 +1169,7 @@ export const ClientesFiado: React.FC = () => {
             </button>
 
             {/* Botão Contextual (FIADO ou CADERNETA) do lado do botão + Cliente */}
+            {creditoAtivoLoja && (
             <button
               type="button"
               onClick={() => setFiltroApenasFiado(prev => !prev)}
@@ -1164,6 +1187,7 @@ export const ClientesFiado: React.FC = () => {
               <Filter className="w-4 h-4" />
               <span>{cadernetaAtivaLoja ? 'Caderneta' : 'Fiado'} ({cadernetaAtivaLoja ? totalClientesComDebitoCaderneta : totalClientesComFiado})</span>
             </button>
+            )}
           </div>
         </div>
       </div>
@@ -1188,10 +1212,15 @@ export const ClientesFiado: React.FC = () => {
                     </div>
                   </th>
                   <th className="py-3.5 px-4">Celular/WhatsApp</th>
-                  <th className="py-3.5 px-4 hidden md:table-cell">E-mail</th>
-                  <th className="py-3.5 px-4">
-                    {cadernetaAtivaLoja ? 'Valor Caderneta' : 'Valor Fiado'}
-                  </th>
+                  {cadernetaAtivaLoja && (
+                    <th className="py-3.5 px-4">Valor Caderneta</th>
+                  )}
+                  {fiadoAtivoLoja && (
+                    <>
+                      <th className="py-3.5 px-4">Valor Fiado</th>
+                      <th className="py-3.5 px-4">Valor Vencido</th>
+                    </>
+                  )}
                   <th className="py-3.5 px-4 text-right">Ações</th>
                 </tr>
               </thead>
@@ -1200,13 +1229,13 @@ export const ClientesFiado: React.FC = () => {
               <tbody className={`divide-y text-sm ${isDark ? 'divide-slate-800 bg-[#000000]' : 'divide-slate-200 bg-white'}`}>
                 {carregando ? (
                   <tr>
-                    <td colSpan={5} className={`py-16 text-center text-sm leading-relaxed font-bold ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                    <td colSpan={desktopColSpan} className={`py-16 text-center text-sm leading-relaxed font-bold ${isDark ? 'text-slate-300' : 'text-black'}`}>
                       Carregando clientes...
                     </td>
                   </tr>
                 ) : clientesFiltrados.length === 0 ? (
                   <tr>
-                    <td colSpan={5} className="py-16 text-center">
+                    <td colSpan={desktopColSpan} className="py-16 text-center">
                       <div className="flex flex-col items-center justify-center space-y-2">
                         <Users className={`w-8 h-8 opacity-40 ${isDark ? 'text-slate-400' : 'text-black'}`} />
                         <p className={`text-sm leading-relaxed font-bold ${isDark ? 'text-slate-200' : 'text-black'}`}>Nenhum cliente cadastrado.</p>
@@ -1225,7 +1254,10 @@ export const ClientesFiado: React.FC = () => {
                   </tr>
                 ) : (
                   clientesFiltrados.map((cliente) => {
-                    const emDebito = Number(cliente.saldo_devedor_fiado || 0) > 0;
+                    const saldoFiadoCli = Number(cliente.saldo_devedor_fiado || 0);
+                    const emDebito = saldoFiadoCli > 0;
+                    const vencidoFiadoCli = Math.min(saldoFiadoCli, vencidosPorCliente[cliente.id] || 0);
+                    const aVencerFiadoCli = Math.max(0, saldoFiadoCli - vencidoFiadoCli);
                     const emDebitoCaderneta = Number(cliente.saldo_devedor_caderneta || 0) > 0;
                     const phoneWhatsapp =
                       cliente.whatsapp ||
@@ -1252,7 +1284,7 @@ export const ClientesFiado: React.FC = () => {
                                 onClick={() => {
                                   if (cadernetaAtivaLoja && (emDebitoCaderneta || cliente.permite_caderneta)) {
                                     setClienteExtratoCaderneta(cliente);
-                                  } else if (!cadernetaAtivaLoja && emDebito) {
+                                  } else if (fiadoAtivoLoja && emDebito) {
                                     setClienteHistoricoFiado(cliente);
                                   } else if (window.innerWidth < 1024) {
                                     setClientePerfilMobile(cliente);
@@ -1262,7 +1294,7 @@ export const ClientesFiado: React.FC = () => {
                                   }
                                 }}
                                 className={`font-black block truncate text-xs sm:text-sm cursor-pointer transition ${isDark ? 'text-white group-hover:text-emerald-400' : 'text-black group-hover:text-emerald-700'}`}
-                                title={cadernetaAtivaLoja ? "Clique para abrir extrato da caderneta ou perfil" : emDebito ? "Clique para ver histórico de compras fiado e receber" : "Clique para ver perfil do cliente"}
+                                title={cadernetaAtivaLoja ? "Clique para abrir extrato da caderneta ou perfil" : fiadoAtivoLoja && emDebito ? "Clique para ver histórico de compras fiado e receber" : "Clique para ver perfil do cliente"}
                               >
                                 {cliente.nome}
                               </span>
@@ -1278,7 +1310,7 @@ export const ClientesFiado: React.FC = () => {
                                   emDebitoCaderneta &&
                                   Boolean(cliente.permite_caderneta) &&
                                   cadernetaVenceNaData(cliente, loja, dataOp);
-                                const infoFiadoHoje = !cadernetaAtivaLoja ? fiadoVenceHojePorCliente[cliente.id] : undefined;
+                                const infoFiadoHoje = fiadoAtivoLoja ? fiadoVenceHojePorCliente[cliente.id] : undefined;
                                 const venceHoje = venceCadHoje || Boolean(infoFiadoHoje);
                                 if (!venceHoje) return null;
 
@@ -1335,15 +1367,10 @@ export const ClientesFiado: React.FC = () => {
                           )}
                         </td>
 
-                        {/* Coluna 3: E-mail */}
-                        <td className={`py-3 px-4 hidden md:table-cell truncate max-w-[200px] font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                          {cliente.email && !cliente.email.endsWith('@hubi.app') ? cliente.email : '-'}
-                        </td>
-
-                        {/* Coluna 4 Única Contextual: VALOR CADERNETA ou VALOR FIADO */}
-                        <td className="py-3 px-4 font-bold">
-                          {cadernetaAtivaLoja ? (
-                            emDebitoCaderneta ? (
+                        {/* Colunas Contextuais: VALOR CADERNETA ou VALOR FIADO + VALOR VENCIDO */}
+                        {cadernetaAtivaLoja && (
+                          <td className="py-3 px-4 font-bold">
+                            {emDebitoCaderneta ? (
                               <button
                                 type="button"
                                 onClick={() => setClienteExtratoCaderneta(cliente)}
@@ -1365,24 +1392,51 @@ export const ClientesFiado: React.FC = () => {
                               >
                                 R$ 0,00
                               </button>
-                            )
-                          ) : emDebito ? (
-                            <button
-                              type="button"
-                              onClick={() => setClienteHistoricoFiado(cliente)}
-                              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl transition cursor-pointer text-xs font-black font-mono shadow-xs active:scale-95 ${
-                                isDark
-                                  ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-amber-400'
-                                  : 'bg-white hover:bg-slate-50 border-2 border-slate-300 text-amber-700'
-                              }`}
-                              title="Clique para abrir histórico de fiado e receber"
-                            >
-                              <span>{formatarMoeda(cliente.saldo_devedor_fiado)}</span>
-                            </button>
-                          ) : (
-                            <span className={`font-mono font-bold ${isDark ? 'text-slate-400' : 'text-black'}`}>R$ 0,00</span>
-                          )}
-                        </td>
+                            )}
+                          </td>
+                        )}
+
+                        {fiadoAtivoLoja && (
+                          <>
+                            <td className="py-3 px-4 font-bold">
+                              {aVencerFiadoCli > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setClienteHistoricoFiado(cliente)}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl transition cursor-pointer text-xs font-black font-mono shadow-xs active:scale-95 ${
+                                    isDark
+                                      ? 'bg-[#000000] hover:bg-slate-900 border border-slate-700 text-amber-400'
+                                      : 'bg-white hover:bg-slate-50 border-2 border-slate-300 text-amber-700'
+                                  }`}
+                                  title="Clique para abrir histórico de fiado a vencer e receber"
+                                >
+                                  <span>{formatarMoeda(aVencerFiadoCli)}</span>
+                                </button>
+                              ) : (
+                                <span className={`font-mono font-bold ${isDark ? 'text-slate-400' : 'text-black'}`}>R$ 0,00</span>
+                              )}
+                            </td>
+
+                            <td className="py-3 px-4 font-bold">
+                              {vencidoFiadoCli > 0 ? (
+                                <button
+                                  type="button"
+                                  onClick={() => setClienteHistoricoFiado(cliente)}
+                                  className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-xl transition cursor-pointer text-xs font-black font-mono shadow-xs active:scale-95 ${
+                                    isDark
+                                      ? 'bg-[#000000] hover:bg-slate-900 border border-rose-500/40 text-rose-400'
+                                      : 'bg-rose-50 hover:bg-rose-100 border-2 border-rose-300 text-rose-700'
+                                  }`}
+                                  title="Clique para abrir histórico de fiado vencido e receber"
+                                >
+                                  <span>{formatarMoeda(vencidoFiadoCli)}</span>
+                                </button>
+                              ) : (
+                                <span className={`font-mono font-bold ${isDark ? 'text-slate-400' : 'text-black'}`}>R$ 0,00</span>
+                              )}
+                            </td>
+                          </>
+                        )}
 
                         {/* Coluna 5: Ações (Ver Caderneta/Fiado / Ver Endereço / Alterar / Excluir) */}
                         <td className="py-3 px-4 text-right">
@@ -1400,7 +1454,7 @@ export const ClientesFiado: React.FC = () => {
                             )}
 
                             {/* Botão Ver Fiado se a modalidade for Fiado e houver débito */}
-                            {!cadernetaAtivaLoja && emDebito && (
+                            {fiadoAtivoLoja && emDebito && (
                               <button
                                 type="button"
                                 onClick={() => setClienteHistoricoFiado(cliente)}
@@ -1502,7 +1556,7 @@ export const ClientesFiado: React.FC = () => {
                 </div>
               )}
 
-              {clienteDetalhes.email && (
+              {clienteDetalhes.email && !clienteDetalhes.email.endsWith('@hubi.app') && (
                 <div className="flex items-center gap-2 font-medium">
                   <Mail className={`w-4 h-4 ${isDark ? 'text-slate-400' : 'text-black'}`} />
                   <span>{clienteDetalhes.email}</span>
@@ -1553,6 +1607,86 @@ export const ClientesFiado: React.FC = () => {
                 </div>
               )}
             </div>
+
+            {fiadoAtivoLoja && (() => {
+              const saldoDet = Number(clienteDetalhes.saldo_devedor_fiado || 0);
+              const vencidoDet = Math.min(saldoDet, vencidosPorCliente[clienteDetalhes.id] || 0);
+              const aVencerDet = Math.max(0, saldoDet - vencidoDet);
+
+              return (
+                <div className="grid grid-cols-2 gap-2.5">
+                  {/* Card Valor Fiado */}
+                  <button
+                    type="button"
+                    disabled={aVencerDet === 0}
+                    onClick={() => {
+                      if (aVencerDet > 0) {
+                        const c = clienteDetalhes;
+                        setClienteDetalhes(null);
+                        setClienteHistoricoFiado(c);
+                      }
+                    }}
+                    className={`p-3 rounded-2xl border transition text-left shadow-xs ${
+                      aVencerDet > 0
+                        ? isDark
+                          ? 'bg-[#000000] border-amber-500/40 hover:bg-slate-900 active:scale-[0.98] cursor-pointer'
+                          : 'bg-white border-2 border-amber-300 hover:bg-amber-50 active:scale-[0.98] cursor-pointer'
+                        : isDark
+                          ? 'bg-[#000000] border-slate-700 opacity-60 cursor-default'
+                          : 'bg-white border-2 border-slate-300 opacity-60 cursor-default'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[10px] font-black uppercase tracking-wider text-amber-500">
+                        Valor Fiado
+                      </span>
+                      <Receipt className="w-3.5 h-3.5 text-amber-500" />
+                    </div>
+                    <div className="text-base font-black truncate text-amber-500 font-mono">
+                      R$ {aVencerDet.toFixed(2)}
+                    </div>
+                    <span className="text-[9px] font-bold block mt-0.5 text-amber-500">
+                      {aVencerDet > 0 ? 'A vencer →' : 'Em dia'}
+                    </span>
+                  </button>
+
+                  {/* Card Valor Vencido */}
+                  <button
+                    type="button"
+                    disabled={vencidoDet === 0}
+                    onClick={() => {
+                      if (vencidoDet > 0) {
+                        const c = clienteDetalhes;
+                        setClienteDetalhes(null);
+                        setClienteHistoricoFiado(c);
+                      }
+                    }}
+                    className={`p-3 rounded-2xl border transition text-left shadow-xs ${
+                      vencidoDet > 0
+                        ? isDark
+                          ? 'bg-[#000000] border-rose-500/40 hover:bg-slate-900 active:scale-[0.98] cursor-pointer'
+                          : 'bg-white border-2 border-rose-300 hover:bg-rose-50 active:scale-[0.98] cursor-pointer'
+                        : isDark
+                          ? 'bg-[#000000] border-slate-700 opacity-60 cursor-default'
+                          : 'bg-white border-2 border-slate-300 opacity-60 cursor-default'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between mb-1">
+                      <span className="text-[10px] font-black uppercase tracking-wider truncate text-rose-500">
+                        Valor Vencido
+                      </span>
+                      <Clock className="w-3.5 h-3.5 text-rose-500" />
+                    </div>
+                    <div className="text-base font-black truncate text-rose-500 font-mono">
+                      R$ {vencidoDet.toFixed(2)}
+                    </div>
+                    <span className="text-[9px] font-bold block mt-0.5 text-rose-500">
+                      {vencidoDet > 0 ? 'Expirou vencimento →' : 'Tudo em dia'}
+                    </span>
+                  </button>
+                </div>
+              );
+            })()}
 
             <div className="flex gap-2 pt-2">
               <button

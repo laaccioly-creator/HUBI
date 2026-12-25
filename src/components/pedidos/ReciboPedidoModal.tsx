@@ -443,7 +443,7 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
           </button>
         </div>
 
-        <div className={`flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 flex justify-center items-start custom-scrollbar ${
+        <div className={`flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:[scrollbar-width:auto] md:[&::-webkit-scrollbar]:block p-4 sm:p-6 flex justify-center items-start md:custom-scrollbar ${
           isDark ? 'bg-[#000000]' : 'bg-slate-50'
         }`}>
           {/* Bobina de Papel Autêntica (Branca com Tipografia Nítida em Preto/Slate) */}
@@ -968,34 +968,34 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
         )}
 
         {/* BOTÕES DE AÇÃO NO RODAPÉ DO MODAL (EXATAMENTE 4 BOTÕES HORIZONTAIS COMPACTOS ALINHADOS) */}
-        <div className={`p-2.5 sm:p-3 border-t flex flex-row items-center justify-between gap-1.5 sm:gap-2 shrink-0 ${
+        <div className={`p-2 sm:p-3 border-t grid grid-cols-[1fr_1.22fr_0.75fr_1.15fr] gap-1 sm:flex sm:flex-row sm:items-center sm:justify-between sm:gap-2 shrink-0 ${
           isDark ? 'border-slate-800 bg-[#08131A]' : 'border-slate-100 bg-white'
         }`}>
           <button
             type="button"
             onClick={() => onImprimir ? onImprimir(pedidoComAgendamentos || pedido) : PrintService.printReceipt(pedidoComAgendamentos || pedido, loja, '80mm')}
-            className={`hubi-btn-neutral flex-1 font-bold px-2 py-2.5 rounded-xl border transition text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap shadow-xs ${
+            className={`hubi-btn-neutral min-w-0 sm:flex-1 font-bold px-1 sm:px-2 py-2 sm:py-2.5 rounded-xl border transition text-[10px] sm:text-xs flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap shadow-xs ${
               isDark
                 ? 'border-slate-700 bg-[#000000] hover:bg-slate-900 text-white'
                 : 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-black font-semibold'
             }`}
             title="Imprimir Cupom Térmico 58mm/80mm"
           >
-            <Printer className="w-3.5 h-3.5 shrink-0" />
+            <Printer className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
             <span>Térmica</span>
           </button>
 
           <button
             type="button"
             onClick={() => PrintService.printReceipt(pedidoComAgendamentos || pedido, loja, 'a4')}
-            className={`hubi-btn-neutral flex-1 font-bold px-2 py-2.5 rounded-xl border transition text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap shadow-xs ${
+            className={`hubi-btn-neutral min-w-0 sm:flex-1 font-bold px-1 sm:px-2 py-2 sm:py-2.5 rounded-xl border transition text-[10px] sm:text-xs flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap shadow-xs ${
               isDark
                 ? 'border-slate-700 bg-[#000000] hover:bg-slate-900 text-white'
                 : 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-black font-semibold'
             }`}
             title="Imprimir Folha A4"
           >
-            <Printer className="w-3.5 h-3.5 shrink-0" />
+            <Printer className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
             <span>Imprimir A4</span>
           </button>
 
@@ -1009,14 +1009,14 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
                 PrintService.printReceipt(pedidoEfetivo, loja, 'a4');
               }
             }}
-            className={`hubi-btn-neutral flex-1 font-bold px-2 py-2.5 rounded-xl border transition text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap shadow-xs ${
+            className={`hubi-btn-neutral min-w-0 sm:flex-1 font-bold px-1 sm:px-2 py-2 sm:py-2.5 rounded-xl border transition text-[10px] sm:text-xs flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap shadow-xs ${
               isDark
                 ? 'border-slate-700 bg-[#000000] hover:bg-slate-900 text-white'
                 : 'border-slate-300 bg-slate-100 hover:bg-slate-200 text-black font-semibold'
             }`}
             title="Baixar Recibo em PDF"
           >
-            <Download className="w-3.5 h-3.5 shrink-0" />
+            <Download className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
             <span>PDF</span>
           </button>
 
@@ -1034,10 +1034,10 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
                 PrintService.openWhatsApp(tel, msg);
               }
             }}
-            className="hubi-btn-cta flex-1 font-bold px-2 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition text-xs flex items-center justify-center gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap shadow-xs"
+            className="hubi-btn-cta min-w-0 sm:flex-1 font-bold px-1 sm:px-2 py-2 sm:py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white transition text-[10px] sm:text-xs flex items-center justify-center gap-1 sm:gap-1.5 cursor-pointer active:scale-95 whitespace-nowrap shadow-xs"
             title="Compartilhar no WhatsApp"
           >
-            <Share2 className="w-3.5 h-3.5 shrink-0" />
+            <Share2 className="w-3 h-3 sm:w-3.5 sm:h-3.5 shrink-0" />
             <span>WhatsApp</span>
           </button>
         </div>

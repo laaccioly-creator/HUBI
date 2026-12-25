@@ -462,7 +462,7 @@ export const montarChaveCacheRadar = (
       .trim()
       .replace(/\s+/g, ' ');
   const tipo = contexto?.tipoItem === 'servico' ? 'servico' : 'produto';
-  return `hubi_radar_precos_cache_v8_${tipo}_${normalizar(termo)}`;
+  return `hubi_radar_precos_cache_v9_${tipo}_${normalizar(termo)}`;
 };
 
 const sanitizarDadosRadarCache = (

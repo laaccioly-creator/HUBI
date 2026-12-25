@@ -148,6 +148,7 @@ const STOPWORDS_CONTEXTO_BUSCA = new Set([
 
 export const sanitizarQuerySerperFree = (query: string, maxChars = 90): string => {
   let limpa = String(query || '')
+    .replace(/\s*&\s*/g, ' e ')
     .replace(/\b(?:site|inurl|allinurl|intitle|allintitle|filetype|ext|related|cache|define|intext|allintext)\s*:\s*\S+/gi, ' ')
     .replace(/(?:^|\s)-\S+/g, ' ')
     .replace(/["'“”‘’()[\]{}|:*~^?!/\\<>+,;]+/g, ' ')
@@ -1413,7 +1414,7 @@ export const revalidarItensCacheUnitario = (
 const cacheShoppingSerpMemoria = new Map<string, { timestamp: number; itens: ItemShoppingSerpApi[] }>();
 
 export const obterCacheShoppingSerp = (termo: string): ItemShoppingSerpApi[] | null => {
-  const chave = `hubi_serp_shopping_cache_v23_${termo.toLowerCase().trim()}`;
+  const chave = `hubi_serp_shopping_cache_v24_${termo.toLowerCase().trim()}`;
   const TTL_MS = 1000 * 60 * 60 * 6; // 6 horas
   const emMemoria = cacheShoppingSerpMemoria.get(chave);
   if (emMemoria && Date.now() - emMemoria.timestamp < TTL_MS) {
@@ -1438,7 +1439,7 @@ export const obterCacheShoppingSerp = (termo: string): ItemShoppingSerpApi[] | n
 
 export const salvarCacheShoppingSerp = (termo: string, itens: ItemShoppingSerpApi[]) => {
   if (!itens || itens.length === 0) return;
-  const chave = `hubi_serp_shopping_cache_v23_${termo.toLowerCase().trim()}`;
+  const chave = `hubi_serp_shopping_cache_v24_${termo.toLowerCase().trim()}`;
   const item = { timestamp: Date.now(), itens };
   cacheShoppingSerpMemoria.set(chave, item);
   const serializado = JSON.stringify(item);
@@ -1677,7 +1678,16 @@ export const ofertaCorrespondeAoModeloPesquisado = (
   const combinadoNormalizadoSlug = combinado.replace(/[-_/]/g, ' ');
   for (const mod of modificadoresVersao) {
     const regexMod = new RegExp(`\\b${mod}\\b`, 'i');
-    const alvoTeste = mod === 'se' ? tituloLower : combinadoNormalizadoSlug;
+    // 'se' só é tratado como sufixo de edição eletrônica (ex: "iPhone SE", "K2 SE", "Watch SE"),
+    // jamais bloqueando linhas cosméticas em português (ex: "Haskell Se Curve", "Cuide-se Bem").
+    if (mod === 'se') {
+      const regexSeEdicao = /\b(?:iphone|watch|ipad|pixel|creality|ender|k[123]|galaxy|mi|redmi|moto|xbox|nintendo|\d+[a-z]*)\s+se\b/i;
+      if (!regexMod.test(qLower) && regexSeEdicao.test(tituloLower)) {
+        return false;
+      }
+      continue;
+    }
+    const alvoTeste = combinadoNormalizadoSlug;
     if (!regexMod.test(qLower) && regexMod.test(alvoTeste)) {
       return false;
     }

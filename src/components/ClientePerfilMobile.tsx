@@ -1325,6 +1325,7 @@ export const ClientePerfilMobile: React.FC<ClientePerfilMobileProps> = ({
             </div>
 
             {/* Blocos de Valor Fiado e Valor Vencido */}
+            {fiadoAtivoLoja && (
             <div className="pt-2">
               <div className="grid grid-cols-2 gap-2.5">
                 {/* Bloco Valor Fiado */}
@@ -1396,6 +1397,7 @@ export const ClientePerfilMobile: React.FC<ClientePerfilMobileProps> = ({
                 </button>
               </div>
             </div>
+            )}
 
           </div>
         )}

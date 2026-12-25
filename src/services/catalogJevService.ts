@@ -363,10 +363,22 @@ export function calcularScoreEstritoModeloJev(
   // Normaliza hífens/barras para detectar sufixos mesmo em slugs de URL (ex: /creality-k2-se/)
   const candidatoComEspacos = candidatoLower.replace(/[-_/]/g, ' ');
 
-  // 1. Bloqueio rigoroso (score = 0) para variantes divergentes ausentes no nome digitado (checa 'se' só no título)
+  // 1. Bloqueio rigoroso (score = 0) para variantes divergentes ausentes no nome digitado
+  // 'se' só bloqueia edição eletrônica (ex: "iPhone SE", "K2 SE"), nunca linhas em português ("Haskell Se Curve").
   for (const variacao of SUFIXOS_VARIACAO_DIVERGENTE) {
     const regexVar = new RegExp(`\\b${variacao}\\b`, 'i');
-    const alvoTeste = variacao === 'se' ? candidatoLower : candidatoComEspacos;
+    if (variacao === 'se') {
+      const regexSeEdicao = /\b(?:iphone|watch|ipad|pixel|creality|ender|k[123]|galaxy|mi|redmi|moto|xbox|nintendo|\d+[a-z]*)\s+se\b/i;
+      if (!regexVar.test(originalLower) && regexSeEdicao.test(candidatoLower)) {
+        return {
+          score: 0,
+          penalizado: true,
+          motivo: 'variante divergente "SE"'
+        };
+      }
+      continue;
+    }
+    const alvoTeste = candidatoComEspacos;
     if (!regexVar.test(originalLower) && regexVar.test(alvoTeste)) {
       return {
         score: 0,
@@ -441,9 +453,11 @@ export function calcularScoreEstritoModeloJev(
   const termoLimpoParaMatching = extrairTermoPrincipalProduto(originalLower) || originalLower;
   const partNumbersExtraidos = extrairPartNumbersProduto(originalLower).map(p => p.toLowerCase());
   const stopwords = new Set([
-    'de', 'do', 'da', 'dos', 'das', 'para', 'com', 'sem', 'em', 'no', 'na', 'um', 'uma', 'o', 'a', 'os', 'as', 'e', 'ou'
+    'de', 'do', 'da', 'dos', 'das', 'para', 'com', 'sem', 'em', 'no', 'na', 'um', 'uma', 'o', 'a', 'os', 'as', 'e', 'ou',
+    'pote', 'frasco', 'bisnaga', 'tubo', 'caixa', 'embalagem', 'un', 'unidade'
   ]);
   const tokensOriginais = termoLimpoParaMatching
+    .replace(/\s*&\s*/g, ' e ')
     .replace(/[""''"`,;()[\]{}]/g, ' ')
     .split(/\s+/)
     .filter(t => t.length >= 2 && !stopwords.has(t));
@@ -1555,7 +1569,7 @@ export const catalogJevService = {
       candidatasJev.forEach((item) => {
         questions[`o_${item.idx}`] = {
           type: 'noul',
-          instructions: `Anúncio: "${item.oferta.titulo}" (R$ ${item.oferta.preco.toFixed(2)} em ${item.oferta.loja}). O anúncio vende APENAS 1 (UMA) unidade avulsa do produto "${nomeOriginalUsuario}" (NÃO é pack, fardo, caixa, engradado, kit, combo ou múltiplas latas/garrafas)? APROVAR (score alto) somente se for 1 unidade avulsa com marca + linha + tipo compatíveis mesmo com título truncado "...". REPROVAR IMEDIATAMENTE se for pack, fardo, caixa, kit, combo, c/ 2+, 2+/3/4/6/12/15/18/24 un/latas/garrafas, Leve 2+, acessório ou se o preço indicar claramente um fardo/pack em vez de 1 unidade.`
+          instructions: `Anúncio: "${item.oferta.titulo}" (R$ ${item.oferta.preco.toFixed(2)} em ${item.oferta.loja}). Trata-se de 1 (UMA) unidade avulsa do mesmo produto "${nomeOriginalUsuario}" (mesma marca/linha e mesma volumetria, se houver)? APROVAR (score alto) mesmo se a ordem das palavras mudar, trocar "&" por "e", incluir o nome da sublinha (ex.: "Se Curve"), ou omitir termos genéricos como "Pote", "Frasco", "Bisnaga", "Tubo", "Caixa" ou "Finalizador" (ou título truncado "..."). REPROVAR apenas se for kit/combo/fardo/caixa com múltiplas unidades (2+/3/6/12/15/18/24 un/latas/garrafas), acessório ou volumetria claramente diferente (ex.: 300ml vs 500g).`
         };
       });
 
@@ -1565,7 +1579,7 @@ export const catalogJevService = {
           {
             produto_pesquisado: nomeOriginalUsuario,
             nicho: segmentoLoja || 'Varejo Geral',
-            diretriz: 'Aprovar EXCLUSIVAMENTE anúncios de 1 unidade avulsa real do produto. Reprovar rigorosamente packs, fardos, caixas, engradados, kits, combos, múltiplos frascos/latas/garrafas (6/12/15/18/24 un), acessórios e preços incompatíveis com 1 unidade.'
+            diretriz: 'Aprovar anúncios de 1 unidade avulsa da mesma marca/linha e mesma volumetria (500g = 500gr), tolerando variações de ordem de palavras, "&" vs "e", nome da sublinha e omissão de termos de embalagem (Pote/Frasco/Bisnaga/Tubo/Caixa) ou tipo genérico. Reprovar kits, fardos, combos, múltiplas unidades e volumetrias divergentes.'
           },
           questions,
           'jev-latest',
