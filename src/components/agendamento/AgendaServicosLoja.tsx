@@ -68,6 +68,7 @@ import { ModalMiniCurriculoProfissional } from './ModalMiniCurriculoProfissional
 import { ModalBloqueioERemanejamentoAgenda } from './ModalBloqueioERemanejamentoAgenda';
 import { ModalResolverEquipeGerencia } from './ModalResolverEquipeGerencia';
 import { ModalGerenciarAgendaCombo } from './ModalGerenciarAgendaCombo';
+import { ModalDetalheAgendamentoMobile } from './ModalDetalheAgendamentoMobile';
 import { ReciboPedidoModal } from '../pedidos/ReciboPedidoModal';
 import { obterDataLocalYYYYMMDD } from '../../utils/dateTime';
 import type {
@@ -181,6 +182,15 @@ export const AgendaServicosLoja: React.FC = () => {
   const [agendamentoEnderecoModal, setAgendamentoEnderecoModal] = useState<AgendamentoServico | null>(null);
   const [agendamentoProdutosModal, setAgendamentoProdutosModal] = useState<AgendamentoServico | null>(null);
   const [pedidoParaRecibo, setPedidoParaRecibo] = useState<Pedido | null>(null);
+  const [modalFiltrosMobileAberto, setModalFiltrosMobileAberto] = useState<boolean>(false);
+  const [agendamentoDetalheMobile, setAgendamentoDetalheMobile] = useState<AgendamentoServico | null>(null);
+
+  useRegisterOverlay(
+    modalFiltrosMobileAberto,
+    () => setModalFiltrosMobileAberto(false),
+    'modal-filtros-mobile-agenda',
+    'modal'
+  );
 
   useRegisterOverlay(
     Boolean(agendamentoProdutosModal),
@@ -990,8 +1000,227 @@ export const AgendaServicosLoja: React.FC = () => {
 
   return (
     <div className={`flex flex-col h-full w-full overflow-hidden font-sans ${isDark ? 'bg-[#0B0F17] text-white' : 'bg-slate-50 text-slate-900'}`}>
-      {/* BLOCO SUPERIOR: CABEÇALHO + KPIs + BARRA UNIFICADA DE BUSCA/FILTROS */}
-      <div className={`p-4 md:p-6 border-b space-y-4 shrink-0 ${
+      {/* BLOCO SUPERIOR MOBILE COMPACTO (UMA LINHA DE AÇÕES + FAIXA HORIZONTAL DE TOTAIS) */}
+      <div
+        className={`md:hidden shrink-0 border-b px-3 py-2.5 space-y-2 ${
+          isDark ? 'border-slate-800/80 bg-[#05080f]' : 'border-slate-200 bg-white'
+        }`}
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <button
+              type="button"
+              onClick={() => navigate(-1)}
+              className={`p-2 rounded-xl border transition cursor-pointer shrink-0 ${
+                isDark
+                  ? 'bg-[#0B0F17] border-slate-800 text-white'
+                  : 'bg-slate-50 border-slate-200 text-slate-900'
+              }`}
+              aria-label="Voltar"
+            >
+              <ArrowLeft className="w-4 h-4" />
+            </button>
+            <div className="flex items-center gap-1.5 min-w-0">
+              <h1 className="text-base font-black truncate">Agenda</h1>
+              <span
+                className={`text-[11px] font-bold px-2 py-0.5 rounded-full border shrink-0 ${
+                  isDark
+                    ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/30'
+                    : 'bg-emerald-100 text-emerald-800 border-emerald-300'
+                }`}
+              >
+                {metricas.total}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-1.5 shrink-0">
+            {/* Filtro (abre bottom sheet) */}
+            <button
+              type="button"
+              onClick={() => setModalFiltrosMobileAberto(true)}
+              className={`relative h-9 w-9 rounded-xl border inline-flex items-center justify-center transition cursor-pointer ${
+                modoPeriodo !== 'hoje_para_frente' || statusFiltro !== 'todos' || profissionalFiltro !== 'todos' || Boolean(buscaTexto.trim()) || somenteEscalonamentos
+                  ? isDark
+                    ? 'bg-emerald-500/20 border-emerald-500/50 text-emerald-300'
+                    : 'bg-emerald-100 border-emerald-400 text-black'
+                  : isDark
+                  ? 'bg-[#0B0F17] border-slate-800 text-slate-200'
+                  : 'bg-white border-slate-200 text-slate-700'
+              }`}
+              aria-label="Filtros da agenda"
+              title="Filtros"
+            >
+              <Filter className="w-4 h-4" />
+            </button>
+
+            {/* Lembretes */}
+            <button
+              type="button"
+              onClick={() => setModalLembretesAberto(true)}
+              className={`relative h-9 w-9 rounded-xl border inline-flex items-center justify-center transition cursor-pointer ${
+                isDark
+                  ? 'bg-[#0B0F17] border-slate-800 text-slate-200'
+                  : 'bg-white border-slate-200 text-slate-700'
+              }`}
+              aria-label="Lembretes pendentes"
+              title="Lembretes"
+            >
+              <Bell className="w-4 h-4" />
+              {totalLembretesPendentes > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-amber-500 text-[9px] font-black text-black flex items-center justify-center">
+                  {totalLembretesPendentes}
+                </span>
+              )}
+            </button>
+
+            {/* Férias / Ausência */}
+            {podeGerenciarAgendaEquipe && (
+              <button
+                type="button"
+                onClick={() => setModalBloqueiosAberto(true)}
+                className={`h-9 w-9 rounded-xl border inline-flex items-center justify-center transition cursor-pointer ${
+                  isDark
+                    ? 'bg-[#0B0F17] border-slate-800 text-amber-300'
+                    : 'bg-white border-slate-200 text-slate-800'
+                }`}
+                aria-label="Férias e ausência"
+                title="Férias / Ausência"
+              >
+                <CalendarOff className="w-4 h-4" />
+              </button>
+            )}
+
+            {/* + Novo */}
+            <button
+              type="button"
+              onClick={() => setModalNovoAberto(true)}
+              className={`h-9 px-3 rounded-xl font-bold text-xs inline-flex items-center gap-1 transition cursor-pointer border ${
+                isDark
+                  ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 border-emerald-400'
+                  : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
+              }`}
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Novo</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Faixa compacta de totais em uma única linha horizontal */}
+        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
+          <button
+            type="button"
+            onClick={() => {
+              setSomenteEscalonamentos(false);
+              setStatusFiltro('todos');
+            }}
+            className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-center min-w-[60px] cursor-pointer ${
+              statusFiltro === 'todos' && !somenteEscalonamentos
+                ? isDark
+                  ? 'bg-slate-800 border-slate-600 text-white'
+                  : 'bg-slate-900 border-slate-900 text-white'
+                : isDark
+                ? 'bg-[#0B0F17] border-slate-800 text-slate-300'
+                : 'bg-slate-50 border-slate-200 text-slate-700'
+            }`}
+          >
+            <span className="text-[9px] font-bold uppercase block leading-none opacity-80">Total</span>
+            <span className="text-sm font-black leading-tight block mt-0.5">{metricas.total}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSomenteEscalonamentos(false);
+              setStatusFiltro((prev) => (prev === 'confirmado' ? 'todos' : 'confirmado'));
+            }}
+            className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-center min-w-[74px] cursor-pointer ${
+              statusFiltro === 'confirmado'
+                ? isDark
+                  ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
+                  : 'bg-emerald-100 border-emerald-500 text-emerald-900'
+                : isDark
+                ? 'bg-[#0B0F17] border-slate-800 text-emerald-400'
+                : 'bg-slate-50 border-slate-200 text-emerald-700'
+            }`}
+          >
+            <span className="text-[9px] font-bold uppercase block leading-none opacity-80">Confirm.</span>
+            <span className="text-sm font-black leading-tight block mt-0.5">{metricas.confirmados}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSomenteEscalonamentos(false);
+              setStatusFiltro((prev) => (prev === 'agendado' ? 'todos' : 'agendado'));
+            }}
+            className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-center min-w-[82px] cursor-pointer ${
+              statusFiltro === 'agendado'
+                ? isDark
+                  ? 'bg-amber-500/20 border-amber-400 text-amber-300'
+                  : 'bg-amber-100 border-amber-500 text-amber-900'
+                : isDark
+                ? 'bg-[#0B0F17] border-slate-800 text-amber-400'
+                : 'bg-slate-50 border-slate-200 text-amber-700'
+            }`}
+          >
+            <span className="text-[9px] font-bold uppercase block leading-none opacity-80">Aguard. Conf.</span>
+            <span className="text-sm font-black leading-tight block mt-0.5">{metricas.agendados}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              if (metricas.pendentes > 0) {
+                if (metricas.atrasados > 0) {
+                  setSomenteEscalonamentos(false);
+                  setStatusFiltro((prev) => (prev === 'atrasado' ? 'todos' : 'atrasado'));
+                } else {
+                  setSomenteEscalonamentos((prev) => !prev);
+                }
+              }
+            }}
+            className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-center min-w-[78px] cursor-pointer ${
+              somenteEscalonamentos || statusFiltro === 'atrasado'
+                ? isDark
+                  ? 'bg-amber-500/20 border-amber-400 text-amber-200'
+                  : 'bg-amber-100 border-amber-500 text-amber-950'
+                : isDark
+                ? 'bg-[#0B0F17] border-slate-800 text-amber-300'
+                : 'bg-slate-50 border-slate-200 text-amber-800'
+            }`}
+          >
+            <span className="text-[9px] font-bold uppercase block leading-none opacity-80">
+              Pendentes{metricas.atrasados > 0 ? ` (${metricas.atrasados} atr.)` : ''}
+            </span>
+            <span className="text-sm font-black leading-tight block mt-0.5">{metricas.pendentes}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setSomenteEscalonamentos(false);
+              setStatusFiltro((prev) => (prev === 'concluido' ? 'todos' : 'concluido'));
+            }}
+            className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-center min-w-[74px] cursor-pointer ${
+              statusFiltro === 'concluido'
+                ? isDark
+                  ? 'bg-blue-500/20 border-blue-400 text-blue-300'
+                  : 'bg-blue-100 border-blue-500 text-blue-900'
+                : isDark
+                ? 'bg-[#0B0F17] border-slate-800 text-blue-400'
+                : 'bg-slate-50 border-slate-200 text-blue-700'
+            }`}
+          >
+            <span className="text-[9px] font-bold uppercase block leading-none opacity-80">Concluídos</span>
+            <span className="text-sm font-black leading-tight block mt-0.5">{metricas.concluidos}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* BLOCO SUPERIOR DESKTOP (INTACTO): CABEÇALHO + KPIs + BARRA UNIFICADA DE BUSCA/FILTROS */}
+      <div className={`hidden md:block p-4 md:p-6 border-b space-y-4 shrink-0 ${
         isDark ? 'border-slate-800/80 bg-[#0B0F17]' : 'border-slate-200/80 bg-slate-50'
       }`}>
         {/* 1. CABEÇALHO SUPERIOR & AÇÕES */}
@@ -1692,7 +1921,7 @@ export const AgendaServicosLoja: React.FC = () => {
                 return (
                   <div
                     key={item.id}
-                    className={`grid grid-cols-1 md:grid-cols-[105px_minmax(200px,1.5fr)_minmax(140px,1fr)_minmax(115px,0.8fr)_minmax(125px,0.85fr)_minmax(265px,1.35fr)] gap-3 md:gap-4 items-start px-5 py-4 transition-colors ${
+                    className={`md:grid md:grid-cols-[105px_minmax(200px,1.5fr)_minmax(140px,1fr)_minmax(115px,0.8fr)_minmax(125px,0.85fr)_minmax(265px,1.35fr)] gap-3 md:gap-4 items-start px-3 py-3 md:px-5 md:py-4 transition-colors ${
                       atrasado
                         ? isDark
                           ? 'bg-amber-950/15 hover:bg-amber-950/25 border-l-4 border-l-amber-500'
@@ -1706,6 +1935,226 @@ export const AgendaServicosLoja: React.FC = () => {
                         : 'bg-white hover:bg-slate-50/70'
                     }`}
                   >
+                    {/* CARD COMPACTO MOBILE (tocar no corpo abre tela de detalhe com abas) */}
+                    <div className="md:hidden space-y-2.5">
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => setAgendamentoDetalheMobile(item)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            setAgendamentoDetalheMobile(item);
+                          }
+                        }}
+                        className="space-y-1 cursor-pointer active:opacity-80"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`text-xs font-extrabold whitespace-nowrap ${
+                            atrasado
+                              ? isDark ? 'text-amber-300' : 'text-amber-900'
+                              : isDark ? 'text-emerald-400' : 'text-emerald-700'
+                          }`}>
+                            {formatarDataPtBr(item.data_agendamento).slice(0, 5)} • {(item.hora_inicio || '').slice(0, 5)}–{(item.hora_fim || '').slice(0, 5)}
+                          </span>
+                          <div className="flex items-center gap-1 flex-wrap justify-end">
+                            {isExterno && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-50 text-amber-800 border border-amber-200">
+                                <Home className="w-2.5 h-2.5" />
+                                Domicílio
+                              </span>
+                            )}
+                            {atrasado && pedidoPago && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-800 border border-emerald-300">
+                                Pago
+                              </span>
+                            )}
+                            {atrasado && pedidoAguardandoPgto && (
+                              <span className="inline-flex items-center px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-amber-50 text-amber-900 border border-amber-300">
+                                Aguard. pgto
+                              </span>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="text-sm font-black leading-snug truncate">
+                          {item.produto?.nome || 'Serviço Agendado'}
+                        </div>
+
+                        <div className={`flex items-center justify-between gap-2 text-[11px] ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                          <span className="inline-flex items-center gap-1 truncate min-w-0">
+                            <User className="w-3 h-3 shrink-0" />
+                            <span className="truncate font-semibold">
+                              {ehEquipeCombo
+                                ? `Combo (${alocsCombo.length} etapas)`
+                                : item.profissional?.nome_completo || 'Não informado'}
+                            </span>
+                          </span>
+                          <span className={`font-bold truncate shrink-0 max-w-[45%] ${isDark ? 'text-slate-200' : 'text-slate-900'}`}>
+                            {item.cliente_nome}
+                          </span>
+                        </div>
+
+                        <div className="pt-0.5">
+                          {renderBadgeStatus(
+                            item.status_agendamento,
+                            item.requer_acao_gerencia,
+                            pagamentoPendenteNoPedido(item),
+                            atrasado,
+                            item.expira_em,
+                            item.catalogo_sessao_id,
+                            item.whatsapp_sessao_id
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Ações rápidas compactas e táteis */}
+                      {(() => {
+                        const finalizadoOuCancelado =
+                          item.status_agendamento === 'cancelado' ||
+                          item.status_agendamento === 'concluido' ||
+                          item.status_agendamento === 'nao_compareceu';
+                        const isComboOuEquipe = Boolean(
+                          ehEquipeCombo ||
+                            item.combo_multi_dias ||
+                            item.modo_atendimento === 'equipe' ||
+                            item.produto?.eh_combo
+                        );
+                        const podeRemarcarOuRefazerCombo =
+                          !finalizadoOuCancelado &&
+                          (isComboOuEquipe
+                            ? !precisaAcaoGerencia(item) && podeResolverEquipeGerencia
+                            : true);
+
+                        return (
+                          <div className={`flex items-center justify-between gap-1.5 pt-2 border-t ${isDark ? 'border-slate-800/80' : 'border-slate-100'}`}>
+                            <div className="flex items-center gap-1.5 flex-wrap">
+                              {(item.status_agendamento === 'agendado' || item.status_agendamento === 'confirmado') &&
+                                !precisaAcaoGerencia(item) && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      disabled={processandoAcaoId === item.id}
+                                      onClick={() => handleAlterarStatus(item.id, 'em_atendimento')}
+                                      className={`h-8 px-2.5 rounded-xl font-bold text-[11px] inline-flex items-center gap-1 border cursor-pointer disabled:opacity-50 ${
+                                        isDark
+                                          ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                                          : 'bg-emerald-300 text-black border-emerald-400'
+                                      }`}
+                                    >
+                                      <PlayCircle className="w-3.5 h-3.5" />
+                                      <span>Iniciar</span>
+                                    </button>
+                                    {atrasado && (
+                                      <button
+                                        type="button"
+                                        disabled={processandoAcaoId === item.id}
+                                        onClick={() => handleAlterarStatus(item.id, 'concluido')}
+                                        className={`h-8 px-2.5 rounded-xl font-bold text-[11px] inline-flex items-center gap-1 border cursor-pointer disabled:opacity-50 ${
+                                          isDark
+                                            ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                                            : 'bg-emerald-300 text-black border-emerald-400'
+                                        }`}
+                                      >
+                                        <CheckCheck className="w-3.5 h-3.5" />
+                                        <span>Concluir</span>
+                                      </button>
+                                    )}
+                                  </>
+                                )}
+                              {item.status_agendamento === 'em_atendimento' && (
+                                <button
+                                  type="button"
+                                  disabled={processandoAcaoId === item.id}
+                                  onClick={() => handleAlterarStatus(item.id, 'concluido')}
+                                  className={`h-8 px-2.5 rounded-xl font-bold text-[11px] inline-flex items-center gap-1 border cursor-pointer disabled:opacity-50 ${
+                                    isDark
+                                      ? 'bg-emerald-500 text-slate-950 border-emerald-400'
+                                      : 'bg-emerald-300 text-black border-emerald-400'
+                                  }`}
+                                >
+                                  <CheckCheck className="w-3.5 h-3.5" />
+                                  <span>Concluir</span>
+                                </button>
+                              )}
+                              {precisaAcaoGerencia(item) && !finalizadoOuCancelado && podeResolverEquipeGerencia && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    ehEquipeCombo
+                                      ? setAgendamentoParaGerenciarCombo(item)
+                                      : setAgendamentoParaResolverEquipe(item)
+                                  }
+                                  className="h-8 px-2.5 rounded-xl font-bold text-[11px] inline-flex items-center gap-1 bg-emerald-300 text-black border border-emerald-400 cursor-pointer"
+                                >
+                                  <Users className="w-3.5 h-3.5" />
+                                  <span>{ehEquipeCombo ? 'Organizar' : 'Definir'}</span>
+                                </button>
+                              )}
+                            </div>
+
+                            <div className="flex items-center gap-1 shrink-0">
+                              {item.pedido_id && (
+                                <button
+                                  type="button"
+                                  disabled={carregandoReciboId === item.id}
+                                  onClick={() => void handleAbrirReciboPedido(item)}
+                                  className={`w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer ${
+                                    isDark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-100'
+                                  }`}
+                                  aria-label="Cobrar ou ver recibo"
+                                >
+                                  <DollarSign className="w-4 h-4" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={enviandoWppId === item.id || item.status_agendamento === 'cancelado'}
+                                onClick={() =>
+                                  handleDispararWhatsApp(
+                                    item,
+                                    item.status_agendamento === 'agendado' ? 'confirmacao_criacao' : 'lembrete'
+                                  )
+                                }
+                                className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-emerald-600 dark:text-emerald-400 cursor-pointer disabled:opacity-40"
+                                aria-label="WhatsApp"
+                              >
+                                <MessageCircle className="w-4 h-4" />
+                              </button>
+                              {podeRemarcarOuRefazerCombo && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    isComboOuEquipe
+                                      ? setAgendamentoParaGerenciarCombo(item)
+                                      : setAgendamentoParaRemarcar(item)
+                                  }
+                                  className={`w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer ${
+                                    isDark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-600 hover:bg-slate-100'
+                                  }`}
+                                  aria-label="Remarcar"
+                                >
+                                  <CalendarClock className="w-4 h-4" />
+                                </button>
+                              )}
+                              {!finalizadoOuCancelado && (
+                                <button
+                                  type="button"
+                                  onClick={() => setAgendamentoParaCancelar(item)}
+                                  className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-rose-500 cursor-pointer"
+                                  aria-label="Cancelar ou não compareceu"
+                                >
+                                  <Ban className="w-4 h-4" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })()}
+                    </div>
+
+                    {/* CONTEÚDO DESKTOP (INTACTO) */}
+                    <div className="hidden md:contents">
                     {/* 1. HORÁRIO */}
                     <div>
                       <div
@@ -2176,6 +2625,7 @@ export const AgendaServicosLoja: React.FC = () => {
                         );
                       })()}
                     </div>
+                    </div>
                   </div>
                 );
               })}
@@ -2482,6 +2932,257 @@ export const AgendaServicosLoja: React.FC = () => {
           }}
         />
       )}
+
+      {/* 14. BOTTOM SHEET DE FILTROS MOBILE */}
+      {modalFiltrosMobileAberto && (
+        <div
+          className="fixed inset-0 z-[80] bg-black/60 backdrop-blur-xs flex items-end md:hidden"
+          onClick={() => setModalFiltrosMobileAberto(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className={`w-full rounded-t-3xl border-t p-4 space-y-3.5 max-h-[85vh] overflow-y-auto shadow-2xl ${
+              isDark ? 'bg-[#05080f] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-black uppercase tracking-wider">Filtros da Agenda</h3>
+              <button
+                type="button"
+                onClick={() => setModalFiltrosMobileAberto(false)}
+                className="p-1.5 rounded-xl text-slate-400 hover:text-white cursor-pointer"
+                aria-label="Fechar filtros"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            {/* Busca */}
+            <div className="relative">
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Buscar cliente, serviço ou telefone..."
+                value={buscaTexto}
+                onChange={(e) => setBuscaTexto(e.target.value)}
+                className={`w-full h-10 rounded-xl pl-9 pr-9 text-xs font-medium border ${
+                  isDark ? 'bg-[#0B0F17] border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                }`}
+              />
+              {buscaTexto && (
+                <button
+                  type="button"
+                  onClick={() => setBuscaTexto('')}
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 cursor-pointer"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+
+            {/* Período */}
+            <div className="space-y-1.5">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                Período
+              </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    { id: 'hoje_para_frente', label: 'Hoje para frente' },
+                    { id: 'hoje', label: 'Hoje' },
+                    { id: 'esta_semana', label: 'Esta semana' },
+                    { id: 'semana_passada', label: 'Semana passada' },
+                    { id: 'este_mes', label: 'Este mês' },
+                    { id: 'mes_passado', label: 'Mês passado' },
+                    { id: 'personalizado', label: 'Personalizado' }
+                  ] as Array<{ id: ModoPeriodoAgenda; label: string }>
+                ).map((op) => {
+                  const ativo = modoPeriodo === op.id;
+                  return (
+                    <button
+                      key={op.id}
+                      type="button"
+                      onClick={() => {
+                        setModoPeriodo(op.id);
+                        if (op.id === 'personalizado') {
+                          setRascunhoDataInicio(dataInicioPersonalizada);
+                          setRascunhoDataFim(dataFimPersonalizada);
+                        }
+                      }}
+                      className={`h-9 px-2.5 rounded-xl border text-xs font-bold cursor-pointer ${
+                        ativo
+                          ? isDark
+                            ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+                            : 'bg-emerald-300 text-black border-emerald-400'
+                          : isDark
+                          ? 'bg-[#0B0F17] text-slate-300 border-slate-800'
+                          : 'bg-slate-50 text-slate-700 border-slate-200'
+                      }`}
+                    >
+                      {op.label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {modoPeriodo === 'personalizado' && (
+                <div className="grid grid-cols-2 gap-2 pt-1.5">
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-0.5">Início</label>
+                    <input
+                      type="date"
+                      value={rascunhoDataInicio}
+                      onChange={(e) => setRascunhoDataInicio(e.target.value)}
+                      className={`w-full h-9 px-2 rounded-xl border text-xs ${
+                        isDark ? 'bg-[#0B0F17] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
+                      }`}
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[10px] font-bold text-slate-500 block mb-0.5">Fim</label>
+                    <input
+                      type="date"
+                      value={rascunhoDataFim}
+                      onChange={(e) => setRascunhoDataFim(e.target.value)}
+                      className={`w-full h-9 px-2 rounded-xl border text-xs ${
+                        isDark ? 'bg-[#0B0F17] border-slate-700 text-white' : 'bg-white border-slate-300 text-slate-900'
+                      }`}
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {/* Profissional */}
+            {!restritoAoProprioProfissional && (
+              <div className="space-y-1">
+                <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                  Profissional
+                </label>
+                <select
+                  value={profissionalFiltro}
+                  onChange={(e) => setProfissionalFiltro(e.target.value)}
+                  className={`w-full h-10 px-3 rounded-xl border text-xs font-medium ${
+                    isDark ? 'bg-[#0B0F17] border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                  }`}
+                >
+                  <option value="todos">Todos os Profissionais</option>
+                  {profissionais.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.nome_completo}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+
+            {/* Status */}
+            <div className="space-y-1">
+              <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
+                Status
+              </label>
+              <select
+                value={statusFiltro}
+                onChange={(e) => {
+                  setSomenteEscalonamentos(false);
+                  setStatusFiltro(e.target.value);
+                }}
+                className={`w-full h-10 px-3 rounded-xl border text-xs font-medium ${
+                  isDark ? 'bg-[#0B0F17] border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                }`}
+              >
+                <option value="todos">Todos os Status</option>
+                <option value="atrasado">Atrasados / Não realizados</option>
+                <option value="aguardando_alocacao_gerencia">Pendentes</option>
+                <option value="agendado">Aguardando Confirmação</option>
+                <option value="pre_agendado">Pré-agendado</option>
+                <option value="confirmado">Confirmados</option>
+                <option value="em_atendimento">Em Atendimento</option>
+                <option value="concluido">Concluídos</option>
+                <option value="nao_compareceu">Não Compareceu</option>
+                <option value="cancelado">Cancelados</option>
+              </select>
+            </div>
+
+            <div className="flex items-center gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setBuscaTexto('');
+                  setModoPeriodo('hoje_para_frente');
+                  setProfissionalFiltro('todos');
+                  setStatusFiltro('todos');
+                  setSomenteEscalonamentos(false);
+                  setModalFiltrosMobileAberto(false);
+                }}
+                className={`h-10 px-4 rounded-xl border text-xs font-bold cursor-pointer ${
+                  isDark ? 'border-slate-700 text-slate-300' : 'border-slate-300 text-slate-700'
+                }`}
+              >
+                Limpar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (modoPeriodo === 'personalizado') {
+                    const ini = rascunhoDataInicio || obterDataLocalYYYYMMDD();
+                    const fim = rascunhoDataFim || ini;
+                    setDataInicioPersonalizada(ini <= fim ? ini : fim);
+                    setDataFimPersonalizada(ini <= fim ? fim : ini);
+                  }
+                  setModalFiltrosMobileAberto(false);
+                }}
+                className="flex-1 h-10 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-xs cursor-pointer"
+              >
+                Aplicar Filtros
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* 15. TELA DE DETALHE DO AGENDAMENTO MOBILE (COM ABAS) */}
+      {(() => {
+        const detalheAtual = agendamentoDetalheMobile
+          ? agendamentos.find((a) => a.id === agendamentoDetalheMobile.id) || agendamentoDetalheMobile
+          : null;
+        if (!detalheAtual) return null;
+        return (
+          <ModalDetalheAgendamentoMobile
+            agendamento={detalheAtual}
+            onClose={() => setAgendamentoDetalheMobile(null)}
+            isDark={isDark}
+            duracaoTotalMinutos={calcularDuracaoMinutos(detalheAtual)}
+            precisaAcaoGerencia={precisaAcaoGerencia(detalheAtual)}
+            podeResolverEquipeGerencia={podeResolverEquipeGerencia}
+            pagamentoPendente={pagamentoPendenteNoPedido(detalheAtual)}
+            processandoAcao={processandoAcaoId === detalheAtual.id}
+            enviandoWpp={enviandoWppId === detalheAtual.id}
+            carregandoRecibo={carregandoReciboId === detalheAtual.id}
+            badgeStatusNode={renderBadgeStatus(
+              detalheAtual.status_agendamento,
+              detalheAtual.requer_acao_gerencia,
+              pagamentoPendenteNoPedido(detalheAtual),
+              isAgendamentoAtrasado(detalheAtual),
+              detalheAtual.expira_em,
+              detalheAtual.catalogo_sessao_id,
+              detalheAtual.whatsapp_sessao_id
+            )}
+            onAlterarStatus={(id, status) => void handleAlterarStatus(id, status)}
+            onDispararWhatsApp={(ag, tipo) => void handleDispararWhatsApp(ag, tipo)}
+            onRemarcar={(ag) => setAgendamentoParaRemarcar(ag)}
+            onGerenciarCombo={(ag) => setAgendamentoParaGerenciarCombo(ag)}
+            onResolverEquipe={(ag) => setAgendamentoParaResolverEquipe(ag)}
+            onAbrirRecibo={(ag) => void handleAbrirReciboPedido(ag)}
+            onAbrirEndereco={(ag) => setAgendamentoEnderecoModal(ag)}
+            onCancelar={(ag) => setAgendamentoParaCancelar(ag)}
+            onAbrirCliente={() => {
+              setAgendamentoDetalheMobile(null);
+              navigate('/clientes');
+            }}
+          />
+        );
+      })()}
     </div>
   );
 };
