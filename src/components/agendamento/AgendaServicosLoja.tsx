@@ -1052,6 +1052,16 @@ export const AgendaServicosLoja: React.FC = () => {
               title="Filtros"
             >
               <Filter className="w-4 h-4" />
+              {(modoPeriodo !== 'hoje_para_frente' ||
+                statusFiltro !== 'todos' ||
+                profissionalFiltro !== 'todos' ||
+                Boolean(buscaTexto.trim()) ||
+                somenteEscalonamentos) && (
+                <span
+                  className="absolute -top-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 ring-2 ring-white dark:ring-[#05080f]"
+                  aria-hidden="true"
+                />
+              )}
             </button>
 
             {/* Lembretes */}
@@ -1105,117 +1115,6 @@ export const AgendaServicosLoja: React.FC = () => {
               <span>Novo</span>
             </button>
           </div>
-        </div>
-
-        {/* Faixa compacta de totais em uma única linha horizontal */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5">
-          <button
-            type="button"
-            onClick={() => {
-              setSomenteEscalonamentos(false);
-              setStatusFiltro('todos');
-            }}
-            className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-center min-w-[60px] cursor-pointer ${
-              statusFiltro === 'todos' && !somenteEscalonamentos
-                ? isDark
-                  ? 'bg-slate-800 border-slate-600 text-white'
-                  : 'bg-slate-900 border-slate-900 text-white'
-                : isDark
-                ? 'bg-[#0B0F17] border-slate-800 text-slate-300'
-                : 'bg-slate-50 border-slate-200 text-slate-700'
-            }`}
-          >
-            <span className="text-[9px] font-bold uppercase block leading-none opacity-80">Total</span>
-            <span className="text-sm font-black leading-tight block mt-0.5">{metricas.total}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setSomenteEscalonamentos(false);
-              setStatusFiltro((prev) => (prev === 'confirmado' ? 'todos' : 'confirmado'));
-            }}
-            className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-center min-w-[74px] cursor-pointer ${
-              statusFiltro === 'confirmado'
-                ? isDark
-                  ? 'bg-emerald-500/20 border-emerald-500 text-emerald-300'
-                  : 'bg-emerald-100 border-emerald-500 text-emerald-900'
-                : isDark
-                ? 'bg-[#0B0F17] border-slate-800 text-emerald-400'
-                : 'bg-slate-50 border-slate-200 text-emerald-700'
-            }`}
-          >
-            <span className="text-[9px] font-bold uppercase block leading-none opacity-80">Confirm.</span>
-            <span className="text-sm font-black leading-tight block mt-0.5">{metricas.confirmados}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setSomenteEscalonamentos(false);
-              setStatusFiltro((prev) => (prev === 'agendado' ? 'todos' : 'agendado'));
-            }}
-            className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-center min-w-[82px] cursor-pointer ${
-              statusFiltro === 'agendado'
-                ? isDark
-                  ? 'bg-amber-500/20 border-amber-400 text-amber-300'
-                  : 'bg-amber-100 border-amber-500 text-amber-900'
-                : isDark
-                ? 'bg-[#0B0F17] border-slate-800 text-amber-400'
-                : 'bg-slate-50 border-slate-200 text-amber-700'
-            }`}
-          >
-            <span className="text-[9px] font-bold uppercase block leading-none opacity-80">Aguard. Conf.</span>
-            <span className="text-sm font-black leading-tight block mt-0.5">{metricas.agendados}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              if (metricas.pendentes > 0) {
-                if (metricas.atrasados > 0) {
-                  setSomenteEscalonamentos(false);
-                  setStatusFiltro((prev) => (prev === 'atrasado' ? 'todos' : 'atrasado'));
-                } else {
-                  setSomenteEscalonamentos((prev) => !prev);
-                }
-              }
-            }}
-            className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-center min-w-[78px] cursor-pointer ${
-              somenteEscalonamentos || statusFiltro === 'atrasado'
-                ? isDark
-                  ? 'bg-amber-500/20 border-amber-400 text-amber-200'
-                  : 'bg-amber-100 border-amber-500 text-amber-950'
-                : isDark
-                ? 'bg-[#0B0F17] border-slate-800 text-amber-300'
-                : 'bg-slate-50 border-slate-200 text-amber-800'
-            }`}
-          >
-            <span className="text-[9px] font-bold uppercase block leading-none opacity-80">
-              Pendentes{metricas.atrasados > 0 ? ` (${metricas.atrasados} atr.)` : ''}
-            </span>
-            <span className="text-sm font-black leading-tight block mt-0.5">{metricas.pendentes}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => {
-              setSomenteEscalonamentos(false);
-              setStatusFiltro((prev) => (prev === 'concluido' ? 'todos' : 'concluido'));
-            }}
-            className={`shrink-0 px-2.5 py-1.5 rounded-xl border text-center min-w-[74px] cursor-pointer ${
-              statusFiltro === 'concluido'
-                ? isDark
-                  ? 'bg-blue-500/20 border-blue-400 text-blue-300'
-                  : 'bg-blue-100 border-blue-500 text-blue-900'
-                : isDark
-                ? 'bg-[#0B0F17] border-slate-800 text-blue-400'
-                : 'bg-slate-50 border-slate-200 text-blue-700'
-            }`}
-          >
-            <span className="text-[9px] font-bold uppercase block leading-none opacity-80">Concluídos</span>
-            <span className="text-sm font-black leading-tight block mt-0.5">{metricas.concluidos}</span>
-          </button>
         </div>
       </div>
 
@@ -1843,8 +1742,8 @@ export const AgendaServicosLoja: React.FC = () => {
               <span className="text-right">AÇÕES</span>
             </div>
 
-            {/* Linhas com scroll */}
-            <div className={`flex-1 min-h-0 overflow-y-auto divide-y ${
+            {/* Linhas com scroll (scrollbar oculta no mobile) */}
+            <div className={`flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:[scrollbar-width:auto] md:[&::-webkit-scrollbar]:block divide-y ${
               isDark ? 'divide-slate-800/70' : 'divide-slate-100'
             }`}>
               {agendamentosFiltrados.map((item) => {
@@ -2941,7 +2840,7 @@ export const AgendaServicosLoja: React.FC = () => {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className={`w-full rounded-t-3xl border-t p-4 space-y-3.5 max-h-[85vh] overflow-y-auto shadow-2xl ${
+            className={`w-full rounded-t-3xl border-t p-4 space-y-3.5 max-h-[85vh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden shadow-2xl ${
               isDark ? 'bg-[#05080f] border-slate-800 text-white' : 'bg-white border-slate-200 text-slate-900'
             }`}
           >
@@ -3076,29 +2975,144 @@ export const AgendaServicosLoja: React.FC = () => {
               </div>
             )}
 
-            {/* Status */}
-            <div className="space-y-1">
+            {/* Status com contagens sincronizadas */}
+            <div className="space-y-2">
               <label className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
                 Status
               </label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    {
+                      id: 'todos',
+                      label: 'Todos',
+                      count: metricas.total,
+                      ativo: statusFiltro === 'todos' && !somenteEscalonamentos,
+                      onSelect: () => {
+                        setSomenteEscalonamentos(false);
+                        setStatusFiltro('todos');
+                      }
+                    },
+                    {
+                      id: 'confirmado',
+                      label: 'Confirmados',
+                      count: metricas.confirmados,
+                      ativo: statusFiltro === 'confirmado',
+                      onSelect: () => {
+                        setSomenteEscalonamentos(false);
+                        setStatusFiltro('confirmado');
+                      }
+                    },
+                    {
+                      id: 'agendado',
+                      label: 'Aguardando Confirmação',
+                      count: metricas.agendados,
+                      ativo: statusFiltro === 'agendado',
+                      onSelect: () => {
+                        setSomenteEscalonamentos(false);
+                        setStatusFiltro('agendado');
+                      }
+                    },
+                    {
+                      id: 'pendentes',
+                      label: 'Pendentes',
+                      count: metricas.pendentes,
+                      sub: metricas.atrasados > 0 ? `${metricas.atrasados} atr.` : undefined,
+                      ativo: somenteEscalonamentos || statusFiltro === 'atrasado' || statusFiltro === 'aguardando_alocacao_gerencia',
+                      onSelect: () => {
+                        if (metricas.atrasados > 0) {
+                          setSomenteEscalonamentos(false);
+                          setStatusFiltro('atrasado');
+                        } else {
+                          setStatusFiltro('todos');
+                          setSomenteEscalonamentos(true);
+                        }
+                      }
+                    },
+                    {
+                      id: 'concluido',
+                      label: 'Concluídos',
+                      count: metricas.concluidos,
+                      ativo: statusFiltro === 'concluido',
+                      onSelect: () => {
+                        setSomenteEscalonamentos(false);
+                        setStatusFiltro('concluido');
+                      }
+                    }
+                  ] as Array<{
+                    id: string;
+                    label: string;
+                    count: number;
+                    sub?: string;
+                    ativo: boolean;
+                    onSelect: () => void;
+                  }>
+                ).map((op) => (
+                  <button
+                    key={op.id}
+                    type="button"
+                    onClick={op.onSelect}
+                    className={`min-h-[42px] px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-2 transition cursor-pointer ${
+                      op.ativo
+                        ? isDark
+                          ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/50'
+                          : 'bg-emerald-300 text-black border-emerald-400'
+                        : isDark
+                        ? 'bg-[#0B0F17] text-slate-200 border-slate-800'
+                        : 'bg-slate-50 text-slate-800 border-slate-200'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <span className="text-[11px] font-bold leading-tight block truncate">{op.label}</span>
+                      {op.sub && (
+                        <span
+                          className={`text-[10px] font-semibold block leading-none mt-0.5 ${
+                            op.ativo
+                              ? isDark
+                                ? 'text-amber-300'
+                                : 'text-amber-900'
+                              : isDark
+                              ? 'text-amber-400'
+                              : 'text-amber-700'
+                          }`}
+                        >
+                          {op.sub}
+                        </span>
+                      )}
+                    </div>
+                    <span
+                      className={`text-xs font-black px-2 py-0.5 rounded-full shrink-0 ${
+                        op.ativo
+                          ? isDark
+                            ? 'bg-emerald-500/30 text-white'
+                            : 'bg-black/10 text-black'
+                          : isDark
+                          ? 'bg-slate-800 text-slate-300'
+                          : 'bg-white text-slate-700 border border-slate-200'
+                      }`}
+                    >
+                      {op.count}
+                    </span>
+                  </button>
+                ))}
+              </div>
+
               <select
                 value={statusFiltro}
                 onChange={(e) => {
                   setSomenteEscalonamentos(false);
                   setStatusFiltro(e.target.value);
                 }}
-                className={`w-full h-10 px-3 rounded-xl border text-xs font-medium ${
-                  isDark ? 'bg-[#0B0F17] border-slate-700 text-white' : 'bg-slate-50 border-slate-200 text-slate-900'
+                aria-label="Outros status"
+                className={`w-full h-9 px-3 rounded-xl border text-xs font-medium ${
+                  isDark ? 'bg-[#0B0F17] border-slate-700 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-800'
                 }`}
               >
-                <option value="todos">Todos os Status</option>
+                <option value="todos">Outros status: Todos</option>
                 <option value="atrasado">Atrasados / Não realizados</option>
-                <option value="aguardando_alocacao_gerencia">Pendentes</option>
-                <option value="agendado">Aguardando Confirmação</option>
+                <option value="aguardando_alocacao_gerencia">Pendentes de organização</option>
                 <option value="pre_agendado">Pré-agendado</option>
-                <option value="confirmado">Confirmados</option>
                 <option value="em_atendimento">Em Atendimento</option>
-                <option value="concluido">Concluídos</option>
                 <option value="nao_compareceu">Não Compareceu</option>
                 <option value="cancelado">Cancelados</option>
               </select>

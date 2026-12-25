@@ -382,93 +382,93 @@ export const FinancasMobile: React.FC<FinancasMobileProps> = ({
       <div className={`p-2.5 sm:p-3 shrink-0 ${isDark ? 'bg-[#08131A] border-b border-slate-700' : 'bg-slate-100 border-b-2 border-slate-300'}`}>
         <div className="grid grid-cols-2 gap-2">
           {/* Entradas */}
-          <div className={`rounded-2xl p-3 shadow-xs space-y-1.5 ${isDark ? 'bg-[#000000] border border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`}>
-            <div className="flex items-center justify-between gap-1">
-              <span className={`text-xs font-bold flex items-center gap-1 ${isDark ? 'text-white' : 'text-black'}`}>
-                <ArrowUpRight className="w-3.5 h-3.5 text-emerald-500" /> Entradas
+          <div className={`rounded-2xl p-3 shadow-xs flex items-start justify-between gap-2 ${isDark ? 'bg-[#000000] border border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`}>
+            <div className="min-w-0 flex flex-col justify-between h-full gap-2">
+              <span className={`text-xs font-bold flex items-center gap-1 whitespace-nowrap ${isDark ? 'text-white' : 'text-black'}`}>
+                <ArrowUpRight className="w-3.5 h-3.5 text-emerald-500 shrink-0" /> Entradas
               </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={onExportarEntradas}
-                  title="Exportar Excel"
-                  className={`p-1.5 rounded-lg text-xs cursor-pointer transition ${classeMiniBotaoNeutroClaro}`}
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDetalhesMetrica('entradas')}
-                  className={`px-2 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${classeMiniBotaoNeutroClaro}`}
-                >
-                  Detalhar
-                </button>
-              </div>
+              <span className={`text-base font-black block truncate ${isDark ? 'text-white' : 'text-black'}`}>
+                R$ {totalReceitas.toFixed(2)}
+              </span>
             </div>
-            <span className={`text-base font-black block truncate ${isDark ? 'text-white' : 'text-black'}`}>
-              R$ {totalReceitas.toFixed(2)}
-            </span>
+            <div className="flex flex-col gap-1.5 items-end shrink-0">
+              <button
+                type="button"
+                onClick={() => onDetalhesMetrica('entradas')}
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition whitespace-nowrap ${classeMiniBotaoNeutroClaro}`}
+              >
+                Detalhar
+              </button>
+              <button
+                type="button"
+                onClick={onExportarEntradas}
+                title="Exportar Excel"
+                className={`p-1.5 rounded-lg text-xs cursor-pointer transition ${classeMiniBotaoNeutroClaro}`}
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
           {/* Despesas */}
-          <div className={`rounded-2xl p-3 shadow-xs space-y-1.5 ${isDark ? 'bg-[#000000] border border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`}>
-            <div className="flex items-center justify-between gap-1">
-              <span className={`text-xs font-bold flex items-center gap-1 ${isDark ? 'text-white' : 'text-black'}`}>
-                <ArrowDownRight className="w-3.5 h-3.5 text-rose-500" /> Despesas
+          <div className={`rounded-2xl p-3 shadow-xs flex items-start justify-between gap-2 ${isDark ? 'bg-[#000000] border border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`}>
+            <div className="min-w-0 flex flex-col justify-between h-full gap-2">
+              <span className={`text-xs font-bold flex items-center gap-1 whitespace-nowrap ${isDark ? 'text-white' : 'text-black'}`}>
+                <ArrowDownRight className="w-3.5 h-3.5 text-rose-500 shrink-0" /> Despesas
               </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={onNovaDespesa}
-                  className={`px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-0.5 cursor-pointer transition ${classeMiniBotaoNeutroClaro}`}
-                >
-                  <Plus className="w-3 h-3" /> Nova
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDetalhesMetrica('saidas')}
-                  className={`px-2 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${classeMiniBotaoNeutroClaro}`}
-                >
-                  Detalhar
-                </button>
-              </div>
+              <span className={`text-base font-black block truncate ${isDark ? 'text-white' : 'text-black'}`}>
+                R$ {totalDespesasPagas.toFixed(2)}
+              </span>
             </div>
-            <span className={`text-base font-black block truncate ${isDark ? 'text-white' : 'text-black'}`}>
-              R$ {totalDespesasPagas.toFixed(2)}
-            </span>
+            <div className="flex flex-col gap-1.5 items-end shrink-0">
+              <button
+                type="button"
+                onClick={onNovaDespesa}
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-0.5 cursor-pointer transition whitespace-nowrap ${classeMiniBotaoNeutroClaro}`}
+              >
+                <Plus className="w-3 h-3" /> Nova
+              </button>
+              <button
+                type="button"
+                onClick={() => onDetalhesMetrica('saidas')}
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition whitespace-nowrap ${classeMiniBotaoNeutroClaro}`}
+              >
+                Detalhar
+              </button>
+            </div>
           </div>
 
           {/* A Pagar */}
-          <div className={`rounded-2xl p-3 shadow-xs space-y-1.5 ${isDark ? 'bg-[#000000] border border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`}>
-            <div className="flex items-center justify-between gap-1">
-              <span className={`text-xs font-bold flex items-center gap-1 ${isDark ? 'text-white' : 'text-black'}`}>
-                <AlertTriangle className="w-3.5 h-3.5 text-amber-500" /> A Pagar
+          <div className={`rounded-2xl p-3 shadow-xs flex items-start justify-between gap-2 ${isDark ? 'bg-[#000000] border border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`}>
+            <div className="min-w-0 flex flex-col justify-between h-full gap-2">
+              <span className={`text-xs font-bold flex items-center gap-1 whitespace-nowrap ${isDark ? 'text-white' : 'text-black'}`}>
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-500 shrink-0" /> A Pagar
               </span>
-              <div className="flex items-center gap-1">
-                <button
-                  type="button"
-                  onClick={onNovaContaPagar}
-                  className={`px-2 py-1 rounded-lg text-xs font-bold flex items-center gap-0.5 cursor-pointer transition ${classeMiniBotaoNeutroClaro}`}
-                >
-                  <Plus className="w-3 h-3" /> Nova
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDetalhesMetrica('pagar')}
-                  className={`px-2 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${classeMiniBotaoNeutroClaro}`}
-                >
-                  Detalhar
-                </button>
-              </div>
+              <span className={`text-base font-black block truncate ${isDark ? 'text-white' : 'text-black'}`}>
+                R$ {totalDespesasPendentes.toFixed(2)}
+              </span>
             </div>
-            <span className={`text-base font-black block truncate ${isDark ? 'text-white' : 'text-black'}`}>
-              R$ {totalDespesasPendentes.toFixed(2)}
-            </span>
+            <div className="flex flex-col gap-1.5 items-end shrink-0">
+              <button
+                type="button"
+                onClick={onNovaContaPagar}
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold flex items-center gap-0.5 cursor-pointer transition whitespace-nowrap ${classeMiniBotaoNeutroClaro}`}
+              >
+                <Plus className="w-3 h-3" /> Nova
+              </button>
+              <button
+                type="button"
+                onClick={() => onDetalhesMetrica('pagar')}
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition whitespace-nowrap ${classeMiniBotaoNeutroClaro}`}
+              >
+                Detalhar
+              </button>
+            </div>
           </div>
 
           {/* Resultado */}
-          <div className={`rounded-2xl p-3 shadow-xs space-y-1.5 ${isDark ? 'bg-[#000000] border border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`}>
-            <div className="flex items-center justify-between gap-1">
+          <div className={`rounded-2xl p-3 shadow-xs flex items-start justify-between gap-2 ${isDark ? 'bg-[#000000] border border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`}>
+            <div className="min-w-0 flex flex-col justify-between h-full gap-2">
               <div className="min-w-0">
                 <span className={`text-xs font-bold block truncate ${isDark ? 'text-white' : 'text-black'}`}>Resultado</span>
                 <span className="text-[11px] font-bold text-emerald-600 dark:text-emerald-400 block truncate">
@@ -481,28 +481,30 @@ export const FinancasMobile: React.FC<FinancasMobileProps> = ({
                     : 'Geral'}
                 </span>
               </div>
+              <span className={`text-base font-black block truncate ${isDark ? 'text-white' : 'text-black'}`}>
+                R$ {lucroLiquido.toFixed(2)}
+              </span>
+            </div>
+            <div className="flex flex-col gap-1.5 items-end shrink-0">
               <button
                 type="button"
                 onClick={() => onDetalhesMetrica('lucro')}
-                className={`px-2 py-1 rounded-lg text-xs font-bold cursor-pointer transition ${classeMiniBotaoNeutroClaro}`}
+                className={`px-2 py-1 rounded-lg text-[11px] font-bold cursor-pointer transition whitespace-nowrap ${classeMiniBotaoNeutroClaro}`}
               >
                 Detalhar
               </button>
             </div>
-            <span className={`text-base font-black block truncate ${isDark ? 'text-white' : 'text-black'}`}>
-              R$ {lucroLiquido.toFixed(2)}
-            </span>
           </div>
         </div>
       </div>
 
-      {/* 4. NAVEGAÇÃO DAS 4 ABAS HORIZONTAIS */}
-      <div className={`flex items-center gap-1.5 px-3 pt-2 pb-2 overflow-x-auto scrollbar-none shrink-0 ${isDark ? 'bg-[#08131A] border-b border-slate-700' : 'bg-slate-100 border-b-2 border-slate-300'}`}>
+      {/* 4. NAVEGAÇÃO DAS 4 ABAS EM GRADE FIXA (SEM SCROLL HORIZONTAL) */}
+      <div className={`grid grid-cols-4 gap-1.5 px-2.5 pt-2 pb-2 shrink-0 ${isDark ? 'bg-[#08131A] border-b border-slate-700' : 'bg-slate-100 border-b-2 border-slate-300'}`}>
         {/* Aba 1 */}
         <button
           type="button"
           onClick={() => setAbaAtiva('caixa_atual')}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 ${
+          className={`relative min-h-[46px] px-1.5 py-1.5 rounded-xl text-[11px] font-bold leading-tight text-center transition cursor-pointer flex flex-col items-center justify-center ${
             abaAtiva === 'caixa_atual'
               ? classeChipAtivoNeutroClaro
               : isDark
@@ -510,19 +512,22 @@ export const FinancasMobile: React.FC<FinancasMobileProps> = ({
               : 'bg-white text-black border-2 border-slate-300 hover:bg-slate-100'
           }`}
         >
-          <span>Turno / Gaveta</span>
-          <span
-            className={`w-1.5 h-1.5 rounded-full ${
-              sessaoAtiva ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
-            }`}
-          />
+          <span className="flex items-center justify-center gap-1">
+            Turno
+            <span
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                sessaoAtiva ? 'bg-emerald-500 animate-pulse' : 'bg-slate-400'
+              }`}
+            />
+          </span>
+          <span>Gaveta</span>
         </button>
 
         {/* Aba 2 */}
         <button
           type="button"
           onClick={() => setAbaAtiva('fluxo')}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 ${
+          className={`min-h-[46px] px-1.5 py-1.5 rounded-xl text-[11px] font-bold leading-tight text-center transition cursor-pointer flex flex-col items-center justify-center ${
             abaAtiva === 'fluxo'
               ? classeChipAtivoNeutroClaro
               : isDark
@@ -530,9 +535,9 @@ export const FinancasMobile: React.FC<FinancasMobileProps> = ({
               : 'bg-white text-black border-2 border-slate-300 hover:bg-slate-100'
           }`}
         >
-          <span>Fluxo Geral</span>
-          <span className="text-[10px] font-bold opacity-80">
-            ({listaTransacoesUnificada.length})
+          <span>Fluxo</span>
+          <span>
+            Geral <span className="text-[9px] opacity-80">({listaTransacoesUnificada.length})</span>
           </span>
         </button>
 
@@ -540,7 +545,7 @@ export const FinancasMobile: React.FC<FinancasMobileProps> = ({
         <button
           type="button"
           onClick={() => setAbaAtiva('pagar')}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 ${
+          className={`relative min-h-[46px] px-1.5 py-1.5 rounded-xl text-[11px] font-bold leading-tight text-center transition cursor-pointer flex flex-col items-center justify-center ${
             abaAtiva === 'pagar'
               ? classeChipAtivoNeutroClaro
               : isDark
@@ -548,19 +553,22 @@ export const FinancasMobile: React.FC<FinancasMobileProps> = ({
               : 'bg-white text-black border-2 border-slate-300 hover:bg-slate-100'
           }`}
         >
-          <span>Contas a Pagar</span>
-          {totalDespesasPendentes > 0 && (
-            <span className={`px-1.5 py-0.2 rounded-full text-[9px] font-black ${isDark ? 'bg-emerald-600 text-white' : 'bg-slate-300 text-black'}`}>
-              {listaTransacoesUnificada.filter((t) => t.tipo === 'SAIDA' && t.status === 'pendente').length}
-            </span>
-          )}
+          <span>Contas</span>
+          <span className="inline-flex items-center justify-center gap-0.5">
+            a Pagar
+            {totalDespesasPendentes > 0 && (
+              <span className={`px-1 rounded-full text-[9px] font-black leading-tight ${isDark ? 'bg-emerald-600 text-white' : 'bg-slate-300 text-black'}`}>
+                {listaTransacoesUnificada.filter((t) => t.tipo === 'SAIDA' && t.status === 'pendente').length}
+              </span>
+            )}
+          </span>
         </button>
 
         {/* Aba 4 */}
         <button
           type="button"
           onClick={() => setAbaAtiva('historico_caixas')}
-          className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 ${
+          className={`min-h-[46px] px-1.5 py-1.5 rounded-xl text-[11px] font-bold leading-tight text-center transition cursor-pointer flex flex-col items-center justify-center ${
             abaAtiva === 'historico_caixas'
               ? classeChipAtivoNeutroClaro
               : isDark
@@ -569,9 +577,7 @@ export const FinancasMobile: React.FC<FinancasMobileProps> = ({
           }`}
         >
           <span>Histórico</span>
-          <span className="text-[10px] font-bold opacity-80">
-            ({historicoSessoes.length})
-          </span>
+          <span className="text-[9px] opacity-80">({historicoSessoes.length})</span>
         </button>
       </div>
 
@@ -903,13 +909,13 @@ export const FinancasMobile: React.FC<FinancasMobileProps> = ({
             {/* ================================================================= */}
             {abaAtiva === 'fluxo' && (
               <div className="space-y-3">
-                {/* Seletor de Período */}
-                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
+                {/* Seletor de Período (compacto, sem scrollbar visual) */}
+                <div className="flex items-center gap-1.5 overflow-x-auto pb-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                   {sessaoAtiva && (
                     <button
                       type="button"
                       onClick={() => setFiltroPeriodoFluxo('sessao_atual')}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer flex items-center gap-1.5 ${
+                      className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold whitespace-nowrap transition cursor-pointer flex items-center gap-1 shrink-0 ${
                         filtroPeriodoFluxo === 'sessao_atual'
                           ? classeChipAtivoNeutroClaro
                           : isDark
@@ -924,7 +930,7 @@ export const FinancasMobile: React.FC<FinancasMobileProps> = ({
                   <button
                     type="button"
                     onClick={() => setFiltroPeriodoFluxo('hoje')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
                       filtroPeriodoFluxo === 'hoje'
                         ? classeChipAtivoNeutroClaro
                         : isDark
@@ -937,7 +943,7 @@ export const FinancasMobile: React.FC<FinancasMobileProps> = ({
                   <button
                     type="button"
                     onClick={() => setFiltroPeriodoFluxo('mes')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
                       filtroPeriodoFluxo === 'mes'
                         ? classeChipAtivoNeutroClaro
                         : isDark
@@ -950,7 +956,7 @@ export const FinancasMobile: React.FC<FinancasMobileProps> = ({
                   <button
                     type="button"
                     onClick={() => setFiltroPeriodoFluxo('todos')}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                    className={`px-2.5 py-1.5 rounded-xl text-[11px] font-bold whitespace-nowrap transition cursor-pointer shrink-0 ${
                       filtroPeriodoFluxo === 'todos'
                         ? classeChipAtivoNeutroClaro
                         : isDark
@@ -958,7 +964,7 @@ export const FinancasMobile: React.FC<FinancasMobileProps> = ({
                         : 'bg-white text-black border-2 border-slate-300 hover:bg-slate-100'
                     }`}
                   >
-                    Todos os Registros
+                    Todos
                   </button>
                 </div>
 

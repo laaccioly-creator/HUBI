@@ -172,7 +172,7 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
 
       {/* Abas horizontais no padrão ClientePerfilMobile */}
       <nav
-        className={`shrink-0 px-3 py-2 border-b flex items-center gap-1.5 overflow-x-auto ${
+        className={`shrink-0 px-3 py-2 border-b flex items-center gap-1.5 overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${
           isDark ? 'bg-[#05080f] border-slate-800' : 'bg-white border-slate-200'
         }`}
       >
@@ -200,7 +200,7 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
       </nav>
 
       {/* Conteúdo rolável da aba ativa */}
-      <main className="flex-1 min-h-0 overflow-y-auto p-3 space-y-3 pb-8">
+      <main className="flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden p-3 space-y-3 pb-8">
         {abaAtiva === 'detalhes' && (
           <>
             <div className={`rounded-2xl border p-4 space-y-3 ${cardCls}`}>
