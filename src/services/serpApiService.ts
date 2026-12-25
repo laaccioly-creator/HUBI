@@ -1849,17 +1849,19 @@ export const buscarPrecosShoppingSerpApi = async (
   termo: string,
   loja?: any,
   numResultados = 30,
-  opcoes?: { timeoutMs?: number; pularFallbackSequencial?: boolean }
+  opcoes?: { timeoutMs?: number; pularFallbackSequencial?: boolean; ignorarCache?: boolean }
 ): Promise<ItemShoppingSerpApi[]> => {
   const tInicioSerper = performance.now();
   const queryFinal = extrairTermoPrincipalProduto(termo) || limparTermoParaBuscaGoogle(termo) || (termo || '').trim();
   if (!queryFinal) return [];
 
-  // 1. Verificação instantânea no Cache Local (Memória + localStorage) em 0ms
-  const emCache = obterCacheShoppingSerp(queryFinal);
-  if (emCache && emCache.length > 0) {
-    logSerpSucesso(`⚡ [CACHE INSTANTÂNEO] Recuperadas ${emCache.length} ofertas em 0ms para "${queryFinal}"`);
-    return emCache;
+  // 1. Verificação instantânea no Cache Local (Memória + localStorage) em 0ms (pulada ao forçar atualização)
+  if (!opcoes?.ignorarCache) {
+    const emCache = obterCacheShoppingSerp(queryFinal);
+    if (emCache && emCache.length > 0) {
+      logSerpSucesso(`⚡ [CACHE INSTANTÂNEO] Recuperadas ${emCache.length} ofertas em 0ms para "${queryFinal}"`);
+      return emCache;
+    }
   }
 
   let chaveLimpa = obterSerpApiKey(loja);

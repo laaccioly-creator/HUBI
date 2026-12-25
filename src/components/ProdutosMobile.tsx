@@ -8524,28 +8524,50 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                 ) : dadosMercado ? (
                   <div className="space-y-3">
                     {/* Preço Médio Card */}
-                    <div className="p-4 bg-gradient-to-r from-emerald-50 to-indigo-50 dark:from-[#0B0F17] dark:to-[#000000] border border-emerald-200 dark:border-[#1E293B] rounded-2xl space-y-2.5">
+                    <div className={`p-4 border rounded-2xl space-y-2.5 ${
+                      dadosMercado.totalPesquisados <= 1
+                        ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-300 dark:border-amber-700/60'
+                        : 'bg-gradient-to-r from-emerald-50 to-indigo-50 dark:from-[#0B0F17] dark:to-[#000000] border-emerald-200 dark:border-[#1E293B]'
+                    }`}>
                       <div className="flex flex-wrap items-center justify-between gap-2">
                         <div className="min-w-0">
-                          <span className="text-[10px] uppercase font-bold text-emerald-800 dark:text-emerald-400 block">
-                            {(dadosMercado.tipoItem || tipoItemAtual) === 'servico' ? 'Preço Médio na Região' : 'Preço Médio'}
+                          <span className={`text-[10px] uppercase font-bold block ${
+                            dadosMercado.totalPesquisados <= 1
+                              ? 'text-amber-700 dark:text-amber-400'
+                              : 'text-emerald-800 dark:text-emerald-400'
+                          }`}>
+                            {dadosMercado.totalPesquisados <= 1
+                              ? 'Apenas 1 oferta (baixa confiança)'
+                              : (dadosMercado.tipoItem || tipoItemAtual) === 'servico'
+                                ? 'Preço Médio na Região'
+                                : 'Preço Médio'}
                           </span>
                           <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white whitespace-nowrap inline-block">
                             R$ {dadosMercado.precoMedio.toFixed(2)}
                           </span>
                           <span className="text-[11px] text-slate-500 dark:text-slate-400 block">
-                            {(dadosMercado.tipoItem || tipoItemAtual) === 'servico'
-                              ? `Baseado em ${dadosMercado.totalPesquisados} estabelecimentos na região`
-                              : `Baseado em ${dadosMercado.totalPesquisados} lojas`}
+                            {dadosMercado.totalPesquisados <= 1
+                              ? 'Confira o valor unitário antes de aplicar (pode ser pack ou fardo)'
+                              : (dadosMercado.tipoItem || tipoItemAtual) === 'servico'
+                                ? `Baseado em ${dadosMercado.totalPesquisados} estabelecimentos na região`
+                                : `Baseado em ${dadosMercado.totalPesquisados} lojas`}
                           </span>
                         </div>
                         <button
                           type="button"
                           onClick={() => handleAplicarPrecoMercado(dadosMercado.precoMedio)}
-                          className="hubi-btn-cta px-3 py-2 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black rounded-xl shadow-sm flex items-center gap-1.5 transition active:scale-95 cursor-pointer shrink-0"
+                          className={`px-3 py-2 text-xs font-black rounded-xl shadow-sm flex items-center gap-1.5 transition active:scale-95 cursor-pointer shrink-0 ${
+                            dadosMercado.totalPesquisados <= 1
+                              ? 'bg-white dark:bg-slate-900 border border-amber-400 dark:border-amber-600 text-amber-800 dark:text-amber-300'
+                              : 'hubi-btn-cta bg-emerald-600 hover:bg-emerald-700 text-white'
+                          }`}
                         >
                           <Zap className="w-3.5 h-3.5" />
-                          <span>Aplicar Sugerido (R$ {Math.floor(dadosMercado.precoMedio).toFixed(2)})</span>
+                          <span>
+                            {dadosMercado.totalPesquisados <= 1
+                              ? `Aplicar mesmo assim (R$ ${Math.floor(dadosMercado.precoMedio).toFixed(2)})`
+                              : `Aplicar Sugerido (R$ ${Math.floor(dadosMercado.precoMedio).toFixed(2)})`}
+                          </span>
                         </button>
                       </div>
 

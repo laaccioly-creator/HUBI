@@ -98,6 +98,7 @@ export interface ProdutoSugeridoIA {
   diferencial?: string;
   termo_nucleo?: string;
   volumetria_nitida?: boolean;
+  pertence_ao_nicho_loja?: boolean;
   opcoes_sugeridas?: ProdutoSugeridoIA[];
   peso_kg?: number;
   altura_cm?: number;
@@ -976,8 +977,9 @@ REGRAS OBRIGATÓRIAS:
 3. NUNCA troque o tipo ou fator do produto impresso no rótulo (ex.: jamais trocar "Desodorante" por "Hidratante" ou "FPS 50" por "FPS 60").
 4. PROIBIDO incluir lixo comercial/promocional ("com menor preço", "menor preço", "oferta", "promoção", "barato", "desconto", "frete grátis", "original", "nova fórmula", "edição limitada").
 5. Extraia "termo_nucleo" com Marca + Linha/Sublinha + Fator (se houver) + Tipo + Volumetria (se visível) para busca web limpa.
-6. Retorne APENAS JSON válido:
-{"termo_nucleo":"Marca + linha/sublinha + tipo + volumetria legível","nome":"Nome técnico completo fiel à embalagem (sem frases promocionais)","marca":"Marca","volumetria_nitida":true,"volumetria_detectada":"473ml","unidade":"un","categoria_sugerida":"Categoria","descricao_curta":"Frase curta factual de 1 linha"}`;
+6. Defina "pertence_ao_nicho_loja": true se este item fizer parte do segmento da loja${segmentoLoja ? ` ("${segmentoLoja}")` : ''}, ou false se for de outra vertical (ex.: cerveja/bebida/alimento vendido no freezer de um salão de beleza).
+7. Retorne APENAS JSON válido:
+{"termo_nucleo":"Marca + linha/sublinha + tipo + volumetria legível","nome":"Nome técnico completo fiel à embalagem (sem frases promocionais)","marca":"Marca","volumetria_nitida":true,"volumetria_detectada":"473ml","unidade":"un","categoria_sugerida":"Categoria","pertence_ao_nicho_loja":true,"descricao_curta":"Frase curta factual de 1 linha"}`;
 
     const contextoSistema = montarContextoSegmentoSistema(segmentoLoja, loja);
     const requestBody: Record<string, unknown> = {
@@ -1280,6 +1282,14 @@ REGRAS OBRIGATÓRIAS:
           const precisaBuscarRadar = podeConsultarWeb && itensRadarExistentes.length < 4;
           const locLojaFoto = obterLocalizacaoLoja(loja);
           const especialidadeLojaFoto = obterEspecialidadeLoja(loja);
+          const segmentoCompativelDeterministico = produtoCombinaComSegmentoLoja(
+            nomeIdentificado,
+            `${segmentoLoja || ''} ${especialidadeLojaFoto || ''}`
+          );
+          const pertenceAoNichoLoja =
+            parsed.pertence_ao_nicho_loja === false
+              ? false
+              : segmentoCompativelDeterministico;
 
           const tEtapa3Paralelo = performance.now();
           const [dimsJevRes, descProf, itensRadarFoto, eanDescoberto] = await Promise.all([
@@ -1375,7 +1385,8 @@ REGRAS OBRIGATÓRIAS:
                       categoriaNome: candidatoUnico?.categoria_sugerida || parsed.categoria_sugerida || undefined,
                       loja,
                       modoRapido: true,
-                      timeoutMs: 4500
+                      timeoutMs: 4500,
+                      pertenceAoNichoLoja
                     }).catch((radarErr) => {
                       registrarDiagnosticoMobile({
                         origem: 'IA-Produto',
@@ -1527,6 +1538,7 @@ REGRAS OBRIGATÓRIAS:
             marca: marcaIdentificada || undefined,
             termo_nucleo: termoNucleo,
             volumetria_nitida: volumetriaNitida || Boolean(candidatoUnico?.volumetria_nitida),
+            pertence_ao_nicho_loja: pertenceAoNichoLoja,
             nome: nomeIdentificado,
             categoria_sugerida: candidatoUnico?.categoria_sugerida || parsed.categoria_sugerida || 'Geral',
             preco_venda_estimado: precoVendaFinal,
@@ -3756,6 +3768,8 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
   loja?: any;
   modoRapido?: boolean;
   timeoutMs?: number;
+  ignorarCache?: boolean;
+  pertenceAoNichoLoja?: boolean;
 }): Promise<ItemShoppingSerpApi[]> => {
   const nomeItem = sanitizarNomeComercialProduto(params.nomeItem || '');
   if (!nomeItem) return [];
@@ -3765,8 +3779,14 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     throw new Error('Loja não identificada para consultar a Rubi IA com segurança.');
   }
 
-  const segmento = (params.segmento || obterNomeSegmentoLoja(params.loja) || '').trim();
-  const especialidade = (params.especialidade || obterEspecialidadeLoja(params.loja) || '').trim();
+  const segmentoBruto = (params.segmento || obterNomeSegmentoLoja(params.loja) || '').trim();
+  const especialidadeBruta = (params.especialidade || obterEspecialidadeLoja(params.loja) || '').trim();
+  const usarNichoLoja =
+    params.pertenceAoNichoLoja === false
+      ? false
+      : produtoCombinaComSegmentoLoja(nomeItem, `${segmentoBruto} ${especialidadeBruta}`);
+  const segmento = usarNichoLoja ? segmentoBruto : '';
+  const especialidade = usarNichoLoja ? especialidadeBruta : '';
   const ramoCurto = extrairRamoCurtoLoja(segmento);
   const locLoja = obterLocalizacaoLoja(params.loja);
   const cidade = (params.cidade || locLoja.cidade || '').trim();
@@ -3896,7 +3916,8 @@ export const pesquisarPrecosRadarUnificadoProxy = async (params: {
     !ehServico && queryShoppingPura
       ? buscarPrecosShoppingSerpApi(queryShoppingPura, params.loja, 20, {
           timeoutMs: timeoutSerper,
-          pularFallbackSequencial: Boolean(params.modoRapido)
+          pularFallbackSequencial: Boolean(params.modoRapido),
+          ignorarCache: Boolean(params.ignorarCache)
         }).catch(() => [] as ItemShoppingSerpApi[])
       : Promise.resolve([] as ItemShoppingSerpApi[])
   ]);

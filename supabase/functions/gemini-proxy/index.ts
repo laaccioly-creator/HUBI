@@ -33,8 +33,11 @@ const TIMEOUT_CHAMADA_GOOGLE_MS = 7000;
 const TIMEOUT_CHAMADA_TTS_GOOGLE_MS = 8000;
 const TIMEOUT_HANDLER_GLOBAL_MS = 13500;
 const TIMEOUT_HANDLER_TTS_GLOBAL_MS = 17000;
-const TTL_CACHE_CHAVE_LOJA_MS = 300_000;
-const cacheChavesLoja = new Map<string, { chaves: string[]; identidadeBloco: string; expiraEm: number }>();
+const TTL_CACHE_CHAVE_LOJA_MS = 900_000;
+const cacheChavesLoja = new Map<
+  string,
+  { chaves: string[]; identidadeBloco: string; lojaResolvida: boolean; expiraEm: number }
+>();
 
 interface ResultadoChamadaGoogle {
   ok: boolean;
@@ -522,23 +525,23 @@ serve(async (req: Request) => {
 
       let chavesCandidatas: string[] = apiKeyPayload ? [apiKeyPayload] : [];
       let identidadeBlocoLoja = "";
+      let cacheLojaHit = false;
 
-      // 1. Consulta rápida das chaves candidatas e identidade da loja (cache em memória TTL 5 min)
+      // 1. Consulta rápida das chaves candidatas e identidade da loja (cache em memória TTL 15 min)
       etapaAtual = "buscando_chave_db";
       const tInicioDb = Date.now();
       let tempoDbMs = 0;
       if (lojaIdResolvido) {
         const entradaCache = cacheChavesLoja.get(lojaIdResolvido);
-        if (entradaCache && entradaCache.expiraEm > Date.now()) {
+        if (entradaCache && entradaCache.expiraEm > Date.now() && entradaCache.lojaResolvida) {
+          cacheLojaHit = true;
           if (chavesCandidatas.length === 0 && entradaCache.chaves.length > 0) {
             chavesCandidatas = entradaCache.chaves;
           }
-          if (entradaCache.identidadeBloco) {
-            identidadeBlocoLoja = entradaCache.identidadeBloco;
-          }
+          identidadeBlocoLoja = entradaCache.identidadeBloco || "";
         }
       }
-      if (chavesCandidatas.length === 0 || (lojaIdResolvido && !identidadeBlocoLoja)) {
+      if (!cacheLojaHit && (chavesCandidatas.length === 0 || lojaIdResolvido)) {
         try {
           const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
           const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
@@ -581,10 +584,11 @@ serve(async (req: Request) => {
             if (chavesCandidatas.length === 0) {
               chavesCandidatas = await resolverChavesGeminiCandidatas(supabaseAdmin, lojaRegistro);
             }
-            if (lojaIdResolvido && (chavesCandidatas.length > 0 || identidadeBlocoLoja)) {
+            if (lojaIdResolvido) {
               cacheChavesLoja.set(lojaIdResolvido, {
                 chaves: chavesCandidatas,
                 identidadeBloco: identidadeBlocoLoja,
+                lojaResolvida: true,
                 expiraEm: Date.now() + TTL_CACHE_CHAVE_LOJA_MS,
               });
             }

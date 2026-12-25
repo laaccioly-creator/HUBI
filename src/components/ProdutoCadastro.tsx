@@ -626,7 +626,8 @@ export const pesquisarPrecosMercadoIA = async (
     especialidade,
     cidade,
     estado,
-    loja
+    loja,
+    ignorarCache: Boolean(opcoesExtras?.forcarAtualizacao)
   });
 
   console.log(
@@ -959,13 +960,13 @@ export const ProdutoCadastro: React.FC = () => {
       return;
     }
 
-    if (!nomeAtual && !eanAtual && fotoAtual) {
-      await executarAbrirPesquisaFotos();
+    if (!tipoItemDefinidoPeloUsuario) {
+      setAcaoPendenteConfirmacaoTipo('fotos');
       return;
     }
 
-    if (!tipoItemDefinidoPeloUsuario) {
-      setAcaoPendenteConfirmacaoTipo('fotos');
+    if (!nomeAtual && !eanAtual && fotoAtual) {
+      await executarAbrirPesquisaFotos();
       return;
     }
     await executarAbrirPesquisaFotos();
@@ -3258,14 +3259,14 @@ export const ProdutoCadastro: React.FC = () => {
     const nomeInformado = (opcoesVolumetria?.nomeOverride ?? nome).trim();
     const fotoAlvo = fotoPrincipal || fotosUrls[0];
 
-    if (modoAcao === 'preencher' && !nomeInformado && fotoAlvo) {
-      setAnalisandoIA(true);
-      await analisarFotoParaPreenchimentoIA(fotoAlvo);
+    if (modoAcao === 'preencher' && !tipoItemDefinidoPeloUsuario && !tipoItemOverride) {
+      setAcaoPendenteConfirmacaoTipo('ia');
       return;
     }
 
-    if (modoAcao === 'preencher' && !tipoItemDefinidoPeloUsuario && !tipoItemOverride) {
-      setAcaoPendenteConfirmacaoTipo('ia');
+    if (modoAcao === 'preencher' && !nomeInformado && fotoAlvo) {
+      setAnalisandoIA(true);
+      await analisarFotoParaPreenchimentoIA(fotoAlvo);
       return;
     }
 
@@ -6963,20 +6964,34 @@ export const ProdutoCadastro: React.FC = () => {
               ) : dadosMercado ? (
                 <>
                   {/* CARD DE RESUMO GERAL (MÉDIA & DESTAQUES) */}
-                  <div className="bg-slate-50 dark:bg-[#000000] p-4 rounded-xl border border-slate-200 dark:border-slate-800 space-y-3 shadow-xs">
+                  <div className={`p-4 rounded-xl border space-y-3 shadow-xs ${
+                    dadosMercado.totalPesquisados <= 1
+                      ? 'bg-amber-50/70 dark:bg-amber-950/20 border-amber-300 dark:border-amber-700/60'
+                      : 'bg-slate-50 dark:bg-[#000000] border-slate-200 dark:border-slate-800'
+                  }`}>
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                       <div>
-                        <span className="text-[10px] uppercase tracking-wider text-slate-500 dark:text-slate-400 font-bold block">
-                          {tipoItem === 'servico' ? 'Preço Médio na Região' : 'Preço Médio de Mercado'}
+                        <span className={`text-[10px] uppercase tracking-wider font-bold block ${
+                          dadosMercado.totalPesquisados <= 1
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}>
+                          {dadosMercado.totalPesquisados <= 1
+                            ? 'Apenas 1 oferta localizada (baixa confiança)'
+                            : tipoItem === 'servico'
+                              ? 'Preço Médio na Região'
+                              : 'Preço Médio de Mercado'}
                         </span>
                         <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5 mt-0.5">
                           <span className="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white whitespace-nowrap shrink-0">
                             R$ {dadosMercado.precoMedio.toFixed(2)}
                           </span>
                           <span className="text-xs text-slate-500 dark:text-slate-400 font-medium">
-                            {(dadosMercado.tipoItem || tipoItem) === 'servico'
-                              ? `(Baseado em ${dadosMercado.totalPesquisados} estabelecimentos na região)`
-                              : `(Baseado em ${dadosMercado.totalPesquisados} lojas)`}
+                            {dadosMercado.totalPesquisados <= 1
+                              ? '(Confira o valor unitário antes de aplicar — pode ser pack ou fardo)'
+                              : (dadosMercado.tipoItem || tipoItem) === 'servico'
+                                ? `(Baseado em ${dadosMercado.totalPesquisados} estabelecimentos na região)`
+                                : `(Baseado em ${dadosMercado.totalPesquisados} lojas)`}
                           </span>
                         </div>
                       </div>
@@ -6984,10 +6999,18 @@ export const ProdutoCadastro: React.FC = () => {
                       <button
                         type="button"
                         onClick={() => handleAplicarPrecoMercado(dadosMercado.precoMedio)}
-                        className="hubi-btn-cta px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-semibold text-xs shadow-sm flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95 whitespace-nowrap shrink-0"
+                        className={`px-4 py-2.5 rounded-xl font-semibold text-xs shadow-sm flex items-center justify-center gap-1.5 transition cursor-pointer active:scale-95 whitespace-nowrap shrink-0 ${
+                          dadosMercado.totalPesquisados <= 1
+                            ? 'bg-white dark:bg-slate-900 border border-amber-400 dark:border-amber-600 text-amber-800 dark:text-amber-300 hover:bg-amber-100/60'
+                            : 'hubi-btn-cta bg-emerald-600 hover:bg-emerald-700 text-white'
+                        }`}
                       >
                         <Zap className="w-4 h-4 fill-current" />
-                        <span>Aplicar Preço Sugerido (R$ {Math.floor(dadosMercado.precoMedio).toFixed(2)})</span>
+                        <span>
+                          {dadosMercado.totalPesquisados <= 1
+                            ? `Aplicar mesmo assim (R$ ${Math.floor(dadosMercado.precoMedio).toFixed(2)})`
+                            : `Aplicar Preço Sugerido (R$ ${Math.floor(dadosMercado.precoMedio).toFixed(2)})`}
+                        </span>
                       </button>
                     </div>
 
