@@ -52,6 +52,10 @@ function separarTurnoEHorario(label: string): { turno: string; horario: string }
   return { turno: label, horario: '' };
 }
 
+function formatarNomeFormaPagamento(forma: string): string {
+  return String(forma || '').replace(/\s*\(Imediato\)/gi, '').trim();
+}
+
 function separarTituloEDetalheDespesa(
   descricao: string,
   categoria: string
@@ -407,22 +411,22 @@ export const CockpitMetricDrawer: React.FC<CockpitMetricDrawerProps> = ({
               <div className="space-y-6">
                 {/* Cards de Resumo */}
                 <div className="grid grid-cols-2 gap-3">
-                  <div className={`p-4 rounded-xl text-center flex flex-col items-center justify-center bg-white dark:bg-[#000000] ${cardBorderClass} shadow-xs space-y-1`}>
-                    <span className="text-[11px] font-bold text-black dark:text-slate-300 uppercase tracking-wider">Faturado no Período</span>
-                    <div className="text-xl sm:text-2xl font-black text-black dark:text-white font-mono">
+                  <div className={`px-2.5 py-3.5 sm:p-4 rounded-xl text-center flex flex-col items-center justify-start bg-white dark:bg-[#000000] ${cardBorderClass} shadow-xs gap-1.5`}>
+                    <span className="min-h-[2rem] flex items-start justify-center text-[11px] font-bold text-black dark:text-slate-300 uppercase tracking-wider leading-tight">Faturado no Período</span>
+                    <div className="text-base sm:text-xl font-bold text-black dark:text-white whitespace-nowrap tabular-nums">
                       {formMoeda(decomposicoes.faturamento.totalFaturamento)}
                     </div>
-                    <span className="text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center gap-1 font-semibold">
+                    <span className="text-[11px] text-emerald-600 dark:text-emerald-400 flex items-center justify-center gap-1 font-semibold whitespace-nowrap tabular-nums">
                       Meta: {formMoeda(metasEfetivas.meta_faturamento)}
                     </span>
                   </div>
 
-                  <div className={`p-4 rounded-xl text-center flex flex-col items-center justify-center bg-white dark:bg-[#000000] ${cardBorderClass} shadow-xs space-y-1`}>
-                    <span className="text-[11px] font-bold text-black dark:text-slate-300 uppercase tracking-wider">Total de Vendas</span>
-                    <div className="text-xl sm:text-2xl font-black text-black dark:text-white font-mono">
+                  <div className={`px-2.5 py-3.5 sm:p-4 rounded-xl text-center flex flex-col items-center justify-start bg-white dark:bg-[#000000] ${cardBorderClass} shadow-xs gap-1.5`}>
+                    <span className="min-h-[2rem] flex items-start justify-center text-[11px] font-bold text-black dark:text-slate-300 uppercase tracking-wider leading-tight">Total de Vendas</span>
+                    <div className="text-base sm:text-xl font-bold text-black dark:text-white whitespace-nowrap tabular-nums">
                       {metricasEfetivas.pedidos}
                     </div>
-                    <span className="text-[11px] text-black dark:text-slate-400 font-semibold">
+                    <span className="text-[11px] text-black dark:text-slate-400 font-semibold whitespace-nowrap tabular-nums">
                       Ticket: {formMoeda(metricasEfetivas.ticket_medio)}
                     </span>
                   </div>
@@ -462,18 +466,19 @@ export const CockpitMetricDrawer: React.FC<CockpitMetricDrawerProps> = ({
                     <CreditCard className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
                     <span>Decomposição por Forma de Pagamento</span>
                   </h3>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
                     {Object.entries(decomposicoes.faturamento.porFormaPagamento).map(([forma, d]) => (
-                      <div key={forma} className={`p-3 bg-white dark:bg-[#000000] ${cardBorderClass} rounded-xl space-y-1 shadow-xs`}>
-                        <div className="flex items-center justify-between text-xs">
-                          <span className="text-black dark:text-slate-300 font-bold">{forma}</span>
-                          <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-mono font-bold">{d.percentual}%</span>
-                        </div>
-                        <div className="text-sm font-bold text-black dark:text-white font-mono">
-                          {formMoeda(d.total)}
-                        </div>
-                        <div className="text-[10px] text-black dark:text-slate-400 font-medium">
-                          {d.quantidade} transaç{d.quantidade === 1 ? 'ão' : 'ões'}
+                      <div
+                        key={forma}
+                        className={`py-2.5 px-3 bg-white dark:bg-[#000000] ${cardBorderClass} rounded-xl flex items-center justify-between gap-2 shadow-xs text-xs sm:text-sm`}
+                      >
+                        <span className="min-w-0 truncate text-black dark:text-slate-300 font-bold">
+                          {formatarNomeFormaPagamento(forma)}{' '}
+                          <span className="font-medium text-slate-600 dark:text-slate-400">({d.quantidade})</span>
+                        </span>
+                        <div className="shrink-0 flex items-center gap-1.5 whitespace-nowrap tabular-nums">
+                          <span className="font-bold text-black dark:text-white">{formMoeda(d.total)}</span>
+                          <span className="text-[11px] text-emerald-600 dark:text-emerald-400 font-bold">{d.percentual}%</span>
                         </div>
                       </div>
                     ))}
@@ -494,12 +499,12 @@ export const CockpitMetricDrawer: React.FC<CockpitMetricDrawerProps> = ({
                     {vendasSumarizadasFiltradas.slice(0, limiteVendasExibidas).map((v) => (
                       <div
                         key={v.id}
-                        className={`p-3 rounded-xl bg-white dark:bg-[#000000] ${cardBorderClass} flex items-center justify-between text-xs hover:border-slate-400 dark:hover:border-slate-300 transition shadow-xs`}
+                        className={`p-3 rounded-xl bg-white dark:bg-[#000000] ${cardBorderClass} flex items-center justify-between gap-3 text-xs hover:border-slate-400 dark:hover:border-slate-300 transition shadow-xs`}
                       >
-                        <div className="space-y-0.5">
+                        <div className="space-y-0.5 min-w-0 flex-1">
                           <div className="flex items-center gap-2">
                             <span className="font-mono font-bold text-black dark:text-white">#{v.numero_pedido}</span>
-                            <span className="text-black dark:text-slate-400 font-medium">• {v.clienteNome}</span>
+                            <span className="text-black dark:text-slate-400 font-medium truncate">• {v.clienteNome}</span>
                           </div>
                           <div className="text-[11px] text-black dark:text-slate-400 font-medium flex flex-wrap items-center gap-x-2 gap-y-0.5">
                             <span>Pago em {formatarDataHoraLocal(v.data, { dateStyle: 'short', timeStyle: 'short' })}</span>
@@ -509,11 +514,11 @@ export const CockpitMetricDrawer: React.FC<CockpitMetricDrawerProps> = ({
                               </span>
                             )}
                             <span>• {v.canal}</span>
-                            <span>• {v.formaPagamento}</span>
+                            <span>• {formatarNomeFormaPagamento(v.formaPagamento)}</span>
                           </div>
                         </div>
-                        <div className="text-right">
-                          <span className="font-mono font-bold text-emerald-600 dark:text-emerald-400 text-sm">{formMoeda(v.valor)}</span>
+                        <div className="text-right shrink-0 whitespace-nowrap tabular-nums">
+                          <span className="font-bold text-emerald-600 dark:text-emerald-400 text-sm whitespace-nowrap tabular-nums">{formMoeda(v.valor)}</span>
                         </div>
                       </div>
                     ))}
@@ -833,12 +838,12 @@ export const CockpitMetricDrawer: React.FC<CockpitMetricDrawerProps> = ({
               <div className="space-y-6">
                 {/* Cards de Resumo Orçamentário */}
                 <div className="grid grid-cols-2 gap-3">
-                  <div className={`p-4 rounded-xl text-center flex flex-col items-center justify-center bg-white dark:bg-[#000000] ${cardBorderClass} shadow-xs space-y-1`}>
-                    <span className="text-[11px] font-bold text-black dark:text-slate-300 uppercase tracking-wider">Despesas Realizadas</span>
-                    <div className="text-xl sm:text-2xl font-black text-black dark:text-white font-mono">
+                  <div className={`px-2.5 py-3.5 sm:p-4 rounded-xl text-center flex flex-col items-center justify-start bg-white dark:bg-[#000000] ${cardBorderClass} shadow-xs gap-1.5`}>
+                    <span className="min-h-[2rem] flex items-start justify-center text-[11px] font-bold text-black dark:text-slate-300 uppercase tracking-wider leading-tight">Despesas Realizadas</span>
+                    <div className="text-base sm:text-xl font-bold text-black dark:text-white whitespace-nowrap tabular-nums">
                       {formMoeda(decomposicoes.despesas.totalDespesas)}
                     </div>
-                    <span className={`text-[11px] font-semibold ${
+                    <span className={`text-[11px] font-semibold whitespace-nowrap tabular-nums ${
                       decomposicoes.despesas.percentualConsumido <= 80
                         ? 'text-emerald-600 dark:text-emerald-400'
                         : decomposicoes.despesas.percentualConsumido <= 100
@@ -849,13 +854,13 @@ export const CockpitMetricDrawer: React.FC<CockpitMetricDrawerProps> = ({
                     </span>
                   </div>
 
-                  <div className={`p-4 rounded-xl text-center flex flex-col items-center justify-center bg-white dark:bg-[#000000] ${cardBorderClass} shadow-xs space-y-1`}>
-                    <span className="text-[11px] font-bold text-black dark:text-slate-300 uppercase tracking-wider">Teto Orçamentário</span>
-                    <div className="text-xl sm:text-2xl font-black text-black dark:text-white font-mono">
+                  <div className={`px-2.5 py-3.5 sm:p-4 rounded-xl text-center flex flex-col items-center justify-start bg-white dark:bg-[#000000] ${cardBorderClass} shadow-xs gap-1.5`}>
+                    <span className="min-h-[2rem] flex items-start justify-center text-[11px] font-bold text-black dark:text-slate-300 uppercase tracking-wider leading-tight">Teto Orçamentário</span>
+                    <div className="text-base sm:text-xl font-bold text-black dark:text-white whitespace-nowrap tabular-nums">
                       {formMoeda(decomposicoes.despesas.tetoOrcamentario)}
                     </div>
                     <span className="text-[11px] text-black dark:text-slate-400 font-medium">
-                      Saldo restante: <strong className="text-black dark:text-slate-200 font-mono">{formMoeda(decomposicoes.despesas.saldoRestante)}</strong>
+                      Saldo restante: <strong className="text-black dark:text-slate-200 whitespace-nowrap tabular-nums">{formMoeda(decomposicoes.despesas.saldoRestante)}</strong>
                     </span>
                   </div>
                 </div>
@@ -981,22 +986,22 @@ export const CockpitMetricDrawer: React.FC<CockpitMetricDrawerProps> = ({
             {tipoMetrica === 'inadimplencia' && (
               <div className="space-y-6">
                 {/* Resumo de Inadimplência */}
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div className={`p-3 rounded-xl text-center flex flex-col items-center justify-center bg-white dark:bg-[#000000] ${cardBorderClass} shadow-xs`}>
-                    <span className="text-[10px] text-rose-600 dark:text-rose-400 uppercase font-bold">Total em Atraso</span>
-                    <div className="text-base font-black text-rose-600 dark:text-rose-400 font-mono mt-1">
+                <div className="grid grid-cols-3 gap-2 sm:gap-2.5">
+                  <div className={`px-1.5 py-3 sm:p-3 rounded-xl text-center flex flex-col items-center justify-start bg-white dark:bg-[#000000] ${cardBorderClass} shadow-xs gap-1.5`}>
+                    <span className="min-h-[2rem] flex items-start justify-center text-[10px] text-rose-600 dark:text-rose-400 uppercase font-bold leading-tight">Total em Atraso</span>
+                    <div className="text-[13px] sm:text-lg font-bold text-rose-600 dark:text-rose-400 whitespace-nowrap tabular-nums">
                       {formMoeda(decomposicoes.inadimplencia.totalInadimplente)}
                     </div>
                   </div>
-                  <div className={`p-3 rounded-xl text-center flex flex-col items-center justify-center bg-white dark:bg-[#000000] ${cardBorderClass} shadow-xs`}>
-                    <span className="text-[10px] text-black dark:text-slate-300 uppercase font-bold">Total a Receber</span>
-                    <div className="text-base font-black text-black dark:text-white font-mono mt-1">
+                  <div className={`px-1.5 py-3 sm:p-3 rounded-xl text-center flex flex-col items-center justify-start bg-white dark:bg-[#000000] ${cardBorderClass} shadow-xs gap-1.5`}>
+                    <span className="min-h-[2rem] flex items-start justify-center text-[10px] text-black dark:text-slate-300 uppercase font-bold leading-tight">Total a Receber</span>
+                    <div className="text-[13px] sm:text-lg font-bold text-black dark:text-white whitespace-nowrap tabular-nums">
                       {formMoeda(decomposicoes.inadimplencia.totalReceber)}
                     </div>
                   </div>
-                  <div className={`p-3 rounded-xl text-center flex flex-col items-center justify-center bg-white dark:bg-[#000000] ${cardBorderClass} shadow-xs`}>
-                    <span className="text-[10px] text-amber-600 dark:text-amber-400 uppercase font-bold">Taxa Inadimplência</span>
-                    <div className="text-base font-black font-mono mt-1 text-amber-600 dark:text-amber-400">
+                  <div className={`px-1.5 py-3 sm:p-3 rounded-xl text-center flex flex-col items-center justify-start bg-white dark:bg-[#000000] ${cardBorderClass} shadow-xs gap-1.5`}>
+                    <span className="min-h-[2rem] flex items-start justify-center text-[10px] text-amber-600 dark:text-amber-400 uppercase font-bold leading-tight">Taxa Inadimplência</span>
+                    <div className="text-[13px] sm:text-lg font-bold text-amber-600 dark:text-amber-400 whitespace-nowrap tabular-nums">
                       {decomposicoes.inadimplencia.taxaInadimplencia}%
                     </div>
                   </div>

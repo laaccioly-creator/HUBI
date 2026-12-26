@@ -470,10 +470,7 @@ export const AgendaServicosLoja: React.FC = () => {
 
     for (const ag of agendamentos) {
       if (!pertenceAoProfissionalRestrito(ag)) continue;
-      if (ag.status_agendamento === 'pre_agendado' && ag.expira_em) {
-        const expMs = new Date(ag.expira_em).getTime();
-        if (!Number.isFinite(expMs) || expMs <= Date.now()) continue;
-      }
+      if (ag.status_agendamento === 'pre_agendado') continue;
       if (!vistos.has(ag.id)) {
         vistos.add(ag.id);
         combinados.push(ag);
@@ -525,9 +522,7 @@ export const AgendaServicosLoja: React.FC = () => {
       (a) => !ehPendenteGerencia(a) && a.status_agendamento === 'confirmado'
     ).length;
     const agendados = base.filter(
-      (a) =>
-        !ehPendenteGerencia(a) &&
-        (a.status_agendamento === 'agendado' || a.status_agendamento === 'pre_agendado')
+      (a) => !ehPendenteGerencia(a) && a.status_agendamento === 'agendado'
     ).length;
     const concluidos = base.filter((a) => a.status_agendamento === 'concluido').length;
     const emAtendimento = base.filter((a) => a.status_agendamento === 'em_atendimento').length;
@@ -553,7 +548,14 @@ export const AgendaServicosLoja: React.FC = () => {
       Boolean(a.requer_acao_gerencia || a.status_agendamento === 'aguardando_alocacao_gerencia');
 
     let filtrados: AgendamentoServico[];
-    if (somenteEscalonamentos || statusFiltro === 'aguardando_alocacao_gerencia') {
+    if (statusFiltro === 'pendente') {
+      filtrados = agendamentosBasePeriodoEBusca.filter(
+        (a) =>
+          ehPendenteGerencia(a) ||
+          (isAgendamentoAtrasado(a, agora) &&
+            (a.status_agendamento === 'agendado' || a.status_agendamento === 'confirmado'))
+      );
+    } else if (somenteEscalonamentos || statusFiltro === 'aguardando_alocacao_gerencia') {
       filtrados = agendamentosBasePeriodoEBusca.filter(ehPendenteGerencia);
     } else if (statusFiltro === 'atrasado') {
       filtrados = agendamentosBasePeriodoEBusca.filter((a) => isAgendamentoAtrasado(a, agora));
@@ -561,12 +563,6 @@ export const AgendaServicosLoja: React.FC = () => {
       filtrados = agendamentosBasePeriodoEBusca;
     } else {
       filtrados = agendamentosBasePeriodoEBusca.filter((a) => {
-        if (statusFiltro === 'agendado') {
-          return (
-            !ehPendenteGerencia(a) &&
-            (a.status_agendamento === 'agendado' || a.status_agendamento === 'pre_agendado')
-          );
-        }
         if (statusFiltro === 'confirmado') {
           return !ehPendenteGerencia(a) && a.status_agendamento === statusFiltro;
         }
@@ -1232,132 +1228,118 @@ export const AgendaServicosLoja: React.FC = () => {
           </div>
         </div>
 
-        {/* 2. CARDS DE MÉTRICAS (5 KPI CARDS CENTRALIZADOS) */}
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-4">
-          <div className={`rounded-2xl shadow-sm p-5 text-center border ${
-            isDark ? 'bg-[#05080f] border-slate-800/80' : 'bg-white border-slate-200/80'
-          }`}>
-            <span className={`text-xs font-bold uppercase tracking-wider block ${
-              isDark ? 'text-slate-400' : 'text-slate-500'
-            }`}>
-              TOTAL
-            </span>
-            <span className={`text-2xl font-extrabold mt-1 block ${
-              isDark ? 'text-white' : 'text-slate-900'
-            }`}>
-              {metricas.total}
-            </span>
-          </div>
-
-          <div className={`rounded-2xl shadow-sm p-5 text-center border ${
-            isDark ? 'bg-[#05080f] border-slate-800/80' : 'bg-white border-slate-200/80'
-          }`}>
-            <span className={`text-xs font-bold uppercase tracking-wider block ${
-              isDark ? 'text-slate-400' : 'text-slate-500'
-            }`}>
-              CONFIRMADOS
-            </span>
-            <span className={`text-2xl font-extrabold mt-1 block ${
-              isDark ? 'text-emerald-400' : 'text-emerald-600'
-            }`}>
-              {metricas.confirmados}
-            </span>
-          </div>
-
-          <div className={`rounded-2xl shadow-sm p-5 text-center border ${
-            isDark ? 'bg-[#05080f] border-slate-800/80' : 'bg-white border-slate-200/80'
-          }`}>
-            <span className={`text-xs font-bold uppercase tracking-wider block ${
-              isDark ? 'text-slate-400' : 'text-slate-500'
-            }`}>
-              AGUARDANDO CONFIRMAÇÃO
-            </span>
-            <span className={`text-2xl font-extrabold mt-1 block ${
-              isDark ? 'text-amber-400' : 'text-amber-600'
-            }`}>
-              {metricas.agendados}
-            </span>
-          </div>
-
-          <button
-            type="button"
-            disabled={metricas.pendentes === 0}
-            onClick={() => {
-              if (metricas.pendentes > 0) {
-                if (metricas.atrasados > 0) {
-                  setSomenteEscalonamentos(false);
-                  setStatusFiltro((prev) => (prev === 'atrasado' ? 'todos' : 'atrasado'));
-                  return;
-                }
-                setSomenteEscalonamentos((prev) => {
-                  const proximo = !prev;
-                  if (proximo && statusFiltro !== 'todos') {
-                    setStatusFiltro('todos');
-                  }
-                  return proximo;
-                });
+        {/* 2. CARDS DE MÉTRICAS (6 KPI CARDS COMPACTOS E CLICÁVEIS) */}
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5 sm:gap-3">
+          {(
+            [
+              {
+                id: 'todos',
+                label: 'TODOS',
+                valor: metricas.total,
+                corValor: isDark ? 'text-white' : 'text-slate-900',
+                ativo: statusFiltro === 'todos' && !somenteEscalonamentos,
+                titulo: 'Exibir todos os agendamentos'
+              },
+              {
+                id: 'pendente',
+                label: 'PENDENTES',
+                valor: metricas.pendentes,
+                corValor:
+                  metricas.pendentes > 0
+                    ? isDark
+                      ? 'text-amber-400'
+                      : 'text-amber-600'
+                    : isDark
+                    ? 'text-slate-400'
+                    : 'text-slate-500',
+                subTexto:
+                  metricas.atrasados > 0
+                    ? `${metricas.atrasados} ${metricas.atrasados === 1 ? 'atrasado' : 'atrasados'}`
+                    : undefined,
+                ativo:
+                  statusFiltro === 'pendente' ||
+                  somenteEscalonamentos ||
+                  statusFiltro === 'atrasado' ||
+                  statusFiltro === 'aguardando_alocacao_gerencia',
+                titulo:
+                  metricas.atrasados > 0
+                    ? 'Filtrar agendamentos pendentes e atrasados'
+                    : 'Filtrar agendamentos pendentes'
+              },
+              {
+                id: 'confirmado',
+                label: 'CONFIRMADOS',
+                valor: metricas.confirmados,
+                corValor: isDark ? 'text-emerald-400' : 'text-emerald-600',
+                ativo: statusFiltro === 'confirmado',
+                titulo: 'Filtrar agendamentos confirmados'
+              },
+              {
+                id: 'em_atendimento',
+                label: 'EM ATENDIMENTO',
+                valor: metricas.emAtendimento,
+                corValor: isDark ? 'text-cyan-400' : 'text-cyan-600',
+                ativo: statusFiltro === 'em_atendimento',
+                titulo: 'Filtrar agendamentos em atendimento'
+              },
+              {
+                id: 'concluido',
+                label: 'CONCLUÍDOS',
+                valor: metricas.concluidos,
+                corValor: isDark ? 'text-blue-400' : 'text-blue-600',
+                ativo: statusFiltro === 'concluido',
+                titulo: 'Filtrar agendamentos concluídos'
+              },
+              {
+                id: 'cancelado',
+                label: 'CANCELADOS',
+                valor: metricas.cancelados,
+                corValor: isDark ? 'text-rose-400' : 'text-rose-600',
+                ativo: statusFiltro === 'cancelado',
+                titulo: 'Filtrar agendamentos cancelados'
               }
-            }}
-            className={`rounded-2xl shadow-sm p-5 text-center border transition ${
-              metricas.pendentes > 0 ? 'cursor-pointer' : 'cursor-default'
-            } ${
-              somenteEscalonamentos || statusFiltro === 'atrasado'
-                ? isDark
-                  ? 'bg-[#05080f] border-amber-400 ring-2 ring-amber-400/30'
-                  : 'bg-white border-amber-500 ring-2 ring-amber-500/20'
-                : isDark
-                ? 'bg-[#05080f] border-slate-800/80 hover:border-slate-700'
-                : 'bg-white border-slate-200/80 hover:border-slate-300'
-            }`}
-            title={
-              metricas.atrasados > 0
-                ? 'Filtrar agendamentos atrasados / não realizados'
-                : metricas.pendentes > 0
-                ? 'Filtrar combos aguardando organização de agenda'
-                : 'Nenhuma pendência ou atraso em aberto'
-            }
-          >
-            <span className={`text-xs font-bold uppercase tracking-wider block ${
-              isDark ? 'text-slate-400' : 'text-slate-500'
-            }`}>
-              PENDENTES
-            </span>
-            <span className={`text-2xl font-extrabold mt-1 block ${
-              metricas.pendentes > 0
-                ? isDark
-                  ? 'text-amber-400'
-                  : 'text-amber-600'
-                : isDark
-                ? 'text-slate-400'
-                : 'text-slate-500'
-            }`}>
-              {metricas.pendentes}
-            </span>
-            {metricas.atrasados > 0 && (
+            ] as const
+          ).map((card) => (
+            <button
+              key={card.id}
+              type="button"
+              onClick={() => {
+                setSomenteEscalonamentos(false);
+                setStatusFiltro(card.id);
+              }}
+              aria-pressed={card.ativo}
+              title={card.titulo}
+              className={`rounded-2xl shadow-sm px-3 py-2.5 text-center border transition cursor-pointer flex flex-col items-center justify-start ${
+                card.ativo
+                  ? isDark
+                    ? 'bg-[#05080f] border-emerald-400 ring-2 ring-emerald-400/30'
+                    : 'bg-emerald-50/60 border-emerald-500 ring-2 ring-emerald-500/20'
+                  : isDark
+                  ? 'bg-[#05080f] border-slate-800/80 hover:border-slate-700'
+                  : 'bg-white border-slate-200/80 hover:border-slate-300'
+              }`}
+            >
               <span
-                className={`text-[11px] font-bold mt-1 block ${
-                  isDark ? 'text-amber-300' : 'text-amber-800'
+                className={`text-[11px] font-semibold uppercase tracking-wide block leading-tight ${
+                  isDark ? 'text-slate-400' : 'text-slate-500'
                 }`}
               >
-                {metricas.atrasados} {metricas.atrasados === 1 ? 'atrasado' : 'atrasados'}
+                {card.label}
               </span>
-            )}
-          </button>
-
-          <div className={`rounded-2xl shadow-sm p-5 text-center border ${
-            isDark ? 'bg-[#05080f] border-slate-800/80' : 'bg-white border-slate-200/80'
-          }`}>
-            <span className={`text-xs font-bold uppercase tracking-wider block ${
-              isDark ? 'text-slate-400' : 'text-slate-500'
-            }`}>
-              CONCLUÍDOS
-            </span>
-            <span className={`text-2xl font-extrabold mt-1 block ${
-              isDark ? 'text-blue-400' : 'text-blue-600'
-            }`}>
-              {metricas.concluidos}
-            </span>
-          </div>
+              <span className={`text-xl sm:text-2xl font-bold mt-0.5 block tabular-nums ${card.corValor}`}>
+                {card.valor}
+              </span>
+              {'subTexto' in card && card.subTexto && (
+                <span
+                  className={`text-[10px] font-semibold mt-0.5 block leading-tight ${
+                    isDark ? 'text-amber-300' : 'text-amber-800'
+                  }`}
+                >
+                  {card.subTexto}
+                </span>
+              )}
+            </button>
+          ))}
         </div>
 
         {/* 3. BARRA DE FILTROS E BUSCA UNIFICADA */}
@@ -1676,14 +1658,10 @@ export const AgendaServicosLoja: React.FC = () => {
             }`}
           >
             <option value="todos">Todos os Status</option>
-            <option value="atrasado">Atrasados / Não realizados</option>
-            <option value="aguardando_alocacao_gerencia">Pendentes</option>
-            <option value="agendado">Aguardando Confirmação</option>
-            <option value="pre_agendado">Pré-agendado</option>
+            <option value="pendente">Pendentes</option>
             <option value="confirmado">Confirmados</option>
             <option value="em_atendimento">Em Atendimento</option>
             <option value="concluido">Concluídos</option>
-            <option value="nao_compareceu">Não Compareceu</option>
             <option value="cancelado">Cancelados</option>
           </select>
         </div>
@@ -2994,6 +2972,17 @@ export const AgendaServicosLoja: React.FC = () => {
                       }
                     },
                     {
+                      id: 'pendente',
+                      label: 'Pendentes',
+                      count: metricas.pendentes,
+                      sub: metricas.atrasados > 0 ? `${metricas.atrasados} atr.` : undefined,
+                      ativo: statusFiltro === 'pendente' || somenteEscalonamentos || statusFiltro === 'atrasado' || statusFiltro === 'aguardando_alocacao_gerencia',
+                      onSelect: () => {
+                        setSomenteEscalonamentos(false);
+                        setStatusFiltro('pendente');
+                      }
+                    },
+                    {
                       id: 'confirmado',
                       label: 'Confirmados',
                       count: metricas.confirmados,
@@ -3004,29 +2993,13 @@ export const AgendaServicosLoja: React.FC = () => {
                       }
                     },
                     {
-                      id: 'agendado',
-                      label: 'Aguardando Confirmação',
-                      count: metricas.agendados,
-                      ativo: statusFiltro === 'agendado',
+                      id: 'em_atendimento',
+                      label: 'Em Atendimento',
+                      count: metricas.emAtendimento,
+                      ativo: statusFiltro === 'em_atendimento',
                       onSelect: () => {
                         setSomenteEscalonamentos(false);
-                        setStatusFiltro('agendado');
-                      }
-                    },
-                    {
-                      id: 'pendentes',
-                      label: 'Pendentes',
-                      count: metricas.pendentes,
-                      sub: metricas.atrasados > 0 ? `${metricas.atrasados} atr.` : undefined,
-                      ativo: somenteEscalonamentos || statusFiltro === 'atrasado' || statusFiltro === 'aguardando_alocacao_gerencia',
-                      onSelect: () => {
-                        if (metricas.atrasados > 0) {
-                          setSomenteEscalonamentos(false);
-                          setStatusFiltro('atrasado');
-                        } else {
-                          setStatusFiltro('todos');
-                          setSomenteEscalonamentos(true);
-                        }
+                        setStatusFiltro('em_atendimento');
                       }
                     },
                     {
@@ -3037,6 +3010,16 @@ export const AgendaServicosLoja: React.FC = () => {
                       onSelect: () => {
                         setSomenteEscalonamentos(false);
                         setStatusFiltro('concluido');
+                      }
+                    },
+                    {
+                      id: 'cancelado',
+                      label: 'Cancelados',
+                      count: metricas.cancelados,
+                      ativo: statusFiltro === 'cancelado',
+                      onSelect: () => {
+                        setSomenteEscalonamentos(false);
+                        setStatusFiltro('cancelado');
                       }
                     }
                   ] as Array<{
@@ -3108,12 +3091,11 @@ export const AgendaServicosLoja: React.FC = () => {
                   isDark ? 'bg-[#0B0F17] border-slate-700 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-800'
                 }`}
               >
-                <option value="todos">Outros status: Todos</option>
-                <option value="atrasado">Atrasados / Não realizados</option>
-                <option value="aguardando_alocacao_gerencia">Pendentes de organização</option>
-                <option value="pre_agendado">Pré-agendado</option>
+                <option value="todos">Todos os Status</option>
+                <option value="pendente">Pendentes</option>
+                <option value="confirmado">Confirmados</option>
                 <option value="em_atendimento">Em Atendimento</option>
-                <option value="nao_compareceu">Não Compareceu</option>
+                <option value="concluido">Concluídos</option>
                 <option value="cancelado">Cancelados</option>
               </select>
             </div>

@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import {
-  Truck,
+  ArrowLeft,
   MapPin,
   Store, Bike,
   HelpCircle,
@@ -759,14 +759,24 @@ export const ShippingSettingsScreen: React.FC = () => {
 
       {/* Cabeçalho Fixo */}
       <div className="sticky top-0 z-20 -mx-6 px-6 py-4 backdrop-blur-md bg-white/95 dark:bg-slate-950/95 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800">
-        <div>
-          <h1 className="text-2xl font-bold text-slate-900 dark:text-white flex items-center gap-3">
-            <Truck className="w-7 h-7 text-emerald-500" />
-            Configurações de Frete e Entregas
-          </h1>
-          <p className="text-sm leading-relaxed font-medium text-black dark:text-slate-300 mt-1">
-            Configure o endereço de despacho, credenciais da Uber Direct e Melhor Envio para cotação automatizada.
-          </p>
+        <div className="flex items-start gap-3">
+          <button
+            type="button"
+            onClick={() => navigate('/config')}
+            className="p-2 rounded-xl transition cursor-pointer bg-white hover:bg-slate-100 text-black border-2 border-slate-300 dark:bg-[#000000] dark:hover:bg-slate-800 dark:text-white dark:border dark:border-slate-700 shrink-0"
+            title="Voltar"
+            aria-label="Voltar para Configurações"
+          >
+            <ArrowLeft className="w-4 h-4" />
+          </button>
+          <div>
+            <h1 className="text-2xl font-bold text-slate-900 dark:text-white">
+              Configurações de Frete e Entregas
+            </h1>
+            <p className="text-sm leading-relaxed font-medium text-black dark:text-slate-300 mt-1">
+              Configure o endereço de despacho, credenciais da Uber Direct e Melhor Envio para cotação automatizada.
+            </p>
+          </div>
         </div>
 
         <button

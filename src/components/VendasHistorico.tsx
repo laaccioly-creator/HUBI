@@ -225,10 +225,40 @@ export const VendasHistorico: React.FC = () => {
           cliente:clientes(*),
           vendedor:usuarios_loja!pedidos_vendedor_id_fkey(*),
           atualizado_por_usuario:usuarios_loja!pedidos_atualizado_por_fkey(*),
-          itens:itens_pedido(*),
+          itens:itens_pedido(*, produto:produtos(tipo_item)),
           pagamentos:pagamentos_pedido(
             *,
             forma_pagamento:formas_pagamento(*)
+          ),
+          pedido_entregas(
+            id,
+            tipo_atendimento,
+            provedor,
+            servico_codigo,
+            codigo_corrida,
+            codigo_rastreio,
+            link_rastreio,
+            link_etiqueta,
+            status_envio,
+            valor_frete,
+            forma_entrega_id,
+            nome_app,
+            nome_transportadora,
+            transportadora_nome,
+            servico_correios,
+            tipo_operacao,
+            entregador_nome,
+            contato_entregador,
+            pin_entrega,
+            despachado_em,
+            prazo_estimado_texto,
+            destino_cep,
+            destino_logradouro,
+            destino_numero,
+            destino_complemento,
+            destino_bairro,
+            destino_cidade,
+            destino_uf
           )
         `)
         .eq('loja_id', loja.id)

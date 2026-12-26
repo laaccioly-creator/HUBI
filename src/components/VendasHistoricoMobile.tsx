@@ -69,6 +69,67 @@ interface VendasHistoricoMobileProps {
   onLimparFiltroTurno?: () => void;
 }
 
+function extrairPedidoEntrega(ped: Pedido): any {
+  const rawPe = (ped as any)?.pedido_entrega ?? (ped as any)?.pedido_entregas;
+  return Array.isArray(rawPe) ? rawPe[0] ?? null : rawPe ?? null;
+}
+
+function verificarTemEnvioViaFrete(ped: Pedido): boolean {
+  const pe = extrairPedidoEntrega(ped);
+  const p = ped as any;
+
+  const tipoAtendimento = String(pe?.tipo_atendimento || '').trim().toLowerCase();
+  const provedor = String(pe?.provedor || '').trim().toLowerCase();
+
+  // Retirada na loja não utiliza envio via frete
+  if (tipoAtendimento === 'retirada' || provedor === 'retirada_loja') {
+    return false;
+  }
+
+  const codigoRastreio = String(pe?.codigo_rastreio || p?.codigo_rastreio || '').trim();
+  const linkRastreio = String(pe?.link_rastreio || p?.link_rastreio || '').trim();
+  const linkEtiqueta = String(
+    pe?.link_etiqueta || p?.link_etiqueta || pe?.etiqueta_url || p?.etiqueta_url || ''
+  ).trim();
+  const mlShipmentId = p?.ml_shipment_id;
+
+  const temDadosLogistica = Boolean(
+    codigoRastreio ||
+    linkRastreio ||
+    linkEtiqueta ||
+    (mlShipmentId !== null && mlShipmentId !== undefined && String(mlShipmentId).trim() !== '')
+  );
+
+  const valorFrete = Number(pe?.valor_frete ?? p?.valor_frete ?? 0);
+  const temFormaEntrega = Boolean(pe?.forma_entrega_id || p?.forma_entrega_id);
+
+  // Pedido composto apenas por serviços sem entrega física não utiliza envio via frete
+  const itens = Array.isArray(p?.itens)
+    ? p.itens
+    : Array.isArray(p?.itens_pedido)
+    ? p.itens_pedido
+    : [];
+  const apenasServicos =
+    itens.length > 0 &&
+    itens.every(
+      (it: any) => String(it?.tipo_item || it?.produto?.tipo_item || '').trim().toLowerCase() === 'servico'
+    );
+
+  if (apenasServicos && !temDadosLogistica && !(valorFrete > 0) && tipoAtendimento !== 'entrega') {
+    return false;
+  }
+
+  if (tipoAtendimento === 'entrega' && provedor !== 'retirada_loja') {
+    return true;
+  }
+
+  if (temDadosLogistica) {
+    return true;
+  }
+
+  return temFormaEntrega || valorFrete > 0;
+}
+
 export const VendasHistoricoMobile: React.FC<VendasHistoricoMobileProps> = ({
   vendas,
   clientes,
@@ -502,85 +563,94 @@ export const VendasHistoricoMobile: React.FC<VendasHistoricoMobileProps> = ({
           </div>
 
           {/* Ações Padronizadas da Venda (Mobile) */}
-          <div className="space-y-2 pt-2">
-            <div className="grid grid-cols-2 gap-2">
-              {/* 1. WhatsApp */}
-              <button
-                type="button"
-                onClick={() => {
-                  if (loja && vendaDetalhes) {
-                    const msg = PrintService.generateWhatsAppMessage(vendaDetalhes, loja);
-                    PrintService.openWhatsApp(vendaDetalhes.cliente?.whatsapp || '', msg);
-                  }
-                }}
-                className="hubi-btn-cta h-11 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition cursor-pointer active:scale-95"
-                title="Enviar recibo via WhatsApp"
-              >
-                <MessageCircle className="w-4 h-4 shrink-0" />
-                <span>WhatsApp</span>
-              </button>
+          {(() => {
+            const temEnvioViaFrete = verificarTemEnvioViaFrete(vendaDetalhes);
+            return (
+              <div className="space-y-2 pt-2">
+                <div className="grid grid-cols-2 gap-2">
+                  {/* 1. WhatsApp */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (loja && vendaDetalhes) {
+                        const msg = PrintService.generateWhatsAppMessage(vendaDetalhes, loja);
+                        PrintService.openWhatsApp(vendaDetalhes.cliente?.whatsapp || '', msg);
+                      }
+                    }}
+                    className="hubi-btn-cta h-11 px-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition cursor-pointer active:scale-95"
+                    title="Enviar recibo via WhatsApp"
+                  >
+                    <MessageCircle className="w-4 h-4 shrink-0" />
+                    <span>WhatsApp</span>
+                  </button>
 
-              {/* 2. Recibo */}
-              <button
-                type="button"
-                onClick={() => setModalReciboAberto(true)}
-                className={`hubi-btn-neutral h-11 px-3 rounded-xl border font-semibold text-xs flex items-center justify-center gap-2 shadow-xs transition cursor-pointer active:scale-95 ${
-                  isDark
-                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                    : 'bg-slate-100 hover:bg-slate-200 text-black border-slate-300'
-                }`}
-                title="Visualizar e imprimir recibo completo"
-              >
-                <Receipt className="w-4 h-4 shrink-0" />
-                <span>Recibo</span>
-              </button>
+                  {/* 2. Recibo */}
+                  <button
+                    type="button"
+                    onClick={() => setModalReciboAberto(true)}
+                    className={`hubi-btn-neutral h-11 px-3 rounded-xl border font-semibold text-xs flex items-center justify-center gap-2 shadow-xs transition cursor-pointer active:scale-95 ${
+                      isDark
+                        ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                        : 'bg-slate-100 hover:bg-slate-200 text-black border-slate-300'
+                    }`}
+                    title="Visualizar e imprimir recibo completo"
+                  >
+                    <Receipt className="w-4 h-4 shrink-0" />
+                    <span>Recibo</span>
+                  </button>
 
-              {/* 3. Rastrear (Contextual: Uber Direct ao vivo vs. Correios/Transportadora) */}
-              <button
-                type="button"
-                onClick={() => handleRastrearEnvio(vendaDetalhes)}
-                className={`hubi-btn-neutral h-11 px-3 rounded-xl border font-semibold text-xs flex items-center justify-center gap-2 shadow-xs transition cursor-pointer active:scale-95 ${
-                  isDark
-                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                    : 'bg-slate-100 hover:bg-slate-200 text-black border-slate-300'
-                }`}
-                title="Rastrear envio da venda"
-              >
-                <Truck className="w-4 h-4 shrink-0" />
-                <span>Rastrear</span>
-              </button>
+                  {/* 3. Rastrear (Contextual: Uber Direct ao vivo vs. Correios/Transportadora) */}
+                  {temEnvioViaFrete && (
+                    <button
+                      type="button"
+                      onClick={() => handleRastrearEnvio(vendaDetalhes)}
+                      className={`hubi-btn-neutral h-11 px-3 rounded-xl border font-semibold text-xs flex items-center justify-center gap-2 shadow-xs transition cursor-pointer active:scale-95 ${
+                        isDark
+                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                          : 'bg-slate-100 hover:bg-slate-200 text-black border-slate-300'
+                      }`}
+                      title="Rastrear envio da venda"
+                    >
+                      <Truck className="w-4 h-4 shrink-0" />
+                      <span>Rastrear</span>
+                    </button>
+                  )}
 
-              {/* 4. Etiqueta (Aciona Modal Oficial de Etiqueta HUBI) */}
-              <button
-                type="button"
-                onClick={() => setModalEtiquetaAberto(true)}
-                className={`hubi-btn-neutral h-11 px-3 rounded-xl border font-semibold text-xs flex items-center justify-center gap-2 shadow-xs transition cursor-pointer active:scale-95 ${
-                  isDark
-                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
-                    : 'bg-slate-100 hover:bg-slate-200 text-black border-slate-300'
-                }`}
-                title="Abrir ou imprimir etiqueta de envio"
-              >
-                <Tag className="w-4 h-4 shrink-0" />
-                <span>Etiqueta</span>
-              </button>
-            </div>
+                  {/* 4. Etiqueta (Aciona Modal Oficial de Etiqueta HUBI) */}
+                  {temEnvioViaFrete && (
+                    <button
+                      type="button"
+                      onClick={() => setModalEtiquetaAberto(true)}
+                      className={`hubi-btn-neutral h-11 px-3 rounded-xl border font-semibold text-xs flex items-center justify-center gap-2 shadow-xs transition cursor-pointer active:scale-95 ${
+                        isDark
+                          ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                          : 'bg-slate-100 hover:bg-slate-200 text-black border-slate-300'
+                      }`}
+                      title="Abrir ou imprimir etiqueta de envio"
+                    >
+                      <Tag className="w-4 h-4 shrink-0" />
+                      <span>Etiqueta</span>
+                    </button>
+                  )}
+                </div>
 
-            {/* 5. Cancelar Venda (com modal de confirmação defensivo) */}
-            {!cancelado && permissions.ehAdmin && (
-              <button
-                type="button"
-                onClick={() => setModalConfirmarCancelamento(true)}
-                className={`w-full mt-2 h-11 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer active:scale-95 border ${
-                  isDark ? 'bg-[#000000] border-rose-900/50 text-rose-400 hover:bg-rose-950/20' : 'bg-white border-2 border-rose-300 text-rose-700 hover:bg-rose-50'
-                }`}
-                title="Cancelar venda com estorno de estoque"
-              >
-                <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
-                <span>Cancelar Venda</span>
-              </button>
-            )}
-          </div>
+                {/* 5. Cancelar Venda (com modal de confirmação defensivo) */}
+                {!cancelado && permissions.ehAdmin && (
+                  <button
+                    type="button"
+                    onClick={() => setModalConfirmarCancelamento(true)}
+                    className={`w-full mt-2 h-11 rounded-xl text-xs font-bold flex items-center justify-center gap-2 transition cursor-pointer active:scale-95 border ${
+                      isDark ? 'bg-[#000000] border-rose-900/50 text-rose-400 hover:bg-rose-950/20' : 'bg-white border-2 border-rose-300 text-rose-700 hover:bg-rose-50'
+                    }`}
+                    title="Cancelar venda com estorno de estoque"
+                  >
+                    <XCircle className="w-4 h-4 text-rose-600 shrink-0" />
+                    <span>Cancelar Venda</span>
+                  </button>
+                )}
+              </div>
+            );
+          })()}
         </div>
 
         {/* MODAL CANÔNICO DE RECIBO DA VENDA */}

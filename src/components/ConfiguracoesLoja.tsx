@@ -349,6 +349,8 @@ const gerarSnapshotConfig = (dados: any) => {
   });
 };
 
+const EXIBIR_INTEGRACOES_PARCEIROS_MARKETING = false;
+
 interface ConfiguracoesLojaProps {
   subTelaInicial?: SubTelaConfig;
 }
@@ -7785,7 +7787,11 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
           }`}>
             <div>
               <h2 className={`font-black text-base ${isDark ? 'text-white' : 'text-black'}`}>Integrar com Parceiros & Marketplaces</h2>
-              <p className={`text-sm font-medium mt-0.5 leading-relaxed ${isDark ? 'text-slate-300' : 'text-black'}`}>Mercado Livre, Instagram Shopping, Facebook Pixel, Google Merchant e TikTok</p>
+              <p className={`text-sm font-medium mt-0.5 leading-relaxed ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                {EXIBIR_INTEGRACOES_PARCEIROS_MARKETING
+                  ? 'Mercado Livre, Instagram Shopping, Facebook Pixel, Google Merchant e TikTok'
+                  : 'Mercado Livre e Shopee'}
+              </p>
             </div>
 
             {/* MERCADO LIVRE NATIVO */}
@@ -7804,90 +7810,94 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
               <CardConexaoShopee lojaId={loja?.id} isDark={isDark} />
             </div>
 
-            {/* FACEBOOK & INSTAGRAM */}
-            <div className="space-y-3">
-              <span className="text-xs font-bold text-slate-800 dark:text-slate-300 flex items-center gap-2 uppercase tracking-wider">
-                <Share2 className="w-4 h-4 text-pink-500" /> Facebook & Instagram
-              </span>
+            {EXIBIR_INTEGRACOES_PARCEIROS_MARKETING && (
+              <>
+                {/* FACEBOOK & INSTAGRAM */}
+                <div className="space-y-3">
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-300 flex items-center gap-2 uppercase tracking-wider">
+                    <Share2 className="w-4 h-4 text-pink-500" /> Facebook & Instagram
+                  </span>
 
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 shadow-xs">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h4 className="font-bold text-base text-black dark:text-slate-100">Instagram Shopping & Loja do Facebook</h4>
-                    <p className="text-sm leading-relaxed font-medium text-black dark:text-slate-300">Feed de produtos para etiquetar itens nos posts e stories</p>
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 shadow-xs">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h4 className="font-bold text-base text-black dark:text-slate-100">Instagram Shopping & Loja do Facebook</h4>
+                        <p className="text-sm leading-relaxed font-medium text-black dark:text-slate-300">Feed de produtos para etiquetar itens nos posts e stories</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copiarTexto(`${window.location.origin}/feed/facebook/${loja?.slug_catalogo || loja?.id}`, 'fb_feed')}
+                        className={`px-3.5 py-2 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs ${
+                          isDark
+                            ? 'bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white'
+                            : 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black'
+                        }`}
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>{copiadoTexto === 'fb_feed' ? 'Copiado!' : 'Copiar Link XML'}</span>
+                      </button>
+                    </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => copiarTexto(`${window.location.origin}/feed/facebook/${loja?.slug_catalogo || loja?.id}`, 'fb_feed')}
-                    className={`px-3.5 py-2 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs ${
-                      isDark
-                        ? 'bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white'
-                        : 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black'
-                    }`}
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>{copiadoTexto === 'fb_feed' ? 'Copiado!' : 'Copiar Link XML'}</span>
-                  </button>
-                </div>
-              </div>
 
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 shadow-xs">
-                <span className="font-bold text-sm text-black dark:text-slate-100 block">Facebook Pixel</span>
-                <input
-                  type="text"
-                  value={facebookPixelId}
-                  onChange={(e) => setFacebookPixelId(e.target.value)}
-                  placeholder="ID do Pixel (Ex: 123456789012345)"
-                  className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 font-mono focus:border-emerald-500 outline-hidden transition"
-                />
-              </div>
-            </div>
-
-            {/* GOOGLE SHOPPING */}
-            <div className="space-y-3">
-              <span className="text-xs font-bold text-slate-800 dark:text-slate-300 flex items-center gap-2 uppercase tracking-wider">
-                <Globe className="w-4 h-4 text-sky-500" /> Google Shopping (Merchant Center)
-              </span>
-
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 shadow-xs">
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h4 className="font-bold text-base text-black dark:text-slate-100">Feed Google Merchant Center</h4>
-                    <p className="text-sm leading-relaxed font-medium text-black dark:text-slate-300">Alcance clientes nas pesquisas do Google Shopping</p>
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 shadow-xs">
+                    <span className="font-bold text-sm text-black dark:text-slate-100 block">Facebook Pixel</span>
+                    <input
+                      type="text"
+                      value={facebookPixelId}
+                      onChange={(e) => setFacebookPixelId(e.target.value)}
+                      placeholder="ID do Pixel (Ex: 123456789012345)"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 font-mono focus:border-emerald-500 outline-hidden transition"
+                    />
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => copiarTexto(`${window.location.origin}/feed/google/${loja?.slug_catalogo || loja?.id}`, 'google_feed')}
-                    className={`px-3.5 py-2 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs ${
-                      isDark
-                        ? 'bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white'
-                        : 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black'
-                    }`}
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    <span>{copiadoTexto === 'google_feed' ? 'Copiado!' : 'Copiar Link XML'}</span>
-                  </button>
                 </div>
-              </div>
-            </div>
 
-            {/* TIKTOK BUSINESS */}
-            <div className="space-y-3">
-              <span className="text-xs font-bold text-slate-800 dark:text-slate-300 flex items-center gap-2 uppercase tracking-wider">
-                <Smartphone className="w-4 h-4 text-rose-500" /> TikTok Business
-              </span>
+                {/* GOOGLE SHOPPING */}
+                <div className="space-y-3">
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-300 flex items-center gap-2 uppercase tracking-wider">
+                    <Globe className="w-4 h-4 text-sky-500" /> Google Shopping (Merchant Center)
+                  </span>
 
-              <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 shadow-xs">
-                <span className="font-bold text-sm text-black dark:text-slate-100 block">TikTok Pixel ID</span>
-                <input
-                  type="text"
-                  value={tiktokPixelId}
-                  onChange={(e) => setTiktokPixelId(e.target.value)}
-                  placeholder="ID do TikTok Pixel"
-                  className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 font-mono focus:border-emerald-500 outline-hidden transition"
-                />
-              </div>
-            </div>
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 shadow-xs">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h4 className="font-bold text-base text-black dark:text-slate-100">Feed Google Merchant Center</h4>
+                        <p className="text-sm leading-relaxed font-medium text-black dark:text-slate-300">Alcance clientes nas pesquisas do Google Shopping</p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => copiarTexto(`${window.location.origin}/feed/google/${loja?.slug_catalogo || loja?.id}`, 'google_feed')}
+                        className={`px-3.5 py-2 rounded-xl font-semibold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs ${
+                          isDark
+                            ? 'bg-emerald-600 hover:bg-emerald-500 border border-emerald-500 text-white'
+                            : 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black'
+                        }`}
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        <span>{copiadoTexto === 'google_feed' ? 'Copiado!' : 'Copiar Link XML'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                {/* TIKTOK BUSINESS */}
+                <div className="space-y-3">
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-300 flex items-center gap-2 uppercase tracking-wider">
+                    <Smartphone className="w-4 h-4 text-rose-500" /> TikTok Business
+                  </span>
+
+                  <div className="p-4 rounded-2xl bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 space-y-2 shadow-xs">
+                    <span className="font-bold text-sm text-black dark:text-slate-100 block">TikTok Pixel ID</span>
+                    <input
+                      type="text"
+                      value={tiktokPixelId}
+                      onChange={(e) => setTiktokPixelId(e.target.value)}
+                      placeholder="ID do TikTok Pixel"
+                      className="w-full bg-white dark:bg-slate-900 border border-slate-300 dark:border-slate-700 rounded-xl p-2.5 text-sm text-black dark:text-slate-100 placeholder:text-slate-500 font-mono focus:border-emerald-500 outline-hidden transition"
+                    />
+                  </div>
+                </div>
+              </>
+            )}
           </div>
         )}
 
