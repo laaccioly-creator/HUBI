@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
+import { useTheme } from '../contexts/ThemeContext';
 import { Pedido } from '../types';
 import { orderImportExportService } from '../services/orderImportExportService';
 import { obterDataLocalYYYYMMDD, obterInicioDiaISO, obterFimDiaISO } from '../utils/dateTime';
@@ -21,6 +22,7 @@ interface ExportarPedidosProps {
 
 export const ExportarPedidos: React.FC<ExportarPedidosProps> = ({ onVoltar }) => {
   const { loja } = useAuth();
+  const { isDark } = useTheme();
 
   const [pedidos, setPedidos] = useState<any[]>([]);
   const [carregando, setCarregando] = useState<boolean>(true);
@@ -108,29 +110,41 @@ export const ExportarPedidos: React.FC<ExportarPedidosProps> = ({ onVoltar }) =>
   };
 
   return (
-    <div className="bg-white md:bg-slate-900 border border-slate-200 md:border-slate-800 rounded-3xl p-4 sm:p-6 shadow-xl space-y-6 animate-in fade-in text-slate-800 md:text-slate-100">
+    <div className={`rounded-3xl p-4 sm:p-6 shadow-sm space-y-6 animate-in fade-in border ${
+      isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+    }`}>
       {/* Topo com Título e Voltar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 md:border-slate-800 pb-4">
+      <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4 ${
+        isDark ? 'border-slate-800' : 'border-slate-200'
+      }`}>
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={onVoltar}
-            className="p-2 rounded-xl bg-slate-100 md:bg-slate-800 hover:bg-slate-200 md:hover:bg-slate-700 text-slate-700 md:text-slate-300 transition cursor-pointer"
+            className={`p-2 rounded-xl transition cursor-pointer shrink-0 ${
+              isDark
+                ? 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                : 'bg-slate-100 hover:bg-emerald-50 text-slate-900 border border-slate-200 hover:border-emerald-300'
+            }`}
             title="Voltar ao menu de importação e exportação"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-black uppercase">
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                isDark ? 'bg-emerald-500/20 text-emerald-400' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+              }`}>
                 Histórico & Fechamento de Caixa
               </span>
             </div>
-            <h2 className="font-extrabold text-base sm:text-lg text-slate-800 md:text-slate-100 flex items-center gap-2 mt-1">
-              <Download className="w-5 h-5 text-emerald-600 md:text-emerald-400" />
+            <h2 className={`font-extrabold text-base sm:text-lg flex items-center gap-2 mt-1 ${
+              isDark ? 'text-slate-100' : 'text-black'
+            }`}>
+              <Download className={`w-5 h-5 shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
               <span>Exportar Pedidos e Vendas</span>
             </h2>
-            <p className="text-xs text-slate-500 md:text-slate-400 mt-0.5">
+            <p className={`text-xs mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
               Exporte seus relatórios de vendas com discriminação de itens, clientes, meios de pagamento e valores.
             </p>
           </div>
@@ -138,53 +152,67 @@ export const ExportarPedidos: React.FC<ExportarPedidosProps> = ({ onVoltar }) =>
       </div>
 
       {/* Card Resumo e Métricas */}
-      <div className="bg-slate-950 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-5">
+      <div className={`border rounded-3xl p-4 sm:p-6 space-y-5 ${
+        isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
+      }`}>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 text-center space-y-1">
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Total de Pedidos</span>
-            <span className="text-2xl font-black text-emerald-400">{metricas.totalPedidos}</span>
+          <div className={`p-4 rounded-2xl border text-center space-y-1 ${
+            isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          }`}>
+            <span className={`text-[10px] uppercase font-bold block ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>Total de Pedidos</span>
+            <span className={`text-2xl font-black ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>{metricas.totalPedidos}</span>
           </div>
 
-          <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 text-center space-y-1">
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Itens Vendidos</span>
-            <span className="text-2xl font-black text-slate-100">{metricas.totalItens}</span>
+          <div className={`p-4 rounded-2xl border text-center space-y-1 ${
+            isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          }`}>
+            <span className={`text-[10px] uppercase font-bold block ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>Itens Vendidos</span>
+            <span className={`text-2xl font-black ${isDark ? 'text-slate-100' : 'text-black'}`}>{metricas.totalItens}</span>
           </div>
 
-          <div className="p-4 bg-slate-900 rounded-2xl border border-emerald-500/30 text-center space-y-1">
-            <span className="text-[10px] uppercase font-bold text-emerald-400 block">Valor Total Faturado</span>
-            <span className="text-2xl font-black text-emerald-400">R$ {metricas.totalFaturado.toFixed(2)}</span>
+          <div className={`p-4 rounded-2xl border text-center space-y-1 ${
+            isDark ? 'bg-slate-900 border-emerald-500/30' : 'bg-white border-emerald-200'
+          }`}>
+            <span className={`text-[10px] uppercase font-bold block ${isDark ? 'text-emerald-400' : 'text-emerald-700'}`}>Valor Total Faturado</span>
+            <span className={`text-2xl font-black ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>R$ {metricas.totalFaturado.toFixed(2)}</span>
           </div>
         </div>
 
         {/* Filtros de Período e Status */}
-        <div className="pt-3 border-t border-slate-800 space-y-3">
+        <div className={`pt-3 border-t space-y-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div>
-              <label className="text-xs font-bold text-slate-300 block mb-1">Data Inicial:</label>
+              <label className={`text-xs font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-slate-900'}`}>Data Inicial:</label>
               <input
                 type="date"
                 value={dataInicio}
                 onChange={(e) => setDataInicio(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                className={`w-full border rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-emerald-500 ${
+                  isDark ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'
+                }`}
               />
             </div>
 
             <div>
-              <label className="text-xs font-bold text-slate-300 block mb-1">Data Final:</label>
+              <label className={`text-xs font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-slate-900'}`}>Data Final:</label>
               <input
                 type="date"
                 value={dataFim}
                 onChange={(e) => setDataFim(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                className={`w-full border rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-emerald-500 ${
+                  isDark ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'
+                }`}
               />
             </div>
 
             <div>
-              <label className="text-xs font-bold text-slate-300 block mb-1">Status do Pedido:</label>
+              <label className={`text-xs font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-slate-900'}`}>Status do Pedido:</label>
               <select
                 value={filtroStatus}
                 onChange={(e) => setFiltroStatus(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                className={`w-full border rounded-xl px-3 py-2 text-xs focus:outline-none focus:border-emerald-500 ${
+                  isDark ? 'bg-slate-900 border-slate-700 text-slate-100' : 'bg-white border-slate-300 text-slate-900'
+                }`}
               >
                 <option value="todos">Todos os status</option>
                 <option value="concluido">Pagos / Concluídos</option>
@@ -194,24 +222,24 @@ export const ExportarPedidos: React.FC<ExportarPedidosProps> = ({ onVoltar }) =>
             </div>
           </div>
 
-          <div className="text-right text-xs text-slate-400 pt-1">
+          <div className={`text-right text-xs pt-1 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
             {carregando ? (
-              <span className="inline-flex items-center gap-1.5 text-emerald-400">
+              <span className={`inline-flex items-center gap-1.5 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>
                 <RefreshCw className="w-3.5 h-3.5 animate-spin" /> Carregando pedidos...
               </span>
             ) : (
-              <span>Total selecionado para exportação: <strong className="text-emerald-400">{pedidosFiltrados.length}</strong> pedidos</span>
+              <span>Total selecionado para exportação: <strong className={isDark ? 'text-emerald-400' : 'text-emerald-700'}>{pedidosFiltrados.length}</strong> pedidos</span>
             )}
           </div>
         </div>
 
         {/* Botões de Exportação */}
-        <div className="flex flex-col sm:flex-row items-center gap-3 pt-4 border-t border-slate-800">
+        <div className={`flex flex-col sm:flex-row items-center gap-3 pt-4 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
           <button
             type="button"
             onClick={handleExportarXLSX}
             disabled={exportando || pedidosFiltrados.length === 0}
-            className="hubi-btn-neutral w-full sm:flex-1 py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition cursor-pointer disabled:opacity-50 active:scale-95"
+            className="w-full sm:flex-1 py-3.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-black text-xs flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-50 active:scale-95"
           >
             <FileSpreadsheet className="w-4 h-4" />
             <span>{exportando ? 'Gerando arquivo...' : 'Exportar Pedidos em Excel (.XLSX)'}</span>
@@ -221,9 +249,13 @@ export const ExportarPedidos: React.FC<ExportarPedidosProps> = ({ onVoltar }) =>
             type="button"
             onClick={handleExportarCSV}
             disabled={exportando || pedidosFiltrados.length === 0}
-            className="hubi-btn-neutral w-full sm:flex-1 py-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-2 border border-slate-700 transition cursor-pointer disabled:opacity-50"
+            className={`w-full sm:flex-1 py-3.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 border transition cursor-pointer disabled:opacity-50 ${
+              isDark
+                ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                : 'bg-white hover:bg-emerald-50 text-black border-slate-300 hover:border-emerald-300'
+            }`}
           >
-            <FileText className="w-4 h-4 text-slate-400" />
+            <FileText className={`w-4 h-4 ${isDark ? 'text-slate-400' : 'text-slate-600'}`} />
             <span>{exportando ? 'Gerando arquivo...' : 'Exportar Pedidos em CSV (.CSV)'}</span>
           </button>
         </div>

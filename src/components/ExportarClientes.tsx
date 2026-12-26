@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
+import { useTheme } from '../contexts/ThemeContext';
 import { Cliente } from '../types';
 import { clientImportExportService } from '../services/clientImportExportService';
 
@@ -20,6 +21,7 @@ interface ExportarClientesProps {
 
 export const ExportarClientes: React.FC<ExportarClientesProps> = ({ onVoltar }) => {
   const { loja } = useAuth();
+  const { isDark } = useTheme();
 
   const [clientes, setClientes] = useState<Cliente[]>([]);
   const [carregando, setCarregando] = useState<boolean>(true);
@@ -84,29 +86,41 @@ export const ExportarClientes: React.FC<ExportarClientesProps> = ({ onVoltar }) 
   };
 
   return (
-    <div className="bg-white md:bg-slate-900 border border-slate-200 md:border-slate-800 rounded-3xl p-4 sm:p-6 shadow-xl space-y-6 animate-in fade-in text-slate-800 md:text-slate-100">
+    <div className={`rounded-3xl p-4 sm:p-6 shadow-sm space-y-6 animate-in fade-in border ${
+      isDark ? 'bg-slate-900 border-slate-800 text-slate-100' : 'bg-white border-slate-200 text-slate-900'
+    }`}>
       {/* Topo com Título e Voltar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 md:border-slate-800 pb-4">
+      <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4 ${
+        isDark ? 'border-slate-800' : 'border-slate-200'
+      }`}>
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={onVoltar}
-            className="p-2 rounded-xl bg-slate-100 md:bg-slate-800 hover:bg-slate-200 md:hover:bg-slate-700 text-slate-700 md:text-slate-300 transition cursor-pointer"
+            className={`p-2 rounded-xl transition cursor-pointer shrink-0 ${
+              isDark
+                ? 'bg-slate-800 hover:bg-slate-700 text-slate-300'
+                : 'bg-slate-100 hover:bg-emerald-50 text-slate-900 border border-slate-200 hover:border-emerald-300'
+            }`}
             title="Voltar ao menu de importação e exportação"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
-          <div>
+          <div className="min-w-0">
             <div className="flex items-center gap-2">
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-black uppercase">
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${
+                isDark ? 'bg-emerald-500/20 text-emerald-400' : 'bg-emerald-100 text-emerald-800 border border-emerald-200'
+              }`}>
                 Base de Contatos & Fiado
               </span>
             </div>
-            <h2 className="font-extrabold text-base sm:text-lg text-slate-800 md:text-slate-100 flex items-center gap-2 mt-1">
-              <Download className="w-5 h-5 text-emerald-600 md:text-emerald-400" />
+            <h2 className={`font-extrabold text-base sm:text-lg flex items-center gap-2 mt-1 ${
+              isDark ? 'text-slate-100' : 'text-black'
+            }`}>
+              <Download className={`w-5 h-5 shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
               <span>Exportar Clientes</span>
             </h2>
-            <p className="text-xs text-slate-500 md:text-slate-400 mt-0.5">
+            <p className={`text-xs mt-0.5 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
               Exporte seus contatos cadastrados, telefones, endereços e históricos de fiado para planilhas.
             </p>
           </div>
@@ -114,85 +128,99 @@ export const ExportarClientes: React.FC<ExportarClientesProps> = ({ onVoltar }) 
       </div>
 
       {/* Card Resumo e Métricas */}
-      <div className="bg-slate-950 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-5">
+      <div className={`border rounded-3xl p-4 sm:p-6 space-y-5 ${
+        isDark ? 'bg-slate-950 border-slate-800' : 'bg-slate-50 border-slate-200'
+      }`}>
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 text-center space-y-1">
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Total de Clientes</span>
-            <span className="text-2xl font-black text-emerald-400">{clientes.length}</span>
+          <div className={`p-4 rounded-2xl border text-center space-y-1 ${
+            isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          }`}>
+            <span className={`text-[10px] uppercase font-bold block ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>Total de Clientes</span>
+            <span className={`text-2xl font-black ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`}>{clientes.length}</span>
           </div>
 
-          <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 text-center space-y-1">
-            <span className="text-[10px] uppercase font-bold text-slate-400 block">Com WhatsApp / Telefone</span>
-            <span className="text-2xl font-black text-slate-100">
+          <div className={`p-4 rounded-2xl border text-center space-y-1 ${
+            isDark ? 'bg-slate-900 border-slate-800' : 'bg-white border-slate-200'
+          }`}>
+            <span className={`text-[10px] uppercase font-bold block ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>Com WhatsApp / Telefone</span>
+            <span className={`text-2xl font-black ${isDark ? 'text-slate-100' : 'text-black'}`}>
               {clientes.filter(c => c.whatsapp || c.telefone).length}
             </span>
           </div>
 
-          <div className="p-4 bg-slate-900 rounded-2xl border border-rose-500/20 text-center space-y-1">
-            <span className="text-[10px] uppercase font-bold text-rose-400 block">Com Débito Fiado</span>
-            <span className="text-2xl font-black text-rose-400">
+          <div className={`p-4 rounded-2xl border text-center space-y-1 ${
+            isDark ? 'bg-slate-900 border-rose-500/20' : 'bg-white border-rose-200'
+          }`}>
+            <span className={`text-[10px] uppercase font-bold block ${isDark ? 'text-rose-400' : 'text-rose-600'}`}>Com Débito Fiado</span>
+            <span className={`text-2xl font-black ${isDark ? 'text-rose-400' : 'text-rose-600'}`}>
               {clientes.filter(c => Number(c.saldo_devedor_fiado || 0) > 0).length}
             </span>
           </div>
         </div>
 
         {/* Opções de Filtro */}
-        <div className="pt-3 border-t border-slate-800 space-y-3">
-          <span className="text-xs font-bold text-slate-300 flex items-center gap-1.5">
-            <Filter className="w-3.5 h-3.5 text-emerald-400" />
+        <div className={`pt-3 border-t space-y-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+          <span className={`text-xs font-bold flex items-center gap-1.5 ${isDark ? 'text-slate-300' : 'text-slate-900'}`}>
+            <Filter className={`w-3.5 h-3.5 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
             <span>Filtros de Exportação:</span>
           </span>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <label className="flex items-center gap-2.5 p-3 bg-slate-900 border border-slate-800 rounded-xl cursor-pointer hover:border-slate-700 transition">
+            <label className={`flex items-center gap-2.5 p-3 border rounded-xl cursor-pointer transition ${
+              isDark ? 'bg-slate-900 border-slate-800 hover:border-slate-700' : 'bg-white border-slate-200 hover:border-emerald-300'
+            }`}>
               <input
                 type="checkbox"
                 checked={apenasComTelefone}
                 onChange={(e) => setApenasComTelefone(e.target.checked)}
                 className="w-4 h-4 rounded text-emerald-500 focus:ring-emerald-500"
               />
-              <span className="text-xs font-semibold text-slate-300">
+              <span className={`text-xs font-semibold ${isDark ? 'text-slate-300' : 'text-slate-900'}`}>
                 Apenas com WhatsApp / Telefone
               </span>
             </label>
 
-            <label className="flex items-center gap-2.5 p-3 bg-slate-900 border border-slate-800 rounded-xl cursor-pointer hover:border-slate-700 transition">
+            <label className={`flex items-center gap-2.5 p-3 border rounded-xl cursor-pointer transition ${
+              isDark ? 'bg-slate-900 border-slate-800 hover:border-slate-700' : 'bg-white border-slate-200 hover:border-emerald-300'
+            }`}>
               <input
                 type="checkbox"
                 checked={apenasComFiado}
                 onChange={(e) => setApenasComFiado(e.target.checked)}
                 className="w-4 h-4 rounded text-emerald-500 focus:ring-emerald-500"
               />
-              <span className="text-xs font-semibold text-slate-300">
+              <span className={`text-xs font-semibold ${isDark ? 'text-slate-300' : 'text-slate-900'}`}>
                 Apenas com Saldo Devedor (Fiado)
               </span>
             </label>
 
-            <label className="flex items-center gap-2.5 p-3 bg-slate-900 border border-slate-800 rounded-xl cursor-pointer hover:border-slate-700 transition">
+            <label className={`flex items-center gap-2.5 p-3 border rounded-xl cursor-pointer transition ${
+              isDark ? 'bg-slate-900 border-slate-800 hover:border-slate-700' : 'bg-white border-slate-200 hover:border-emerald-300'
+            }`}>
               <input
                 type="checkbox"
                 checked={apenasAtivos}
                 onChange={(e) => setApenasAtivos(e.target.checked)}
                 className="w-4 h-4 rounded text-emerald-500 focus:ring-emerald-500"
               />
-              <span className="text-xs font-semibold text-slate-300">
+              <span className={`text-xs font-semibold ${isDark ? 'text-slate-300' : 'text-slate-900'}`}>
                 Apenas Clientes Ativos
               </span>
             </label>
           </div>
 
-          <div className="text-right text-xs text-slate-400 pt-1">
-            Total selecionado para exportação: <strong className="text-emerald-400">{clientesFiltrados.length}</strong> clientes
+          <div className={`text-right text-xs pt-1 ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+            Total selecionado para exportação: <strong className={isDark ? 'text-emerald-400' : 'text-emerald-700'}>{clientesFiltrados.length}</strong> clientes
           </div>
         </div>
 
         {/* Botões de Exportação */}
-        <div className="flex flex-col sm:flex-row items-center gap-3 pt-4 border-t border-slate-800">
+        <div className={`flex flex-col sm:flex-row items-center gap-3 pt-4 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
           <button
             type="button"
             onClick={handleExportarXLSX}
             disabled={exportando || clientesFiltrados.length === 0}
-            className="hubi-btn-neutral w-full sm:flex-1 py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition cursor-pointer disabled:opacity-50 active:scale-95"
+            className="w-full sm:flex-1 py-3.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-black text-xs flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-50 active:scale-95"
           >
             <FileSpreadsheet className="w-4 h-4" />
             <span>{exportando ? 'Gerando arquivo...' : 'Exportar Clientes em Excel (.XLSX)'}</span>
@@ -202,9 +230,13 @@ export const ExportarClientes: React.FC<ExportarClientesProps> = ({ onVoltar }) 
             type="button"
             onClick={handleExportarCSV}
             disabled={exportando || clientesFiltrados.length === 0}
-            className="hubi-btn-neutral w-full sm:flex-1 py-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-2 border border-slate-700 transition cursor-pointer disabled:opacity-50"
+            className={`w-full sm:flex-1 py-3.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 border transition cursor-pointer disabled:opacity-50 ${
+              isDark
+                ? 'bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700'
+                : 'bg-white hover:bg-emerald-50 text-black border-slate-300 hover:border-emerald-300'
+            }`}
           >
-            <FileText className="w-4 h-4 text-slate-400" />
+            <FileText className={`w-4 h-4 ${isDark ? 'text-slate-400' : 'text-slate-600'}`} />
             <span>{exportando ? 'Gerando arquivo...' : 'Exportar Clientes em CSV (.CSV)'}</span>
           </button>
         </div>

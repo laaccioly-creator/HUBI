@@ -99,7 +99,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
   const publicAppUrl = usePublicAppUrl(); // 🔴 [INCLUSÃO] URL pública reativa (1ª banco, 2ª window.location.origin)
 
   // Tokens de Layout alinhados ao PDV
-  const telaContainerClass = `flex flex-col h-full ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'}`;
+  const telaContainerClass = `flex flex-col h-full min-h-0 ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'}`;
   const headerSubtelaClass = `sticky top-0 z-20 backdrop-blur-md p-4 border-b flex items-center justify-between gap-2 shrink-0 ${isDark ? 'bg-[#08131A]/95 border-slate-800 text-white' : 'bg-slate-100/95 border-slate-300 text-black'}`;
   const headerBtnVoltarClass = `p-2 rounded-xl transition cursor-pointer ${isDark ? 'hover:bg-slate-800 text-slate-300' : 'hover:bg-slate-200 text-slate-700'}`;
   const cardBoxClass = `rounded-2xl border p-4 shadow-xs ${isDark ? 'bg-[#000000] border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`;
@@ -118,11 +118,14 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
   const [modalEditarSlug, setModalEditarSlug] = useState<boolean>(false);
   const [modalCompartilharAberto, setModalCompartilharAberto] = useState<boolean>(false);
   const [modalOpcaoEntregaAberto, setModalOpcaoEntregaAberto] = useState<boolean>(false);
+  const [modalInformacoesExtrasAberto, setModalInformacoesExtrasAberto] = useState<boolean>(false);
+  const [rascunhoInformacoesExtras, setRascunhoInformacoesExtras] = useState<string>('');
 
   useRegisterOverlay(subTela !== 'hub', () => setSubTela('hub'), 'subtela-catalogo-mobile');
   useRegisterOverlay(modalEditarSlug, () => setModalEditarSlug(false), 'modal-editar-slug-catalogo-mobile', 'modal');
   useRegisterOverlay(modalCompartilharAberto, () => setModalCompartilharAberto(false), 'modal-compartilhar-catalogo-mobile', 'modal');
   useRegisterOverlay(modalOpcaoEntregaAberto, () => setModalOpcaoEntregaAberto(false), 'modal-opcao-entrega-catalogo-mobile', 'modal');
+  useRegisterOverlay(modalInformacoesExtrasAberto, () => setModalInformacoesExtrasAberto(false), 'modal-informacoes-extras-catalogo-mobile', 'modal');
 
   // -------------------------------------------------------------------------
   // ESTADOS DO CATÁLOGO (SINCRONIZADOS COM BANCO)
@@ -942,7 +945,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
   // -------------------------------------------------------------------------
 
   return (
-    <div className={`flex flex-col h-screen w-full overflow-hidden select-none font-sans ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'}`}>
+    <div className={`flex flex-col h-full min-h-0 w-full overflow-hidden select-none font-sans ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'}`}>
       
       {/* TOAST DE FEEDBACK FLUTUANTE */}
       {mensagemToast && (
@@ -965,7 +968,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
           />
 
           {/* Conteúdo com Scroll */}
-          <div className={`flex-1 overflow-y-auto divide-y ${isDark ? 'divide-slate-800' : 'divide-slate-200'}`}>
+          <div className={`flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden divide-y ${isDark ? 'divide-slate-800' : 'divide-slate-200'}`}>
             {/* Card Switch: Publicar Catálogo Online */}
             <div className={`p-4 flex items-center justify-between ${isDark ? 'bg-[#000000]/40' : 'bg-white'}`}>
               <div>
@@ -1068,8 +1071,8 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
           </div>
 
           {/* Rodapé Fixo com Botões (TELA001) */}
-          <div className={rodapeFixoClass}>
-            <div className="space-y-2.5">
+          <div className={`px-4 pt-3 pb-4 border-t shrink-0 ${isDark ? 'bg-[#08131A] border-slate-800' : 'bg-slate-100 border-slate-300'}`}>
+            <div className="space-y-2">
               <a
                 href={catalogoNavigationUrl}
                 target="_blank"
@@ -1796,12 +1799,12 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
             {renderBotaoSalvarTopo('Configurações de pedidos salvas!', true)}
           </div>
 
-          <div className={`flex-1 overflow-y-auto divide-y ${isDark ? 'divide-slate-800' : 'divide-slate-200'}`}>
+          <div className={`flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden divide-y ${isDark ? 'divide-slate-800' : 'divide-slate-200'}`}>
             {/* Switch: Aceitar pedidos online */}
-            <div className={`p-4 flex items-center justify-between ${isDark ? 'bg-[#000000]/40' : 'bg-white'}`}>
+            <div className={`px-4 py-3 flex items-center justify-between ${isDark ? 'bg-[#000000]/40' : 'bg-white'}`}>
               <div className="pr-3">
                 <span className={`text-sm font-black block ${isDark ? 'text-white' : 'text-black'}`}>Aceitar pedidos online</span>
-                <p className={`text-sm leading-relaxed font-medium mt-0.5 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                <p className={`text-xs leading-snug font-medium mt-0.5 ${isDark ? 'text-slate-300' : 'text-black'}`}>
                   Seus pedidos virão como <strong>Pendente</strong> até que você os aceite como <strong>Confirmado</strong>.
                 </p>
               </div>
@@ -1819,11 +1822,11 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
             </div>
 
             {/* Switch: Resumo via WhatsApp */}
-            <div className={`p-4 flex items-center justify-between ${isDark ? 'bg-[#000000]/40' : 'bg-white'}`}>
+            <div className={`px-4 py-3 flex items-center justify-between ${isDark ? 'bg-[#000000]/40' : 'bg-white'}`}>
               <div className="pr-3">
                 <span className={`text-sm font-black block ${isDark ? 'text-white' : 'text-black'}`}>Resumo via WhatsApp</span>
-                <p className={`text-sm leading-relaxed font-medium mt-0.5 ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                  Além de ter seu pedido criado na Rubi, seus clientes serão direcionados para enviar o resumo do pedido para seu WhatsApp cadastrado.
+                <p className={`text-xs leading-snug font-medium mt-0.5 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                  Direciona o cliente para enviar o resumo do pedido no seu WhatsApp.
                 </p>
               </div>
               <label className="relative inline-flex items-center cursor-pointer shrink-0">
@@ -1839,12 +1842,12 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </label>
             </div>
 
-            {/* Switch: Exigir pesagem prévia para itens vendidos por quilo */}
-            <div className={`p-4 flex items-center justify-between border-t ${isDark ? 'bg-[#000000]/40 border-slate-800' : 'bg-white border-slate-200'}`}>
-              <div className="pr-3">
-                <span className={`text-sm font-black block ${isDark ? 'text-white' : 'text-black'}`}>Exigir pesagem prévia para itens vendidos por quilo</span>
-                <p className={`text-sm leading-relaxed font-medium mt-0.5 ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                  Quando ativado, pedidos no catálogo com produtos vendidos por quilo (kg) terão o pagamento bloqueado inicialmente e só serão liberados após o lojista informar o peso real aferido na balança. Quando desativado, o pagamento é liberado imediatamente com o valor estimado.
+            {/* Switch: Exigir pesagem prévia (por kg) */}
+            <div className={`px-4 py-3 flex items-center justify-between border-t ${isDark ? 'bg-[#000000]/40 border-slate-800' : 'bg-white border-slate-200'}`}>
+              <div className="pr-3 min-w-0">
+                <span className={`text-sm font-black block whitespace-nowrap truncate ${isDark ? 'text-white' : 'text-black'}`}>Exigir pesagem prévia (por kg)</span>
+                <p className={`text-xs leading-snug font-medium mt-0.5 ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                  Bloqueia o pagamento até você informar o peso real na balança.
                 </p>
               </div>
               <label className="relative inline-flex items-center cursor-pointer shrink-0">
@@ -1860,84 +1863,87 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
               </label>
             </div>
 
+            {/* Destaque: Meios de pagamento */}
+            <button
+              type="button"
+              onClick={() => setSubTela('meios-pagamento')}
+              className={`w-full px-4 py-3.5 flex items-center justify-between text-left transition cursor-pointer border-l-4 border-emerald-500 ${
+                isDark
+                  ? 'bg-emerald-500/10 hover:bg-emerald-500/15 active:bg-emerald-500/20'
+                  : 'bg-emerald-50 hover:bg-emerald-100/80 active:bg-emerald-100'
+              }`}
+            >
+              <div className="pr-2 min-w-0">
+                <span className={`text-sm font-black block ${isDark ? 'text-emerald-300' : 'text-emerald-800'}`}>Meios de pagamento</span>
+                <span className={`text-xs leading-snug font-medium block mt-0.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>Configure pagamentos online ou presenciais.</span>
+              </div>
+              <ChevronRight className={`w-5 h-5 shrink-0 ${isDark ? 'text-emerald-400' : 'text-emerald-600'}`} />
+            </button>
+
             {/* Subitens Pedidos */}
             <button
               type="button"
               onClick={() => setSubTela('orientacoes')}
-              className={`w-full p-4 flex items-center justify-between text-left transition cursor-pointer ${
+              className={`w-full px-4 py-3 flex items-center justify-between text-left transition cursor-pointer ${
                 isDark ? 'hover:bg-slate-900/60 active:bg-slate-800' : 'hover:bg-slate-200/60 active:bg-slate-300'
               }`}
             >
               <span className={`text-sm font-bold ${isDark ? 'text-white' : 'text-black'}`}>Orientações pós-pedido</span>
-              <ChevronRight className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
+              <ChevronRight className={`w-5 h-5 shrink-0 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
             </button>
 
             <button
               type="button"
               onClick={() => setSubTela('entrega')}
-              className={`w-full p-4 flex items-center justify-between text-left transition cursor-pointer ${
+              className={`w-full px-4 py-3 flex items-center justify-between text-left transition cursor-pointer ${
                 isDark ? 'hover:bg-slate-900/60 active:bg-slate-800' : 'hover:bg-slate-200/60 active:bg-slate-300'
               }`}
             >
               <span className={`text-sm font-bold ${isDark ? 'text-white' : 'text-black'}`}>Entrega</span>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <span className={`text-[11px] font-black uppercase ${
                   trabalhoComEntregas ? 'text-emerald-500' : (isDark ? 'text-slate-600' : 'text-slate-400')
                 }`}>
                   {trabalhoComEntregas ? 'LIGADO' : 'DESLIGADO'}
                 </span>
-                <ChevronRight className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
+                <ChevronRight className={`w-5 h-5 shrink-0 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setSubTela('retirada')}
-              className={`w-full p-4 flex items-center justify-between text-left transition cursor-pointer ${
+              className={`w-full px-4 py-3 flex items-center justify-between text-left transition cursor-pointer ${
                 isDark ? 'hover:bg-slate-900/60 active:bg-slate-800' : 'hover:bg-slate-200/60 active:bg-slate-300'
               }`}
             >
               <span className={`text-sm font-bold ${isDark ? 'text-white' : 'text-black'}`}>Retirada</span>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <span className={`text-[11px] font-black uppercase ${
                   trabalhoComRetirada ? 'text-emerald-500' : (isDark ? 'text-slate-600' : 'text-slate-400')
                 }`}>
                   {trabalhoComRetirada ? 'LIGADO' : 'DESLIGADO'}
                 </span>
-                <ChevronRight className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
+                <ChevronRight className={`w-5 h-5 shrink-0 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
               </div>
             </button>
 
             <button
               type="button"
               onClick={() => setSubTela('taxa')}
-              className={`w-full p-4 flex items-center justify-between text-left transition cursor-pointer ${
+              className={`w-full px-4 py-3 flex items-center justify-between text-left transition cursor-pointer ${
                 isDark ? 'hover:bg-slate-900/60 active:bg-slate-800' : 'hover:bg-slate-200/60 active:bg-slate-300'
               }`}
             >
               <span className={`text-sm font-bold ${isDark ? 'text-white' : 'text-black'}`}>Taxa</span>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2 shrink-0">
                 <span className={`text-[11px] font-black uppercase ${
                   usarTaxaCatalogo ? 'text-emerald-500' : (isDark ? 'text-slate-600' : 'text-slate-400')
                 }`}>
                   {usarTaxaCatalogo ? 'LIGADO' : 'DESLIGADO'}
                 </span>
-                <ChevronRight className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
+                <ChevronRight className={`w-5 h-5 shrink-0 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
               </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setSubTela('meios-pagamento')}
-              className={`w-full p-4 flex items-center justify-between text-left transition cursor-pointer ${
-                isDark ? 'hover:bg-slate-900/60 active:bg-slate-800' : 'hover:bg-slate-200/60 active:bg-slate-300'
-              }`}
-            >
-              <div>
-                <span className={`text-sm font-bold block ${isDark ? 'text-white' : 'text-black'}`}>Meios de pagamento</span>
-                <span className={`text-sm leading-relaxed font-medium block mt-0.5 ${isDark ? 'text-slate-300' : 'text-black'}`}>Configure pagamentos online ou presenciais.</span>
-              </div>
-              <ChevronRight className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
             </button>
           </div>
         </div>
@@ -2491,7 +2497,7 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
             {renderBotaoSalvarTopo('Redes sociais e informações salvas!', true)}
           </div>
 
-          <div className="flex-1 overflow-y-auto p-5 space-y-6">
+          <div className="flex-1 min-h-0 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden p-5 space-y-6">
             <div className="space-y-4">
               <div className="space-y-1.5">
                 <label className={`text-xs font-black uppercase tracking-wider block ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>WhatsApp</label>
@@ -2532,60 +2538,57 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
                 />
               </div>
 
-              <div className="space-y-1.5">
-                <label className={`text-xs font-black uppercase tracking-wider block ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>E-mail (Opcional)</label>
-                <input
-                  type="email"
-                  value={emailLoja}
-                  onChange={(e) => setEmailLoja(e.target.value)}
-                  placeholder="contato@sualoja.com"
-                  className={`w-full py-2.5 px-3 rounded-xl border text-sm font-semibold focus:outline-none transition ${
-                    isDark ? 'bg-[#000000] border-slate-700 text-white placeholder:text-slate-500 focus:border-emerald-500' : 'bg-white border-2 border-slate-300 text-black placeholder:text-slate-400 focus:border-emerald-500'
-                  }`}
-                />
-              </div>
-
-              <div className="space-y-1.5">
-                <div className="flex items-center gap-1">
-                  <label className={`text-xs font-black uppercase tracking-wider block ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>Informações extras (Opcional)</label>
-                  <HelpCircle className={`w-3.5 h-3.5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
-                </div>
-                <input
-                  type="text"
-                  value={informacoesExtras}
-                  onChange={(e) => setInformacoesExtras(e.target.value)}
-                  placeholder="Ex: Valor mínimo para compras é de R$ 50,00"
-                  className={`w-full py-2.5 px-3 rounded-xl border text-sm font-semibold focus:outline-none transition ${
-                    isDark ? 'bg-[#000000] border-slate-700 text-white placeholder:text-slate-500 focus:border-emerald-500' : 'bg-white border-2 border-slate-300 text-black placeholder:text-slate-400 focus:border-emerald-500'
-                  }`}
-                />
-                <span className={`text-sm leading-relaxed font-medium block pt-0.5 ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                  Neste campo você pode adicionar o endereço do seu negócio, horário de funcionamento e o que mais você precisar.
-                </span>
-              </div>
-            </div>
-
-            {/* Link para Integrar com Parceiros (TELA017) */}
-            <div className={`pt-3 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
               <button
                 type="button"
-                onClick={() => setSubTela('parceiros')}
-                className={`w-full p-4 rounded-2xl border flex items-center justify-between text-left transition cursor-pointer ${
-                  isDark ? 'bg-[#000000] border-slate-700 text-white hover:bg-slate-900/60' : 'bg-white border-2 border-slate-300 text-black hover:bg-slate-50'
+                onClick={() => {
+                  setRascunhoInformacoesExtras(informacoesExtras);
+                  setModalInformacoesExtrasAberto(true);
+                }}
+                className={`w-full px-3.5 py-3 rounded-xl border flex items-center justify-between gap-2 text-left transition cursor-pointer ${
+                  isDark
+                    ? 'bg-[#000000] border-slate-700 hover:bg-slate-900/70'
+                    : 'bg-white border-2 border-slate-300 hover:bg-slate-50'
                 }`}
               >
-                <div className="flex items-center gap-3">
-                  <div className="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center text-white font-bold shadow-xs">
-                    <Sparkles className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <span className={`text-sm font-bold block ${isDark ? 'text-white' : 'text-black'}`}>Integrar com parceiros</span>
-                    <span className={`text-sm leading-relaxed font-medium block ${isDark ? 'text-slate-300' : 'text-black'}`}>Instagram, Facebook, Google Shopping e mais...</span>
-                  </div>
+                <div className="min-w-0 flex-1">
+                  <span className={`text-xs font-black uppercase tracking-wider block ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                    Informações extras (Opcional)
+                  </span>
+                  <span className={`text-xs block truncate mt-0.5 ${
+                    informacoesExtras.trim()
+                      ? (isDark ? 'text-slate-400' : 'text-slate-500')
+                      : (isDark ? 'text-slate-500' : 'text-slate-400')
+                  }`}>
+                    {informacoesExtras.trim() || 'Toque para adicionar endereço, horários...'}
+                  </span>
                 </div>
-                <ChevronRight className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
+                <ChevronRight className={`w-5 h-5 shrink-0 ${isDark ? 'text-slate-400' : 'text-slate-500'}`} />
               </button>
             </div>
+
+            {/* Link para Integrar com Parceiros (TELA017) - oculto temporariamente */}
+            {Boolean(false) && (
+              <div className={`pt-3 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
+                <button
+                  type="button"
+                  onClick={() => setSubTela('parceiros')}
+                  className={`w-full p-4 rounded-2xl border flex items-center justify-between text-left transition cursor-pointer ${
+                    isDark ? 'bg-[#000000] border-slate-700 text-white hover:bg-slate-900/60' : 'bg-white border-2 border-slate-300 text-black hover:bg-slate-50'
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-emerald-600 flex items-center justify-center text-white font-bold shadow-xs">
+                      <Sparkles className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <span className={`text-sm font-bold block ${isDark ? 'text-white' : 'text-black'}`}>Integrar com parceiros</span>
+                      <span className={`text-sm leading-relaxed font-medium block ${isDark ? 'text-slate-300' : 'text-black'}`}>Instagram, Facebook, Google Shopping e mais...</span>
+                    </div>
+                  </div>
+                  <ChevronRight className={`w-5 h-5 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
+                </button>
+              </div>
+            )}
           </div>
         </div>
       )}
@@ -3218,6 +3221,79 @@ export const ConfiguracaoCatalogoMobile: React.FC = () => {
                 className="hubi-btn-cta flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black shadow-md shadow-emerald-500/20 border border-emerald-500 transition disabled:opacity-50"
               >
                 {salvando ? 'Salvando...' : 'Adicionar'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL INFORMAÇÕES EXTRAS (TEXTAREA AMPLA) */}
+      {modalInformacoesExtrasAberto && (
+        <div
+          className="fixed inset-0 bg-black/75 backdrop-blur-sm z-50 flex items-center justify-center p-4 animate-in fade-in duration-150"
+          onClick={() => setModalInformacoesExtrasAberto(false)}
+        >
+          <div
+            className={`w-full max-w-sm rounded-3xl border-2 p-5 space-y-4 shadow-2xl ${
+              isDark ? 'bg-[#08131A] border-slate-500 text-white' : 'bg-slate-100 border-slate-300 text-black'
+            }`}
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className={`flex items-center justify-between border-b pb-3 ${isDark ? 'border-slate-700' : 'border-slate-300'}`}>
+              <h3 className="text-sm font-black">Informações extras</h3>
+              <button
+                type="button"
+                onClick={() => setModalInformacoesExtrasAberto(false)}
+                className={`p-1.5 rounded-xl border transition cursor-pointer ${
+                  isDark
+                    ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-300'
+                    : 'bg-white hover:bg-slate-200 border-slate-300 text-slate-700'
+                }`}
+                aria-label="Fechar"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2">
+              <textarea
+                rows={6}
+                autoFocus
+                value={rascunhoInformacoesExtras}
+                onChange={(e) => setRascunhoInformacoesExtras(e.target.value)}
+                placeholder="Ex: Valor mínimo para compras é de R$ 50,00"
+                className={`w-full p-3 rounded-2xl border text-sm font-medium resize-none focus:outline-none focus:ring-1 focus:ring-emerald-500 ${
+                  isDark
+                    ? 'bg-[#000000] border-slate-700 text-white placeholder:text-slate-500 focus:border-emerald-500'
+                    : 'bg-white border-2 border-slate-300 text-black placeholder:text-slate-400 focus:border-emerald-500'
+                }`}
+              />
+              <p className={`text-xs leading-snug ${isDark ? 'text-slate-400' : 'text-slate-600'}`}>
+                Adicione endereço, horário de funcionamento ou outras informações.
+              </p>
+            </div>
+
+            <div className="flex gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => setModalInformacoesExtrasAberto(false)}
+                className={`flex-1 py-2.5 rounded-xl border text-xs font-bold transition cursor-pointer ${
+                  isDark
+                    ? 'bg-[#000000] border-slate-700 text-white hover:bg-slate-800'
+                    : 'bg-white border-slate-300 text-slate-700 hover:bg-slate-200'
+                }`}
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setInformacoesExtras(rascunhoInformacoesExtras);
+                  setModalInformacoesExtrasAberto(false);
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-black transition cursor-pointer"
+              >
+                Concluir
               </button>
             </div>
           </div>

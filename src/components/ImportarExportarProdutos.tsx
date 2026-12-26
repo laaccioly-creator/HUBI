@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
+import { useTheme } from '../contexts/ThemeContext';
 import { Produto, Categoria } from '../types';
 import {
   productImportExportService,
@@ -34,6 +35,7 @@ interface ImportarExportarProdutosProps {
 
 export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> = ({ onVoltar, abaInicial = 'importar' }) => {
   const { loja } = useAuth();
+  const { isDark } = useTheme();
 
   const [abaAtiva, setAbaAtiva] = useState<'importar' | 'exportar'>(abaInicial);
 
@@ -213,43 +215,43 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
   }, [resultadoParse, filtroVisualizacao]);
 
   return (
-    <div className="bg-white md:bg-slate-900 border border-slate-200 md:border-slate-800 rounded-3xl p-4 sm:p-6 shadow-xl space-y-6 animate-in fade-in text-slate-800 md:text-slate-100">
+    <div className={`rounded-3xl p-4 sm:p-6 shadow-sm space-y-6 animate-in fade-in border ${isDark ? "bg-slate-900 border-slate-800 text-slate-100" : "bg-white border-slate-200 text-slate-900"}`}>
       {/* Topo com Título e Voltar */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200 md:border-slate-800 pb-4">
+      <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b pb-4 ${isDark ? "border-slate-800" : "border-slate-200"}`}>
         <div className="flex items-center gap-3">
           <button
             type="button"
             onClick={onVoltar}
-            className="p-2 rounded-xl bg-slate-100 md:bg-slate-800 hover:bg-slate-200 md:hover:bg-slate-700 text-slate-700 md:text-slate-300 transition cursor-pointer"
+            className={`p-2 rounded-xl transition cursor-pointer shrink-0 ${isDark ? "bg-slate-800 hover:bg-slate-700 text-slate-300" : "bg-slate-100 hover:bg-emerald-50 text-slate-900 border border-slate-200 hover:border-emerald-300"}`}
             title="Voltar ao menu de configurações"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div>
             <div className="flex items-center gap-2">
-              <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-400 text-[10px] font-black uppercase">
+              <span className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase ${isDark ? "bg-emerald-500/20 text-emerald-400" : "bg-emerald-100 text-emerald-800 border border-emerald-200"}`}>
                 2º Passo Recomendado
               </span>
             </div>
-            <h2 className="font-extrabold text-base sm:text-lg text-slate-800 md:text-slate-100 flex items-center gap-2 mt-1">
-              <FileSpreadsheet className="w-5 h-5 text-emerald-600 md:text-emerald-400" />
+            <h2 className={`font-extrabold text-base sm:text-lg flex items-center gap-2 mt-1 ${isDark ? "text-slate-100" : "text-black"}`}>
+              <FileSpreadsheet className={`w-5 h-5 shrink-0 ${isDark ? "text-emerald-400" : "text-emerald-600"}`} />
               <span>Importar e Exportar Produtos</span>
             </h2>
-            <p className="text-xs text-slate-500 md:text-slate-400 mt-0.5">
+            <p className={`text-xs mt-0.5 ${isDark ? "text-slate-400" : "text-slate-600"}`}>
               Cadastre ou atualize seus produtos em massa com planilhas Excel (.xlsx) e CSV 100% compatíveis.
             </p>
           </div>
         </div>
 
         {/* Seletor de Abas */}
-        <div className="flex items-center bg-slate-100 md:bg-slate-950 p-1 rounded-2xl border border-slate-200 md:border-slate-800 self-start sm:self-auto">
+        <div className={`flex items-center p-1 rounded-2xl border w-full sm:w-auto ${isDark ? "bg-slate-950 border-slate-800" : "bg-slate-100 border-slate-200"}`}>
           <button
             type="button"
             onClick={() => setAbaAtiva('importar')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+            className={`flex-1 sm:flex-none justify-center px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
               abaAtiva === 'importar'
-                ? 'bg-emerald-500 text-white shadow-md shadow-emerald-500/20'
-                : 'text-slate-600 md:text-slate-400 hover:text-slate-900 md:hover:text-slate-200'
+                ? 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 shadow-sm'
+                : isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-700 hover:bg-white hover:text-black'
             }`}
           >
             <Upload className="w-3.5 h-3.5" />
@@ -259,10 +261,10 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
           <button
             type="button"
             onClick={() => setAbaAtiva('exportar')}
-            className={`px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
+            className={`flex-1 sm:flex-none justify-center px-4 py-2 rounded-xl text-xs font-bold transition flex items-center gap-2 cursor-pointer ${
               abaAtiva === 'exportar'
-                ? 'bg-emerald-500 text-white shadow-md shadow-emerald-500/20'
-                : 'text-slate-600 md:text-slate-400 hover:text-slate-900 md:hover:text-slate-200'
+                ? 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 shadow-sm'
+                : isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-700 hover:bg-white hover:text-black'
             }`}
           >
             <Download className="w-3.5 h-3.5" />
@@ -277,27 +279,27 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
       {abaAtiva === 'importar' && (
         <div className="space-y-6 animate-in fade-in">
           {/* Card 1: Baixar Planilha Modelo Padrão */}
-          <div className="bg-gradient-to-r from-emerald-950/40 via-slate-900 to-slate-900 border border-emerald-500/30 rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className={`border rounded-3xl p-4 sm:p-6 space-y-4 ${isDark ? "bg-gradient-to-r from-emerald-950/40 via-slate-900 to-slate-900 border-emerald-500/30" : "bg-emerald-50/60 border-emerald-200"}`}>
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
               <div className="space-y-1">
                 <div className="flex items-center gap-2">
-                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-300 text-[10px] font-black uppercase tracking-wider">
+                  <span className={`px-2.5 py-0.5 rounded-full border text-[10px] font-black uppercase tracking-wider ${isDark ? "bg-emerald-500/20 border-emerald-500/40 text-emerald-300" : "bg-emerald-100 border-emerald-300 text-emerald-900"}`}>
                     Layout Oficial Padrão
                   </span>
                 </div>
-                <h3 className="font-extrabold text-sm sm:text-base text-slate-100">
+                <h3 className={`font-extrabold text-sm sm:text-base ${isDark ? "text-slate-100" : "text-black"}`}>
                   Baixe a Planilha Modelo de Importação
                 </h3>
-                <p className="text-xs text-slate-400 max-w-2xl leading-relaxed">
+                <p className={`text-xs max-w-2xl leading-relaxed ${isDark ? "text-slate-400" : "text-slate-700"}`}>
                   Utilize o nosso layout padrão oficial com todas as colunas estruturadas, exemplos práticos e dicas de preenchimento para garantir que sua importação ocorra sem erros.
                 </p>
               </div>
 
-              <div className="flex items-center gap-2 shrink-0 flex-wrap">
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 shrink-0">
                 <button
                   type="button"
                   onClick={() => productImportExportService.downloadModeloXLSX()}
-                  className="hubi-btn-neutral px-4 py-2.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/20 transition cursor-pointer active:scale-95"
+                  className="px-4 py-2.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-black text-xs flex items-center justify-center gap-2 shadow-sm transition cursor-pointer active:scale-95"
                 >
                   <FileSpreadsheet className="w-4 h-4" />
                   <span>Baixar Modelo (.XLSX Excel)</span>
@@ -306,7 +308,7 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
                 <button
                   type="button"
                   onClick={() => productImportExportService.downloadModeloCSV()}
-                  className="hubi-btn-neutral px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center gap-2 border border-slate-700 transition cursor-pointer"
+                  className={`px-4 py-2.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 border transition cursor-pointer ${isDark ? "bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700" : "bg-white hover:bg-emerald-50 text-black border-slate-300 hover:border-emerald-300"}`}
                 >
                   <FileText className="w-4 h-4 text-slate-400" />
                   <span>Baixar Modelo (.CSV)</span>
@@ -315,8 +317,8 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
             </div>
 
             {/* Dica de Compatibilidade */}
-            <div className="flex items-start gap-2 pt-2 border-t border-slate-800/80 text-[11px] text-slate-400">
-              <Info className="w-4 h-4 text-emerald-400 shrink-0 mt-0.5" />
+            <div className={`flex items-start gap-2 pt-2 border-t text-[11px] ${isDark ? "border-slate-800/80 text-slate-400" : "border-emerald-200 text-slate-700"}`}>
+              <Info className={`w-4 h-4 shrink-0 mt-0.5 ${isDark ? "text-emerald-400" : "text-emerald-600"}`} />
               <span>
                 <strong>100% Compatível:</strong> Você também pode ir na aba <strong>Exportar</strong>, baixar a lista de produtos da sua loja no mesmo layout, alterar preços/estoques no Excel e reimportar o mesmo arquivo aqui!
               </span>
@@ -328,7 +330,7 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
             <div
               onDragOver={(e) => e.preventDefault()}
               onDrop={handleDrop}
-              className="border-2 border-dashed border-slate-700 hover:border-emerald-500/60 bg-slate-950/60 hover:bg-slate-950 rounded-3xl p-8 sm:p-12 text-center space-y-4 transition cursor-pointer"
+              className={`border-2 border-dashed rounded-3xl p-6 sm:p-12 text-center space-y-4 transition cursor-pointer ${isDark ? "border-slate-700 hover:border-emerald-500/60 bg-slate-950/60 hover:bg-slate-950" : "border-slate-300 hover:border-emerald-500 bg-slate-50 hover:bg-emerald-50/40"}`}
               onClick={() => fileInputRef.current?.click()}
             >
               <input
@@ -339,7 +341,7 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
                 className="hidden"
               />
 
-              <div className="w-16 h-16 rounded-3xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400 flex items-center justify-center mx-auto transition-transform group-hover:scale-110">
+              <div className={`w-16 h-16 rounded-3xl border flex items-center justify-center mx-auto ${isDark ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400" : "bg-emerald-100 border-emerald-200 text-emerald-700"}`}>
                 {analisandoArquivo ? (
                   <RefreshCw className="w-8 h-8 animate-spin" />
                 ) : (
@@ -348,13 +350,13 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
               </div>
 
               <div className="space-y-1 max-w-md mx-auto">
-                <h4 className="font-extrabold text-sm sm:text-base text-slate-200">
+                <h4 className={`font-extrabold text-sm sm:text-base ${isDark ? "text-slate-200" : "text-black"}`}>
                   {analisandoArquivo ? 'Analisando e validando planilha...' : 'Arraste e solte seu arquivo aqui'}
                 </h4>
-                <p className="text-xs text-slate-400">
+                <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
                   ou clique para selecionar um arquivo do seu computador
                 </p>
-                <span className="text-[11px] text-slate-500 block pt-1">
+                <span className={`text-[11px] block pt-1 ${isDark ? "text-slate-500" : "text-slate-500"}`}>
                   Formatos suportados: Excel (.xlsx, .xls) ou CSV (.csv)
                 </span>
               </div>
@@ -363,17 +365,17 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
 
           {/* Card 3: Pré-visualização dos Dados Analisados */}
           {resultadoParse && !relatorioFinal && (
-            <div className="bg-slate-950 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-5">
+            <div className={`border rounded-3xl p-4 sm:p-6 space-y-5 ${isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
               {/* Cabeçalho da Pré-visualização */}
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-slate-800 pb-4">
+              <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b pb-4 ${isDark ? "border-slate-800" : "border-slate-200"}`}>
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-bold text-sm text-slate-200">Arquivo:</span>
-                    <span className="text-xs text-emerald-400 font-semibold bg-emerald-500/10 px-2 py-0.5 rounded-lg border border-emerald-500/20">
+                    <span className={`font-bold text-sm ${isDark ? "text-slate-200" : "text-black"}`}>Arquivo:</span>
+                    <span className={`text-xs font-semibold px-2 py-0.5 rounded-lg border truncate max-w-full ${isDark ? "text-emerald-400 bg-emerald-500/10 border-emerald-500/20" : "text-emerald-800 bg-emerald-100 border-emerald-300"}`}>
                       {arquivoSelecionado?.name}
                     </span>
                   </div>
-                  <p className="text-xs text-slate-400 mt-0.5">
+                  <p className={`text-xs mt-0.5 ${isDark ? "text-slate-400" : "text-slate-600"}`}>
                     Revise os produtos identificados antes de confirmar a gravação no banco de dados.
                   </p>
                 </div>
@@ -381,7 +383,7 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
                 <button
                   type="button"
                   onClick={handleLimparImportacao}
-                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition flex items-center gap-1.5 self-start sm:self-auto cursor-pointer"
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition flex items-center gap-1.5 self-start sm:self-auto cursor-pointer border ${isDark ? "bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700" : "bg-white hover:bg-emerald-50 text-black border-slate-300 hover:border-emerald-300"}`}
                 >
                   <X className="w-3.5 h-3.5" />
                   <span>Trocar Arquivo</span>
@@ -390,35 +392,35 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
 
               {/* Cards de Resumo da Análise */}
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3 bg-slate-900 rounded-2xl border border-slate-800 text-center space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-slate-400 block">Total Identificado</span>
-                  <span className="text-xl font-black text-slate-100">{resultadoParse.totalLinhasLidas}</span>
+                <div className={`p-3 rounded-2xl border text-center space-y-1 ${isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
+                  <span className={`text-[10px] uppercase font-bold block ${isDark ? "text-slate-400" : "text-slate-600"}`}>Total Identificado</span>
+                  <span className={`text-xl font-black ${isDark ? "text-slate-100" : "text-black"}`}>{resultadoParse.totalLinhasLidas}</span>
                 </div>
 
-                <div className="p-3 bg-slate-900 rounded-2xl border border-emerald-500/30 text-center space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-emerald-400 block">Novos Cadastros</span>
-                  <span className="text-xl font-black text-emerald-400">+{resultadoParse.novosCadastros}</span>
+                <div className={`p-3 rounded-2xl border text-center space-y-1 ${isDark ? "bg-slate-900 border-emerald-500/30" : "bg-white border-emerald-200"}`}>
+                  <span className={`text-[10px] uppercase font-bold block ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>Novos Cadastros</span>
+                  <span className={`text-xl font-black ${isDark ? "text-emerald-400" : "text-emerald-600"}`}>+{resultadoParse.novosCadastros}</span>
                 </div>
 
-                <div className="p-3 bg-slate-900 rounded-2xl border border-cyan-500/30 text-center space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-cyan-400 block">Atualizações</span>
+                <div className={`p-3 rounded-2xl border text-center space-y-1 ${isDark ? "bg-slate-900 border-cyan-500/30" : "bg-white border-cyan-200"}`}>
+                  <span className={`text-[10px] uppercase font-bold block ${isDark ? "text-cyan-400" : "text-cyan-700"}`}>Atualizações</span>
                   <span className="text-xl font-black text-cyan-400">{resultadoParse.atualizacoes}</span>
                 </div>
 
-                <div className="p-3 bg-slate-900 rounded-2xl border border-rose-500/30 text-center space-y-1">
-                  <span className="text-[10px] uppercase font-bold text-rose-400 block">Linhas c/ Erro</span>
+                <div className={`p-3 rounded-2xl border text-center space-y-1 ${isDark ? "bg-slate-900 border-rose-500/30" : "bg-white border-rose-200"}`}>
+                  <span className={`text-[10px] uppercase font-bold block ${isDark ? "text-rose-400" : "text-rose-600"}`}>Linhas c/ Erro</span>
                   <span className="text-xl font-black text-rose-400">{resultadoParse.produtosComErro.length}</span>
                 </div>
               </div>
 
               {/* Categorias Novas Detectadas */}
               {resultadoParse.categoriasDetectadas.length > 0 && (
-                <div className="p-3.5 bg-slate-900/80 border border-slate-800 rounded-2xl flex items-center gap-2 text-xs flex-wrap">
+                <div className={`p-3.5 border rounded-2xl flex items-center gap-2 text-xs flex-wrap ${isDark ? "bg-slate-900/80 border-slate-800" : "bg-white border-slate-200"}`}>
                   <Layers className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span className="text-slate-400 font-semibold">Categorias encontradas na planilha:</span>
                   <div className="flex items-center gap-1.5 flex-wrap">
                     {resultadoParse.categoriasDetectadas.map((cat, idx) => (
-                      <span key={idx} className="bg-slate-800 text-slate-200 text-[11px] px-2 py-0.5 rounded-md font-medium">
+                      <span key={idx} className={`text-[11px] px-2 py-0.5 rounded-md font-medium border ${isDark ? "bg-slate-800 text-slate-200 border-slate-700" : "bg-slate-100 text-slate-800 border-slate-200"}`}>
                         {cat}
                       </span>
                     ))}
@@ -427,15 +429,15 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
               )}
 
               {/* Filtros da Tabela de Pré-visualização */}
-              <div className="flex items-center justify-between gap-3 pt-2">
-                <span className="text-xs font-bold text-slate-300">Itens para Importação:</span>
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-2">
+                <span className={`text-xs font-bold ${isDark ? "text-slate-300" : "text-black"}`}>Itens para Importação:</span>
 
-                <div className="flex items-center gap-1 bg-slate-900 p-1 rounded-xl border border-slate-800 text-xs">
+                <div className={`flex items-center gap-1 p-1 rounded-xl border text-xs overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden max-w-full ${isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
                   <button
                     type="button"
                     onClick={() => setFiltroVisualizacao('todos')}
                     className={`px-2.5 py-1 rounded-lg font-bold transition ${
-                      filtroVisualizacao === 'todos' ? 'bg-slate-700 text-white' : 'text-slate-400 hover:text-slate-200'
+                      filtroVisualizacao === 'todos' ? (isDark ? 'bg-slate-700 text-white' : 'bg-emerald-300 text-black border border-emerald-400') : (isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-700 hover:bg-emerald-50')
                     }`}
                   >
                     Todos ({resultadoParse.totalLinhasLidas})
@@ -444,7 +446,7 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
                     type="button"
                     onClick={() => setFiltroVisualizacao('novos')}
                     className={`px-2.5 py-1 rounded-lg font-bold transition ${
-                      filtroVisualizacao === 'novos' ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'text-slate-400 hover:text-slate-200'
+                      filtroVisualizacao === 'novos' ? (isDark ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/30' : 'bg-emerald-300 text-black border border-emerald-400') : (isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-700 hover:bg-emerald-50')
                     }`}
                   >
                     Novos ({resultadoParse.novosCadastros})
@@ -453,7 +455,7 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
                     type="button"
                     onClick={() => setFiltroVisualizacao('atualizacoes')}
                     className={`px-2.5 py-1 rounded-lg font-bold transition ${
-                      filtroVisualizacao === 'atualizacoes' ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30' : 'text-slate-400 hover:text-slate-200'
+                      filtroVisualizacao === 'atualizacoes' ? (isDark ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/30' : 'bg-cyan-100 text-cyan-900 border border-cyan-300') : (isDark ? 'text-slate-400 hover:text-slate-200' : 'text-slate-700 hover:bg-slate-100')
                     }`}
                   >
                     Atualizações ({resultadoParse.atualizacoes})
@@ -463,7 +465,7 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
                       type="button"
                       onClick={() => setFiltroVisualizacao('erros')}
                       className={`px-2.5 py-1 rounded-lg font-bold transition ${
-                        filtroVisualizacao === 'erros' ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30' : 'text-rose-400 hover:text-rose-200'
+                        filtroVisualizacao === 'erros' ? (isDark ? 'bg-rose-500/20 text-rose-300 border border-rose-500/30' : 'bg-rose-100 text-rose-900 border border-rose-300') : (isDark ? 'text-rose-400 hover:text-rose-200' : 'text-rose-700 hover:bg-rose-50')
                       }`}
                     >
                       Erros ({resultadoParse.produtosComErro.length})
@@ -473,10 +475,10 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
               </div>
 
               {/* Tabela de Pré-visualização */}
-              <div className="border border-slate-800 rounded-2xl overflow-hidden max-h-80 overflow-y-auto">
+              <div className={`border rounded-2xl overflow-x-auto overflow-y-auto max-h-80 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden ${isDark ? "border-slate-800 bg-slate-950" : "border-slate-200 bg-white"}`}>
                 <table className="w-full text-left text-xs border-collapse">
-                  <thead className="bg-slate-900 text-slate-400 font-semibold sticky top-0 z-10 uppercase text-[10px]">
-                    <tr className="border-b border-slate-800">
+                  <thead className={`font-semibold sticky top-0 z-10 uppercase text-[10px] border-b ${isDark ? "bg-slate-900 text-slate-400 border-slate-800" : "bg-slate-100 text-slate-700 border-slate-200"}`}>
+                    <tr>
                       <th className="p-3">Linha</th>
                       <th className="p-3">Status / Ação</th>
                       <th className="p-3">Produto</th>
@@ -487,9 +489,9 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
                       <th className="p-3 text-right">Estoque</th>
                     </tr>
                   </thead>
-                  <tbody className="divide-y divide-slate-800/60">
+                  <tbody className={`divide-y ${isDark ? "divide-slate-800/60" : "divide-slate-200"}`}>
                     {itensPreVisualizacao.map((item, idx) => (
-                      <tr key={idx} className="hover:bg-slate-900/50 transition">
+                      <tr key={idx} className={`transition ${isDark ? "hover:bg-slate-900/50" : "hover:bg-slate-50"}`}>
                         <td className="p-3 font-mono text-slate-500 text-[11px]">{item.linha}</td>
                         <td className="p-3">
                           {item.statusAcao === 'NOVO' && (
@@ -508,12 +510,12 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
                             </span>
                           )}
                         </td>
-                        <td className="p-3 font-bold text-slate-200 max-w-[200px] truncate">{item.nome || <span className="text-rose-400 italic">(Em branco)</span>}</td>
-                        <td className="p-3 font-mono font-bold text-emerald-400 text-[11px]">{item.codigo_interno || '-'}</td>
-                        <td className="p-3 font-mono text-slate-400 text-[11px]">{item.codigo_barras || '-'}</td>
-                        <td className="p-3 text-slate-300">{item.categoria || '-'}</td>
-                        <td className="p-3 text-right font-bold text-emerald-400">R$ {item.preco_venda_varejo.toFixed(2)}</td>
-                        <td className="p-3 text-right text-slate-200 font-semibold">{item.quantidade_estoque} {item.tipo_unidade.toUpperCase()}</td>
+                        <td className={`p-3 font-bold max-w-[200px] truncate ${isDark ? "text-slate-200" : "text-black"}`}>{item.nome || <span className="text-rose-400 italic">(Em branco)</span>}</td>
+                        <td className={`p-3 font-mono font-bold text-[11px] whitespace-nowrap ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>{item.codigo_interno || '-'}</td>
+                        <td className={`p-3 font-mono text-[11px] whitespace-nowrap ${isDark ? "text-slate-400" : "text-slate-600"}`}>{item.codigo_barras || '-'}</td>
+                        <td className={`p-3 whitespace-nowrap ${isDark ? "text-slate-300" : "text-slate-700"}`}>{item.categoria || '-'}</td>
+                        <td className={`p-3 text-right font-bold whitespace-nowrap ${isDark ? "text-emerald-400" : "text-emerald-700"}`}>R$ {item.preco_venda_varejo.toFixed(2)}</td>
+                        <td className={`p-3 text-right font-semibold whitespace-nowrap ${isDark ? "text-slate-200" : "text-black"}`}>{item.quantidade_estoque} {item.tipo_unidade.toUpperCase()}</td>
                       </tr>
                     ))}
                   </tbody>
@@ -522,16 +524,16 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
 
               {/* Botões de Ação da Importação */}
               <div className="flex flex-col sm:flex-row items-center justify-between gap-3 pt-2">
-                <span className="text-xs text-slate-400">
+                <span className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
                   Pronto para processar <strong>{resultadoParse.produtosValidos.length}</strong> produtos válidos.
                 </span>
 
-                <div className="flex items-center gap-2 w-full sm:w-auto">
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2 w-full sm:w-auto">
                   <button
                     type="button"
                     onClick={handleLimparImportacao}
                     disabled={importando}
-                    className="hubi-btn-neutral flex-1 sm:flex-none px-4 py-3 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-300 text-xs font-bold transition cursor-pointer"
+                    className={`px-4 py-3 rounded-xl text-xs font-bold border transition cursor-pointer ${isDark ? "bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700" : "bg-white hover:bg-emerald-50 text-black border-slate-300 hover:border-emerald-300"}`}
                   >
                     Cancelar
                   </button>
@@ -540,7 +542,7 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
                     type="button"
                     onClick={handleConfirmarImportacao}
                     disabled={importando || resultadoParse.produtosValidos.length === 0}
-                    className="hubi-btn-cta flex-1 sm:flex-none px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-black flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/25 transition cursor-pointer disabled:opacity-50 active:scale-95"
+                    className="px-6 py-3 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 text-xs font-black flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-50 active:scale-95"
                   >
                     {importando ? (
                       <>
@@ -577,7 +579,7 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
 
           {/* Card 4: Relatório Pós-Importação Concluída */}
           {relatorioFinal && (
-            <div className="bg-slate-950 border border-slate-800 rounded-3xl p-6 space-y-5 animate-in zoom-in-95">
+            <div className={`border rounded-3xl p-5 sm:p-6 space-y-5 animate-in zoom-in-95 ${isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
               <div className="flex items-center gap-3">
                 <div className={`w-12 h-12 rounded-2xl flex items-center justify-center ${
                   relatorioFinal.sucesso ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30' : 'bg-rose-500/20 text-rose-400 border border-rose-500/30'
@@ -585,39 +587,39 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
                   {relatorioFinal.sucesso ? <CheckCircle2 className="w-6 h-6" /> : <AlertTriangle className="w-6 h-6" />}
                 </div>
                 <div>
-                  <h3 className="font-extrabold text-base text-slate-100">
+                  <h3 className={`font-extrabold text-base ${isDark ? "text-slate-100" : "text-black"}`}>
                     {relatorioFinal.sucesso ? 'Importação Concluída com Sucesso!' : 'Importação Finalizada com Alertas'}
                   </h3>
-                  <p className="text-xs text-slate-400">
+                  <p className={`text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`}>
                     Os dados foram processados e sincronizados na sua loja.
                   </p>
                 </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                <div className="p-4 bg-slate-900 rounded-2xl border border-emerald-500/30 text-center space-y-1">
+                <div className={`p-4 rounded-2xl border text-center space-y-1 ${isDark ? "bg-slate-900 border-emerald-500/30" : "bg-white border-emerald-200"}`}>
                   <span className="text-xs font-semibold text-emerald-300">Novos Cadastrados</span>
-                  <span className="text-2xl font-black text-emerald-400 block">{relatorioFinal.totalCadastrados}</span>
+                  <span className={`text-2xl font-black block ${isDark ? "text-emerald-400" : "text-emerald-600"}`}>{relatorioFinal.totalCadastrados}</span>
                 </div>
 
-                <div className="p-4 bg-slate-900 rounded-2xl border border-cyan-500/30 text-center space-y-1">
+                <div className={`p-4 rounded-2xl border text-center space-y-1 ${isDark ? "bg-slate-900 border-cyan-500/30" : "bg-white border-cyan-200"}`}>
                   <span className="text-xs font-semibold text-cyan-300">Atualizados</span>
-                  <span className="text-2xl font-black text-cyan-400 block">{relatorioFinal.totalAtualizados}</span>
+                  <span className={`text-2xl font-black block ${isDark ? "text-cyan-400" : "text-cyan-600"}`}>{relatorioFinal.totalAtualizados}</span>
                 </div>
 
-                <div className="p-4 bg-slate-900 rounded-2xl border border-indigo-500/30 text-center space-y-1">
+                <div className={`p-4 rounded-2xl border text-center space-y-1 ${isDark ? "bg-slate-900 border-indigo-500/30" : "bg-white border-indigo-200"}`}>
                   <span className="text-xs font-semibold text-indigo-300">Categorias Criadas</span>
-                  <span className="text-2xl font-black text-indigo-400 block">{relatorioFinal.totalCategoriasCriadas}</span>
+                  <span className={`text-2xl font-black block ${isDark ? "text-indigo-400" : "text-indigo-600"}`}>{relatorioFinal.totalCategoriasCriadas}</span>
                 </div>
               </div>
 
               {relatorioFinal.erros.length > 0 && (
-                <div className="p-4 bg-rose-500/10 border border-rose-500/30 rounded-2xl space-y-2 text-xs text-rose-300">
+                <div className={`p-4 border rounded-2xl space-y-2 text-xs ${isDark ? "bg-rose-500/10 border-rose-500/30 text-rose-300" : "bg-rose-50 border-rose-200 text-rose-800"}`}>
                   <span className="font-bold flex items-center gap-1.5 text-rose-400">
                     <AlertCircle className="w-4 h-4" />
                     <span>Inconsistências registradas:</span>
                   </span>
-                  <ul className="list-disc pl-4 space-y-1 max-h-32 overflow-y-auto">
+                  <ul className="list-disc pl-4 space-y-1 max-h-32 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                     {relatorioFinal.erros.map((e, idx) => (
                       <li key={idx}>{e}</li>
                     ))}
@@ -629,7 +631,7 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
                 <button
                   type="button"
                   onClick={handleLimparImportacao}
-                  className="hubi-btn-neutral px-6 py-3 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-xs transition cursor-pointer"
+                  className="w-full sm:w-auto px-6 py-3 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold text-xs transition cursor-pointer"
                 >
                   Importar Outra Planilha
                 </button>
@@ -645,42 +647,42 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
       {abaAtiva === 'exportar' && (
         <div className="space-y-6 animate-in fade-in">
           {/* Card Resumo da Base de Produtos */}
-          <div className="bg-slate-950 border border-slate-800 rounded-3xl p-5 sm:p-6 space-y-5">
+          <div className={`border rounded-3xl p-4 sm:p-6 space-y-5 ${isDark ? "bg-slate-950 border-slate-800" : "bg-slate-50 border-slate-200"}`}>
             <div>
-              <h3 className="font-extrabold text-base text-slate-100">
+              <h3 className={`font-extrabold text-base ${isDark ? "text-slate-100" : "text-black"}`}>
                 Exportação de Produtos Cadastrados
               </h3>
-              <p className="text-xs text-slate-400 mt-0.5">
+              <p className={`text-xs mt-0.5 ${isDark ? "text-slate-400" : "text-slate-600"}`}>
                 Exporte todos os produtos da sua loja no mesmo layout padrão para edição em lote no Excel ou backup.
               </p>
             </div>
 
             {/* Métricas da Base */}
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
-              <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 text-center space-y-1">
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Total de Produtos</span>
-                <span className="text-2xl font-black text-emerald-400">{produtos.length}</span>
+              <div className={`p-4 rounded-2xl border text-center space-y-1 ${isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
+                <span className={`text-[10px] uppercase font-bold block ${isDark ? "text-slate-400" : "text-slate-600"}`}>Total de Produtos</span>
+                <span className={`text-2xl font-black ${isDark ? "text-emerald-400" : "text-emerald-600"}`}>{produtos.length}</span>
               </div>
 
-              <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 text-center space-y-1">
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Produtos Ativos</span>
-                <span className="text-2xl font-black text-slate-100">{produtos.filter(p => p.ativo !== false).length}</span>
+              <div className={`p-4 rounded-2xl border text-center space-y-1 ${isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
+                <span className={`text-[10px] uppercase font-bold block ${isDark ? "text-slate-400" : "text-slate-600"}`}>Produtos Ativos</span>
+                <span className={`text-2xl font-black ${isDark ? "text-slate-100" : "text-black"}`}>{produtos.filter(p => p.ativo !== false).length}</span>
               </div>
 
-              <div className="p-4 bg-slate-900 rounded-2xl border border-slate-800 text-center space-y-1 col-span-2 sm:col-span-1">
-                <span className="text-[10px] uppercase font-bold text-slate-400 block">Categorias</span>
-                <span className="text-2xl font-black text-cyan-400">{categorias.length}</span>
+              <div className={`p-4 rounded-2xl border text-center space-y-1 col-span-2 sm:col-span-1 ${isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
+                <span className={`text-[10px] uppercase font-bold block ${isDark ? "text-slate-400" : "text-slate-600"}`}>Categorias</span>
+                <span className={`text-2xl font-black ${isDark ? "text-cyan-400" : "text-cyan-600"}`}>{categorias.length}</span>
               </div>
             </div>
 
             {/* Opções de Filtro para Exportação */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t border-slate-800">
+            <div className={`grid grid-cols-1 sm:grid-cols-2 gap-4 pt-2 border-t ${isDark ? "border-slate-800" : "border-slate-200"}`}>
               <div>
-                <label className="text-xs font-bold text-slate-300 block mb-1.5">Filtrar por Categoria:</label>
+                <label className={`text-xs font-bold block mb-1.5 ${isDark ? "text-slate-300" : "text-slate-900"}`}>Filtrar por Categoria:</label>
                 <select
                   value={categoriaExportFiltro}
                   onChange={(e) => setCategoriaExportFiltro(e.target.value)}
-                  className="w-full bg-slate-900 border border-slate-700 rounded-xl px-3 py-2.5 text-xs text-slate-100 focus:outline-none focus:border-emerald-500"
+                  className={`w-full border rounded-xl px-3 py-2.5 text-xs focus:outline-none focus:border-emerald-500 ${isDark ? "bg-slate-900 border-slate-700 text-slate-100" : "bg-white border-slate-300 text-slate-900"}`}
                 >
                   <option value="todas">Todas as categorias ({produtos.length} produtos)</option>
                   {categorias.map(cat => (
@@ -692,14 +694,14 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
               </div>
 
               <div className="flex items-center sm:pt-6">
-                <label className="flex items-center gap-2.5 p-2.5 bg-slate-900 border border-slate-800 rounded-xl cursor-pointer w-full">
+                <label className={`flex items-center gap-2.5 p-2.5 border rounded-xl cursor-pointer w-full ${isDark ? "bg-slate-900 border-slate-800" : "bg-white border-slate-200"}`}>
                   <input
                     type="checkbox"
                     checked={apenasAtivos}
                     onChange={(e) => setApenasAtivos(e.target.checked)}
                     className="w-4 h-4 rounded text-emerald-500 focus:ring-emerald-500"
                   />
-                  <span className="text-xs font-semibold text-slate-200">
+                  <span className={`text-xs font-semibold ${isDark ? "text-slate-200" : "text-slate-900"}`}>
                     Exportar apenas produtos com status <strong>ATIVO</strong>
                   </span>
                 </label>
@@ -707,12 +709,12 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
             </div>
 
             {/* Botões de Exportação */}
-            <div className="flex flex-col sm:flex-row items-center gap-3 pt-4 border-t border-slate-800">
+            <div className={`flex flex-col sm:flex-row items-center gap-3 pt-4 border-t ${isDark ? "border-slate-800" : "border-slate-200"}`}>
               <button
                 type="button"
                 onClick={handleExportarXLSX}
                 disabled={exportando || produtos.length === 0}
-                className="hubi-btn-neutral w-full sm:flex-1 py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-500/20 transition cursor-pointer disabled:opacity-50 active:scale-95"
+                className="w-full sm:flex-1 py-3.5 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-black text-xs flex items-center justify-center gap-2 shadow-sm transition cursor-pointer disabled:opacity-50 active:scale-95"
               >
                 <FileSpreadsheet className="w-4 h-4" />
                 <span>{exportando ? 'Gerando arquivo...' : 'Exportar para Excel (.XLSX)'}</span>
@@ -722,7 +724,7 @@ export const ImportarExportarProdutos: React.FC<ImportarExportarProdutosProps> =
                 type="button"
                 onClick={handleExportarCSV}
                 disabled={exportando || produtos.length === 0}
-                className="hubi-btn-neutral w-full sm:flex-1 py-3.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs flex items-center justify-center gap-2 border border-slate-700 transition cursor-pointer disabled:opacity-50"
+                className={`w-full sm:flex-1 py-3.5 rounded-xl font-bold text-xs flex items-center justify-center gap-2 border transition cursor-pointer disabled:opacity-50 ${isDark ? "bg-slate-800 hover:bg-slate-700 text-slate-200 border-slate-700" : "bg-white hover:bg-emerald-50 text-black border-slate-300 hover:border-emerald-300"}`}
               >
                 <FileText className="w-4 h-4 text-slate-400" />
                 <span>{exportando ? 'Gerando arquivo...' : 'Exportar para CSV (.CSV)'}</span>

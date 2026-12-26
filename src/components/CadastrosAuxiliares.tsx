@@ -2202,7 +2202,7 @@ export const CadastrosAuxiliares: React.FC = () => {
   return (
     <div className="h-full w-full overflow-hidden select-none">
       {/* 1. VISÃO MOBILE EXCLUSIVA (TEMA DUAL VENDER PDV) */}
-      <div className={`block md:hidden h-full flex flex-col overflow-y-auto font-sans ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'}`}>
+      <div className={`block md:hidden h-full flex flex-col overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden font-sans ${isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'}`}>
         {/* Header Superior Mobile Unificado */}
         <MobileHeader
           titulo="Cadastros & Tabelas"
@@ -2379,16 +2379,16 @@ export const CadastrosAuxiliares: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 {modalSecaoAberta === 'categorias' && (
                   <button
                     type="button"
                     onClick={abrirModalNovaCategoria}
-                    className="hubi-btn-cta inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md border border-emerald-500 transition cursor-pointer"
+                    className="hubi-btn-cta whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 sm:bg-emerald-600 sm:hover:bg-emerald-700 sm:text-white sm:border-emerald-500 text-sm sm:text-xs font-black shadow-md transition cursor-pointer shrink-0"
                   >
-                    <Plus className="w-4 h-4" />
+                    <Plus className="w-4 h-4 shrink-0" />
                     <span className="hidden sm:inline">Nova Categoria</span>
-                    <span className="sm:hidden">+ Novo</span>
+                    <span className="sm:hidden">Novo</span>
                   </button>
                 )}
 
@@ -2402,11 +2402,11 @@ export const CadastrosAuxiliares: React.FC = () => {
                       setUnidadeFracionada(false);
                       setModalUnidadeAberta(true);
                     }}
-                    className="hubi-btn-cta inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md border border-emerald-500 transition cursor-pointer"
+                    className="hubi-btn-cta whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 sm:bg-emerald-600 sm:hover:bg-emerald-700 sm:text-white sm:border-emerald-500 text-sm sm:text-xs font-black shadow-md transition cursor-pointer shrink-0"
                   >
-                    <Plus className="w-4 h-4" />
+                    <Plus className="w-4 h-4 shrink-0" />
                     <span className="hidden sm:inline">Nova Unidade</span>
-                    <span className="sm:hidden">+ Novo</span>
+                    <span className="sm:hidden">Novo</span>
                   </button>
                 )}
 
@@ -2423,11 +2423,11 @@ export const CadastrosAuxiliares: React.FC = () => {
                       setFornObs('');
                       setModalFornecedorAberta(true);
                     }}
-                    className="hubi-btn-cta inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md border border-emerald-500 transition cursor-pointer"
+                    className="hubi-btn-cta whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 sm:bg-emerald-600 sm:hover:bg-emerald-700 sm:text-white sm:border-emerald-500 text-sm sm:text-xs font-black shadow-md transition cursor-pointer shrink-0"
                   >
-                    <Plus className="w-4 h-4" />
+                    <Plus className="w-4 h-4 shrink-0" />
                     <span className="hidden sm:inline">Novo Fornecedor</span>
-                    <span className="sm:hidden">+ Novo</span>
+                    <span className="sm:hidden">Novo</span>
                   </button>
                 )}
 
@@ -2435,11 +2435,11 @@ export const CadastrosAuxiliares: React.FC = () => {
                   <button
                     type="button"
                     onClick={abrirModalNovoPagamento}
-                    className="hubi-btn-cta inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md border border-emerald-500 transition cursor-pointer"
+                    className="hubi-btn-cta whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 sm:bg-emerald-600 sm:hover:bg-emerald-700 sm:text-white sm:border-emerald-500 text-sm sm:text-xs font-black shadow-md transition cursor-pointer shrink-0"
                   >
-                    <Plus className="w-4 h-4" />
+                    <Plus className="w-4 h-4 shrink-0" />
                     <span className="hidden sm:inline">Nova Forma</span>
-                    <span className="sm:hidden">+ Novo</span>
+                    <span className="sm:hidden">Novo</span>
                   </button>
                 )}
 
@@ -2447,11 +2447,11 @@ export const CadastrosAuxiliares: React.FC = () => {
                   <button
                     type="button"
                     onClick={abrirModalNovaForma}
-                    className="hubi-btn-cta inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md border border-emerald-500 transition cursor-pointer"
+                    className="hubi-btn-cta whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 sm:bg-emerald-600 sm:hover:bg-emerald-700 sm:text-white sm:border-emerald-500 text-sm sm:text-xs font-black shadow-md transition cursor-pointer shrink-0"
                   >
-                    <Plus className="w-4 h-4" />
+                    <Plus className="w-4 h-4 shrink-0" />
                     <span className="hidden sm:inline">Nova Forma de Envio</span>
-                    <span className="sm:hidden">+ Novo</span>
+                    <span className="sm:hidden">Novo</span>
                   </button>
                 )}
 
@@ -2462,11 +2462,11 @@ export const CadastrosAuxiliares: React.FC = () => {
                       setAppNome('');
                       setModalAppAberta(true);
                     }}
-                    className="hubi-btn-cta inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md border border-emerald-500 transition cursor-pointer"
+                    className="hubi-btn-cta whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 sm:bg-emerald-600 sm:hover:bg-emerald-700 sm:text-white sm:border-emerald-500 text-sm sm:text-xs font-black shadow-md transition cursor-pointer shrink-0"
                   >
-                    <Plus className="w-4 h-4" />
+                    <Plus className="w-4 h-4 shrink-0" />
                     <span className="hidden sm:inline">Novo Aplicativo</span>
-                    <span className="sm:hidden">+ Novo</span>
+                    <span className="sm:hidden">Novo</span>
                   </button>
                 )}
 
@@ -2474,11 +2474,11 @@ export const CadastrosAuxiliares: React.FC = () => {
                   <button
                     type="button"
                     onClick={abrirModalNovaTransp}
-                    className="hubi-btn-cta inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md border border-emerald-500 transition cursor-pointer"
+                    className="hubi-btn-cta whitespace-nowrap inline-flex items-center gap-1 sm:gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 sm:bg-emerald-600 sm:hover:bg-emerald-700 sm:text-white sm:border-emerald-500 text-sm sm:text-xs font-black shadow-md transition cursor-pointer shrink-0"
                   >
-                    <Plus className="w-4 h-4" />
+                    <Plus className="w-4 h-4 shrink-0" />
                     <span className="hidden sm:inline">Nova Transportadora</span>
-                    <span className="sm:hidden">+ Novo</span>
+                    <span className="sm:hidden">Novo</span>
                   </button>
                 )}
 
@@ -2583,7 +2583,7 @@ export const CadastrosAuxiliares: React.FC = () => {
             )}
 
             {/* CORPO DO MODAL (COM SCROLL) */}
-            <div className={`flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 ${
+            <div className={`flex-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden md:[scrollbar-width:auto] md:[&::-webkit-scrollbar]:auto p-4 sm:p-6 space-y-4 ${
               isDark ? 'bg-[#08131A]' : 'bg-slate-50/50'
             }`}>
               {/* 1. MODAL CATEGORIAS */}
@@ -2866,7 +2866,7 @@ export const CadastrosAuxiliares: React.FC = () => {
                     Nenhuma unidade encontrada.
                   </div>
                 ) : (
-                  <div className={`rounded-2xl overflow-hidden shadow-2xs border ${
+                  <div className={`rounded-2xl overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden shadow-2xs border ${
                     isDark ? 'border-slate-700' : 'border-2 border-slate-300'
                   }`}>
                     <table className="w-full text-left text-sm">
@@ -2874,10 +2874,10 @@ export const CadastrosAuxiliares: React.FC = () => {
                         isDark ? 'bg-[#000000] text-slate-300 border-slate-800' : 'bg-slate-100 text-black border-slate-300'
                       }`}>
                         <tr>
-                          <th className="p-3.5">Sigla</th>
-                          <th className="p-3.5">Descrição</th>
-                          <th className="p-3.5">Permite Fracionado</th>
-                          <th className="p-3.5 text-right">Ações</th>
+                          <th className="p-2.5 sm:p-3.5 whitespace-nowrap">Sigla</th>
+                          <th className="p-2.5 sm:p-3.5">Descrição</th>
+                          <th className="hidden md:table-cell p-3.5">Permite Fracionado</th>
+                          <th className="p-2.5 sm:p-3.5 text-right whitespace-nowrap">Ações</th>
                         </tr>
                       </thead>
                       <tbody className={`divide-y ${
@@ -2885,15 +2885,15 @@ export const CadastrosAuxiliares: React.FC = () => {
                       }`}>
                         {unidadesFiltradas.map((u) => (
                           <tr key={u.id} className={`transition ${isDark ? 'hover:bg-slate-900/60' : 'hover:bg-slate-50'}`}>
-                            <td className="p-3.5 font-mono font-bold text-emerald-500">
+                            <td className="p-2.5 sm:p-3.5 font-mono font-bold text-emerald-500 whitespace-nowrap">
                               <span className="px-2 py-1 rounded-lg bg-emerald-500/10 border border-emerald-500/20 font-mono">
                                 {u.sigla.toUpperCase()}
                               </span>
                             </td>
-                            <td className={`p-3.5 font-bold ${isDark ? 'text-white' : 'text-black'}`}>
+                            <td className={`p-2.5 sm:p-3.5 font-bold ${isDark ? 'text-white' : 'text-black'}`}>
                               {u.nome}
                             </td>
-                            <td className="p-3.5">
+                            <td className="hidden md:table-cell p-3.5">
                               {u.permite_fracionado ? (
                                 <span className="text-emerald-600 dark:text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-2 py-0.5 rounded text-xs font-bold">
                                   Sim (decimais)
@@ -2906,8 +2906,8 @@ export const CadastrosAuxiliares: React.FC = () => {
                                 </span>
                               )}
                             </td>
-                            <td className="p-3.5 text-right">
-                              <div className="flex items-center justify-end gap-1">
+                            <td className="p-2.5 sm:p-3.5 text-right whitespace-nowrap">
+                              <div className="flex items-center justify-end gap-1 shrink-0">
                                 <button
                                   type="button"
                                   onClick={() => {
@@ -3934,7 +3934,7 @@ export const CadastrosAuxiliares: React.FC = () => {
                 </div>
               </div>
 
-              <form id="form-aux-categoria" onSubmit={salvarCategoria} className="space-y-4 overflow-y-auto pr-0.5 flex-1">
+              <form id="form-aux-categoria" onSubmit={salvarCategoria} className="space-y-4 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden pr-0.5 flex-1">
                 {/* Campo Principal: Nome */}
                 <div>
                   <label className={`text-sm font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
@@ -3999,7 +3999,7 @@ export const CadastrosAuxiliares: React.FC = () => {
                     <span className={`text-xs font-bold block ${isDark ? 'text-slate-300' : 'text-black'}`}>
                       Grupos na fila ({gruposRapidosForm.length}):
                     </span>
-                    <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                    <div className="space-y-1.5 max-h-40 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                       {gruposRapidosForm.map((nomeG, idx) => (
                         <div
                           key={`${nomeG}-${idx}`}
@@ -4166,7 +4166,7 @@ export const CadastrosAuxiliares: React.FC = () => {
 
                     {/* Lista vertical organizada (1 item por linha, sem cortar texto) */}
                     {subcategoriasForm.length > 0 && (
-                      <div className={`space-y-1.5 max-h-60 overflow-y-auto p-2 rounded-xl border ${
+                      <div className={`space-y-1.5 max-h-60 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden p-2 rounded-xl border ${
                         isDark ? 'bg-slate-900/50 border-slate-800' : 'bg-slate-50 border-slate-200'
                       }`}>
                         {subcategoriasForm.map((sub, idx) => {
@@ -4935,29 +4935,36 @@ export const CadastrosAuxiliares: React.FC = () => {
       {/* ========================================================================= */}
       {modalTranspAberta && (
         <div className="fixed inset-0 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4 z-50 animate-in fade-in">
-          <div className={`w-full max-w-lg p-6 space-y-4 rounded-3xl shadow-2xl animate-in zoom-in-95 duration-150 border ${isDark ? 'bg-[#000000] border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`}>
+          <div className={`w-full max-w-lg max-h-[90vh] overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden p-5 sm:p-6 space-y-4 rounded-3xl shadow-2xl animate-in zoom-in-95 duration-150 border ${isDark ? 'bg-[#000000] border-slate-700 text-white' : 'bg-white border-2 border-slate-300 text-black'}`}>
             <div className={`flex items-center justify-between gap-2 border-b pb-3 ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
               <div className="flex items-center gap-2.5 min-w-0">
                 <div className={`w-8 h-8 rounded-xl flex items-center justify-center border shrink-0 ${isDark ? 'bg-amber-500/10 border-amber-500/30 text-amber-400' : 'bg-amber-100 border border-amber-300 text-amber-700'}`}>
                   <PackageCheck className="w-4 h-4" />
                 </div>
-                <h3 className={`font-black text-base truncate ${isDark ? 'text-white' : 'text-black'}`}>
+                <h3 className={`font-black text-base leading-tight ${isDark ? 'text-white' : 'text-black'}`}>
                   {transpEditando ? 'Editar Transportadora' : 'Nova Transportadora'}
                 </h3>
               </div>
-              <div className="flex items-center gap-2 shrink-0">
+              <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
                 <button
                   type="submit"
                   form="form-aux-transportadora"
                   disabled={!isDirtyTransportadora || salvando}
-                  className={`px-3.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap flex items-center gap-1.5 ${
+                  className={`px-3 sm:px-3.5 py-1.5 rounded-xl text-xs font-bold border transition whitespace-nowrap flex items-center gap-1.5 ${
                     isDirtyTransportadora && !salvando
                       ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
                       : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
                   }`}
                 >
                   {salvando ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Save className="w-3.5 h-3.5" />}
-                  <span>{salvando ? 'Salvando...' : transpEditando ? 'Salvar Alterações' : 'Salvar Transportadora'}</span>
+                  {salvando ? (
+                    <span>Salvando...</span>
+                  ) : (
+                    <>
+                      <span className="hidden sm:inline">{transpEditando ? 'Salvar Alterações' : 'Salvar Transportadora'}</span>
+                      <span className="sm:hidden">Salvar</span>
+                    </>
+                  )}
                 </button>
                 <button
                   type="button"
@@ -5010,22 +5017,6 @@ export const CadastrosAuxiliares: React.FC = () => {
                     className={`w-full rounded-xl px-3.5 py-2 text-xs font-bold focus:outline-none transition border ${isDark ? 'bg-[#08131A] border-slate-700 text-white placeholder:text-slate-500 focus:border-amber-500' : 'bg-white border-2 border-slate-300 text-black placeholder:text-slate-400 focus:border-amber-500'}`}
                   />
                 </div>
-              </div>
-
-              <div>
-                <label className={`text-sm font-bold block mb-1 ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                  URL Direta para Rastreamento (Opcional):
-                </label>
-                <input
-                  type="text"
-                  placeholder="https://transportadora.com.br/rastreio?codigo={{codigo}}"
-                  value={transpUrlRastreio}
-                  onChange={(e) => setTranspUrlRastreio(e.target.value)}
-                  className={`w-full rounded-xl px-3.5 py-2 text-xs font-bold focus:outline-none transition border font-mono ${isDark ? 'bg-[#08131A] border-slate-700 text-white placeholder:text-slate-500 focus:border-amber-500' : 'bg-white border-2 border-slate-300 text-black placeholder:text-slate-400 focus:border-amber-500'}`}
-                />
-                <span className={`text-sm leading-relaxed mt-1 block ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                  Dica: Utilize a tag <strong className="text-amber-600 dark:text-amber-500 font-mono">{'{{codigo}}'}</strong> onde o código de rastreio deve ser inserido dinamicamente.
-                </span>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

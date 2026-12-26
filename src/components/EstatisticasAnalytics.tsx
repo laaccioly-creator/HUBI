@@ -1093,7 +1093,7 @@ export const EstatisticasAnalytics: React.FC = () => {
 
         {!metricaAtivaMobile ? (
           /* Grid de Navegação Modular em 2 Colunas */
-          <div className="flex-1 overflow-y-auto p-4">
+          <div className="flex-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden p-4">
             <div className="mb-3 flex items-center justify-between">
               <h2 className={`text-xs font-black uppercase tracking-wider ${isDark ? 'text-white' : 'text-black'}`}>
                 Indicadores de Desempenho
@@ -1123,7 +1123,7 @@ export const EstatisticasAnalytics: React.FC = () => {
                     <div className={`w-11 h-11 rounded-2xl ${card.corBg} flex items-center justify-center ${card.corTexto} mb-2.5 shrink-0 shadow-2xs`}>
                       <Icone className="w-5 h-5" />
                     </div>
-                    <span className={`text-xs font-bold uppercase tracking-wider block truncate max-w-full ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                    <span className={`text-[11px] font-bold uppercase tracking-wide leading-tight text-center block max-w-full ${isDark ? 'text-slate-300' : 'text-black'}`}>
                       {card.label}
                     </span>
                     <span className={`text-base font-black block truncate max-w-full mt-0.5 ${isDark ? 'text-white' : 'text-black'}`}>
@@ -1161,7 +1161,7 @@ export const EstatisticasAnalytics: React.FC = () => {
           </div>
         ) : (
           /* Visualização Detalhada da Métrica Selecionada */
-          <div className="flex-1 overflow-y-auto p-4 space-y-4">
+          <div className="flex-1 overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden p-4 space-y-4">
             {/* Card de Destaque da Métrica Selecionada */}
             {metricaSelecionada !== 'meio_pagamento' && (
             <div
@@ -1245,35 +1245,40 @@ export const EstatisticasAnalytics: React.FC = () => {
               {renderLineAreaChart(isDark ? 'escuro' : 'claro')}
 
               {/* TABELA DE DADOS TEMPORAIS */}
-              <div className={`overflow-x-auto border-t pt-3 ${isDark ? 'border-slate-700' : 'border-slate-300'}`}>
-                <table className="w-full text-left text-sm border-collapse">
+              <div className={`overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-t pt-3 ${isDark ? 'border-slate-700' : 'border-slate-300'}`}>
+                <table className="w-full table-fixed text-left text-xs border-collapse">
                   <thead>
-                    <tr className={`border-b text-xs uppercase font-black ${isDark ? 'border-slate-700 text-slate-300' : 'border-slate-300 text-black'}`}>
-                      <th className="py-2 px-2.5">
+                    <tr className={`border-b text-[10px] uppercase font-black leading-tight ${isDark ? 'border-slate-700 text-slate-300' : 'border-slate-300 text-black'}`}>
+                      <th className={`${metricaSelecionada === 'lucro' || metricaSelecionada === 'taxa_venda' ? 'w-[24%]' : 'w-[18%]'} py-2 px-1.5 whitespace-nowrap`}>
                         {agrupamentoSelecionado === 'hora' && 'Hora'}
                         {agrupamentoSelecionado === 'dia' && 'Dia'}
                         {agrupamentoSelecionado === 'dia_semana' && 'Dia da Semana'}
                         {agrupamentoSelecionado === 'mes' && 'Mês'}
                       </th>
-                      <th className="py-2 px-2.5 text-right">Faturamento</th>
+                      <th className={`${metricaSelecionada === 'lucro' || metricaSelecionada === 'taxa_venda' ? 'w-[40%]' : 'w-[36%]'} py-2 px-1 text-right`}>
+                        Faturamento (R$)
+                      </th>
                       {(metricaSelecionada === 'faturamento' || metricaSelecionada === 'vendas' || metricaSelecionada === 'ticket_medio') && (
                         <>
-                          <th className="py-2 px-2.5 text-right">Vendas</th>
-                          <th className="py-2 px-2.5 text-right">Ticket</th>
+                          <th className="w-[16%] py-2 px-1 text-right whitespace-nowrap">Vendas</th>
+                          <th className="w-[30%] py-2 px-1.5 text-right whitespace-nowrap">Ticket (R$)</th>
                         </>
                       )}
                       {metricaSelecionada === 'lucro' && (
-                        <th className="py-2 px-2.5 text-right text-emerald-500">Lucro</th>
+                        <th className="w-[36%] py-2 px-1.5 text-right whitespace-nowrap text-emerald-500">Lucro (R$)</th>
                       )}
                       {metricaSelecionada === 'taxa_venda' && (
-                        <th className="py-2 px-2.5 text-right text-rose-500">Taxa</th>
+                        <th className="w-[36%] py-2 px-1.5 text-right whitespace-nowrap text-rose-500">Taxa (R$)</th>
                       )}
                     </tr>
                   </thead>
                   <tbody className={`divide-y ${isDark ? 'divide-slate-800' : 'divide-slate-200'}`}>
                     {dadosAgrupadosTemporais.filter(d => d.faturamento > 0 || d.vendas > 0).length === 0 ? (
                       <tr>
-                        <td colSpan={4} className={`text-center py-4 text-sm font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                        <td
+                          colSpan={metricaSelecionada === 'lucro' || metricaSelecionada === 'taxa_venda' ? 3 : 4}
+                          className={`text-center py-4 text-xs font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}
+                        >
                           Nenhum dado registrado para o período.
                         </td>
                       </tr>
@@ -1282,30 +1287,30 @@ export const EstatisticasAnalytics: React.FC = () => {
                         .filter(d => d.faturamento > 0 || d.vendas > 0)
                         .map((linha, idx) => (
                           <tr key={idx} className={`transition ${isDark ? 'hover:bg-slate-900/50' : 'hover:bg-slate-50'}`}>
-                            <td className={`py-2 px-2.5 font-black ${isDark ? 'text-white' : 'text-black'}`}>
+                            <td className={`py-2 px-1.5 font-black truncate ${isDark ? 'text-white' : 'text-black'}`}>
                               {linha.rotulo}
                             </td>
-                            <td className={`py-2 px-2.5 text-right font-black ${isDark ? 'text-white' : 'text-black'}`}>
-                              R$ {linha.faturamento.toFixed(2)}
+                            <td className={`py-2 px-1 text-right font-black whitespace-nowrap tabular-nums ${isDark ? 'text-white' : 'text-black'}`}>
+                              {linha.faturamento.toFixed(2)}
                             </td>
                             {(metricaSelecionada === 'faturamento' || metricaSelecionada === 'vendas' || metricaSelecionada === 'ticket_medio') && (
                               <>
-                                <td className={`py-2 px-2.5 text-right font-bold ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                                <td className={`py-2 px-1 text-right font-bold whitespace-nowrap tabular-nums ${isDark ? 'text-slate-300' : 'text-black'}`}>
                                   {linha.vendas}
                                 </td>
-                                <td className={`py-2 px-2.5 text-right font-bold ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                                  R$ {linha.ticketMedio.toFixed(2)}
+                                <td className={`py-2 px-1.5 text-right font-bold whitespace-nowrap tabular-nums ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                                  {linha.ticketMedio.toFixed(2)}
                                 </td>
                               </>
                             )}
                             {metricaSelecionada === 'lucro' && (
-                              <td className="py-2 px-2.5 text-right font-black text-emerald-500">
-                                R$ {linha.lucro.toFixed(2)}
+                              <td className="py-2 px-1.5 text-right font-black whitespace-nowrap tabular-nums text-emerald-500">
+                                {linha.lucro.toFixed(2)}
                               </td>
                             )}
                             {metricaSelecionada === 'taxa_venda' && (
-                              <td className="py-2 px-2.5 text-right font-black text-rose-500">
-                                R$ {linha.taxaVenda.toFixed(2)}
+                              <td className="py-2 px-1.5 text-right font-black whitespace-nowrap tabular-nums text-rose-500">
+                                {linha.taxaVenda.toFixed(2)}
                               </td>
                             )}
                           </tr>
@@ -1337,35 +1342,37 @@ export const EstatisticasAnalytics: React.FC = () => {
               {renderDonutChart(dadosMeiosPagamento, isDark ? 'escuro' : 'claro')}
 
               {/* Tabela de Meios de Pagamento */}
-              <div className={`overflow-x-auto border-t pt-3 ${isDark ? 'border-slate-700' : 'border-slate-300'}`}>
-                <table className="w-full text-left text-sm border-collapse">
+              <div className={`overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-t pt-3 ${isDark ? 'border-slate-700' : 'border-slate-300'}`}>
+                <table className="w-full table-fixed text-left text-xs border-collapse">
                   <thead>
-                    <tr className={`border-b text-xs uppercase font-black ${isDark ? 'border-slate-700 text-slate-300' : 'border-slate-300 text-black'}`}>
-                      <th className="py-2 px-2.5">Forma</th>
-                      <th className="py-2 px-2.5 text-center">Qtd</th>
-                      <th className="py-2 px-2.5 text-right">Total</th>
-                      <th className="py-2 px-2.5 text-right">%</th>
+                    <tr className={`border-b text-[11px] uppercase font-black ${isDark ? 'border-slate-700 text-slate-300' : 'border-slate-300 text-black'}`}>
+                      <th className="w-[37%] py-2 px-1.5 whitespace-nowrap">Forma</th>
+                      <th className="w-[13%] py-2 px-1 text-center whitespace-nowrap">Qtd</th>
+                      <th className="w-[32%] py-2 px-1 text-right whitespace-nowrap">Total (R$)</th>
+                      <th className="w-[18%] py-2 px-1.5 text-right whitespace-nowrap">%</th>
                     </tr>
                   </thead>
                   <tbody className={`divide-y ${isDark ? 'divide-slate-800' : 'divide-slate-200'}`}>
                     {dadosMeiosPagamento.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className={`text-center py-4 text-sm font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                        <td colSpan={4} className={`text-center py-4 text-xs font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
                           Nenhum pagamento registrado.
                         </td>
                       </tr>
                     ) : (
                       dadosMeiosPagamento.map((item, idx) => (
                         <tr key={idx} className={`transition ${isDark ? 'hover:bg-slate-900/50' : 'hover:bg-slate-50'}`}>
-                          <td className={`py-2 px-2.5 font-black flex items-center gap-1.5 ${isDark ? 'text-white' : 'text-black'}`}>
-                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: item.cor }} />
-                            <span className="truncate">{item.nome}</span>
+                          <td className={`py-2 px-1.5 font-black ${isDark ? 'text-white' : 'text-black'}`}>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: item.cor }} />
+                              <span className="truncate">{item.nome}</span>
+                            </div>
                           </td>
-                          <td className={`py-2 px-2.5 text-center font-bold ${isDark ? 'text-slate-300' : 'text-black'}`}>{item.qtd}</td>
-                          <td className={`py-2 px-2.5 text-right font-black ${isDark ? 'text-white' : 'text-black'}`}>
-                            R$ {item.valor.toFixed(2)}
+                          <td className={`py-2 px-1 text-center font-bold whitespace-nowrap tabular-nums ${isDark ? 'text-slate-300' : 'text-black'}`}>{item.qtd}</td>
+                          <td className={`py-2 px-1 text-right font-black whitespace-nowrap tabular-nums ${isDark ? 'text-white' : 'text-black'}`}>
+                            {item.valor.toFixed(2)}
                           </td>
-                          <td className={`py-2 px-2.5 text-right font-black ${isDark ? 'text-white' : 'text-black'}`}>
+                          <td className={`py-2 px-1.5 text-right font-black whitespace-nowrap tabular-nums ${isDark ? 'text-white' : 'text-black'}`}>
                             {item.percentual.toFixed(1)}%
                           </td>
                         </tr>
@@ -1374,12 +1381,12 @@ export const EstatisticasAnalytics: React.FC = () => {
                   </tbody>
                   <tfoot>
                     <tr className={`border-t-2 font-black ${isDark ? 'border-slate-700 text-white bg-[#08131A]' : 'border-slate-300 text-black bg-slate-50'}`}>
-                      <td className="py-2 px-2.5">Total</td>
-                      <td className="py-2 px-2.5 text-center">{dadosMeiosPagamento.reduce((acc, i) => acc + i.qtd, 0)}</td>
-                      <td className="py-2 px-2.5 text-right text-emerald-500 font-black">
-                        R$ {dadosMeiosPagamento.reduce((acc, i) => acc + i.valor, 0).toFixed(2)}
+                      <td className="py-2 px-1.5 whitespace-nowrap">Total</td>
+                      <td className="py-2 px-1 text-center whitespace-nowrap tabular-nums">{dadosMeiosPagamento.reduce((acc, i) => acc + i.qtd, 0)}</td>
+                      <td className="py-2 px-1 text-right text-emerald-500 font-black whitespace-nowrap tabular-nums">
+                        {dadosMeiosPagamento.reduce((acc, i) => acc + i.valor, 0).toFixed(2)}
                       </td>
-                      <td className="py-2 px-2.5 text-right">100%</td>
+                      <td className="py-2 px-1.5 text-right whitespace-nowrap tabular-nums">100%</td>
                     </tr>
                   </tfoot>
                 </table>
@@ -1408,23 +1415,23 @@ export const EstatisticasAnalytics: React.FC = () => {
                   Nenhum produto vendido no período.
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-sm border-collapse">
+                <div className="overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <table className="w-full table-fixed text-left text-xs border-collapse">
                     <thead>
-                      <tr className={`border-b text-xs uppercase font-black ${isDark ? 'border-slate-700 text-slate-300' : 'border-slate-300 text-black'}`}>
-                        <th className="py-2 px-2.5 w-8 text-center">#</th>
-                        <th className="py-2 px-2.5">Produto</th>
-                        <th className="py-2 px-2.5 text-right">Total</th>
-                        <th className="py-2 px-2.5 text-right">Qtd</th>
+                      <tr className={`border-b text-[10px] uppercase font-black ${isDark ? 'border-slate-700 text-slate-300' : 'border-slate-300 text-black'}`}>
+                        <th className="py-2 px-1 w-[10%] text-center whitespace-nowrap">#</th>
+                        <th className="py-2 px-1.5 w-[46%] whitespace-nowrap">Produto</th>
+                        <th className="py-2 px-1 text-right w-[28%] whitespace-nowrap">Total (R$)</th>
+                        <th className="py-2 px-1.5 text-right w-[16%] whitespace-nowrap">Qtd</th>
                       </tr>
                     </thead>
                     <tbody className={`divide-y ${isDark ? 'divide-slate-800' : 'divide-slate-200'}`}>
                       {rankingProdutos.map((item, idx) => (
                         <tr key={idx} className={`transition ${isDark ? 'hover:bg-slate-900/50' : 'hover:bg-slate-50'}`}>
-                          <td className={`py-2 px-2.5 text-center font-black ${isDark ? 'text-slate-300' : 'text-black'}`}>{idx + 1}</td>
-                          <td className={`py-2 px-2.5 font-black truncate max-w-[140px] ${isDark ? 'text-white' : 'text-black'}`}>{item.nome}</td>
-                          <td className="py-2 px-2.5 text-right font-black text-emerald-500">R$ {item.valor.toFixed(2)}</td>
-                          <td className={`py-2 px-2.5 text-right font-bold ${isDark ? 'text-slate-300' : 'text-black'}`}>{item.qtd}</td>
+                          <td className={`py-2 px-1 text-center font-black whitespace-nowrap tabular-nums ${isDark ? 'text-slate-300' : 'text-black'}`}>{idx + 1}</td>
+                          <td className={`py-2 px-1.5 font-black truncate ${isDark ? 'text-white' : 'text-black'}`}>{item.nome}</td>
+                          <td className="py-2 px-1 text-right font-black whitespace-nowrap tabular-nums text-emerald-500">{item.valor.toFixed(2)}</td>
+                          <td className={`py-2 px-1.5 text-right font-bold whitespace-nowrap tabular-nums ${isDark ? 'text-slate-300' : 'text-black'}`}>{item.qtd}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -1455,23 +1462,23 @@ export const EstatisticasAnalytics: React.FC = () => {
                   Nenhum cliente registrado no período.
                 </div>
               ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-left text-sm border-collapse">
+                <div className="overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+                  <table className="w-full table-fixed text-left text-xs border-collapse">
                     <thead>
-                      <tr className={`border-b text-xs uppercase font-black ${isDark ? 'border-slate-700 text-slate-300' : 'border-slate-300 text-black'}`}>
-                        <th className="py-2 px-2.5 w-8 text-center">#</th>
-                        <th className="py-2 px-2.5">Cliente</th>
-                        <th className="py-2 px-2.5 text-right">Total</th>
-                        <th className="py-2 px-2.5 text-right">Compras</th>
+                      <tr className={`border-b text-[10px] uppercase font-black ${isDark ? 'border-slate-700 text-slate-300' : 'border-slate-300 text-black'}`}>
+                        <th className="py-2 px-1 w-[10%] text-center whitespace-nowrap">#</th>
+                        <th className="py-2 px-1.5 w-[44%] whitespace-nowrap">Cliente</th>
+                        <th className="py-2 px-1 text-right w-[28%] whitespace-nowrap">Total (R$)</th>
+                        <th className="py-2 px-1.5 text-right w-[18%] whitespace-nowrap">Compras</th>
                       </tr>
                     </thead>
                     <tbody className={`divide-y ${isDark ? 'divide-slate-800' : 'divide-slate-200'}`}>
                       {rankingClientes.map((item, idx) => (
                         <tr key={idx} className={`transition ${isDark ? 'hover:bg-slate-900/50' : 'hover:bg-slate-50'}`}>
-                          <td className={`py-2 px-2.5 text-center font-black ${isDark ? 'text-slate-300' : 'text-black'}`}>{idx + 1}</td>
-                          <td className={`py-2 px-2.5 font-black truncate max-w-[140px] ${isDark ? 'text-white' : 'text-black'}`}>{item.nome}</td>
-                          <td className="py-2 px-2.5 text-right font-black text-emerald-500">R$ {item.valor.toFixed(2)}</td>
-                          <td className={`py-2 px-2.5 text-right font-bold ${isDark ? 'text-slate-300' : 'text-black'}`}>{item.compras}</td>
+                          <td className={`py-2 px-1 text-center font-black whitespace-nowrap tabular-nums ${isDark ? 'text-slate-300' : 'text-black'}`}>{idx + 1}</td>
+                          <td className={`py-2 px-1.5 font-black truncate ${isDark ? 'text-white' : 'text-black'}`}>{item.nome}</td>
+                          <td className="py-2 px-1 text-right font-black whitespace-nowrap tabular-nums text-emerald-500">{item.valor.toFixed(2)}</td>
+                          <td className={`py-2 px-1.5 text-right font-bold whitespace-nowrap tabular-nums ${isDark ? 'text-slate-300' : 'text-black'}`}>{item.compras}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -1501,36 +1508,34 @@ export const EstatisticasAnalytics: React.FC = () => {
               {renderDonutChart(vendasPorUsuario, isDark ? 'escuro' : 'claro')}
 
               {/* Tabela de Usuários */}
-              <div className={`overflow-x-auto border-t pt-3 ${isDark ? 'border-slate-700' : 'border-slate-300'}`}>
-                <table className="w-full text-left text-sm border-collapse">
+              <div className={`overflow-x-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden border-t pt-3 ${isDark ? 'border-slate-700' : 'border-slate-300'}`}>
+                <table className="w-full table-fixed text-left text-xs border-collapse">
                   <thead>
-                    <tr className={`border-b text-xs uppercase font-black ${isDark ? 'border-slate-700 text-slate-300' : 'border-slate-300 text-black'}`}>
-                      <th className="py-2 px-2.5">Colaborador</th>
-                      <th className="py-2 px-2.5 text-center">Vendas</th>
-                      <th className="py-2 px-2.5 text-right">Faturamento</th>
-                      <th className="py-2 px-2.5 text-right">%</th>
+                    <tr className={`border-b text-[10px] uppercase font-black ${isDark ? 'border-slate-700 text-slate-300' : 'border-slate-300 text-black'}`}>
+                      <th className="w-[44%] py-2 px-1.5 whitespace-nowrap">Colaborador</th>
+                      <th className="w-[18%] py-2 px-1 text-center whitespace-nowrap">Vendas</th>
+                      <th className="w-[38%] py-2 px-1.5 text-right whitespace-nowrap">Faturamento (R$)</th>
                     </tr>
                   </thead>
                   <tbody className={`divide-y ${isDark ? 'divide-slate-800' : 'divide-slate-200'}`}>
                     {vendasPorUsuario.length === 0 ? (
                       <tr>
-                        <td colSpan={4} className={`text-center py-4 text-sm font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
+                        <td colSpan={3} className={`text-center py-4 text-xs font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
                           Nenhum usuário registrado com vendas.
                         </td>
                       </tr>
                     ) : (
                       vendasPorUsuario.map((user, idx) => (
                         <tr key={idx} className={`transition ${isDark ? 'hover:bg-slate-900/50' : 'hover:bg-slate-50'}`}>
-                          <td className={`py-2 px-2.5 font-black flex items-center gap-1.5 ${isDark ? 'text-white' : 'text-black'}`}>
-                            <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: user.cor }} />
-                            <span className="truncate">{user.nome}</span>
+                          <td className={`py-2 px-1.5 font-black ${isDark ? 'text-white' : 'text-black'}`}>
+                            <div className="flex items-center gap-1.5 min-w-0">
+                              <span className="w-2 h-2 rounded-full shrink-0" style={{ backgroundColor: user.cor }} />
+                              <span className="truncate">{user.nome}</span>
+                            </div>
                           </td>
-                          <td className={`py-2 px-2.5 text-center font-bold ${isDark ? 'text-slate-300' : 'text-black'}`}>{user.qtd}</td>
-                          <td className={`py-2 px-2.5 text-right font-black ${isDark ? 'text-white' : 'text-black'}`}>
-                            R$ {user.valor.toFixed(2)}
-                          </td>
-                          <td className={`py-2 px-2.5 text-right font-black ${isDark ? 'text-white' : 'text-black'}`}>
-                            {user.percentual.toFixed(1)}%
+                          <td className={`py-2 px-1 text-center font-bold whitespace-nowrap tabular-nums ${isDark ? 'text-slate-300' : 'text-black'}`}>{user.qtd}</td>
+                          <td className={`py-2 px-1.5 text-right font-black whitespace-nowrap tabular-nums ${isDark ? 'text-white' : 'text-black'}`}>
+                            {user.valor.toFixed(2)}
                           </td>
                         </tr>
                       ))

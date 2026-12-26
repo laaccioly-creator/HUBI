@@ -34,6 +34,11 @@ export interface ConfiguracoesMetasProps {
   isModal?: boolean;
   onClose?: () => void;
   onSucessoSalvar?: (novasMetas: LojaMetas) => void;
+  saveRef?: React.MutableRefObject<{ salvar: () => Promise<void> } | null>;
+  onDirtyChange?: (dirty: boolean) => void;
+  onSalvandoChange?: (salvando: boolean) => void;
+  onPodeEditarChange?: (podeEditar: boolean) => void;
+  ocultarCabecalhoMobile?: boolean;
 }
 
 export const ConfiguracoesMetas: React.FC<ConfiguracoesMetasProps> = ({
@@ -41,7 +46,12 @@ export const ConfiguracoesMetas: React.FC<ConfiguracoesMetasProps> = ({
   onVoltar,
   isModal = false,
   onClose,
-  onSucessoSalvar
+  onSucessoSalvar,
+  saveRef,
+  onDirtyChange,
+  onSalvandoChange,
+  onPodeEditarChange,
+  ocultarCabecalhoMobile = false
 }) => {
   const { isDark } = useTheme();
   const { loja, usuario } = useAuth();
@@ -265,6 +275,26 @@ export const ConfiguracoesMetas: React.FC<ConfiguracoesMetasProps> = ({
       setSalvando(false);
     }
   };
+
+  useEffect(() => {
+    if (!saveRef) return;
+    saveRef.current = { salvar: handleSalvar };
+    return () => {
+      saveRef.current = null;
+    };
+  });
+
+  useEffect(() => {
+    onDirtyChange?.(isDirty);
+  }, [isDirty, onDirtyChange]);
+
+  useEffect(() => {
+    onSalvandoChange?.(salvando || carregando);
+  }, [salvando, carregando, onSalvandoChange]);
+
+  useEffect(() => {
+    onPodeEditarChange?.(podeEditar);
+  }, [podeEditar, onPodeEditarChange]);
 
   const conteudoFormulario = (
     <div className="space-y-6">
@@ -782,12 +812,12 @@ export const ConfiguracoesMetas: React.FC<ConfiguracoesMetasProps> = ({
 
   // Se renderizado na página de Configurações
   return (
-    <div className={`rounded-3xl p-5 sm:p-6 shadow-sm space-y-6 animate-in fade-in ${
+    <div className={`rounded-3xl p-4 sm:p-6 shadow-sm space-y-4 sm:space-y-6 animate-in fade-in ${
       isDark
         ? 'bg-[#000000] border border-slate-700 text-white'
         : 'bg-white border-2 border-slate-300 text-black'
     }`}>
-      <div className={`sticky top-0 z-10 backdrop-blur-md flex items-center justify-between gap-3 border-b py-3 -mx-5 px-5 sm:-mx-6 sm:px-6 rounded-t-3xl ${
+      <div className={`${ocultarCabecalhoMobile ? 'hidden md:flex' : 'flex'} sticky top-0 z-10 backdrop-blur-md items-center justify-between gap-3 border-b py-3 -mx-4 px-4 sm:-mx-6 sm:px-6 rounded-t-3xl ${
         isDark ? 'bg-[#000000]/95 border-slate-800' : 'bg-white/95 border-slate-200'
       }`}>
         <div className="flex items-center gap-3 min-w-0">

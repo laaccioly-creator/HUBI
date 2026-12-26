@@ -407,6 +407,10 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
   const whatsappIaRef = useRef<{ salvar: () => Promise<void> } | null>(null);
   const [salvandoWhatsAppIA, setSalvandoWhatsAppIA] = useState<boolean>(false);
   const [whatsappIaDirty, setWhatsappIaDirty] = useState<boolean>(false);
+  const metasRef = useRef<{ salvar: () => Promise<void> } | null>(null);
+  const [salvandoMetas, setSalvandoMetas] = useState<boolean>(false);
+  const [metasDirty, setMetasDirty] = useState<boolean>(false);
+  const [metasPodeEditar, setMetasPodeEditar] = useState<boolean>(false);
 
   const [parametrosGlobais, setParametrosGlobais] = useState<ConfiguracoesPlataformaHubi | null>(null);
   const [carregandoParametrosGlobais, setCarregandoParametrosGlobais] = useState<boolean>(false);
@@ -2644,7 +2648,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
       onChange={marcarInteracaoFisica}
     >
       {/* 1. VISÃO MOBILE EXCLUSIVA (TEMA CLARO & ESCURO VENDER PDV) */}
-      <div className={`block md:hidden h-full flex flex-col overflow-y-auto font-sans ${
+      <div className={`block md:hidden h-full flex flex-col overflow-y-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden font-sans ${
         isDark ? 'bg-[#08131A] text-white' : 'bg-slate-100 text-black'
       }`}>
         {/* Header Superior Mobile Unificado */}
@@ -2718,6 +2722,29 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                   </>
                 ) : (
                   <span>Salvar Alterações</span>
+                )}
+              </button>
+            ) : subTela === 'metas' && metasPodeEditar ? (
+              <button
+                type="button"
+                onClick={() => metasRef.current?.salvar()}
+                disabled={!metasDirty || salvandoMetas}
+                className={`px-3.5 py-1.5 rounded-xl font-bold text-xs border transition whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+                  metasDirty && !salvandoMetas
+                    ? 'bg-emerald-300 hover:bg-emerald-400 border-emerald-400 text-black shadow-sm active:scale-95 cursor-pointer'
+                    : 'bg-slate-200 dark:bg-slate-800 text-slate-400 dark:text-slate-500 border-slate-300 dark:border-slate-700 cursor-not-allowed opacity-70'
+                }`}
+              >
+                {salvandoMetas ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    <span>Salvando...</span>
+                  </>
+                ) : (
+                  <>
+                    <Save className="w-3.5 h-3.5" />
+                    <span>Salvar</span>
+                  </>
                 )}
               </button>
             ) : subTela !== 'menu' && !['metas', 'exportar', 'importar-exportar', 'importar-exportar-produtos', 'fiscal'].includes(subTela) ? (
@@ -4346,6 +4373,11 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
             <ConfiguracoesMetas
               lojaId={loja?.id}
               onVoltar={() => setSubTela('menu')}
+              saveRef={metasRef}
+              onDirtyChange={setMetasDirty}
+              onSalvandoChange={setSalvandoMetas}
+              onPodeEditarChange={setMetasPodeEditar}
+              ocultarCabecalhoMobile
             />
           )}
 

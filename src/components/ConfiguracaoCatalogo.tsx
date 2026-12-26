@@ -421,7 +421,7 @@ export const ConfiguracaoCatalogo: React.FC = () => {
   return (
     <>
       {/* 1. VISUALIZAÇÃO MOBILE DEDICADA */}
-      <div className="block md:hidden h-full w-full">
+      <div className="block md:hidden h-full w-full overflow-hidden">
         <ConfiguracaoCatalogoMobile />
       </div>
 
@@ -1128,7 +1128,7 @@ export const ConfiguracaoCatalogo: React.FC = () => {
                   <ExternalLink className={`w-3.5 h-3.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`} />
                 </Link>
 
-                <Link
+                {Boolean(false) && (<Link
                   to="/config?tab=parceiros"
                   className={`flex items-center justify-between p-3.5 rounded-2xl border text-xs font-bold transition shadow-xs ${
                     isDark ? 'bg-[#08131A] border-slate-700 text-white hover:bg-slate-900' : 'bg-slate-50 border-2 border-slate-300 text-black hover:bg-slate-100'
@@ -1146,7 +1146,7 @@ export const ConfiguracaoCatalogo: React.FC = () => {
                     </div>
                   </div>
                   <ExternalLink className={`w-3.5 h-3.5 ${isDark ? 'text-slate-400' : 'text-slate-500'}`} />
-                </Link>
+                </Link>)}
               </div>
             </div>
 
