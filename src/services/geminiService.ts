@@ -71,6 +71,7 @@ import {
   sanitizarDescricaoPlainText
 } from './descricaoComercialService';
 import { normalizarSiglaUnidade } from './produtoService';
+import { resolverUnidadeVendaSeguraIA } from '../utils/unidadesAferiveis';
 
 export {
   SerpApiQuotaError,
@@ -986,7 +987,12 @@ REGRAS OBRIGATÓRIAS:
 4. PROIBIDO incluir lixo comercial/promocional ("com menor preço", "menor preço", "oferta", "promoção", "barato", "desconto", "frete grátis", "original", "nova fórmula", "edição limitada").
 5. Extraia "termo_nucleo" com Marca + Linha/Sublinha + Fator (se houver) + Tipo + Volumetria (se visível) para busca web limpa.
 6. Defina "pertence_ao_nicho_loja": true se este item fizer parte do segmento da loja${segmentoLoja ? ` ("${segmentoLoja}")` : ''}, ou false se for de outra vertical (ex.: cerveja/bebida/alimento vendido no freezer de um salão de beleza).
-7. Retorne APENAS JSON válido:
+7. REGRA CRÍTICA SOBRE "unidade" (diferenciar CONTEÚDO DA EMBALAGEM de UNIDADE DE VENDA):
+   - Se o produto for embalado/industrializado de preço fechado (ex.: shampoo 300ml, protetor solar 40g, perfume 100ml, hidratante 250g, refrigerante 2L, lata 350ml, pacote lacrado 5kg), "unidade" DEVE ser "un".
+   - NÃO extraia "g", "ml", "l" ou "kg" do rótulo/nome apenas porque o peso/volume está escrito na embalagem.
+   - Use "kg", "g", "l", "ml", "m" ou "cm" APENAS quando for claramente venda a granel, por peso na balança, fracionado ou por medida/corte (ex.: "Queijo Mussarela (kg)", "Carne Bovina", "Tecido por metro", "Açaí por quilo").
+   - Na dúvida, o padrão obrigatório é "un".
+8. Retorne APENAS JSON válido:
 {"termo_nucleo":"Marca + linha/sublinha + tipo + volumetria legível","nome":"Nome técnico completo fiel à embalagem (sem frases promocionais)","marca":"Marca","volumetria_nitida":true,"volumetria_detectada":"473ml","unidade":"un","categoria_sugerida":"Categoria","pertence_ao_nicho_loja":true,"descricao_curta":"Frase curta factual de 1 linha"}`;
 
     const contextoSistema = montarContextoSegmentoSistema(segmentoLoja, loja);
@@ -1205,7 +1211,10 @@ REGRAS OBRIGATÓRIAS:
                       cand.menorPreco > 0 ? cand.menorPreco : undefined
                     ),
                     descricao: descricaoIdentificada,
-                    tipo_unidade: normalizarSiglaUnidade(cand.tipo_unidade || parsed.unidade || 'un', 'lower'),
+                    tipo_unidade: normalizarSiglaUnidade(
+                      resolverUnidadeVendaSeguraIA(cand.tipo_unidade || parsed.unidade || 'un', cand.nome || nomeIdentificado),
+                      'lower'
+                    ),
                     codigo_barras: '',
                     diferencial: cand.diferencial,
                     termo_nucleo: termoNucleo,
@@ -1555,7 +1564,10 @@ REGRAS OBRIGATÓRIAS:
               : (precoCustoFinal || Number(parsed.preco_custo_estimado) || 0),
             descricao: descricaoIdentificada,
             tipo_unidade: normalizarSiglaUnidade(
-              candidatoUnico?.tipo_unidade || parsed.unidade || parsed.tipo_unidade || 'un',
+              resolverUnidadeVendaSeguraIA(
+                candidatoUnico?.tipo_unidade || parsed.unidade || parsed.tipo_unidade || 'un',
+                nomeIdentificado
+              ),
               'lower'
             ),
             codigo_barras: codigoBarrasFinal,
@@ -1673,7 +1685,12 @@ Retorne EXCLUSIVAMENTE um objeto JSON válido (sem tags markdown de código e se
   "comprimento_cm": 20
 }
 IMPORTANTE SOBRE UNIDADE DE MEDIDA ("tipo_unidade"):
-Retorne APENAS a sigla curta de até 4 caracteres (ex.: "UN", "KG", "G", "L", "ML", "M", "CM", "CX", "PCT", "KIT", "PAR"). NUNCA retorne descrição da embalagem ou volumetria (proibido "Frasco 250ml" ou "Unidade (250ml)").
+- Retorne APENAS a sigla curta de até 4 caracteres (ex.: "UN", "KG", "G", "L", "ML", "M", "CM", "CX", "PCT", "KIT", "PAR"). NUNCA retorne descrição da embalagem ou volumetria (proibido "Frasco 250ml" ou "Unidade (250ml)").
+- Diferencie CONTEÚDO DA EMBALAGEM de UNIDADE DE VENDA:
+  - Produto embalado/industrializado de preço fechado (ex.: shampoo 300ml, protetor solar 40g, perfume 100ml, hidratante 250g, refrigerante 2L, pacotes lacrados): "tipo_unidade" DEVE ser "UN" (e não venda por peso/fracionado).
+  - NÃO extraia "G", "ML", "L" ou "KG" do rótulo/nome apenas porque o peso ou volume está escrito na embalagem.
+  - Use "KG", "G", "L", "ML", "M" ou "CM" APENAS quando for claramente vendido a granel, por peso na balança, fracionado ou por medida/corte (ex.: "Queijo Mussarela (kg)", "Carne Bovina por quilo", "Tecido por metro", "Cabo por metro", "Açaí por quilo").
+  - Na dúvida, o padrão obrigatório é "UN".
 IMPORTANTE SOBRE PESO E DIMENSÕES PARA FRETE:
 Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 0.35 para 350g, 1.2 para 1.2kg) e as dimensões da embalagem para envio em centímetros ('altura_cm', 'largura_cm', 'comprimento_cm') para cálculo de frete nos Correios e Jadlog.
 `;
@@ -1756,7 +1773,10 @@ Estime com inteligência o peso bruto do produto embalado em kg ('peso_kg', ex: 
       preco_venda_estimado: precoVendaParsed,
       preco_custo_estimado: precoCustoParsed,
       descricao: descricaoIdentificada,
-      tipo_unidade: normalizarSiglaUnidade(parsed.tipo_unidade, 'lower'),
+      tipo_unidade: normalizarSiglaUnidade(
+        resolverUnidadeVendaSeguraIA(parsed.tipo_unidade, nomeIdentificado || valor, ehServico),
+        'lower'
+      ),
       codigo_barras: parsed.codigo_barras || (tipo === 'barcode' ? valor : ''),
       itens_radar: resumoRadar.itensValidos.length > 0 ? resumoRadar.itensValidos : undefined,
       peso_kg: pesoKgFinal,
@@ -3080,6 +3100,8 @@ Campos obrigatórios do JSON:
 - "nome_padronizado": string limpa e comercial do modelo exato "${termoReferencia}" (sem inventar versões como Plus/Pro/Combo).${instrucaoDescricaoCurta}
 - "categoria_sugerida": categoria comercial em pt-BR compatível com o ramo da loja.
 - "tipo_unidade": apenas a sigla curta de até 4 caracteres ("UN" | "KG" | "G" | "L" | "ML" | "M" | "CM" | "CX" | "PCT" | "KIT" | "PAR"), NUNCA descrição de embalagem ou volumetria (proibido "Frasco 250ml" ou "Unidade (250ml)").
+  - Diferencie CONTEÚDO DA EMBALAGEM de UNIDADE DE VENDA: para itens embalados/industrializados de preço fechado (ex.: shampoo 300ml, protetor solar 40g, perfume 100ml, hidratante 250g, refrigerante 2L, pacotes lacrados), use OBRIGATORIAMENTE "UN". NÃO extraia g/ml/L/kg do rótulo para definir a unidade de venda.
+  - Use "KG", "G", "L", "ML", "M" ou "CM" APENAS quando for claramente venda a granel, por peso na balança, fracionado ou por medida/corte (ex.: "Queijo Mussarela (kg)", "Tecido por metro", "Cabo por metro", "Açaí por quilo"). Na dúvida, retorne "UN".
 - "peso_kg", "altura_cm", "largura_cm", "comprimento_cm": números reais estimados da embalagem.`;
 
     try {
@@ -3174,7 +3196,10 @@ Campos obrigatórios do JSON:
           preco_venda_estimado: precoVendaEstagio1,
           preco_custo_estimado: custoEstagio1 > 0 ? custoEstagio1 : 0,
           descricao: '',
-          tipo_unidade: normalizarSiglaUnidade(unidJev, 'lower'),
+          tipo_unidade: normalizarSiglaUnidade(
+            resolverUnidadeVendaSeguraIA(unidJev, nomeInformadoPeloUsuario || ctxJev.termoCanonico || termoReferencia, ehServico),
+            'lower'
+          ),
           codigo_barras: ehServico ? '' : (dados.codigoBarras || ''),
           itens_radar: ctxJev.itensRadar.length > 0 ? ctxJev.itensRadar : undefined
         });
@@ -3255,7 +3280,14 @@ Campos obrigatórios do JSON:
     preco_venda_estimado: precoVendaFinal,
     preco_custo_estimado: precoCustoFinal,
     descricao: descricaoFinal,
-    tipo_unidade: normalizarSiglaUnidade(parsedIA?.tipo_unidade || unidadeJev, 'lower'),
+    tipo_unidade: normalizarSiglaUnidade(
+      resolverUnidadeVendaSeguraIA(
+        parsedIA?.tipo_unidade || unidadeJev,
+        nomeInformadoPeloUsuario || parsedIA?.nome_padronizado?.trim() || parsedIA?.nome?.trim() || termoReferencia,
+        ehServico
+      ),
+      'lower'
+    ),
     codigo_barras: ehServico ? '' : codigoBarrasFinal,
     itens_radar: contextoJev.itensRadar.length > 0 ? contextoJev.itensRadar : undefined,
     peso_kg: ehServico ? 0 : (Number(parsedIA?.peso_kg) > 0 ? Number(Number(parsedIA?.peso_kg).toFixed(3)) : (dimsFallback.peso_kg || 0.35)),

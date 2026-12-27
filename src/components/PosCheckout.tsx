@@ -66,6 +66,7 @@ import { ModalAtualizarEnderecoCliente } from './shipping/ModalAtualizarEndereco
 import { ShippingOrchestrator } from '../services/shippingOrchestrator';
 import { ShippingSelectionResult, LojaShippingConfig } from '../types/shipping';
 import { extrairObservacaoLimpa, formatarMoeda, formatarValorBRL, ehProdutoFracionado, obterSiglaUnidade, formatarLinhaCalculoItem } from '../utils/formatters';
+import { normalizarUnidadeAferivel, calcularPesoKgParaPersistencia } from '../utils/unidadesAferiveis';
 import { ModalInputPesoFracionado } from './ui/ModalInputPesoFracionado';
 import { resolverEtiquetaBalancaNoCatalogo } from '../lib/validations/pesagemSchema';
 import { ModalSelecionarAgendamentoPdv } from './agendamento/ModalSelecionarAgendamentoPdv';
@@ -1442,7 +1443,7 @@ export const PosCheckout: React.FC = () => {
 
       const itensFormatados = itens.map(item => {
         const tipoUnidade = String(item.produto?.tipo_unidade || item.produto?.unidade_medida || 'un').toLowerCase();
-        const ehKg = tipoUnidade === 'kg';
+        const unidadeAferivel = normalizarUnidadeAferivel(tipoUnidade);
         return {
           loja_id: loja.id,
           produto_id: SyncService.isUuidValido(item.produto.id) ? item.produto.id : null,
@@ -1459,9 +1460,9 @@ export const PosCheckout: React.FC = () => {
           preco_venda_unitario: item.precoUnitario,
           quantidade: item.quantidade,
           quantidade_solicitada: item.quantidade,
-          unidade_medida: ehKg ? 'KG' : (item.produto?.unidade_medida ? item.produto.unidade_medida.toUpperCase() : 'UN'),
-          tipo_unidade: tipoUnidade,
-          peso_solicitado_kg: ehKg ? item.quantidade : null,
+          unidade_medida: unidadeAferivel ?? (item.produto?.unidade_medida ? item.produto.unidade_medida.toUpperCase() : 'UN'),
+          tipo_unidade: unidadeAferivel ? unidadeAferivel.toLowerCase() : tipoUnidade,
+          peso_solicitado_kg: calcularPesoKgParaPersistencia(unidadeAferivel ?? tipoUnidade, item.quantidade),
           subtotal: item.subtotal,
           observacoes: item.observacoes || null
         };
@@ -1810,7 +1811,7 @@ export const PosCheckout: React.FC = () => {
 
       const itensFormatados = itens.map(item => {
         const tipoUnidade = String(item.produto?.tipo_unidade || item.produto?.unidade_medida || 'un').toLowerCase();
-        const ehKg = tipoUnidade === 'kg';
+        const unidadeAferivel = normalizarUnidadeAferivel(tipoUnidade);
         return {
           loja_id: loja.id,
           produto_id: SyncService.isUuidValido(item.produto.id) ? item.produto.id : null,
@@ -1827,9 +1828,9 @@ export const PosCheckout: React.FC = () => {
           preco_venda_unitario: item.precoUnitario,
           quantidade: item.quantidade,
           quantidade_solicitada: item.quantidade,
-          unidade_medida: ehKg ? 'KG' : (item.produto?.unidade_medida ? item.produto.unidade_medida.toUpperCase() : 'UN'),
-          tipo_unidade: tipoUnidade,
-          peso_solicitado_kg: ehKg ? item.quantidade : null,
+          unidade_medida: unidadeAferivel ?? (item.produto?.unidade_medida ? item.produto.unidade_medida.toUpperCase() : 'UN'),
+          tipo_unidade: unidadeAferivel ? unidadeAferivel.toLowerCase() : tipoUnidade,
+          peso_solicitado_kg: calcularPesoKgParaPersistencia(unidadeAferivel ?? tipoUnidade, item.quantidade),
           subtotal: item.subtotal,
           observacoes: item.observacoes || null
         };
@@ -2329,7 +2330,7 @@ export const PosCheckout: React.FC = () => {
 
       const itensFormatados = itens.map(item => {
         const tipoUnidade = String(item.produto?.tipo_unidade || item.produto?.unidade_medida || 'un').toLowerCase();
-        const ehKg = tipoUnidade === 'kg';
+        const unidadeAferivel = normalizarUnidadeAferivel(tipoUnidade);
         return {
           loja_id: loja.id,
           produto_id: SyncService.isUuidValido(item.produto.id) ? item.produto.id : null,
@@ -2346,9 +2347,9 @@ export const PosCheckout: React.FC = () => {
           preco_venda_unitario: item.precoUnitario,
           quantidade: item.quantidade,
           quantidade_solicitada: item.quantidade,
-          unidade_medida: ehKg ? 'KG' : (item.produto?.unidade_medida ? item.produto.unidade_medida.toUpperCase() : 'UN'),
-          tipo_unidade: tipoUnidade,
-          peso_solicitado_kg: ehKg ? item.quantidade : null,
+          unidade_medida: unidadeAferivel ?? (item.produto?.unidade_medida ? item.produto.unidade_medida.toUpperCase() : 'UN'),
+          tipo_unidade: unidadeAferivel ? unidadeAferivel.toLowerCase() : tipoUnidade,
+          peso_solicitado_kg: calcularPesoKgParaPersistencia(unidadeAferivel ?? tipoUnidade, item.quantidade),
           subtotal: item.subtotal,
           observacoes: item.observacoes || null
         };

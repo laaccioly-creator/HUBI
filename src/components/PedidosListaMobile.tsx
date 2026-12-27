@@ -87,6 +87,11 @@ import { ModalDespacharPedido } from './shipping/ModalDespacharPedido';
 import { ModalImprimirEtiqueta } from './shipping/ModalImprimirEtiqueta';
 import { ReciboPedidoModal } from './pedidos/ReciboPedidoModal';
 import { ModalConferenciaPesagemPedido } from './pedidos/ModalConferenciaPesagemPedido';
+import {
+  extrairUnidadesAferiveisDeItens,
+  obterRotulosGrandeza,
+  obterRotuloStatusAguardandoAfericao
+} from '../utils/unidadesAferiveis';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import {
   ROTULOS_STATUS_PEDIDO,
@@ -1441,7 +1446,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                 return (
                   <div className="px-3 py-1.5 rounded-xl border border-emerald-200 bg-emerald-50 text-emerald-800 dark:border-emerald-500/30 dark:bg-emerald-500/15 dark:text-emerald-300 flex items-center gap-1.5 text-xs font-bold">
                     <Scale className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                    <span>Aguardando Pesagem</span>
+                    <span>{obterRotuloStatusAguardandoAfericao(pedidoSelecionado.itens || pedidoSelecionado.itens_pedido || [])}</span>
                   </div>
                 );
               }
@@ -2410,8 +2415,11 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                 const ehCredito = ehFiado || ehCaderneta;
                 const temPagamentoPendente = !ehCredito && (statusPag === 'aguardando_pagamento' || statusPag === 'parcialmente_pago' || saldoDevedor > 0.009);
 
-                // Prioridade 0: Aguardando pesagem de balança (mesmo se status === 'pendente')
+                // Prioridade 0: Aguardando pesagem / aferição (mesmo se status === 'pendente')
                 if (statusPag === 'aguardando_pesagem') {
+                  const rotulosBtn = obterRotulosGrandeza(
+                    extrairUnidadesAferiveisDeItens(pedidoSelecionado.itens || pedidoSelecionado.itens_pedido || [])
+                  );
                   return (
                     <button
                       type="button"
@@ -2419,7 +2427,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                       className="hubi-btn-cta flex-1 h-12 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold uppercase tracking-wider flex items-center justify-center gap-2 shadow-sm transition cursor-pointer active:scale-95"
                     >
                       <Scale className="w-4 h-4" />
-                      <span>Informar Peso</span>
+                      <span>{rotulosBtn.rotuloBotaoAcao}</span>
                     </button>
                   );
                 }
@@ -2839,7 +2847,7 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
 
                 return (
                   <div className="space-y-1.5">
-                    {/* Ação 0.A: Informar Peso (se aguardando pesagem na balança) */}
+                    {/* Ação 0.A: Informar Peso / Aferição */}
                     {precisaPesagem && (
                       <button
                         type="button"
@@ -2850,7 +2858,11 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                         className="hubi-btn-cta w-full h-11 px-3.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-2.5 transition text-left cursor-pointer shadow-sm active:scale-98"
                       >
                         <Scale className="w-4 h-4 shrink-0" />
-                        <span>Informar Peso</span>
+                        <span>
+                          {obterRotulosGrandeza(
+                            extrairUnidadesAferiveisDeItens(pedidoSelecionado.itens || pedidoSelecionado.itens_pedido || [])
+                          ).rotuloBotaoAcao}
+                        </span>
                       </button>
                     )}
 
@@ -3733,7 +3745,11 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                               className="hubi-btn-cta px-2 py-0.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[10px] font-bold flex items-center gap-1 shadow-xs cursor-pointer active:scale-95"
                             >
                               <Scale className="w-3 h-3" />
-                              <span>Informar Peso</span>
+                              <span>
+                                {obterRotulosGrandeza(
+                                  extrairUnidadesAferiveisDeItens(ped.itens || ped.itens_pedido || [])
+                                ).rotuloBotaoAcao}
+                              </span>
                             </button>
                           )}
                           {ped.origem === 'mercadolivre' && ped.ml_shipment_id && onImprimirEtiquetaMl && ped.status !== 'cancelado' && (

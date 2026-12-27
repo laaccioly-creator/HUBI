@@ -192,6 +192,7 @@ import {
   normalizarSiglaUnidade,
   formatarErroSalvamentoProduto
 } from '../services/produtoService';
+import { resolverUnidadeVendaSeguraIA } from '../utils/unidadesAferiveis';
 import { ModalCameraCapturaMobile } from './ui/ModalCameraCapturaMobile';
 import { ModalProdutoDuplicado } from './ModalProdutoDuplicado';
 import { ModalConfirmacaoExclusao } from './ModalConfirmacaoExclusao';
@@ -2064,10 +2065,24 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           ? prev.codigoBarras
           : (!prev.codigoBarras.trim() && parcial.codigo_barras ? parcial.codigo_barras : prev.codigoBarras),
         tipoUnidade: parcial.tipo_unidade
-          ? (normalizarSiglaUnidade(parcial.tipo_unidade, 'lower') as TipoUnidade)
+          ? (normalizarSiglaUnidade(
+              resolverUnidadeVendaSeguraIA(
+                parcial.tipo_unidade,
+                parcial.nome || formData.nome || nomeEfetivo,
+                tipoItemAtual === 'servico'
+              ),
+              'lower'
+            ) as TipoUnidade)
           : prev.tipoUnidade,
         unidadeMedida: parcial.tipo_unidade
-          ? normalizarSiglaUnidade(parcial.tipo_unidade, 'upper')
+          ? normalizarSiglaUnidade(
+              resolverUnidadeVendaSeguraIA(
+                parcial.tipo_unidade,
+                parcial.nome || formData.nome || nomeEfetivo,
+                tipoItemAtual === 'servico'
+              ),
+              'upper'
+            )
           : prev.unidadeMedida
       }));
     };
@@ -3442,10 +3457,24 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       descricao: (sugestao as any).descricao_completa || sugestao.descricao || prev.descricao,
       codigoBarras: sugestao.codigo_barras || prev.codigoBarras,
       tipoUnidade: sugestao.tipo_unidade
-        ? (normalizarSiglaUnidade(sugestao.tipo_unidade, 'lower') as TipoUnidade)
+        ? (normalizarSiglaUnidade(
+            resolverUnidadeVendaSeguraIA(
+              sugestao.tipo_unidade,
+              (sugestao as any).nome_identificado || sugestao.nome || formData.nome,
+              formData.tipoItem === 'servico'
+            ),
+            'lower'
+          ) as TipoUnidade)
         : prev.tipoUnidade,
       unidadeMedida: sugestao.tipo_unidade
-        ? normalizarSiglaUnidade(sugestao.tipo_unidade, 'upper')
+        ? normalizarSiglaUnidade(
+            resolverUnidadeVendaSeguraIA(
+              sugestao.tipo_unidade,
+              (sugestao as any).nome_identificado || sugestao.nome || formData.nome,
+              formData.tipoItem === 'servico'
+            ),
+            'upper'
+          )
         : prev.unidadeMedida,
       fotos: fotoIaOriginal ? [fotoIaOriginal, ...prev.fotos.filter((f: string) => f !== fotoIaOriginal)].slice(0, 7) : prev.fotos,
       pesoKg: sugestao.peso_kg ? String(sugestao.peso_kg) : prev.pesoKg,
@@ -6519,10 +6548,10 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                       <div className="flex items-center justify-between gap-2">
                         <div>
                           <span className="text-sm font-bold block" style={{ color: temaCores.textoPrincipal }}>
-                            Venda por Peso / Fracionada (Balança)
+                            Venda por Peso / Medida / Fracionada
                           </span>
                           <span className="text-sm leading-relaxed block" style={{ color: temaCores.textoSecundario }}>
-                            Permite quantidades decimais (ex: 0,350 kg) e leitura de etiquetas EAN-13
+                            Produtos em KG, G, L, ML, M ou CM entram automaticamente no fluxo de medida/aferição (embalados de preço fechado devem usar UN).
                           </span>
                         </div>
                         <button
@@ -8437,7 +8466,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                             ? 'kg'
                             : siglaLower === 'l' || siglaLower === 'ml'
                               ? 'l'
-                              : siglaLower === 'm'
+                              : siglaLower === 'm' || siglaLower === 'cm'
                                 ? 'm'
                                 : 'un';
                         setFormData(prev => ({

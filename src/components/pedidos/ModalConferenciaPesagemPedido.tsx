@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { Scale, Check, X, AlertCircle, Loader2, Share2, ExternalLink, CheckCircle2 } from 'lucide-react';
+import { Scale, Droplets, Ruler, Check, X, AlertCircle, Loader2, Share2, ExternalLink, CheckCircle2 } from 'lucide-react';
 import { Pedido, ItemPedido, Loja } from '../../types';
 import { formatarMoeda } from '../../utils/formatters';
 import { supabase } from '../../lib/supabase';
@@ -8,6 +8,14 @@ import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { EstoquePedidoService } from '../../services/estoquePedidoService';
 import { whatsappWalletService, ResultadoDisparoHibrido } from '../../services/whatsappWalletService';
 import { getPublicAppUrl } from '../../utils/appUrl';
+import {
+  ehItemAferivel,
+  normalizarUnidadeAferivel,
+  calcularPesoKgParaPersistencia,
+  obterRotulosGrandeza,
+  formatarMedidaComUnidade,
+  METADADOS_UNIDADE_AFERIVEL
+} from '../../utils/unidadesAferiveis';
 
 interface ModalConferenciaPesagemPedidoProps {
   isOpen: boolean;
@@ -23,6 +31,7 @@ interface ItemPesagemState {
   nome: string;
   rotuloVariacao?: string | null;
   tipoUnidade: string;
+  unidadeExibicao: string;
   ehPesavel: boolean;
   precoUnitario: number;
   quantidadeSolicitada: number;
@@ -48,9 +57,9 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
   const [salvando, setSalvando] = useState<boolean>(false);
   const [erro, setErro] = useState<string | null>(null);
   const [sucessoDisparo, setSucessoDisparo] = useState<ResultadoDisparoHibrido | null>(null);
-  const [pedidoConcluido, setPedidoConcluido] = useState<Pedido | null>(null);
+  const [_pedidoConcluido, setPedidoConcluido] = useState<Pedido | null>(null);
 
-  // Inicializar itens do pedido com suporte a pesagem
+  // Inicializar itens do pedido com suporte às 6 unidades aferíveis
   useEffect(() => {
     if (!isOpen || !pedido) {
       setItensState([]);
@@ -65,31 +74,47 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
     const mapearItens = (produtosMap: Map<string, any>) => {
       return rawItens.map((it) => {
         const p = (it as any).produto || (it as any).produtos || produtosMap.get(it.produto_id);
-        const unidade = (
+        const unidadeBruta = String(
           (it as any).tipo_unidade ||
-          it.unidade_medida ||
-          p?.tipo_unidade ||
-          p?.unidade_medida ||
-          'un'
-        ).toLowerCase();
+            it.unidade_medida ||
+            p?.tipo_unidade ||
+            p?.unidade_medida ||
+            'un'
+        ).trim();
+        const unidadeAferivel = normalizarUnidadeAferivel(unidadeBruta);
+        const unidadeLower = (unidadeAferivel || unidadeBruta || 'un').toLowerCase();
 
         const ehPesavel =
-          unidade === 'kg' ||
-          Boolean(p?.venda_por_peso) ||
-          p?.tipo_unidade === 'kg' ||
-          (it as any).produtos?.tipo_unidade === 'kg' ||
-          it.peso_solicitado_kg != null;
+          ehItemAferivel({
+            tipo_unidade: (it as any).tipo_unidade ?? p?.tipo_unidade,
+            unidade_medida: it.unidade_medida ?? p?.unidade_medida,
+            venda_por_peso: p?.venda_por_peso,
+            permite_fracionado: p?.permite_fracionado,
+            tipo_item: (it as any).tipo_item ?? p?.tipo_item
+          }) || it.peso_solicitado_kg != null;
+
+        const tipoUnidadeFinal = unidadeAferivel
+          ? unidadeAferivel.toLowerCase()
+          : ehPesavel && unidadeLower === 'un'
+          ? 'kg'
+          : unidadeLower;
+        const meta = normalizarUnidadeAferivel(tipoUnidadeFinal);
+        const unidadeExibicao = meta ? METADADOS_UNIDADE_AFERIVEL[meta].siglaLower : tipoUnidadeFinal;
 
         const precoUnit = Number(it.preco_venda_unitario || it.preco_unitario || 0);
-        const qtdSol = Number(it.quantidade_solicitada ?? it.peso_solicitado_kg ?? it.quantidade ?? 1);
-        const pesoAf = Number(it.peso_real_kg ?? it.quantidade ?? qtdSol);
+        const qtdSol = Number(it.quantidade_solicitada ?? it.quantidade ?? it.peso_solicitado_kg ?? 1);
+        const pesoAf =
+          tipoUnidadeFinal === 'kg' && it.peso_real_kg != null
+            ? Number(it.peso_real_kg)
+            : Number(it.quantidade ?? qtdSol);
         const sub = Math.round(pesoAf * precoUnit * 100) / 100;
 
         return {
           id: it.id,
           nome: it.nome_produto || (it as any).nome || p?.nome || 'Produto',
           rotuloVariacao: it.rotulo_variacao,
-          tipoUnidade: ehPesavel ? 'kg' : unidade,
+          tipoUnidade: tipoUnidadeFinal,
+          unidadeExibicao,
           ehPesavel,
           precoUnitario: precoUnit,
           quantidadeSolicitada: qtdSol,
@@ -103,27 +128,35 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
     setItensState(mapearItens(new Map()));
     setErro(null);
 
-    // Resiliência defensiva: busca cadastro de produtos para garantir herança de tipo_unidade mesmo em pedidos legados
+    // Resiliência defensiva: busca cadastro de produtos para garantir herança de tipo_unidade/permite_fracionado
     const idsFaltantes = rawItens.map(it => it.produto_id).filter(Boolean);
     if (idsFaltantes.length > 0) {
-      supabase
+      let queryProd = supabase
         .from('produtos')
-        .select('id, nome, tipo_unidade, unidade_medida, venda_por_peso')
-        .in('id', idsFaltantes)
-        .then(({ data }) => {
-          if (data && data.length > 0) {
-            const map = new Map<string, any>();
-            data.forEach((prod) => map.set(prod.id, prod));
-            setItensState(mapearItens(map));
-          }
-        });
+        .select('id, nome, tipo_unidade, unidade_medida, venda_por_peso, permite_fracionado')
+        .in('id', idsFaltantes);
+      if (loja?.id) {
+        queryProd = queryProd.eq('loja_id', loja.id);
+      }
+      queryProd.then(({ data }) => {
+        if (data && data.length > 0) {
+          const map = new Map<string, any>();
+          data.forEach((prod) => map.set(prod.id, prod));
+          setItensState(mapearItens(map));
+        }
+      });
     }
-  }, [isOpen, pedido]);
+  }, [isOpen, pedido, loja?.id]);
 
-  // Filtragem estrita: exibir exclusivamente itens por quilo (kg), mantendo itens em 'un' nos cálculos
+  // Filtragem estrita: exibir exclusivamente itens aferíveis, mantendo itens em 'un' nos cálculos
   const itensPesaveis = useMemo(() => {
-    return itensState.filter((it) => it.tipoUnidade === 'kg' || it.ehPesavel);
+    return itensState.filter((it) => it.ehPesavel);
   }, [itensState]);
+
+  const rotulos = useMemo(
+    () => obterRotulosGrandeza(itensPesaveis.map((it) => it.tipoUnidade)),
+    [itensPesaveis]
+  );
 
   // Totais recalculados instantaneamente
   const { subtotalProdutos, valorFrete, valorDescontos, valorTotalDefinitivo, diferencaTotal } = useMemo(() => {
@@ -148,8 +181,10 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
 
   if (!isOpen || !pedido) return null;
 
+  const IconeCabecalho =
+    rotulos.tipo === 'volume' ? Droplets : rotulos.tipo === 'comprimento' ? Ruler : Scale;
+
   const handleAlterarPeso = (itemId: string, novoValorStr: string) => {
-    // Permite digitação decimal fluida com vírgula ou ponto
     const valorNormalizado = novoValorStr.replace(',', '.');
     const valorNum = parseFloat(valorNormalizado);
 
@@ -171,10 +206,10 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
   const handleConfirmarPesagem = async () => {
     if (!pedido || !loja?.id) return;
 
-    // Validação de segurança: nenhum item pesável pode ter peso <= 0
+    // Validação de segurança: nenhum item aferível pode ter quantidade <= 0
     const itemInvalido = itensPesaveis.find((it) => it.pesoAferido <= 0);
     if (itemInvalido) {
-      setErro(`O produto "${itemInvalido.nome}" precisa ter um peso maior que zero.`);
+      setErro(`O produto "${itemInvalido.nome}" precisa ter uma quantidade aferida maior que zero.`);
       return;
     }
 
@@ -184,16 +219,16 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
 
       const dataAtualIso = new Date().toISOString();
 
-      // 1. Atualizar public.itens_pedido com o peso aferido e subtotais
+      // 1. Atualizar public.itens_pedido preservando a unidade oficial e gravando peso_real_kg apenas para massa
       await Promise.all(
         itensState.map(async (it) => {
           return supabase
             .from('itens_pedido')
             .update({
               quantidade: it.pesoAferido,
-              peso_real_kg: it.ehPesavel ? it.pesoAferido : null,
-              unidade_medida: it.ehPesavel ? 'KG' : 'UN',
-              tipo_unidade: it.ehPesavel ? 'kg' : it.tipoUnidade,
+              peso_real_kg: it.ehPesavel ? calcularPesoKgParaPersistencia(it.tipoUnidade, it.pesoAferido) : null,
+              unidade_medida: it.tipoUnidade.toUpperCase(),
+              tipo_unidade: it.tipoUnidade.toLowerCase(),
               subtotal: it.subtotal,
               atualizado_em: dataAtualIso
             })
@@ -223,7 +258,7 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
         throw new Error(errPedido?.message || 'Falha ao atualizar totais do pedido.');
       }
 
-      // 3. Efetuar baixa idempotente de estoque no peso real aferido
+      // 3. Efetuar baixa idempotente de estoque na quantidade real aferida
       let estoqueBaixadoFlag = Boolean((pedidoAtualizado as any).estoque_baixado);
       try {
         const resEstoque = await EstoquePedidoService.baixarEstoquePedido({
@@ -245,7 +280,10 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
           tipo_evento: 'pesagem_confirmada',
           status_anterior: pedido.status || 'pendente',
           status_novo: 'confirmado',
-          motivo: `Pesagem de balança confirmada. Valor ajustado de ${formatarMoeda(Number(pedido.valor_total || 0))} para ${formatarMoeda(valorTotalDefinitivo)}.`,
+          motivo:
+            rotulos.tipo === 'peso'
+              ? `Pesagem de balança confirmada. Valor ajustado de ${formatarMoeda(Number(pedido.valor_total || 0))} para ${formatarMoeda(valorTotalDefinitivo)}.`
+              : `Aferição de ${rotulos.substantivoPluralWhatsapp} confirmada. Valor ajustado de ${formatarMoeda(Number(pedido.valor_total || 0))} para ${formatarMoeda(valorTotalDefinitivo)}.`,
           criado_em: dataAtualIso
         });
       } catch (errHist) {
@@ -271,9 +309,9 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
       const linkRecibo = `${urlBase}/recibo/${pedido.id}`;
       const deepLinkPagamento = `${urlBase}/catalog/${slugLoja}?pagar_pedido=${pedido.id}`;
 
-      const textoMensagem = `Olá ${nomeCliente}! Seu pedido #${pedido.numero_pedido} foi pesado e separado com sucesso na loja ${loja.nome_fantasia}. 🥩⚖️\n\n` +
+      const textoMensagem = `Olá ${nomeCliente}! Seu pedido #${pedido.numero_pedido} foi ${rotulos.verboWhatsapp} e separado com sucesso na loja ${loja.nome_fantasia}. ${rotulos.emojiWhatsapp}\n\n` +
         `💵 *Valor definitivo:* ${formatarMoeda(valorTotalDefinitivo)}\n\n` +
-        `📄 *Confira seu recibo detalhado com os pesos aferidos:*\n${linkRecibo}\n\n` +
+        `📄 *Confira seu recibo detalhado com os ${rotulos.substantivoPluralWhatsapp}:*\n${linkRecibo}\n\n` +
         `💳 *Toque no link abaixo para escolher a forma de pagamento:*\n${deepLinkPagamento}`;
 
       let resultadoEnvio: ResultadoDisparoHibrido = {
@@ -309,8 +347,8 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
       setSucessoDisparo(resultadoEnvio);
       onPesagemConfirmada(pedidoFinalComEstoque);
     } catch (e: any) {
-      console.error('[ModalConferenciaPesagemPedido] Erro ao confirmar pesagem:', e);
-      setErro(e?.message || 'Ocorreu um erro ao registrar os pesos do pedido. Tente novamente.');
+      console.error('[ModalConferenciaPesagemPedido] Erro ao confirmar aferição:', e);
+      setErro(e?.message || 'Ocorreu um erro ao registrar as quantidades aferidas do pedido. Tente novamente.');
     } finally {
       setSalvando(false);
     }
@@ -333,14 +371,14 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
         >
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/30">
-              <Scale className="w-5 h-5" />
+              <IconeCabecalho className="w-5 h-5" />
             </div>
             <div>
               <h3 className="font-black text-sm sm:text-base">
-                Informar Peso do Pedido #{pedido.numero_pedido}
+                {rotulos.tituloModal} do Pedido #{pedido.numero_pedido}
               </h3>
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Informe os pesos reais aferidos na balança para liberar o pagamento definitivo
+                {rotulos.subtituloModal}
               </p>
             </div>
           </div>
@@ -367,7 +405,7 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
               </div>
 
               <div className="space-y-1">
-                <h4 className="text-lg font-black text-slate-900 dark:text-white">Pesagem Confirmada com Sucesso!</h4>
+                <h4 className="text-lg font-black text-slate-900 dark:text-white">{rotulos.tituloSucesso}</h4>
                 <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
                   O valor definitivo do pedido #{pedido.numero_pedido} foi atualizado para{' '}
                   <strong className="text-emerald-600 dark:text-emerald-400">{formatarMoeda(valorTotalDefinitivo)}</strong> e o estoque foi baixado com precisão.
@@ -442,84 +480,87 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
               </div>
             )}
 
-            {/* LISTA DE ITENS PARA CONFERÊNCIA (ESTRITAMENTE KG) */}
+            {/* LISTA DE ITENS PARA CONFERÊNCIA */}
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-3">
               <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                Itens por Quilo ({itensPesaveis.length})
+                {rotulos.tituloLista} ({itensPesaveis.length})
               </div>
 
-              {itensPesaveis.map((item) => (
-                <div
-                  key={item.id}
-                  className={`p-3.5 sm:p-4 rounded-2xl border transition space-y-2.5 ${
-                    isDark
-                      ? 'border-slate-800 bg-slate-900/60'
-                      : 'border-slate-200 bg-white'
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-3">
-                    <div className="min-w-0">
+              {itensPesaveis.map((item) => {
+                const rotuloItem = obterRotulosGrandeza([item.tipoUnidade]);
+                return (
+                  <div
+                    key={item.id}
+                    className={`p-3.5 sm:p-4 rounded-2xl border transition space-y-2.5 ${
+                      isDark
+                        ? 'border-slate-800 bg-slate-900/60'
+                        : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-black text-xs sm:text-sm block truncate">
+                            {item.nome}
+                          </span>
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 shrink-0 uppercase">
+                            {item.tipoUnidade}
+                          </span>
+                        </div>
+
+                        {item.rotuloVariacao && (
+                          <span className="text-[11px] text-slate-500 block mt-0.5">
+                            {item.rotuloVariacao}
+                          </span>
+                        )}
+
+                        <span className="text-xs font-mono font-bold text-slate-500 block mt-0.5">
+                          {formatarMoeda(item.precoUnitario)} /{item.unidadeExibicao}
+                        </span>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
+                          Subtotal do Item
+                        </span>
+                        <span className="text-sm sm:text-base font-black font-mono text-emerald-500 block">
+                          {formatarMoeda(item.subtotal)}
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* CONTROLE DE AFERIÇÃO / QUANTIDADE */}
+                    <div className="pt-2 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between gap-3 flex-wrap">
+                      <div className="text-xs text-slate-500">
+                        <span>Qtd. Solicitada: </span>
+                        <strong className="text-slate-900 dark:text-slate-100 font-mono">
+                          {formatarMedidaComUnidade(item.quantidadeSolicitada, item.tipoUnidade)}
+                        </strong>
+                      </div>
+
                       <div className="flex items-center gap-2">
-                        <span className="font-black text-xs sm:text-sm block truncate">
-                          {item.nome}
-                        </span>
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/30 shrink-0">
-                          KG
-                        </span>
-                      </div>
-
-                      {item.rotuloVariacao && (
-                        <span className="text-[11px] text-slate-500 block mt-0.5">
-                          {item.rotuloVariacao}
-                        </span>
-                      )}
-
-                      <span className="text-xs font-mono font-bold text-slate-500 block mt-0.5">
-                        {formatarMoeda(item.precoUnitario)} /kg
-                      </span>
-                    </div>
-
-                    <div className="text-right shrink-0">
-                      <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 block">
-                        Subtotal do Item
-                      </span>
-                      <span className="text-sm sm:text-base font-black font-mono text-emerald-500 block">
-                        {formatarMoeda(item.subtotal)}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* CONTROLE DE PESAGEM / QUANTIDADE */}
-                  <div className="pt-2 border-t border-slate-200 dark:border-slate-800/80 flex items-center justify-between gap-3 flex-wrap">
-                    <div className="text-xs text-slate-500">
-                      <span>Qtd. Solicitada: </span>
-                      <strong className="text-slate-900 dark:text-slate-100 font-mono">
-                        {item.quantidadeSolicitada.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} kg
-                      </strong>
-                    </div>
-
-                    <div className="flex items-center gap-2">
-                      <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
-                        Peso Aferido (Balança):
-                      </label>
-                      <div className="relative">
-                        <input
-                          type="text"
-                          inputMode="decimal"
-                          disabled={salvando}
-                          value={item.pesoAferidoStr ?? (item.pesoAferido > 0 ? item.pesoAferido.toString() : '')}
-                          onChange={(e) => handleAlterarPeso(item.id, e.target.value)}
-                          placeholder="0,000"
-                          className="w-28 p-2 rounded-xl text-right font-mono font-black text-sm border focus:outline-hidden transition border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
-                        />
-                        <span className="absolute left-2.5 top-2.5 text-xs text-slate-400 font-bold uppercase pointer-events-none">
-                          KG
-                        </span>
+                        <label className="text-xs font-bold text-slate-700 dark:text-slate-300">
+                          {rotuloItem.labelCampoInput}:
+                        </label>
+                        <div className="relative">
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            disabled={salvando}
+                            value={item.pesoAferidoStr ?? (item.pesoAferido > 0 ? item.pesoAferido.toString() : '')}
+                            onChange={(e) => handleAlterarPeso(item.id, e.target.value)}
+                            placeholder="0,000"
+                            className="w-28 p-2 rounded-xl text-right font-mono font-black text-sm border focus:outline-hidden transition border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-900 dark:text-white focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500"
+                          />
+                          <span className="absolute left-2.5 top-2.5 text-xs text-slate-400 font-bold uppercase pointer-events-none">
+                            {item.unidadeExibicao}
+                          </span>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </div>
 
             {/* PAINEL DE FECHAMENTO FINANCEIRO RECALCULADO */}
@@ -590,7 +631,7 @@ export const ModalConferenciaPesagemPedido: React.FC<ModalConferenciaPesagemPedi
                   ) : (
                     <>
                       <Check className="w-4 h-4 stroke-[3]" />
-                      <span>Confirmar Pesagem & Liberar Pagamento</span>
+                      <span>{rotulos.rotuloConfirmar}</span>
                     </>
                   )}
                 </button>

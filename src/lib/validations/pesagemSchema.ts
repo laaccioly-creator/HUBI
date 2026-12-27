@@ -15,7 +15,7 @@ export const quantidadeFracionadaSchema = z
       const dec = str.split('.')[1];
       return dec.length <= 3;
     },
-    { message: 'A quantidade por peso/fracionada aceita no máximo 3 casas decimais (gramas).' }
+    { message: 'A quantidade fracionada aceita no máximo 3 casas decimais.' }
   );
 
 /**

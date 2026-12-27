@@ -1,4 +1,5 @@
 import { formatarDataLocal, formatarDataHoraLocal } from './dateTime';
+import { ehItemAferivel, ehUnidadeAferivel, formatarMedidaComUnidade } from './unidadesAferiveis';
 
 export interface FormatarMoedaOpcoes {
   semSimbolo?: boolean;
@@ -308,9 +309,9 @@ export const ehProdutoFracionado = (produto?: {
   unidade_medida?: string | null;
   permite_fracionado?: boolean | null;
   venda_por_peso?: boolean | null;
+  tipo_item?: string | null;
 } | null): boolean => {
-  if (!produto) return false;
-  return Boolean(produto.venda_por_peso === true || produto.permite_fracionado === true);
+  return ehItemAferivel(produto);
 };
 
 /**
@@ -343,7 +344,11 @@ export const formatarQuantidadeUnidade = (
   const num = Number(quantidade) || 0;
   const un = (unidade || 'un').trim().toLowerCase();
 
-  const ehPeso = ['kg', 'g', 'l', 'ml', 'm', 'cm'].includes(un) || num % 1 !== 0;
+  if (ehUnidadeAferivel(un)) {
+    return formatarMedidaComUnidade(num, un);
+  }
+
+  const ehPeso = num % 1 !== 0;
 
   if (ehPeso) {
     const formatado = num.toLocaleString('pt-BR', {

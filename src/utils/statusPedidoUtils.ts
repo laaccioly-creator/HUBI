@@ -4,6 +4,7 @@ import { formatarDataLocal } from './dateTime';
 import { formatarMoeda } from './formatters';
 import { calcularProximoVencimentoPorCiclo, obterConfigCicloCliente } from './cadernetaCiclo';
 import { ehPedidoRetiradaLoja } from './shippingDisplay';
+import { obterRotuloStatusAguardandoAfericao } from './unidadesAferiveis';
 
 export const ROTULOS_STATUS_PEDIDO: Record<string, string> = {
   todos: 'Todos os status',
@@ -663,8 +664,14 @@ export const ROTULOS_STATUS_PAGAMENTO: Record<string, string> = {
   cancelado: 'Cancelado'
 };
 
-export function obterRotuloStatusPagamento(status?: string | null): string {
+export function obterRotuloStatusPagamento(
+  status?: string | null,
+  itens?: Array<Record<string, unknown>> | null
+): string {
   if (!status) return 'Aguardando Pagamento';
+  if (status === 'aguardando_pesagem' && Array.isArray(itens) && itens.length > 0) {
+    return obterRotuloStatusAguardandoAfericao(itens);
+  }
   return ROTULOS_STATUS_PAGAMENTO[status] || status;
 }
 

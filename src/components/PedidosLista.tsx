@@ -87,6 +87,11 @@ import { ModalNovoCliente } from './ModalNovoCliente';
 import { ModalAlterarStatusPedido, getStatusBadgeElement } from './ModalAlterarStatusPedido';
 import { ModalItensPedido } from './ModalItensPedido';
 import { ModalConferenciaPesagemPedido } from './pedidos/ModalConferenciaPesagemPedido';
+import {
+  extrairUnidadesAferiveisDeItens,
+  obterRotulosGrandeza,
+  obterRotuloStatusAguardandoAfericao
+} from '../utils/unidadesAferiveis';
 import { ModalDetalhesProduto } from './ModalDetalhesProduto';
 import { ModalPagamentoFechamento } from './ModalPagamentoFechamento';
 import { ModalReceberFiado } from './ModalReceberFiado';
@@ -549,9 +554,12 @@ export const BadgeStatusPagamentoPedido: React.FC<{
     );
   }
   if (statusPag === 'aguardando_pesagem') {
+    const rotuloAguardando = obterRotuloStatusAguardandoAfericao(
+      (pedido as any)?.itens || (pedido as any)?.itens_pedido || []
+    );
     return (
       <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-bold bg-cyan-500/10 text-cyan-600 dark:text-cyan-400 border border-cyan-500/20 whitespace-nowrap">
-        Aguardando pesagem
+        {rotuloAguardando}
       </span>
     );
   }
@@ -3551,10 +3559,14 @@ export const PedidosLista: React.FC = () => {
     return getStatusBadgeElement(status, pedido);
   };
 
-  const getStatusPagamentoBadge = (status: StatusPagamento) => {
+  const getStatusPagamentoBadge = (status: StatusPagamento, pedidoCtx?: Pedido) => {
     switch (status) {
-      case 'aguardando_pesagem':
-        return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-500 dark:text-amber-400 border border-amber-500/40">⚖️ Aguardando pesagem</span>;
+      case 'aguardando_pesagem': {
+        const rotuloAguardando = obterRotuloStatusAguardandoAfericao(
+          pedidoCtx ? pedidoCtx.itens || pedidoCtx.itens_pedido || [] : undefined
+        );
+        return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/20 text-amber-500 dark:text-amber-400 border border-amber-500/40">⚖️ {rotuloAguardando}</span>;
+      }
       case 'pago':
         return <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">🟢 Pago</span>;
       case 'fiado':
@@ -5427,20 +5439,25 @@ export const PedidosLista: React.FC = () => {
                                   </button>
                                 )}
 
-                                {statusPag === 'aguardando_pesagem' ? (
-                                   <button
-                                     type="button"
-                                     onClick={(e) => {
-                                       e.stopPropagation();
-                                       setPedidoParaPesagem(pedido);
-                                     }}
-                                     className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs shadow-xs transition cursor-pointer active:scale-95 ${isDark ? 'bg-emerald-600 hover:bg-emerald-700 text-white font-medium' : 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black font-semibold'}`}
-                                     title="Aferir peso de balan�a dos itens em kg e liberar pagamento"
-                                   >
-                                     <Scale className="w-3.5 h-3.5" />
-                                     <span>Informar Peso</span>
-                                   </button>
-                                 ) : (!ehPedidoExclusivoServico(pedido.itens || pedido.itens_pedido) && !resolverProvedorEntrega(pedido).isRetirada && pedido.status === 'aguardando_envio' && !pedido.forma_entrega_id && !pedido.nome_transportadora && Number(pedido.valor_frete || 0) === 0 && ((pedido as any).tipo_entrega === 'envio' || (pedido as any).tipo_atendimento === 'entrega')) ? (
+                                {statusPag === 'aguardando_pesagem' ? (() => {
+                                  const rotulosBtn = obterRotulosGrandeza(
+                                    extrairUnidadesAferiveisDeItens(pedido.itens || pedido.itens_pedido || [])
+                                  );
+                                  return (
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        setPedidoParaPesagem(pedido);
+                                      }}
+                                      className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl text-xs shadow-xs transition cursor-pointer active:scale-95 ${isDark ? 'bg-emerald-600 hover:bg-emerald-700 text-white font-medium' : 'bg-slate-100 hover:bg-slate-200 border border-slate-300 text-black font-semibold'}`}
+                                      title={rotulosBtn.subtituloModal}
+                                    >
+                                      <Scale className="w-3.5 h-3.5" />
+                                      <span>{rotulosBtn.rotuloBotaoAcao}</span>
+                                    </button>
+                                  );
+                                })() : (!ehPedidoExclusivoServico(pedido.itens || pedido.itens_pedido) && !resolverProvedorEntrega(pedido).isRetirada && pedido.status === 'aguardando_envio' && !pedido.forma_entrega_id && !pedido.nome_transportadora && Number(pedido.valor_frete || 0) === 0 && ((pedido as any).tipo_entrega === 'envio' || (pedido as any).tipo_atendimento === 'entrega')) ? (
                                   /* ETAPA 1: Escolher Envio (obrigatório antes do recebimento quando frete a calcular) */
                                   <button
                                     type="button"

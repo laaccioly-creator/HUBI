@@ -90,6 +90,14 @@ import {
 } from '../utils/formatters';
 import { filterOutCanaryItems, loadShieldConfig } from '../../packages/anti-rea-shield/src';
 import {
+  ehItemAferivel,
+  normalizarUnidadeAferivel,
+  calcularPesoKgParaPersistencia,
+  extrairUnidadesAferiveisDeItens,
+  obterRotulosGrandeza,
+  obterRotuloStatusAguardandoAfericao
+} from '../utils/unidadesAferiveis';
+import {
   SELECT_AGENDAMENTO_PUBLICO,
   SELECT_CATEGORIA_PUBLICA,
   SELECT_CLIENTE_PUBLICO,
@@ -2016,7 +2024,12 @@ export const CatalogoPublico: React.FC = () => {
       }
 
       if (ped.status_pagamento === 'aguardando_pesagem') {
-        alert(`O pedido #${ped.numero_pedido} ainda está aguardando conferência e pesagem na balança pelo estabelecimento. Assim que os pesos forem aferidos, o pagamento será liberado!`);
+        const rotulosPed = obterRotulosGrandeza(extrairUnidadesAferiveisDeItens(ped.itens || ped.itens_pedido || []));
+        alert(
+          rotulosPed.tipo === 'peso'
+            ? `O pedido #${ped.numero_pedido} ainda está aguardando conferência e pesagem na balança pelo estabelecimento. Assim que os pesos forem aferidos, o pagamento será liberado!`
+            : `O pedido #${ped.numero_pedido} ainda está aguardando conferência e aferição pelo estabelecimento. Assim que ${rotulosPed.substantivoPluralWhatsapp} forem confirmadas, o pagamento será liberado!`
+        );
         return;
       }
 
@@ -2199,15 +2212,33 @@ export const CatalogoPublico: React.FC = () => {
   // Carregar e Avaliar Regras de Precificação em Tempo Real
   const regrasAtivas = useMemo(() => obterRegrasPrecificacao(loja), [loja]);
 
-  const temItemPorQuiloNoCarrinho = useMemo(() => {
-    return carrinho.some(item => {
-      const p = item.produto;
-      const v = item.variacao;
-      const un = (p?.unidade_medida || p?.tipo_unidade || (p as any)?.unidade || '').toLowerCase();
-      const vendaPorPeso = Boolean((p as any)?.venda_por_peso || (p as any)?.pesavel || (v as any)?.venda_por_peso);
-      return un === 'kg' || vendaPorPeso;
-    });
+  const unidadesAferiveisCarrinho = useMemo(() => {
+    return extrairUnidadesAferiveisDeItens(
+      carrinho.map((item) => ({
+        tipo_unidade: item.produto?.tipo_unidade,
+        unidade_medida: item.produto?.unidade_medida,
+        venda_por_peso: (item.produto as any)?.venda_por_peso,
+        permite_fracionado: (item.produto as any)?.permite_fracionado,
+        pesavel: (item.produto as any)?.pesavel,
+        tipo_item: item.produto?.tipo_item,
+        variacao: item.variacao
+      }))
+    );
   }, [carrinho]);
+
+  const temItemPorQuiloNoCarrinho = useMemo(() => {
+    return carrinho.some(item => ehItemAferivel(item.produto, item.variacao));
+  }, [carrinho]);
+
+  const rotulosAfericaoCarrinho = useMemo(
+    () => obterRotulosGrandeza(unidadesAferiveisCarrinho),
+    [unidadesAferiveisCarrinho]
+  );
+
+  const rotuloStatusAfericaoCarrinho = useMemo(
+    () => obterRotuloStatusAguardandoAfericao(unidadesAferiveisCarrinho),
+    [unidadesAferiveisCarrinho]
+  );
 
   const exigePesagemPrevia = Boolean(loja?.exigir_pesagem_previa_pagamento && temItemPorQuiloNoCarrinho);
 
@@ -3234,7 +3265,7 @@ export const CatalogoPublico: React.FC = () => {
             regrasAtivas
           );
           const tipoUnidade = String(item.produto?.tipo_unidade || item.produto?.unidade_medida || 'un').toLowerCase();
-          const ehKg = tipoUnidade === 'kg';
+          const unidadeAferivel = normalizarUnidadeAferivel(tipoUnidade);
           return {
             loja_id: loja.id,
             pedido_id: pedidoIdRef,
@@ -3248,9 +3279,9 @@ export const CatalogoPublico: React.FC = () => {
             preco_venda_unitario: precoUnitario,
             quantidade: item.quantidade,
             quantidade_solicitada: item.quantidade,
-            unidade_medida: ehKg ? 'KG' : (item.produto?.unidade_medida ? item.produto.unidade_medida.toUpperCase() : 'UN'),
-            tipo_unidade: tipoUnidade,
-            peso_solicitado_kg: ehKg ? item.quantidade : null,
+            unidade_medida: unidadeAferivel ?? (item.produto?.unidade_medida ? item.produto.unidade_medida.toUpperCase() : 'UN'),
+            tipo_unidade: unidadeAferivel ? unidadeAferivel.toLowerCase() : tipoUnidade,
+            peso_solicitado_kg: calcularPesoKgParaPersistencia(unidadeAferivel ?? tipoUnidade, item.quantidade),
             subtotal: precoUnitario * item.quantidade,
             criado_em: dataOperacaoIso
           };
@@ -3652,7 +3683,7 @@ export const CatalogoPublico: React.FC = () => {
           : '🛒 Varejo';
 
       const textoFormaPagamento = ehPesagemPrevia
-        ? '⚖️ Aguardando Pesagem na Balança (estimativa)'
+        ? `${rotulosAfericaoCarrinho.emojiWhatsapp} ${rotuloStatusAfericaoCarrinho} (estimativa)`
         : decisaoPagamento === 'pagar_agora'
         ? 'Pagamento Online (Mercado Pago)'
         : decisaoPagamento === 'acertar_na_loja'
@@ -3665,7 +3696,9 @@ export const CatalogoPublico: React.FC = () => {
               : 'A combinar com a loja'
           ));
       const avisoPesagemMsg = ehPesagemPrevia
-        ? '\n⚠️ *Atenção:* Este pedido contém itens vendidos por quilo e o valor acima é uma estimativa. O valor exato será confirmado após a pesagem na balança pelo estabelecimento.\n'
+        ? rotulosAfericaoCarrinho.tipo === 'peso'
+          ? '\n⚠️ *Atenção:* Este pedido contém itens vendidos por peso e o valor acima é uma estimativa. O valor exato será confirmado após a pesagem na balança pelo estabelecimento.\n'
+          : `\n⚠️ *Atenção:* Este pedido contém itens vendidos por medida/volume/peso e o valor acima é uma estimativa. O valor exato será confirmado após a conferência (${rotulosAfericaoCarrinho.substantivoPluralWhatsapp}) pelo estabelecimento.\n`
         : '';
 
       const entregaTextoMsg = pedidoEntrega?.tipo_atendimento === 'retirada'
@@ -5724,7 +5757,7 @@ Fico no aguardo da confirmação! ✨`;
                                     });
                                   }
                                 }}
-                                title={ehProdutoFracionado(item.produto) ? "Clique para informar o peso (kg)" : undefined}
+                                title={ehProdutoFracionado(item.produto) ? "Clique para informar a quantidade/medida" : undefined}
                                 className={`px-2 text-xs font-bold text-slate-900 dark:text-slate-100 min-w-[20px] text-center ${
                                   ehProdutoFracionado(item.produto) ? 'cursor-pointer hover:text-emerald-400 underline decoration-dotted' : ''
                                 }`}
@@ -5992,10 +6025,16 @@ Fico no aguardo da confirmação! ✨`;
                   <div className="p-3.5 mb-2 bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700/80 rounded-2xl text-left space-y-1.5 text-slate-700 dark:text-slate-300">
                     <div className="flex items-center gap-2 text-emerald-600 dark:text-emerald-400 font-bold text-xs">
                       <Scale className="w-4 h-4 shrink-0" />
-                      <span>Itens por Quilo / Pesagem na Balança</span>
+                      <span>
+                        {rotulosAfericaoCarrinho.tipo === 'peso'
+                          ? 'Itens por Peso / Pesagem na Balança'
+                          : `${rotulosAfericaoCarrinho.tituloLista} / Conferência Prévia`}
+                      </span>
                     </div>
                     <p className="text-[12px] text-slate-700 dark:text-slate-300 leading-relaxed font-medium">
-                      ⚠️ Atenção: O valor exibido é apenas uma estimativa. Como seu pedido contém produtos vendidos por quilo, a cobrança exata será liberada após a conferência e pesagem na balança pelo estabelecimento.
+                      {rotulosAfericaoCarrinho.tipo === 'peso'
+                        ? '⚠️ Atenção: O valor exibido é apenas uma estimativa. Como seu pedido contém produtos vendidos por peso, a cobrança exata será liberada após a conferência e pesagem na balança pelo estabelecimento.'
+                        : `⚠️ Atenção: O valor exibido é apenas uma estimativa. Como seu pedido contém itens sujeitos a aferição, a cobrança exata será liberada após a conferência (${rotulosAfericaoCarrinho.substantivoPluralWhatsapp}) pelo estabelecimento.`}
                     </p>
                   </div>
                 )}
@@ -6018,7 +6057,13 @@ Fico no aguardo da confirmação! ✨`;
                     {exigePesagemPrevia ? (
                       <>
                         <Scale className="w-4 h-4 shrink-0" />
-                        <span>{enviandoPedido ? 'Enviando...' : 'Enviar Pedido para Separação / Pesagem'}</span>
+                        <span>
+                          {enviandoPedido
+                            ? 'Enviando...'
+                            : rotulosAfericaoCarrinho.tipo === 'peso'
+                            ? 'Enviar Pedido para Separação / Pesagem'
+                            : 'Enviar Pedido para Separação / Aferição'}
+                        </span>
                       </>
                     ) : (
                       <>

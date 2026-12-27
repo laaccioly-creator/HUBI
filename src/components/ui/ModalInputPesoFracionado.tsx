@@ -1,8 +1,13 @@
 import React, { useState, useEffect } from 'react';
-import { Scale, X, Calculator } from 'lucide-react';
+import { Scale, Droplets, Ruler, X, Calculator } from 'lucide-react';
 import { formatarMoeda } from '../../utils/formatters';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
+import {
+  METADADOS_UNIDADE_AFERIVEL,
+  normalizarUnidadeAferivel,
+  formatarMedidaComUnidade
+} from '../../utils/unidadesAferiveis';
 
 interface ModalInputPesoFracionadoProps {
   aberto: boolean;
@@ -22,81 +27,141 @@ export const ModalInputPesoFracionado: React.FC<ModalInputPesoFracionadoProps> =
   unidadeMedida = 'KG',
   precoPorKg,
   onConfirmar,
-  temaDark = true
+  temaDark: _temaDark = true
 }) => {
   const { isDark } = useTheme();
-  const [modo, setModo] = useState<'kg' | 'gramas' | 'valor'>('kg');
-  const [valorKg, setValorKg] = useState<string>('');
-  const [valorGramas, setValorGramas] = useState<string>('');
+  const unidadeBase = normalizarUnidadeAferivel(unidadeMedida) ?? 'KG';
+  const metaBase = METADADOS_UNIDADE_AFERIVEL[unidadeBase];
+  const metaMaior = METADADOS_UNIDADE_AFERIVEL[metaBase.unidadePrincipalGrupo];
+  const metaMenor = METADADOS_UNIDADE_AFERIVEL[metaBase.unidadeMenorGrupo];
+  const fator = metaMaior.fatorParaSubunidade ?? 1000;
+
+  const [modo, setModo] = useState<'maior' | 'menor' | 'valor'>(metaBase.ehUnidadeMaior ? 'maior' : 'menor');
+  const [valorMaior, setValorMaior] = useState<string>('');
+  const [valorMenor, setValorMenor] = useState<string>('');
   const [valorReais, setValorReais] = useState<string>('');
 
   useRegisterOverlay(aberto, onFechar, 'modal-input-peso-fracionado', 'modal');
 
   useEffect(() => {
     if (aberto) {
-      setValorKg('');
-      setValorGramas('');
+      setValorMaior('');
+      setValorMenor('');
       setValorReais('');
-      setModo('kg');
+      setModo(metaBase.ehUnidadeMaior ? 'maior' : 'menor');
     }
-  }, [aberto]);
+  }, [aberto, metaBase.ehUnidadeMaior]);
 
   if (!aberto) return null;
 
-  const handleMudarKg = (val: string) => {
-    setValorKg(val);
+  const converterBaseParaMaior = (qtdBase: number): number =>
+    metaBase.ehUnidadeMaior ? qtdBase : qtdBase / fator;
+
+  const converterBaseParaMenor = (qtdBase: number): number =>
+    metaBase.ehUnidadeMaior ? qtdBase * fator : qtdBase;
+
+  const formatarValorInput = (val: number, maxCasas: number): string => {
+    if (!Number.isFinite(val)) return '';
+    return Number(val.toFixed(maxCasas)).toString();
+  };
+
+  const handleMudarMaior = (val: string) => {
+    setValorMaior(val);
     if (!val.trim()) {
-      setValorGramas('');
+      setValorMenor('');
       setValorReais('');
       return;
     }
     const num = parseFloat(val.replace(',', '.'));
     if (!isNaN(num) && num >= 0) {
-      setValorGramas(Math.round(num * 1000).toString());
-      setValorReais((num * precoPorKg).toFixed(2));
+      const menor = num * fator;
+      const qtdBase = metaBase.ehUnidadeMaior ? num : menor;
+      setValorMenor(formatarValorInput(menor, metaMenor.casasDecimais === 0 ? 2 : metaMenor.casasDecimais));
+      setValorReais((qtdBase * precoPorKg).toFixed(2));
     }
   };
 
-  const handleMudarGramas = (val: string) => {
-    setValorGramas(val);
+  const handleMudarMenor = (val: string) => {
+    setValorMenor(val);
     if (!val.trim()) {
-      setValorKg('');
+      setValorMaior('');
       setValorReais('');
       return;
     }
     const num = parseFloat(val.replace(',', '.'));
     if (!isNaN(num) && num >= 0) {
-      const kg = num / 1000;
-      setValorKg(kg.toFixed(3));
-      setValorReais((kg * precoPorKg).toFixed(2));
+      const maior = num / fator;
+      const qtdBase = metaBase.ehUnidadeMaior ? maior : num;
+      setValorMaior(formatarValorInput(maior, metaMaior.casasDecimais === 2 ? 3 : metaMaior.casasDecimais));
+      setValorReais((qtdBase * precoPorKg).toFixed(2));
     }
   };
 
   const handleMudarReais = (val: string) => {
     setValorReais(val);
     if (!val.trim()) {
-      setValorKg('');
-      setValorGramas('');
+      setValorMaior('');
+      setValorMenor('');
       return;
     }
     const num = parseFloat(val.replace(',', '.'));
     if (!isNaN(num) && num >= 0 && precoPorKg > 0) {
-      const kg = num / precoPorKg;
-      setValorKg(kg.toFixed(3));
-      setValorGramas(Math.round(kg * 1000).toString());
+      const qtdBase = num / precoPorKg;
+      const maior = converterBaseParaMaior(qtdBase);
+      const menor = converterBaseParaMenor(qtdBase);
+      setValorMaior(formatarValorInput(maior, 3));
+      setValorMenor(formatarValorInput(menor, 2));
     }
   };
 
-  const pesoDigitado = parseFloat(valorKg.replace(',', '.'));
-  const pesoFinalKg = !isNaN(pesoDigitado) && pesoDigitado > 0 ? pesoDigitado : 0;
-  const subtotalCalculado = pesoFinalKg * precoPorKg;
+  const numMaior = parseFloat(valorMaior.replace(',', '.'));
+  const numMenor = parseFloat(valorMenor.replace(',', '.'));
+  let quantidadeBaseRaw = 0;
+  if (metaBase.ehUnidadeMaior) {
+    quantidadeBaseRaw = !isNaN(numMaior) && numMaior > 0 ? numMaior : 0;
+  } else {
+    quantidadeBaseRaw = !isNaN(numMenor) && numMenor > 0 ? numMenor : 0;
+  }
+  const quantidadeFinalBase = Number(quantidadeBaseRaw.toFixed(3));
+  const subtotalCalculado = quantidadeFinalBase * precoPorKg;
 
   const handleConfirmar = () => {
-    if (pesoFinalKg > 0) {
-      onConfirmar(pesoFinalKg);
+    if (quantidadeFinalBase > 0) {
+      onConfirmar(quantidadeFinalBase);
       onFechar();
     }
   };
+
+  const IconeGrandeza =
+    metaBase.grandeza === 'volume' ? Droplets : metaBase.grandeza === 'comprimento' ? Ruler : Scale;
+
+  const labelInputMaior =
+    metaBase.grandeza === 'volume'
+      ? 'Volume em Litros (até 3 casas decimais):'
+      : metaBase.grandeza === 'comprimento'
+      ? 'Medida em Metros (até 3 casas decimais):'
+      : 'Peso em Quilos (3 casas decimais):';
+
+  const labelInputMenor =
+    metaBase.grandeza === 'volume'
+      ? 'Quantidade em Mililitros (ml):'
+      : metaBase.grandeza === 'comprimento'
+      ? 'Quantidade em Centímetros (cm):'
+      : 'Quantidade em Gramas (g):';
+
+  const labelConfirmar =
+    metaBase.grandeza === 'volume'
+      ? 'Confirmar Volume'
+      : metaBase.grandeza === 'comprimento'
+      ? 'Confirmar Medida'
+      : 'Confirmar Peso';
+
+  const equivalenciaTexto =
+    quantidadeFinalBase > 0
+      ? metaBase.ehUnidadeMaior
+        ? formatarMedidaComUnidade(quantidadeFinalBase * fator, metaMenor.unidade)
+        : formatarMedidaComUnidade(quantidadeFinalBase / fator, metaMaior.unidade)
+      : '';
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs animate-in fade-in duration-150">
@@ -107,12 +172,12 @@ export const ModalInputPesoFracionado: React.FC<ModalInputPesoFracionadoProps> =
         <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-200 dark:border-slate-800">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-2xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 flex items-center justify-center border border-emerald-500/20 shrink-0">
-              <Scale className="w-5 h-5" />
+              <IconeGrandeza className="w-5 h-5" />
             </div>
             <div>
               <h3 className="font-extrabold text-sm leading-tight text-slate-900 dark:text-slate-100">{produtoNome}</h3>
               <span className="text-xs font-semibold text-emerald-600 dark:text-emerald-400">
-                {formatarMoeda(precoPorKg)} / {unidadeMedida.toLowerCase()}
+                {formatarMoeda(precoPorKg)} / {metaBase.siglaLower}
               </span>
             </div>
           </div>
@@ -133,29 +198,29 @@ export const ModalInputPesoFracionado: React.FC<ModalInputPesoFracionadoProps> =
         <div className="grid grid-cols-3 gap-1.5 p-1 rounded-2xl bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700">
           <button
             type="button"
-            onClick={() => setModo('kg')}
+            onClick={() => setModo('maior')}
             className={`py-1.5 rounded-xl text-xs transition cursor-pointer ${
-              modo === 'kg'
+              modo === 'maior'
                 ? isDark
                   ? 'bg-emerald-600 text-white font-bold shadow-xs'
                   : 'bg-slate-200 border border-slate-500 text-black font-bold shadow-xs'
                 : 'text-slate-900 dark:text-slate-300 hover:text-black dark:hover:text-white font-semibold'
             }`}
           >
-            Por Kg
+            {metaBase.labelPrincipal}
           </button>
           <button
             type="button"
-            onClick={() => setModo('gramas')}
+            onClick={() => setModo('menor')}
             className={`py-1.5 rounded-xl text-xs transition cursor-pointer ${
-              modo === 'gramas'
+              modo === 'menor'
                 ? isDark
                   ? 'bg-emerald-600 text-white font-bold shadow-xs'
                   : 'bg-slate-200 border border-slate-500 text-black font-bold shadow-xs'
                 : 'text-slate-900 dark:text-slate-300 hover:text-black dark:hover:text-white font-semibold'
             }`}
           >
-            Por Gramas
+            {metaBase.labelMenor}
           </button>
           <button
             type="button"
@@ -174,47 +239,47 @@ export const ModalInputPesoFracionado: React.FC<ModalInputPesoFracionadoProps> =
 
         {/* Input Principal Baseado no Modo */}
         <div className="space-y-2">
-          {modo === 'kg' && (
+          {modo === 'maior' && (
             <div>
               <label className="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">
-                Peso em Quilos (3 casas decimais):
+                {labelInputMaior}
               </label>
               <div className="relative">
                 <input
                   type="number"
-                  step="0.005"
+                  step={metaMaior.step}
                   min="0.001"
                   autoFocus
-                  value={valorKg}
-                  onChange={(e) => handleMudarKg(e.target.value)}
+                  value={valorMaior}
+                  onChange={(e) => handleMudarMaior(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleConfirmar()}
                   className="w-full pl-4 pr-12 py-3 rounded-2xl text-xl font-black bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-700 text-emerald-600 dark:text-emerald-400 focus:outline-none focus:border-emerald-500 text-center"
                 />
                 <span className="absolute right-4 top-1/2 -translate-y-1/2 font-bold text-xs text-slate-400">
-                  kg
+                  {metaMaior.siglaLower}
                 </span>
               </div>
             </div>
           )}
 
-          {modo === 'gramas' && (
+          {modo === 'menor' && (
             <div>
               <label className="text-xs font-bold text-slate-500 dark:text-slate-400 block mb-1">
-                Quantidade em Gramas (g):
+                {labelInputMenor}
               </label>
               <div className="relative">
                 <input
                   type="number"
-                  step="10"
-                  min="1"
+                  step={metaMenor.step}
+                  min="0.1"
                   autoFocus
-                  value={valorGramas}
-                  onChange={(e) => handleMudarGramas(e.target.value)}
+                  value={valorMenor}
+                  onChange={(e) => handleMudarMenor(e.target.value)}
                   onKeyDown={(e) => e.key === 'Enter' && handleConfirmar()}
                   className="w-full pl-4 pr-12 py-3 rounded-2xl text-xl font-black bg-slate-50 dark:bg-slate-800/70 border border-slate-300 dark:border-slate-700 text-emerald-600 dark:text-emerald-400 focus:outline-none focus:border-emerald-500 text-center"
                 />
                 <span className="absolute right-4 top-1/2 -translate-y-1/2 font-bold text-xs text-slate-400">
-                  g
+                  {metaMenor.siglaLower}
                 </span>
               </div>
             </div>
@@ -250,13 +315,18 @@ export const ModalInputPesoFracionado: React.FC<ModalInputPesoFracionadoProps> =
             <Calculator className="w-3.5 h-3.5" />
             Cálculo em Tempo Real
           </span>
-          <div className="text-base sm:text-lg font-black text-emerald-700 dark:text-emerald-300">
-            {pesoFinalKg.toLocaleString('pt-BR', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} kg
+          <div className="text-base sm:text-lg font-black text-emerald-700 dark:text-emerald-300 tabular-nums">
+            {formatarMedidaComUnidade(quantidadeFinalBase, unidadeBase)}
             <span className="text-xs text-slate-500 dark:text-slate-400 font-normal"> x </span>
             {formatarMoeda(precoPorKg)}
             <span className="text-xs text-slate-500 dark:text-slate-400 font-normal"> = </span>
             <span className="text-slate-900 dark:text-white font-extrabold">{formatarMoeda(subtotalCalculado)}</span>
           </div>
+          {equivalenciaTexto && (
+            <span className="text-[11px] font-medium text-emerald-700/80 dark:text-emerald-400/80 block tabular-nums">
+              Equivale a {equivalenciaTexto}
+            </span>
+          )}
         </div>
 
         {/* Botão de Ação */}
@@ -270,11 +340,11 @@ export const ModalInputPesoFracionado: React.FC<ModalInputPesoFracionadoProps> =
           </button>
           <button
             type="button"
-            disabled={pesoFinalKg <= 0}
+            disabled={quantidadeFinalBase <= 0}
             onClick={handleConfirmar}
             className="hubi-btn-cta w-full px-4 py-2.5 sm:py-3 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold flex items-center justify-center text-center whitespace-nowrap shadow-md shadow-emerald-600/20 transition cursor-pointer"
           >
-            Confirmar Peso
+            {labelConfirmar}
           </button>
         </div>
       </div>

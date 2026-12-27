@@ -17,6 +17,12 @@ import { filtrarAgendamentosVigentesDoPedido } from './agendamentoService';
 import { formatarDataLocal, formatarHoraLocal, formatarDataHoraLocal } from '../utils/dateTime';
 import { obterDataPagamentoExplicitaPedidoISO } from '../utils/regimeCaixa';
 import { getPublicAppUrl } from '../utils/appUrl';
+import {
+  ehUnidadeAferivel,
+  formatarMedidaComUnidade,
+  obterRotulosGrandeza,
+  extrairUnidadesAferiveisDeItens
+} from '../utils/unidadesAferiveis';
 
 const obterDadosReciboComAgendamentosVigentes = (pedido: Pedido, loja?: Loja | null) => {
   const itensPedido = pedido.itens || pedido.itens_pedido || [];
@@ -612,8 +618,9 @@ export class PrintService {
         const qtdSol = Number((item as any).quantidade_solicitada ?? (item as any).peso_solicitado_kg ?? 0);
         const qtdReal = Number(item.quantidade || 1);
         const unidade = ((item as any).unidade_medida || (item as any).tipo_unidade || (item as any).produto?.unidade_medida || 'un').toLowerCase();
-        const ehKg = unidade === 'kg';
-        const teveVariacaoPeso = ehKg && qtdSol > 0 && Math.abs(qtdSol - qtdReal) > 0.001;
+        const ehAferivel = ehUnidadeAferivel(unidade);
+        const teveVariacaoPeso = ehAferivel && qtdSol > 0 && Math.abs(qtdSol - qtdReal) > 0.001;
+        const rotuloComp = obterRotulosGrandeza([unidade]).rotuloComparativoRecibo;
         const vlUnitario = Number(item.preco_venda_unitario ?? (item as any).preco_unitario ?? 0);
         const vlTotal = Number(item.subtotal ?? (vlUnitario * qtdReal));
         const nomeCompleto = `${item.nome_produto || 'Item'}${item.rotulo_variacao ? ` / ${item.rotulo_variacao}` : ''}`;
@@ -622,13 +629,13 @@ export class PrintService {
           return `
           <tr style="border-bottom: 1px solid #f1f5f9;">
             <td style="padding: 6px 4px 6px 0; font-size: 13px; font-weight: 700; color: #0f172a; text-align: left; vertical-align: top;">
-              ${ehKg ? `${qtdReal.toFixed(3)}kg` : `${qtdReal}`}
+              ${ehAferivel ? formatarMedidaComUnidade(qtdReal, unidade) : `${qtdReal}`}
             </td>
             <td style="padding: 6px 8px; font-size: 13px; color: #1e293b; text-align: left; vertical-align: top;">
               <div>${nomeCompleto}</div>
               ${teveVariacaoPeso ? `
                 <div style="font-size: 11px; color: #b45309; font-weight: 600; margin-top: 1px;">
-                  (Pedido: ${qtdSol.toFixed(3)} kg | Pesado: ${qtdReal.toFixed(3)} kg)
+                  (Pedido: ${formatarMedidaComUnidade(qtdSol, unidade)} | ${rotuloComp}: ${formatarMedidaComUnidade(qtdReal, unidade)})
                 </div>
               ` : ''}
             </td>
@@ -642,7 +649,7 @@ export class PrintService {
         `;
         }
 
-        const qtdTexto = ehKg ? `${qtdReal.toFixed(3)}kg` : `${qtdReal}x`;
+        const qtdTexto = ehAferivel ? formatarMedidaComUnidade(qtdReal, unidade) : `${qtdReal}x`;
         return `
         <tr style="border-bottom: 1px dashed #f1f5f9; font-size: 11px; line-height: 1.4;">
           <td style="padding: 4px 2px 4px 0; text-align: left; font-weight: 800; color: #0f172a; white-space: nowrap; vertical-align: top;">
@@ -661,7 +668,7 @@ export class PrintService {
         ${teveVariacaoPeso ? `
           <tr>
             <td colspan="4" style="padding: 0 0 3px 0; font-size: 9px; color: #b45309; font-weight: 600;">
-              (Pedido: ${qtdSol.toFixed(3)} kg | Pesado: ${qtdReal.toFixed(3)} kg)
+              (Pedido: ${formatarMedidaComUnidade(qtdSol, unidade)} | ${rotuloComp}: ${formatarMedidaComUnidade(qtdReal, unidade)})
             </td>
           </tr>
         ` : ''}
@@ -1673,7 +1680,12 @@ export class PrintService {
     const urlReciboOficial = idRecibo ? `${baseUrl}/recibo/${idRecibo}` : '';
     const nomeLoja = loja.nome_fantasia || 'Rubi';
     const avisoPesagem = pedido.status_pagamento === 'aguardando_pesagem'
-      ? '\n⚖️ Seu pedido contém itens por quilo e está em pesagem/separação. Avisaremos assim que os valores exatos forem confirmados!\n'
+      ? (() => {
+          const rotulosMsg = obterRotulosGrandeza(extrairUnidadesAferiveisDeItens(pedido.itens || pedido.itens_pedido || []));
+          return rotulosMsg.tipo === 'peso'
+            ? '\n⚖️ Seu pedido contém itens por peso e está em pesagem/separação. Avisaremos assim que os valores exatos forem confirmados!\n'
+            : `\n${rotulosMsg.emojiWhatsapp} Seu pedido contém itens sujeitos a aferição (${rotulosMsg.substantivoPluralWhatsapp}) e está em separação/conferência. Avisaremos assim que os valores exatos forem confirmados!\n`;
+        })()
       : '';
 
     const dadosRecibo = obterDadosReciboComAgendamentosVigentes(pedido, loja);

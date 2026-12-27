@@ -11,6 +11,13 @@ import {
 import { ReceiptPdfService } from '../../services/receiptPdfService';
 import { obterInfoVencimentoFiado, extrairInfoPagamentoEntrega } from '../../utils/statusPedidoUtils';
 import { extrairObservacaoLimpa, formatarMoeda } from '../../utils/formatters';
+import {
+  ehUnidadeAferivel,
+  formatarMedidaComUnidade,
+  obterRotulosGrandeza,
+  obterRotuloStatusAguardandoAfericao,
+  extrairUnidadesAferiveisDeItens
+} from '../../utils/unidadesAferiveis';
 import { extrairInfoVisitaPedido } from '../../utils/taxaDomicilioUtils';
 import {
   AgendamentoReciboInput,
@@ -572,8 +579,10 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
               {(pedido.itens || []).map((item: any, idx: number) => {
                 const qtdSol = Number(item.quantidade_solicitada ?? item.peso_solicitado_kg ?? 0);
                 const qtdReal = Number(item.quantidade ?? 0);
-                const unidade = (item.unidade_medida || item.produto?.unidade_medida || item.produto?.tipo_unidade || 'un').toLowerCase();
-                const teveVariacaoPeso = unidade === 'kg' && qtdSol > 0 && Math.abs(qtdSol - qtdReal) > 0.001;
+                const unidade = (item.unidade_medida || item.tipo_unidade || item.produto?.unidade_medida || item.produto?.tipo_unidade || 'un').toLowerCase();
+                const ehAferivel = ehUnidadeAferivel(unidade);
+                const teveVariacaoPeso = ehAferivel && qtdSol > 0 && Math.abs(qtdSol - qtdReal) > 0.001;
+                const rotuloComp = obterRotulosGrandeza([unidade]).rotuloComparativoRecibo;
                 const vlUnitario = Number(item.preco_venda_unitario ?? item.preco_unitario ?? 0);
                 const vlTotal = Number(item.subtotal ?? (vlUnitario * (qtdReal || 1)));
                 const nomeItem = item.nome_produto || item.produto?.nome || 'Produto';
@@ -597,7 +606,7 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
                   </div>
                   {teveVariacaoPeso && (
                     <span className="text-[10px] text-amber-700 font-mono font-medium pl-5 block">
-                      (Pedido: {qtdSol.toFixed(3)} kg | Pesado: {qtdReal.toFixed(3)} kg)
+                      (Pedido: {formatarMedidaComUnidade(qtdSol, unidade)} | {rotuloComp}: {formatarMedidaComUnidade(qtdReal, unidade)})
                     </span>
                   )}
                 </div>
@@ -771,7 +780,7 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
                     : 'bg-slate-100 text-slate-900 border-slate-300'
                 }`}>
                   {pedido.status_pagamento === 'aguardando_pesagem'
-                    ? 'AGUARDANDO PESAGEM / SEPARAÇÃO'
+                    ? `${obterRotuloStatusAguardandoAfericao(pedido.itens || pedido.itens_pedido || []).toUpperCase()} / SEPARAÇÃO`
                     : pagInfo.ehCaderneta
                     ? 'CADERNETA'
                     : (pagInfo.ehFiado || pedido.status_pagamento === 'fiado') && !pagInfo.foiPago
@@ -817,11 +826,16 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
                     : '✓ Pagamento presencial na entrega realizado com sucesso.'}
                 </div>
               )}
-              {pedido.status_pagamento === 'aguardando_pesagem' && (
-                <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 text-[11px] leading-relaxed">
-                  ⚠️ AVISO: Valor estimado sujeito a pequena variação após a pesagem real dos produtos na loja. Aguarde a confirmação e a mensagem da loja para efetuar o pagamento.
-                </div>
-              )}
+              {pedido.status_pagamento === 'aguardando_pesagem' && (() => {
+                const rotulosRec = obterRotulosGrandeza(extrairUnidadesAferiveisDeItens(pedido.itens || pedido.itens_pedido || []));
+                return (
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-slate-800 text-[11px] leading-relaxed">
+                    {rotulosRec.tipo === 'peso'
+                      ? '⚠️ AVISO: Valor estimado sujeito a pequena variação após a pesagem real dos produtos na loja. Aguarde a confirmação e a mensagem da loja para efetuar o pagamento.'
+                      : `⚠️ AVISO: Valor estimado sujeito a pequena variação após a conferência real (${rotulosRec.substantivoPluralWhatsapp}) na loja. Aguarde a confirmação e a mensagem da loja para efetuar o pagamento.`}
+                  </div>
+                );
+              })()}
               {pagInfo.ehCaderneta && (
                 <div className="p-2 rounded-lg bg-slate-50 border border-slate-200 text-slate-800 text-xs font-medium text-center">
                   {pagInfo.mensagemCaderneta || (() => {

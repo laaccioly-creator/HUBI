@@ -1182,26 +1182,26 @@ export const catalogJevService = {
     const texto = `${produto.nome || ''} ${produto.descricao || ''}`.toLowerCase();
 
     // Verificações rápidas e infalíveis de regex locais (0ms)
-    if (/\b(\d+(?:[.,]\d+)?\s*(?:kg|quilo|gramas?|g)\b)/i.test(texto) && !/\b(pacote|lata|garrafa|pote)\b/i.test(texto)) {
-      if (/\b(?:a granel|pesado|por quilo|por kg)\b/i.test(texto)) return 'kg';
+    if (/\b(?:a\s+granel|granel|pesad[oa]|por\s+quilo|por\s+kg|\(\s*kg\s*\)|fracionad[oa])\b/i.test(texto) && !/\b(pacote|lata|garrafa|pote|frasco|caixa)\b/i.test(texto)) {
+      return 'kg';
     }
     if (/\b(par|pares|calçado|sapato|tênis|chinelo|sandália|meia|luva)\b/i.test(texto)) return 'par';
-    if (/\b(metro|metros|tecido|corda|fio|cabo)\b/i.test(texto)) return 'm';
+    if (/\b(?:por\s+metro|metro\s+linear|a\s+metro|em\s+corte|a\s+corte|ao\s+corte|tecido\s+por\s+metro)\b/i.test(texto)) return 'm';
     if (/\b(caixa\s+com|cx\s+c\/|caixa\s+c\/)\b/i.test(texto)) return 'cx';
     if (/\b(fardo|pacote\s+c\/|pct\s+c\/)\b/i.test(texto)) return 'pct';
 
     try {
       const perguntas: Record<string, PerguntaTypeSafe> = {
         unidade: typesafeService.criarChoice(
-          'Selecione a unidade comercial padrão de venda para este produto.',
+          'Selecione a unidade comercial DE VENDA (NÃO o conteúdo da embalagem). Itens embalados de preço fechado (shampoo 300ml, protetor 40g, refrigerante 2L, pacote 5kg) são sempre "un". Na dúvida, use "un".',
           {
-            un: 'Unidade avulsa individual',
-            kg: 'Quilograma / por peso ou a granel',
-            l: 'Litro a granel',
+            un: 'Unidade avulsa / item embalado de preço fechado (padrão)',
+            kg: 'Quilograma — SOMENTE venda a granel, balança ou por quilo',
+            l: 'Litro — SOMENTE venda a granel ou fracionada',
             cx: 'Caixa com múltiplos itens',
             pct: 'Pacote com múltiplos itens',
             par: 'Par (calçados, meias, luvas)',
-            m: 'Metro linear'
+            m: 'Metro linear — SOMENTE venda por metro/corte'
           }
         )
       };

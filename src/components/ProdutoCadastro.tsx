@@ -57,6 +57,7 @@ import {
   normalizarSiglaUnidade,
   formatarErroSalvamentoProduto
 } from '../services/produtoService';
+import { resolverUnidadeVendaSeguraIA } from '../utils/unidadesAferiveis';
 import { overlayStackService } from '../services/overlayStackService';
 import {
   ehUrlExternaParaEspelhar,
@@ -3102,7 +3103,13 @@ export const ProdutoCadastro: React.FC = () => {
       }
     }
     if (dadosSugeridos.tipo_unidade) {
-      setTipoUnidade(normalizarSiglaUnidade(dadosSugeridos.tipo_unidade, 'lower'));
+      const nomeRefUnidade = dadosSugeridos.nome || nome || '';
+      const unidadeSegura = resolverUnidadeVendaSeguraIA(
+        dadosSugeridos.tipo_unidade,
+        nomeRefUnidade,
+        ehServicoAtual
+      );
+      setTipoUnidade(normalizarSiglaUnidade(unidadeSegura, 'lower'));
     }
     if (dadosSugeridos.codigo_barras && !codigoBarras.trim()) {
       setCodigoBarras(dadosSugeridos.codigo_barras);
@@ -5073,10 +5080,10 @@ export const ProdutoCadastro: React.FC = () => {
                       <Scale className="w-4 h-4 text-emerald-500 shrink-0" />
                       <div>
                         <span className="text-sm font-bold text-black dark:text-slate-100 block">
-                          Venda por Peso / Fracionado (Balança Comercial)
+                          Venda por Peso / Medida / Fracionado
                         </span>
                         <span className="text-sm leading-relaxed text-black dark:text-slate-300 block">
-                          Permite pesar no PDV (kg/gramas) e ler etiquetas de balança iniciando com 2
+                          Produtos em KG, G, L, ML, M ou CM entram automaticamente no fluxo de medida/aferição (embalados de preço fechado devem usar UN).
                         </span>
                       </div>
                     </div>

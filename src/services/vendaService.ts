@@ -16,6 +16,7 @@ import { ehPedidoRetiradaLoja } from '../utils/shippingDisplay';
 import { resolverStatusPosPagamentoRetirada } from '../utils/statusPedidoUtils';
 import { agendamentoService } from './agendamentoService';
 import { dashboardJevService } from './dashboardJevService';
+import { normalizarUnidadeAferivel, calcularPesoKgParaPersistencia } from '../utils/unidadesAferiveis';
 
 export interface ItemVendaInput {
   produto: {
@@ -400,7 +401,7 @@ export class VendaService {
     // 2. Gravar itens na tabela public.itens_pedido
     const itensFormatados = itens.map(item => {
       const tipoUnidade = String(item.tipo_unidade || item.produto?.tipo_unidade || item.produto?.unidade_medida || item.unidade_medida || 'un').toLowerCase();
-      const ehKg = tipoUnidade === 'kg';
+      const unidadeAferivel = normalizarUnidadeAferivel(tipoUnidade);
       const produtoIdSanitizado = SyncService.isUuidValido(item.produto?.id) ? item.produto.id : null;
       return {
         loja_id: lojaId,
@@ -421,9 +422,9 @@ export class VendaService {
         preco_venda_unitario: item.precoUnitario,
         quantidade: item.quantidade,
         quantidade_solicitada: item.quantidade_solicitada ?? item.quantidade,
-        unidade_medida: ehKg ? 'KG' : (item.unidade_medida ? item.unidade_medida.toUpperCase() : (item.produto?.unidade_medida ? item.produto.unidade_medida.toUpperCase() : 'UN')),
-        tipo_unidade: tipoUnidade,
-        peso_solicitado_kg: ehKg ? (item.peso_solicitado_kg ?? item.quantidade) : null,
+        unidade_medida: unidadeAferivel ?? (item.unidade_medida ? item.unidade_medida.toUpperCase() : (item.produto?.unidade_medida ? item.produto.unidade_medida.toUpperCase() : 'UN')),
+        tipo_unidade: unidadeAferivel ? unidadeAferivel.toLowerCase() : tipoUnidade,
+        peso_solicitado_kg: calcularPesoKgParaPersistencia(unidadeAferivel ?? tipoUnidade, item.peso_solicitado_kg ?? item.quantidade),
         subtotal: item.subtotal,
         observacoes: item.observacoes || null
       };
