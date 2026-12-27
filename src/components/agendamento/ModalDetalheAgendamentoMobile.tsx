@@ -24,7 +24,7 @@ import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { formatarDataPtBr, isAgendamentoAtrasado } from '../../services/agendamentoService';
 import type { AgendamentoServico, StatusAgendamento } from '../../types/agendamento';
 
-type AbaDetalheMobile = 'detalhes' | 'cliente' | 'pedido' | 'acoes';
+type AbaDetalheMobile = 'detalhes' | 'pedido' | 'acoes';
 
 export interface ModalDetalheAgendamentoMobileProps {
   agendamento: AgendamentoServico | null;
@@ -81,7 +81,6 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
   onAbrirRecibo,
   onAbrirEndereco,
   onCancelar,
-  onAbrirCliente
 }) => {
   const [abaAtiva, setAbaAtiva] = useState<AbaDetalheMobile>('detalhes');
 
@@ -111,10 +110,18 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
   const pedido = agendamento.pedido;
   const statusPagamentoPedido = String(pedido?.status_pagamento || '').toLowerCase();
   const pedidoPago = Boolean(agendamento.pedido_id && statusPagamentoPedido === 'pago');
-  const valorServico = Number(agendamento.produto?.preco_venda_varejo || 0);
+  const valorServicos =
+    pedido?.valor_servicos !== undefined
+      ? Number(pedido.valor_servicos)
+      : Number(agendamento.produto?.preco_venda_varejo || 0);
+  const valorProdutos =
+    pedido?.valor_produtos !== undefined ? Number(pedido.valor_produtos) : 0;
   const valorTotalPedido = Number(pedido?.valor_total || 0);
   const valorPagoPedido = Number(pedido?.valor_pago || 0);
-  const saldoDevedorPedido = Number(pedido?.saldo_devedor || 0);
+  const somaItensResumo = valorServicos + valorProdutos;
+  const diferencaResumo = valorTotalPedido > 0 && somaItensResumo > 0
+    ? Number((valorTotalPedido - somaItensResumo).toFixed(2))
+    : 0;
   const itensFisicos = agendamento.itens_fisicos_levar || [];
   const telefoneLimpo = String(agendamento.cliente_whatsapp || '').replace(/\D/g, '');
 
@@ -122,9 +129,12 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
     ? 'bg-[#05080f] border-slate-800 text-white'
     : 'bg-white border-slate-200 text-slate-900';
 
+  const btnNeutroCls = isDark
+    ? 'bg-transparent border-slate-700 text-slate-100 hover:border-emerald-400 hover:bg-emerald-500/10'
+    : 'bg-white border-slate-300 text-slate-900 hover:border-emerald-400 hover:bg-emerald-50/70';
+
   const abas: Array<{ id: AbaDetalheMobile; label: string }> = [
     { id: 'detalhes', label: 'DETALHES' },
-    { id: 'cliente', label: 'CLIENTE' },
     { id: 'pedido', label: 'PEDIDO' },
     { id: 'acoes', label: 'AÇÕES' }
   ];
@@ -317,6 +327,38 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
                 )}
               </div>
 
+              <div className={`rounded-xl p-3 border space-y-2 ${isDark ? 'bg-[#0B0F17] border-slate-800' : 'bg-slate-50 border-slate-200/80'}`}>
+                <div>
+                  <span className={`text-[10px] font-bold uppercase block ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                    Cliente
+                  </span>
+                  <span className="text-sm font-black block mt-0.5">{agendamento.cliente_nome}</span>
+                </div>
+                <div className={`pt-2 border-t flex items-center justify-between gap-2 ${isDark ? 'border-slate-800' : 'border-slate-200/80'}`}>
+                  <div className="min-w-0">
+                    <span className={`text-[10px] font-bold uppercase block ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
+                      WhatsApp
+                    </span>
+                    <span className="text-xs font-bold block truncate">
+                      {agendamento.cliente_whatsapp || 'Não informado'}
+                    </span>
+                  </div>
+                  {telefoneLimpo && (
+                    <a
+                      href={`tel:${telefoneLimpo}`}
+                      className={`p-2 rounded-xl border shrink-0 ${
+                        isDark
+                          ? 'border-slate-700 text-slate-200 hover:bg-slate-800'
+                          : 'border-slate-300 bg-white text-slate-700 hover:bg-slate-100'
+                      }`}
+                      aria-label="Ligar para o cliente"
+                    >
+                      <Phone className="w-4 h-4" />
+                    </a>
+                  )}
+                </div>
+              </div>
+
               {agendamento.observacoes && (
                 <div className={`rounded-xl p-3 border ${isDark ? 'bg-[#0B0F17] border-slate-800' : 'bg-slate-50 border-slate-200/80'}`}>
                   <span className={`text-[10px] font-bold uppercase block mb-1 ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
@@ -341,86 +383,9 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
               className="w-full h-11 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center justify-center gap-2 shadow-sm cursor-pointer disabled:opacity-50"
             >
               {enviandoWpp ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageCircle className="w-4 h-4" />}
-              <span>
-                {agendamento.status_agendamento === 'agendado'
-                  ? 'Cobrar Confirmação no WhatsApp'
-                  : 'Enviar Lembrete no WhatsApp'}
-              </span>
+              <span>Enviar Lembrete de Agendamento</span>
             </button>
           </>
-        )}
-
-        {abaAtiva === 'cliente' && (
-          <div className={`rounded-2xl border p-4 space-y-3 ${cardCls}`}>
-            <div>
-              <span className={`text-[10px] font-bold uppercase tracking-wider ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                Cliente
-              </span>
-              <h3 className="text-base font-black">{agendamento.cliente_nome}</h3>
-            </div>
-
-            <div className={`rounded-xl p-3 border flex items-center justify-between gap-2 ${isDark ? 'bg-[#0B0F17] border-slate-800' : 'bg-slate-50 border-slate-200/80'}`}>
-              <div className="min-w-0">
-                <span className={`text-[10px] font-bold uppercase block ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                  WhatsApp
-                </span>
-                <span className="text-sm font-bold">{agendamento.cliente_whatsapp || 'Não informado'}</span>
-              </div>
-              {telefoneLimpo && (
-                <a
-                  href={`tel:${telefoneLimpo}`}
-                  className={`p-2 rounded-xl border ${isDark ? 'border-slate-700 text-slate-200' : 'border-slate-300 text-slate-700'}`}
-                  aria-label="Ligar para o cliente"
-                >
-                  <Phone className="w-4 h-4" />
-                </a>
-              )}
-            </div>
-
-            {isExterno && (
-              <div className={`rounded-xl p-3 border space-y-1.5 ${isDark ? 'bg-[#0B0F17] border-slate-800' : 'bg-slate-50 border-slate-200/80'}`}>
-                <span className={`text-[10px] font-bold uppercase block ${isDark ? 'text-slate-400' : 'text-slate-500'}`}>
-                  Endereço de Domicílio
-                </span>
-                <p className={`text-xs ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
-                  {agendamento.endereco_prestacao_snapshot || 'Endereço não informado.'}
-                </p>
-                <button
-                  type="button"
-                  onClick={() => onAbrirEndereco(agendamento)}
-                  className="text-xs font-bold text-emerald-600 dark:text-emerald-400 inline-flex items-center gap-1 cursor-pointer"
-                >
-                  <MapPin className="w-3.5 h-3.5" />
-                  Abrir mapa / detalhes do endereço
-                </button>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 gap-2 pt-1">
-              <button
-                type="button"
-                disabled={enviandoWpp || agendamento.status_agendamento === 'cancelado'}
-                onClick={() => onDispararWhatsApp(agendamento, 'lembrete')}
-                className="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
-              >
-                <MessageCircle className="w-4 h-4" />
-                <span>Chamar no WhatsApp</span>
-              </button>
-
-              {agendamento.cliente_id && onAbrirCliente && (
-                <button
-                  type="button"
-                  onClick={() => onAbrirCliente(agendamento.cliente_id!)}
-                  className={`w-full h-11 rounded-xl border font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer ${
-                    isDark ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-900'
-                  }`}
-                >
-                  <User className="w-4 h-4" />
-                  <span>Abrir Clientes / Histórico</span>
-                </button>
-              )}
-            </div>
-          </div>
         )}
 
         {abaAtiva === 'pedido' && (
@@ -470,22 +435,38 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
               </div>
 
               <div className="space-y-2 text-xs">
-                {valorServico > 0 && (
+                {valorServicos > 0 && (
                   <div className="flex items-center justify-between">
-                    <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>Valor do Serviço</span>
-                    <span className="font-bold">{formatarMoeda(valorServico)}</span>
+                    <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>Valor dos Serviços</span>
+                    <span className="font-bold tabular-nums whitespace-nowrap">{formatarMoeda(valorServicos)}</span>
                   </div>
                 )}
-                {isExterno && valorTotalPedido > valorServico && valorServico > 0 && itensFisicos.length === 0 && (
+                {(valorProdutos > 0 || itensFisicos.length > 0) && (
                   <div className="flex items-center justify-between">
-                    <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>Taxa de Domicílio / Adicional</span>
-                    <span className="font-bold">{formatarMoeda(valorTotalPedido - valorServico)}</span>
+                    <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>Valor dos Produtos</span>
+                    <span className="font-bold tabular-nums whitespace-nowrap">{formatarMoeda(valorProdutos)}</span>
+                  </div>
+                )}
+                {diferencaResumo > 0.01 && (
+                  <div className="flex items-center justify-between">
+                    <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>
+                      {isExterno ? 'Taxa de Domicílio / Adicional' : 'Adicionais'}
+                    </span>
+                    <span className="font-bold tabular-nums whitespace-nowrap">{formatarMoeda(diferencaResumo)}</span>
+                  </div>
+                )}
+                {diferencaResumo < -0.01 && (
+                  <div className="flex items-center justify-between">
+                    <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>Desconto</span>
+                    <span className="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums whitespace-nowrap">
+                      -{formatarMoeda(Math.abs(diferencaResumo))}
+                    </span>
                   </div>
                 )}
                 {valorTotalPedido > 0 && (
                   <div className={`flex items-center justify-between pt-2 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>
                     <span className="font-bold">Total do Pedido</span>
-                    <span className="text-sm font-black text-emerald-600 dark:text-emerald-400">
+                    <span className="text-sm font-black text-emerald-600 dark:text-emerald-400 tabular-nums whitespace-nowrap">
                       {formatarMoeda(valorTotalPedido)}
                     </span>
                   </div>
@@ -493,16 +474,8 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
                 {valorPagoPedido > 0 && (
                   <div className="flex items-center justify-between">
                     <span className={isDark ? 'text-slate-400' : 'text-slate-600'}>Valor Pago</span>
-                    <span className="font-bold text-emerald-600 dark:text-emerald-400">
+                    <span className="font-bold text-emerald-600 dark:text-emerald-400 tabular-nums whitespace-nowrap">
                       {formatarMoeda(valorPagoPedido)}
-                    </span>
-                  </div>
-                )}
-                {saldoDevedorPedido > 0 && (
-                  <div className="flex items-center justify-between">
-                    <span className="font-bold text-amber-700 dark:text-amber-400">Saldo Pendente</span>
-                    <span className="font-black text-amber-700 dark:text-amber-400">
-                      {formatarMoeda(saldoDevedorPedido)}
                     </span>
                   </div>
                 )}
@@ -513,12 +486,10 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
                   type="button"
                   disabled={carregandoRecibo}
                   onClick={() => onAbrirRecibo(agendamento)}
-                  className={`w-full h-10 rounded-xl border font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 ${
-                    isDark ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-300 bg-slate-50 text-slate-900'
-                  }`}
+                  className={`w-full h-10 rounded-xl border font-bold text-xs inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50 ${btnNeutroCls}`}
                 >
                   {carregandoRecibo ? <Loader2 className="w-4 h-4 animate-spin" /> : <Receipt className="w-4 h-4" />}
-                  <span>Ver Recibo / Cobrança</span>
+                  <span>Recibo</span>
                 </button>
               )}
             </div>
@@ -580,11 +551,7 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
                     type="button"
                     disabled={processandoAcao}
                     onClick={() => onAlterarStatus(agendamento.id, 'em_atendimento')}
-                    className={`w-full h-12 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-2 border cursor-pointer disabled:opacity-50 ${
-                      isDark
-                        ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 border-emerald-400'
-                        : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
-                    }`}
+                    className={`w-full h-12 rounded-xl border font-bold text-xs inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50 ${btnNeutroCls}`}
                   >
                     {processandoAcao ? <Loader2 className="w-4 h-4 animate-spin" /> : <PlayCircle className="w-4 h-4" />}
                     <span>Iniciar Atendimento</span>
@@ -595,10 +562,10 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
                       type="button"
                       disabled={processandoAcao}
                       onClick={() => onAlterarStatus(agendamento.id, 'concluido')}
-                      className="w-full h-12 rounded-xl bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+                      className={`w-full h-12 rounded-xl border font-bold text-xs inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50 ${btnNeutroCls}`}
                     >
                       <CheckCheck className="w-4 h-4" />
-                      <span>Concluir Retroativamente</span>
+                      <span>Concluir</span>
                     </button>
                   )}
                 </>
@@ -609,14 +576,10 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
                 type="button"
                 disabled={processandoAcao}
                 onClick={() => onAlterarStatus(agendamento.id, 'concluido')}
-                className={`w-full h-12 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-2 border cursor-pointer disabled:opacity-50 ${
-                  isDark
-                    ? 'bg-emerald-500 hover:bg-emerald-400 text-slate-950 border-emerald-400'
-                    : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
-                }`}
+                className={`w-full h-12 rounded-xl border font-bold text-xs inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50 ${btnNeutroCls}`}
               >
                 {processandoAcao ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCheck className="w-4 h-4" />}
-                <span>Concluir Atendimento</span>
+                <span>Concluir</span>
               </button>
             )}
 
@@ -631,9 +594,7 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
                     onRemarcar(agendamento);
                   }
                 }}
-                className={`w-full h-12 rounded-xl border font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer ${
-                  isDark ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-300 bg-slate-50 text-slate-900'
-                }`}
+                className={`w-full h-12 rounded-xl border font-bold text-xs inline-flex items-center justify-center gap-2 transition cursor-pointer ${btnNeutroCls}`}
               >
                 <CalendarClock className="w-4 h-4" />
                 <span>{isComboOuEquipe ? 'Gerenciar Equipe / Combo' : 'Remarcar Horário'}</span>
@@ -649,10 +610,10 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
                   agendamento.status_agendamento === 'agendado' ? 'confirmacao_criacao' : 'lembrete'
                 )
               }
-              className="w-full h-12 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
+              className={`w-full h-12 rounded-xl border font-bold text-xs inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50 ${btnNeutroCls}`}
             >
-              <MessageCircle className="w-4 h-4" />
-              <span>Lembrete WhatsApp</span>
+              {enviandoWpp ? <Loader2 className="w-4 h-4 animate-spin" /> : <MessageCircle className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />}
+              <span>Lembrete de Agendamento</span>
             </button>
 
             {agendamento.pedido_id && (
@@ -660,12 +621,10 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
                 type="button"
                 disabled={carregandoRecibo}
                 onClick={() => onAbrirRecibo(agendamento)}
-                className={`w-full h-12 rounded-xl border font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50 ${
-                  isDark ? 'border-slate-700 bg-slate-900 text-white' : 'border-slate-300 bg-white text-slate-900'
-                }`}
+                className={`w-full h-12 rounded-xl border font-bold text-xs inline-flex items-center justify-center gap-2 transition cursor-pointer disabled:opacity-50 ${btnNeutroCls}`}
               >
-                <Receipt className="w-4 h-4" />
-                <span>Cobrar / Ver Recibo</span>
+                {carregandoRecibo ? <Loader2 className="w-4 h-4 animate-spin" /> : <Receipt className="w-4 h-4" />}
+                <span>Recibo</span>
               </button>
             )}
 
@@ -676,14 +635,14 @@ export const ModalDetalheAgendamentoMobile: React.FC<ModalDetalheAgendamentoMobi
                   onClose();
                   onCancelar(agendamento);
                 }}
-                className={`w-full h-12 rounded-xl border font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer ${
+                className={`w-full h-12 rounded-xl border font-bold text-xs inline-flex items-center justify-center gap-2 transition cursor-pointer ${
                   isDark
-                    ? 'border-rose-500/40 bg-rose-500/10 text-rose-300'
-                    : 'border-rose-200 bg-rose-50 text-rose-700'
+                    ? 'border-rose-500/40 bg-rose-500/10 text-rose-300 hover:bg-rose-500/20'
+                    : 'border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100'
                 }`}
               >
                 <Ban className="w-4 h-4" />
-                <span>Cancelar / Não compareceu</span>
+                <span>Cancelar</span>
               </button>
             )}
           </div>

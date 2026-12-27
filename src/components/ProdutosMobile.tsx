@@ -63,7 +63,8 @@ import {
   Maximize2,
   Info,
   Pencil,
-  Save
+  Save,
+  Star
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -215,6 +216,7 @@ interface ProdutosMobileProps {
   onRecarregarAnunciosMl?: () => void;
   onAbrirPublicarMassaMl?: (categoriaInicialId?: string | null) => void;
   onAbrirPublicarMassaShopee?: (categoriaInicialId?: string | null) => void;
+  onToggleDestaque?: (produtoId: string, valorAtual: boolean) => Promise<void> | void;
 }
 
 // 9 Cores da Etiqueta / Tarja (TELA013)
@@ -244,7 +246,8 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   shopeeConectada = false,
   onRecarregarAnunciosMl,
   onAbrirPublicarMassaMl,
-  onAbrirPublicarMassaShopee
+  onAbrirPublicarMassaShopee,
+  onToggleDestaque
 }) => {
   const navigate = useNavigate();
   const { loja, usuario, setLoja } = useAuth();
@@ -290,6 +293,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
   const [produtoMlModal, setProdutoMlModal] = useState<Produto | null>(null);
   const [modalConectarMlAberto, setModalConectarMlAberto] = useState<boolean>(false);
   const [verificandoConexaoMl, setVerificandoConexaoMl] = useState<boolean>(false);
+  const [alternandoDestaqueId, setAlternandoDestaqueId] = useState<string | null>(null);
   const [produtoShopeeModal, setProdutoShopeeModal] = useState<Produto | null>(null);
   const [modalConectarShopeeAberto, setModalConectarShopeeAberto] = useState<boolean>(false);
   const [verificandoConexaoShopee, setVerificandoConexaoShopee] = useState<boolean>(false);
@@ -301,6 +305,29 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
     custoTotal: 0
   });
   const [modalDivergenciaPrecoComboAberto, setModalDivergenciaPrecoComboAberto] = useState<boolean>(false);
+
+  const handleToggleDestaqueMobile = async (produtoAlvo: Produto) => {
+    if (!loja?.id || alternandoDestaqueId === produtoAlvo.id) return;
+    try {
+      setAlternandoDestaqueId(produtoAlvo.id);
+      if (onToggleDestaque) {
+        await onToggleDestaque(produtoAlvo.id, Boolean(produtoAlvo.destaque));
+        return;
+      }
+      const { error } = await supabase
+        .from('produtos')
+        .update({ destaque: !produtoAlvo.destaque })
+        .eq('id', produtoAlvo.id)
+        .eq('loja_id', loja.id);
+      if (error) throw error;
+      await onRecarregar();
+    } catch (err) {
+      console.error('Erro ao alterar destaque:', err);
+      setMensagemFeedback({ texto: 'Não foi possível alterar o destaque do produto.', tipo: 'erro' });
+    } finally {
+      setAlternandoDestaqueId(null);
+    }
+  };
 
   const handleAbrirModalMercadoLivre = async (produtoAlvo: Produto) => {
     if (!loja?.id || verificandoConexaoMl) return;
@@ -6884,18 +6911,11 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                           </div>
                         )}
 
-                        {formData.requerAgendamento && !formData.ehCombo && (
+                        {formData.requerAgendamento && !formData.ehCombo && Boolean(formData.requerDataEvento) && (
                           <div className="p-3 rounded-xl border border-slate-200 dark:border-slate-800 space-y-2">
-                            <div className="flex items-center justify-between">
-                              <span className="text-xs font-bold" style={{ color: temaCores.textoPrincipal }}>
-                                Antecedência padrão (dias antes do evento)
-                              </span>
-                              <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                                {(formData.diasAntecedenciaPadrao || 0) === 0
-                                  ? 'No mesmo dia (0)'
-                                  : `${formData.diasAntecedenciaPadrao}d antes`}
-                              </span>
-                            </div>
+                            <span className="text-xs font-bold block leading-snug" style={{ color: temaCores.textoPrincipal }}>
+                              Antecedência padrão (dias antes do evento)
+                            </span>
                             <div className="flex flex-wrap items-center gap-1.5">
                               {[
                                 { dias: 0, label: 'Mesmo dia (0)' },
@@ -9947,7 +9967,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                         {formatarMoeda(precoExibicao)}
                       </span>
                     )}
-                    <div className="flex items-center gap-1.5">
+                    <div className="flex items-center justify-end flex-wrap gap-1.5">
                       {permissions.podeCadastrarAlterarProdutos && (
                         <button
                           type="button"
@@ -9955,11 +9975,76 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                             e.stopPropagation();
                             abrirEditarProduto(p, 'cadastro');
                           }}
-                          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-emerald-700 dark:text-emerald-300 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/25 border border-emerald-300 dark:border-emerald-500/40 transition cursor-pointer shrink-0"
+                          className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-xl text-emerald-700 dark:text-emerald-300 bg-emerald-50 hover:bg-emerald-100 dark:bg-emerald-500/15 dark:hover:bg-emerald-500/25 border border-emerald-300 dark:border-emerald-500/40 transition cursor-pointer shrink-0"
                           title="Editar produto / serviço"
                           aria-label={`Editar ${p.nome}`}
                         >
                           <Pencil className="w-4 h-4" />
+                        </button>
+                      )}
+                      {permissions.podeCadastrarAlterarProdutos && mlConectado && (() => {
+                        const anunciosMlItem = mapaAnunciosMl[p.id] || [];
+                        const anuncioPrincipalMl =
+                          anunciosMlItem.find((a) => a.status_anuncio === 'active') ||
+                          anunciosMlItem[0] ||
+                          null;
+                        return (
+                          <button
+                            type="button"
+                            disabled={verificandoConexaoMl}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void handleAbrirModalMercadoLivre(p);
+                            }}
+                            className={
+                              anuncioPrincipalMl
+                                ? 'min-w-[32px] min-h-[32px] flex items-center justify-center rounded-xl transition cursor-pointer shrink-0 bg-[#FFE600] hover:bg-[#F5DC00] text-slate-950 border border-amber-500 shadow-xs disabled:opacity-50'
+                                : `min-w-[32px] min-h-[32px] flex items-center justify-center rounded-xl transition cursor-pointer shrink-0 border disabled:opacity-50 ${
+                                    isDark
+                                      ? 'text-amber-400 border-amber-500/30 bg-amber-500/10 hover:bg-amber-400/20'
+                                      : 'text-amber-600 border-amber-300 bg-amber-50 hover:bg-amber-100'
+                                  }`
+                            }
+                            title={
+                              anuncioPrincipalMl
+                                ? `Mercado Livre: ${anuncioPrincipalMl.ml_item_id}`
+                                : 'Publicar ou vincular no Mercado Livre'
+                            }
+                            aria-label="Publicar ou gerenciar no Mercado Livre"
+                          >
+                            <ShoppingBag
+                              className={`w-4 h-4 ${
+                                anuncioPrincipalMl
+                                  ? 'text-[#2D3277] fill-[#2D3277]/15'
+                                  : isDark
+                                  ? 'text-[#FFE600]'
+                                  : 'text-amber-600'
+                              }`}
+                            />
+                          </button>
+                        );
+                      })()}
+                      {permissions.podeCadastrarAlterarProdutos && (
+                        <button
+                          type="button"
+                          disabled={alternandoDestaqueId === p.id}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleToggleDestaqueMobile(p);
+                          }}
+                          className={`min-w-[32px] min-h-[32px] flex items-center justify-center rounded-xl border transition cursor-pointer shrink-0 disabled:opacity-50 ${
+                            p.destaque
+                              ? isDark
+                                ? 'text-amber-400 bg-amber-500/15 border-amber-500/40'
+                                : 'text-amber-500 bg-amber-50 border-amber-300'
+                              : isDark
+                              ? 'text-slate-400 bg-slate-800/80 border-slate-700 hover:text-amber-300'
+                              : 'text-slate-400 bg-slate-50 border-slate-300 hover:text-amber-500'
+                          }`}
+                          title={p.destaque ? 'Produto em Destaque' : 'Destacar Produto'}
+                          aria-label={p.destaque ? 'Remover destaque' : 'Destacar produto'}
+                        >
+                          <Star className={`w-4 h-4 ${p.destaque ? 'fill-current' : ''}`} />
                         </button>
                       )}
                       <button
@@ -9968,7 +10053,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                           e.stopPropagation();
                           setProdutoDetalhes(p);
                         }}
-                        className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-black dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition cursor-pointer shrink-0"
+                        className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-xl text-black dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition cursor-pointer shrink-0"
                         title="Ver detalhes do produto"
                       >
                         <Info className="w-4 h-4" />
@@ -9980,7 +10065,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                             e.stopPropagation();
                             navigate(`/products/new?clonar=${p.id}`);
                           }}
-                          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-black dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition cursor-pointer shrink-0"
+                          className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-xl text-black dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition cursor-pointer shrink-0"
                           title="Clonar produto / serviço"
                         >
                           <Copy className="w-4 h-4" />
@@ -9993,7 +10078,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                             e.stopPropagation();
                             setProdutoParaExcluirModal(p);
                           }}
-                          className="min-w-[36px] min-h-[36px] flex items-center justify-center rounded-xl text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 transition cursor-pointer shrink-0"
+                          className="min-w-[32px] min-h-[32px] flex items-center justify-center rounded-xl text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 transition cursor-pointer shrink-0"
                           title="Excluir permanentemente item inativo sem vendas ou agendamentos"
                         >
                           <Trash2 className="w-4 h-4" />
@@ -10013,110 +10098,86 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
               <div
                 key={p.id}
                 onClick={() => abrirEditarProduto(p, 'estoque')}
-                className="p-4 flex items-center justify-between bg-white dark:bg-[#000000] hover:bg-slate-50 dark:hover:bg-slate-900/60 transition cursor-pointer gap-3"
+                className="flex items-center gap-2 px-3 py-2.5 bg-white dark:bg-[#000000] hover:bg-slate-50 dark:hover:bg-slate-900/60 transition cursor-pointer"
               >
-                <div className="flex items-center gap-3 min-w-0 flex-1">
-                  {/* Ponto Indicador de Status */}
-                  <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${
-                    isSemEstoque ? 'bg-rose-500' : isMinimo ? 'bg-amber-500' : 'bg-transparent'
-                  }`} />
+                {/* 1. Bolinha discreta de alerta (apenas estoque zerado/baixo) */}
+                {(isSemEstoque || isMinimo) && (
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      isSemEstoque ? 'bg-rose-500' : 'bg-amber-500'
+                    }`}
+                  />
+                )}
 
-                  {/* Foto */}
-                  <div
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setProdutoDetalhes(p);
-                    }}
-                    className="w-12 h-12 rounded-xl border-2 border-slate-300 dark:border-slate-700 overflow-hidden flex items-center justify-center shrink-0 shadow-xs bg-slate-100/80 dark:bg-white/5 cursor-pointer"
-                    title="Ver detalhes do produto"
-                  >
-                    {/* 🔴 [ALTERAÇÃO] Card de estoque mobile sem corte (object-contain) */}
-                    {p.fotos_urls && p.fotos_urls[0] ? (
-                      <img src={p.fotos_urls[0]} alt={p.nome} className="w-full h-full object-contain p-1" />
-                    ) : (
-                      <div className="w-full h-full flex items-center justify-center p-1 bg-slate-100 dark:bg-slate-800 text-slate-400 dark:text-slate-500 text-center select-none">
-                        <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
-                      </div>
-                    )}
-                  </div>
+                {/* 2. Nome do produto com boa legibilidade (até 2 linhas) */}
+                <h2
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setProdutoDetalhes(p);
+                  }}
+                  className="flex-1 min-w-0 text-xs font-semibold leading-snug line-clamp-2 text-slate-900 dark:text-white cursor-pointer hover:underline"
+                  title="Ver detalhes do produto"
+                >
+                  {p.nome}
+                </h2>
 
-                  {/* Nome com até 2 linhas */}
-                  <h2
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setProdutoDetalhes(p);
-                    }}
-                    className="text-base font-semibold text-black dark:text-white uppercase line-clamp-2 leading-snug cursor-pointer hover:underline"
-                    title="Ver detalhes do produto"
-                  >
-                    {p.nome}
-                  </h2>
-                </div>
-
-                {/* Quantidade em Estoque e Botão Entrada */}
-                <div className="flex items-center gap-2 shrink-0">
-                  <span className={`font-black text-sm sm:text-base px-3 py-1.5 rounded-xl shadow-xs inline-block min-w-[3.2rem] text-center ${
+                {/* 3. Badge compacto de estoque atual */}
+                <span
+                  className={`shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full whitespace-nowrap tabular-nums border ${
                     isSemEstoque
-                      ? 'bg-rose-50 dark:bg-[#000000] text-rose-800 dark:text-rose-400 border-2 border-rose-300 dark:border-rose-500/40'
+                      ? 'bg-rose-50 text-rose-700 border-rose-200 dark:bg-rose-500/10 dark:text-rose-400 dark:border-rose-500/30'
                       : isMinimo
-                      ? 'bg-amber-50 dark:bg-[#000000] text-amber-800 dark:text-amber-400 border-2 border-amber-300 dark:border-amber-500/40'
-                      : 'bg-white dark:bg-[#000000] text-black dark:text-white border-2 border-slate-300 dark:border-slate-700'
-                  }`}>
-                    {estoque} {normalizarSiglaUnidade(p.tipo_unidade, 'lower')}
-                  </span>
+                      ? 'bg-amber-50 text-amber-700 border-amber-200 dark:bg-amber-500/10 dark:text-amber-400 dark:border-amber-500/30'
+                      : 'bg-slate-50 text-slate-700 border-slate-200 dark:bg-slate-900 dark:text-slate-200 dark:border-slate-700'
+                  }`}
+                >
+                  {estoque} {normalizarSiglaUnidade(p.tipo_unidade, 'lower')}
+                </span>
+
+                {/* 4. Botão Entrada compacto */}
+                {permissions.podeGerenciarEstoque && (
                   <button
                     type="button"
                     onClick={(e) => {
                       e.stopPropagation();
-                      setProdutoDetalhes(p);
+                      setProdutoEntradaAlvo(p);
+                      setModalEntradaAberto(true);
                     }}
-                    className="p-2 rounded-xl text-black dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition cursor-pointer shrink-0"
-                    title="Ver detalhes do produto"
+                    className="shrink-0 text-[11px] font-medium px-2 py-1 rounded-lg whitespace-nowrap inline-flex items-center gap-1 border border-emerald-300 dark:border-emerald-500/40 text-emerald-700 dark:text-emerald-400 bg-white dark:bg-[#000000] hover:bg-emerald-50 dark:hover:bg-slate-900 transition cursor-pointer"
+                    title="Dar entrada / ajustar estoque"
                   >
-                    <Info className="w-4 h-4" />
+                    <PackagePlus className="w-3 h-3 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                    <span>Entrada</span>
                   </button>
-                  {permissions.podeGerenciarEstoque && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setProdutoEntradaAlvo(p);
-                        setModalEntradaAberto(true);
-                      }}
-                      className="border-2 border-emerald-400 dark:border-emerald-500/50 text-emerald-800 dark:text-emerald-400 bg-white dark:bg-[#000000] hover:bg-slate-50 dark:hover:bg-slate-900 rounded-xl text-xs font-bold px-3 py-1.5 transition flex items-center gap-1 cursor-pointer shadow-xs"
-                      title="Dar entrada / ajustar estoque"
-                    >
-                      <PackagePlus className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
-                      <span>Entrada</span>
-                    </button>
-                  )}
-                  {permissions.podeCadastrarAlterarProdutos && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        navigate(`/products/new?clonar=${p.id}`);
-                      }}
-                      className="p-2 rounded-xl text-black dark:text-slate-200 bg-slate-100 hover:bg-slate-200 dark:bg-slate-800 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 transition cursor-pointer shrink-0"
-                      title="Clonar produto / serviço"
-                    >
-                      <Copy className="w-4 h-4" />
-                    </button>
-                  )}
-                  {permissions.podeCadastrarAlterarProdutos && !p.ativo && !produtosComHistoricoIds.has(p.id) && (
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setProdutoParaExcluirModal(p);
-                      }}
-                      className="p-2 rounded-xl text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15 border border-rose-200 dark:border-rose-500/30 transition cursor-pointer shrink-0"
-                      title="Excluir permanentemente item inativo sem vendas ou agendamentos"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
+                )}
+
+                {permissions.podeCadastrarAlterarProdutos && !p.ativo && !produtosComHistoricoIds.has(p.id) && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setProdutoParaExcluirModal(p);
+                    }}
+                    className="shrink-0 p-1 rounded-lg text-rose-600 hover:bg-rose-50 dark:text-rose-400 dark:hover:bg-rose-500/15 transition cursor-pointer"
+                    title="Excluir permanentemente item inativo sem vendas ou agendamentos"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                )}
+
+                {/* 5. Botão de informação (i) na extremidade direita */}
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setProdutoDetalhes(p);
+                  }}
+                  className="shrink-0 p-1 rounded-lg text-slate-500 hover:text-slate-900 hover:bg-slate-100 dark:text-slate-400 dark:hover:text-white dark:hover:bg-slate-800 transition cursor-pointer"
+                  title="Ver detalhes do produto"
+                  aria-label="Ver detalhes do produto"
+                >
+                  <Info className="w-4 h-4" />
+                </button>
               </div>
             );
           })

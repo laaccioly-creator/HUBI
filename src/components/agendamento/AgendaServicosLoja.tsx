@@ -714,10 +714,13 @@ export const AgendaServicosLoja: React.FC = () => {
         usuarioId: usuario?.id
       });
 
-      if (resp.modoEnvio === 'manual_link' && resp.manualUrl) {
-        window.open(resp.manualUrl, '_blank');
-        mostrarToast('Link do WhatsApp aberto para envio manual.', 'info');
-      } else if (resp.sucesso) {
+      const envioAutomaticoReal =
+        resp.sucesso === true &&
+        (resp.modoEnvio === 'auto_meta_propria' ||
+          resp.modoEnvio === 'auto_janela_24h' ||
+          resp.modoEnvio === 'auto_tarifado');
+
+      if (envioAutomaticoReal) {
         mostrarSucesso('Mensagem de agendamento enviada automaticamente com sucesso!');
         // Registra que lembrete foi enviado
         if (tipo === 'lembrete') {
@@ -729,16 +732,20 @@ export const AgendaServicosLoja: React.FC = () => {
           carregarAgendamentos();
         }
       } else {
-        const telLimpo = agendamento.cliente_whatsapp.replace(/\D/g, '');
-        const urlFallback = `https://wa.me/55${telLimpo}?text=${encodeURIComponent(mensagem)}`;
-        window.open(urlFallback, '_blank');
-        mostrarToast('Link manual do WhatsApp aberto.', 'info');
+        const urlFallback =
+          resp.manualUrl ||
+          whatsappWalletService.construirLinkManualWhatsApp(agendamento.cliente_whatsapp, mensagem);
+        window.open(urlFallback, '_blank', 'noopener,noreferrer');
+        mostrarToast('Link do WhatsApp aberto para envio manual.', 'info');
       }
     } catch (err: unknown) {
       console.warn('Falha no disparo automático, abrindo fallback:', err);
-      const telLimpo = agendamento.cliente_whatsapp.replace(/\D/g, '');
-      const urlFallback = `https://wa.me/55${telLimpo}?text=${encodeURIComponent(mensagem)}`;
-      window.open(urlFallback, '_blank');
+      const urlFallback = whatsappWalletService.construirLinkManualWhatsApp(
+        agendamento.cliente_whatsapp,
+        mensagem
+      );
+      window.open(urlFallback, '_blank', 'noopener,noreferrer');
+      mostrarToast('Link do WhatsApp aberto para envio manual.', 'info');
     } finally {
       setEnviandoWppId(null);
     }
@@ -1979,24 +1986,30 @@ export const AgendaServicosLoja: React.FC = () => {
                                   className={`w-8 h-8 rounded-lg inline-flex items-center justify-center cursor-pointer ${
                                     isDark ? 'text-slate-300 hover:bg-slate-800' : 'text-slate-700 hover:bg-slate-100'
                                   }`}
-                                  aria-label="Cobrar ou ver recibo"
+                                  title="Recibo"
+                                  aria-label="Recibo"
                                 >
-                                  <DollarSign className="w-4 h-4" />
+                                  <Receipt className="w-4 h-4" />
                                 </button>
                               )}
                               <button
                                 type="button"
                                 disabled={enviandoWppId === item.id || item.status_agendamento === 'cancelado'}
                                 onClick={() =>
-                                  handleDispararWhatsApp(
+                                  void handleDispararWhatsApp(
                                     item,
                                     item.status_agendamento === 'agendado' ? 'confirmacao_criacao' : 'lembrete'
                                   )
                                 }
                                 className="w-8 h-8 rounded-lg inline-flex items-center justify-center text-emerald-600 dark:text-emerald-400 cursor-pointer disabled:opacity-40"
-                                aria-label="WhatsApp"
+                                title="Enviar Lembrete de Agendamento"
+                                aria-label="Enviar Lembrete de Agendamento"
                               >
-                                <MessageCircle className="w-4 h-4" />
+                                {enviandoWppId === item.id ? (
+                                  <Loader2 className="w-4 h-4 animate-spin" />
+                                ) : (
+                                  <MessageCircle className="w-4 h-4" />
+                                )}
                               </button>
                               {podeRemarcarOuRefazerCombo && (
                                 <button
@@ -3079,25 +3092,6 @@ export const AgendaServicosLoja: React.FC = () => {
                   </button>
                 ))}
               </div>
-
-              <select
-                value={statusFiltro}
-                onChange={(e) => {
-                  setSomenteEscalonamentos(false);
-                  setStatusFiltro(e.target.value);
-                }}
-                aria-label="Outros status"
-                className={`w-full h-9 px-3 rounded-xl border text-xs font-medium ${
-                  isDark ? 'bg-[#0B0F17] border-slate-700 text-slate-200' : 'bg-slate-50 border-slate-200 text-slate-800'
-                }`}
-              >
-                <option value="todos">Todos os Status</option>
-                <option value="pendente">Pendentes</option>
-                <option value="confirmado">Confirmados</option>
-                <option value="em_atendimento">Em Atendimento</option>
-                <option value="concluido">Concluídos</option>
-                <option value="cancelado">Cancelados</option>
-              </select>
             </div>
 
             <div className="flex items-center gap-2 pt-1">
@@ -3172,10 +3166,6 @@ export const AgendaServicosLoja: React.FC = () => {
             onAbrirRecibo={(ag) => void handleAbrirReciboPedido(ag)}
             onAbrirEndereco={(ag) => setAgendamentoEnderecoModal(ag)}
             onCancelar={(ag) => setAgendamentoParaCancelar(ag)}
-            onAbrirCliente={() => {
-              setAgendamentoDetalheMobile(null);
-              navigate('/clientes');
-            }}
           />
         );
       })()}

@@ -5682,22 +5682,13 @@ export const ProdutoCadastro: React.FC = () => {
 
                 {requerAgendamento && (
                   <div className="space-y-6 animate-in fade-in duration-200 pt-1">
-                    {/* Antecedência padrão em dias (apenas para serviço individual com agendamento) */}
-                    {!ehCombo && (
+                    {/* Antecedência padrão em dias (apenas para serviço individual com agendamento e data do evento) */}
+                    {!ehCombo && requerDataEvento && (
                       <div className="space-y-2 p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-900/60">
-                        <div className="flex items-center justify-between gap-2">
-                          <label className="text-sm font-bold text-black dark:text-slate-200 flex items-center gap-1.5">
-                            <Calendar className="w-4 h-4 text-emerald-600" />
-                            <span>Antecedência padrão de execução (dias antes do evento)</span>
-                          </label>
-                          <span className="text-xs font-mono font-bold text-emerald-700 dark:text-emerald-400">
-                            {diasAntecedenciaPadrao === 0
-                              ? 'No mesmo dia (0)'
-                              : diasAntecedenciaPadrao === 1
-                                ? '1 dia antes'
-                                : `${diasAntecedenciaPadrao} dias antes`}
-                          </span>
-                        </div>
+                        <label className="text-sm font-bold text-black dark:text-slate-200 flex items-center gap-1.5 leading-snug">
+                          <Calendar className="w-4 h-4 text-emerald-600 shrink-0" />
+                          <span>Antecedência padrão (dias antes do evento)</span>
+                        </label>
                         <p className="text-xs text-slate-700 dark:text-slate-300">
                           Ao incluir este serviço em um Combo/Pacote, o sistema sugerirá automaticamente esta antecedência em relação ao dia principal.
                         </p>

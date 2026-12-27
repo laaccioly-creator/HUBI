@@ -23,7 +23,8 @@ import {
   Receipt,
   Upload,
   BookOpen,
-  Clock
+  Clock,
+  Eye
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
@@ -41,6 +42,7 @@ import { obterInfoVencimentoFiado } from '../utils/statusPedidoUtils';
 import { formatarMoeda, formatarTelefone, normalizarTelefoneComDDI } from '../utils/formatters';
 import { formatarDataLocal, obterDataLocalYYYYMMDD } from '../utils/dateTime';
 import { ModalExtratoCadernetaCliente } from './ModalExtratoCadernetaCliente';
+import { ModalDetalhesClienteDesktop } from './ModalDetalhesClienteDesktop';
 import { ModalImportarClientes } from './ModalImportarClientes';
 import { CadernetaService } from '../services/cadernetaService';
 import {
@@ -68,6 +70,7 @@ export const ClientesFiado: React.FC = () => {
 
   // Modais e Perfil Mobile
   const [clientePerfilMobile, setClientePerfilMobile] = useState<Cliente | null>(null);
+  const [clienteDetalhesDesktop, setClienteDetalhesDesktop] = useState<Cliente | null>(null);
   const [modalNovoCliente, setModalNovoCliente] = useState<boolean>(false);
   const [modalImportarAberto, setModalImportarAberto] = useState<boolean>(false);
   const [clienteEditar, setClienteEditar] = useState<Cliente | null>(null);
@@ -1438,9 +1441,24 @@ export const ClientesFiado: React.FC = () => {
                           </>
                         )}
 
-                        {/* Coluna 5: Ações (Ver Caderneta/Fiado / Ver Endereço / Alterar / Excluir) */}
+                        {/* Coluna 5: Ações (Detalhes / Ver Caderneta/Fiado / Ver Endereço / Alterar) */}
                         <td className="py-3 px-4 text-right">
                           <div className="flex items-center justify-end gap-1.5">
+                            {/* Botão Detalhes do Cliente (Desktop) */}
+                            <button
+                              type="button"
+                              onClick={() => setClienteDetalhesDesktop(cliente)}
+                              className={`p-1.5 rounded-lg transition cursor-pointer ${
+                                isDark
+                                  ? 'text-emerald-400 hover:bg-emerald-500/15'
+                                  : 'text-emerald-700 hover:bg-emerald-100'
+                              }`}
+                              title="Detalhes do Cliente"
+                              aria-label="Detalhes do Cliente"
+                            >
+                              <Eye className="w-4 h-4" />
+                            </button>
+
                             {/* Botão Ver Caderneta se a modalidade for Caderneta */}
                             {cadernetaAtivaLoja && (Boolean(cliente.permite_caderneta) || emDebitoCaderneta) && (
                               <button
@@ -1863,6 +1881,25 @@ export const ClientesFiado: React.FC = () => {
           cliente={clienteExtratoCaderneta}
           onAtualizado={() => {
             carregarClientes();
+          }}
+        />
+      )}
+
+      {/* ========================================================================= */}
+      {/* MODAL DETALHES E HISTÓRICO COMPLETO DO CLIENTE (DESKTOP)                  */}
+      {/* ========================================================================= */}
+      {clienteDetalhesDesktop && (
+        <ModalDetalhesClienteDesktop
+          cliente={clienteDetalhesDesktop}
+          onClose={() => setClienteDetalhesDesktop(null)}
+          onEditarCliente={(cli) => {
+            setClienteDetalhesDesktop(null);
+            setClienteEditar(cli);
+            setModalNovoCliente(true);
+          }}
+          onClienteAtualizado={(cliAtualizado) => {
+            handleClienteCadastrado(cliAtualizado);
+            setClienteDetalhesDesktop(cliAtualizado);
           }}
         />
       )}

@@ -2407,23 +2407,42 @@ export const agendamentoService = {
         string,
         Array<{ nome_produto: string; rotulo_variacao?: string | null; quantidade: number }>
       >();
+      const servicosTotalPorPedido = new Map<string, number>();
+      const produtosTotalPorPedido = new Map<string, number>();
 
       if (pedidoIdsElegiveis.length > 0) {
         const { data: itensData } = await supabase
           .from('itens_pedido')
-          .select('pedido_id, nome_produto, rotulo_variacao, quantidade, tipo_item')
+          .select('pedido_id, nome_produto, rotulo_variacao, quantidade, tipo_item, subtotal, preco_venda_unitario')
           .eq('loja_id', lojaId)
-          .in('pedido_id', pedidoIdsElegiveis)
-          .eq('tipo_item', 'produto');
+          .in('pedido_id', pedidoIdsElegiveis);
 
         (itensData || []).forEach((it) => {
-          const arr = itensPorPedido.get(it.pedido_id) || [];
-          arr.push({
-            nome_produto: it.nome_produto || 'Produto',
-            rotulo_variacao: it.rotulo_variacao || null,
-            quantidade: Number(it.quantidade || 1)
-          });
-          itensPorPedido.set(it.pedido_id, arr);
+          const tipoItem = String(it.tipo_item || '').trim().toLowerCase();
+          const qtd = Number(it.quantidade || 1);
+          const valorItem =
+            it.subtotal !== undefined && it.subtotal !== null
+              ? Number(it.subtotal)
+              : Number(it.preco_venda_unitario || 0) * qtd;
+
+          if (tipoItem === 'servico') {
+            servicosTotalPorPedido.set(
+              it.pedido_id,
+              (servicosTotalPorPedido.get(it.pedido_id) || 0) + valorItem
+            );
+          } else if (tipoItem === 'produto') {
+            produtosTotalPorPedido.set(
+              it.pedido_id,
+              (produtosTotalPorPedido.get(it.pedido_id) || 0) + valorItem
+            );
+            const arr = itensPorPedido.get(it.pedido_id) || [];
+            arr.push({
+              nome_produto: it.nome_produto || 'Produto',
+              rotulo_variacao: it.rotulo_variacao || null,
+              quantidade: qtd
+            });
+            itensPorPedido.set(it.pedido_id, arr);
+          }
         });
       }
 
@@ -2441,7 +2460,17 @@ export const agendamentoService = {
         const itensFisicos = itensPorPedido.get(ag.pedido_id) || [];
         return {
           ...ag,
-          pedido: ped,
+          pedido: ped
+            ? {
+                ...ped,
+                valor_servicos: servicosTotalPorPedido.has(ag.pedido_id)
+                  ? Number((servicosTotalPorPedido.get(ag.pedido_id) || 0).toFixed(2))
+                  : undefined,
+                valor_produtos: produtosTotalPorPedido.has(ag.pedido_id)
+                  ? Number((produtosTotalPorPedido.get(ag.pedido_id) || 0).toFixed(2))
+                  : undefined
+              }
+            : null,
           itens_fisicos_levar: itensFisicos
         };
       });

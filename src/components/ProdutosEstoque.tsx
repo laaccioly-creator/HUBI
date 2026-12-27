@@ -838,6 +838,7 @@ export const ProdutosEstoque: React.FC = () => {
       );
     } catch (err) {
       console.error('Erro ao alterar destaque:', err);
+      mostrarErro('Não foi possível alterar o destaque do produto.');
     }
   };
 
@@ -1040,6 +1041,7 @@ export const ProdutosEstoque: React.FC = () => {
           onRecarregarAnunciosMl={carregarProdutos}
           onAbrirPublicarMassaMl={mlConectado ? handleAbrirPublicarMassaMl : undefined}
           onAbrirPublicarMassaShopee={shopeeConectada ? handleAbrirPublicarMassaShopee : undefined}
+          onToggleDestaque={toggleDestaque}
         />
       </div>
 

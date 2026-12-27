@@ -220,6 +220,8 @@ export interface AgendamentoServico {
     valor_total?: number;
     valor_pago?: number;
     saldo_devedor?: number;
+    valor_servicos?: number;
+    valor_produtos?: number;
     cliente_id?: string | null;
     cliente_nome_avulso?: string | null;
     cliente_telefone_avulso?: string | null;
