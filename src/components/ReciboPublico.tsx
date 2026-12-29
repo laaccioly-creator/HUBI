@@ -735,13 +735,6 @@ export const ReciboPublico: React.FC = () => {
                 )}
               </div>
             )}
-            {infoEntrega && pagInfo.foiPago && (
-              <div className="p-1.5 mt-2 rounded bg-emerald-100/70 border border-emerald-300 text-emerald-900 text-xs font-semibold text-center">
-                {ehRetiradaOuLoja
-                  ? '✓ Pagamento presencial na loja realizado com sucesso.'
-                  : '✓ Pagamento presencial na entrega realizado com sucesso.'}
-              </div>
-            )}
             {pedido.status_pagamento === 'aguardando_pesagem' && (
               <div className="p-2 mt-2 rounded bg-amber-500/10 border border-amber-500/30 text-amber-800 text-[11px] leading-relaxed">
                 ⚠️ AVISO: Valor estimado sujeito a pequena variação após a pesagem real dos produtos na loja. Aguarde a confirmação e a mensagem da loja para efetuar o pagamento.

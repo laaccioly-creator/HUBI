@@ -64,6 +64,7 @@ import { calcularDistanciaEstimadaUrbanaKm } from '../utils/geoUtils';
 import { gerarPayloadPixEmv } from '../utils/pixUtils';
 import { CadernetaService } from '../services/cadernetaService';
 import { ClienteCatalogoService } from '../services/clienteCatalogoService';
+import { logger } from '../services/loggerService';
 import { montarLinkWhatsappComprovantePix } from '../services/comprovantePedidoService';
 import { formatarResumoDescricao } from './DescricaoFormatadaProduto';
 import { ChatRubiCatalogo } from './ChatRubiCatalogo';
@@ -1654,6 +1655,21 @@ export const CatalogoPublico: React.FC = () => {
 
           if (!rpcCliErr && rpcCli?.sucesso && rpcCli?.cliente_id) {
             if (rpcCli.cliente) setClienteSelecionado(rpcCli.cliente);
+          } else if (rpcCli && rpcCli.sucesso === false) {
+            logger.error(
+              'CatalogoPublico',
+              'salvar_cliente_catalogo_rubi',
+              `${rpcCli.detalhe_erro || rpcCli.erro || 'Falha ao salvar cliente'} | constraint=${rpcCli.constraint_nome || 'n/a'} | tem_cliente_id=${Boolean(clienteSelecionado?.id)}`,
+              {
+                loja_id: loja.id,
+                codigo_erro: rpcCli.codigo_erro || 'RPC_SALVAR_CLIENTE_FALSE'
+              }
+            );
+          } else if (rpcCliErr && rpcCliErr.code !== 'PGRST202' && rpcCliErr.code !== '42883') {
+            logger.error('CatalogoPublico', 'salvar_cliente_catalogo_rubi_rpc', rpcCliErr, {
+              loja_id: loja.id,
+              codigo_erro: rpcCliErr.code || null
+            });
           } else if (
             !clienteSelecionado?.id &&
             telFinal &&
@@ -3094,6 +3110,9 @@ export const CatalogoPublico: React.FC = () => {
       let clienteFinalId = clienteSelecionado?.id || null;
       const telefonePedidoDdi = validacaoTelCheckout.telefone13;
 
+      const contextoEtapaPedido =
+        decisaoPagamento || (ehPesagemPrevia ? 'pesagem_previa' : abrirModalPagamento ? 'abrir_modal' : 'padrao');
+
       try {
         const { data: rpcCli, error: rpcCliErr } = await supabase.rpc('salvar_cliente_catalogo', {
           p_loja_id: loja.id,
@@ -3110,7 +3129,21 @@ export const CatalogoPublico: React.FC = () => {
           clienteFinalId = rpcCli.cliente_id;
           if (rpcCli.cliente) setClienteSelecionado(rpcCli.cliente);
         } else if (rpcCli && rpcCli.sucesso === false && rpcCli.erro) {
-          throw Object.assign(new Error(rpcCli.erro), { erroValidacaoCliente: true });
+          const codigoRpcCli = String(rpcCli.codigo_erro || 'RPC_SALVAR_CLIENTE_FALSE');
+          logger.error(
+            'CatalogoPublico',
+            'salvar_cliente_catalogo_checkout',
+            `${rpcCli.detalhe_erro || rpcCli.erro} | constraint=${rpcCli.constraint_nome || 'n/a'} | etapa=${contextoEtapaPedido} | tem_cliente_id=${Boolean(clienteFinalId)} | servico=${temServicoCatalogo}`,
+            {
+              loja_id: loja.id,
+              codigo_erro: codigoRpcCli
+            }
+          );
+          throw Object.assign(new Error(rpcCli.erro), {
+            erroValidacaoCliente: true,
+            codigoErro: codigoRpcCli,
+            jaLogado: true
+          });
         } else if (
           rpcCliErr &&
           (rpcCliErr.code === 'PGRST202' || rpcCliErr.code === '42883')
@@ -3136,6 +3169,10 @@ export const CatalogoPublico: React.FC = () => {
               .single();
 
             if (erroNovoCliente) {
+              logger.error('CatalogoPublico', 'salvar_cliente_fallback_insert', erroNovoCliente, {
+                loja_id: loja.id,
+                codigo_erro: erroNovoCliente.code || null
+              });
               console.warn('Erro ao salvar novo cliente no Supabase:', erroNovoCliente.message);
             } else if (novoCliente) {
               clienteFinalId = novoCliente.id;
@@ -3154,20 +3191,44 @@ export const CatalogoPublico: React.FC = () => {
                 endereco_principal: enderecoEntrega || null
               })
               .eq('id', clienteFinalId)
+              .eq('loja_id', loja.id)
               .select()
               .single();
 
             if (erroAtualizar) {
+              logger.error('CatalogoPublico', 'salvar_cliente_fallback_update', erroAtualizar, {
+                loja_id: loja.id,
+                codigo_erro: erroAtualizar.code || null
+              });
               console.warn('Aviso ao atualizar cliente:', erroAtualizar.message);
             } else if (cliAtualizado) {
               setClienteSelecionado(cliAtualizado);
             }
           }
+        } else if (rpcCliErr) {
+          logger.error(
+            'CatalogoPublico',
+            'salvar_cliente_catalogo_rpc_err',
+            Object.assign(
+              new Error(
+                `${rpcCliErr.message || 'Erro RPC salvar_cliente_catalogo'} | etapa=${contextoEtapaPedido} | tem_cliente_id=${Boolean(clienteFinalId)} | servico=${temServicoCatalogo}`
+              ),
+              { code: rpcCliErr.code || undefined }
+            ),
+            {
+              loja_id: loja.id,
+              codigo_erro: rpcCliErr.code || null
+            }
+          );
         }
       } catch (cliErr: any) {
         if (cliErr?.erroValidacaoCliente) {
           throw cliErr;
         }
+        logger.error('CatalogoPublico', 'salvar_cliente_catalogo_excecao', cliErr, {
+          loja_id: loja.id,
+          codigo_erro: cliErr?.code || cliErr?.codigoErro || null
+        });
         console.warn('Exceção ao persistir cliente no checkout:', cliErr);
       }
 
@@ -3793,6 +3854,22 @@ Fico no aguardo da confirmação! ✨`;
       });
       setFormaPagamentoCatalogoEscolhida('');
     } catch (err: any) {
+      if (!err?.jaLogado) {
+        logger.error(
+          'CatalogoPublico',
+          'confirmar_envio_pedido_catalogo',
+          Object.assign(
+            new Error(
+              `${err?.message || 'Erro ao enviar pedido'} | etapa=${decisaoPagamento || (ehPesagemPrevia ? 'pesagem_previa' : abrirModalPagamento ? 'abrir_modal' : 'padrao')} | servico=${temServicoCatalogo}`
+            ),
+            { stack: err?.stack, code: err?.code || err?.codigoErro || undefined }
+          ),
+          {
+            loja_id: loja.id,
+            codigo_erro: err?.code || err?.codigoErro || null
+          }
+        );
+      }
       console.error('Erro ao enviar pedido:', err);
       const msgErro = err?.message || '';
       let mensagemAmigavel = 'Não foi possível concluir seu pedido no momento. Por favor, tente novamente.';

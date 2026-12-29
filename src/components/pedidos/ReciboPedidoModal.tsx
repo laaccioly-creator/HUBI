@@ -819,13 +819,6 @@ export const ReciboPedidoModal: React.FC<ReciboPedidoModalProps> = ({
                   )}
                 </div>
               )}
-              {infoEntrega && pagInfo.foiPago && (
-                <div className="p-2 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold text-center">
-                  {ehRetiradaOuLoja
-                    ? '✓ Pagamento presencial na loja realizado com sucesso.'
-                    : '✓ Pagamento presencial na entrega realizado com sucesso.'}
-                </div>
-              )}
               {pedido.status_pagamento === 'aguardando_pesagem' && (() => {
                 const rotulosRec = obterRotulosGrandeza(extrairUnidadesAferiveisDeItens(pedido.itens || pedido.itens_pedido || []));
                 return (
