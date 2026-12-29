@@ -28,6 +28,7 @@ export interface ModalDecisaoPagamentoCatalogoProps {
   quantidadeItens: number;
   resumoModalidade: string;
   ehEntregaExclusivaTransportadoraOuCorreios?: boolean;
+  ehEntregaAppTerceiro?: boolean;
   permitirAcertarNaLoja: boolean;
   permitirPagarNaEntrega?: boolean;
   mercadoPagoDisponivel: boolean;
@@ -60,6 +61,7 @@ export const ModalDecisaoPagamentoCatalogo: React.FC<ModalDecisaoPagamentoCatalo
   quantidadeItens,
   resumoModalidade,
   ehEntregaExclusivaTransportadoraOuCorreios = false,
+  ehEntregaAppTerceiro = false,
   permitirAcertarNaLoja,
   permitirPagarNaEntrega = false,
   mercadoPagoDisponivel,
@@ -362,6 +364,8 @@ export const ModalDecisaoPagamentoCatalogo: React.FC<ModalDecisaoPagamentoCatalo
                 <span className="leading-relaxed">
                   {ehEntregaExclusivaTransportadoraOuCorreios
                     ? 'Para envios via Transportadora ou Correios, o pagamento é realizado online antes do despacho.'
+                    : ehEntregaAppTerceiro
+                    ? 'Para entregas via aplicativo (ex.: Uber Direct), o pagamento é realizado online antes do despacho.'
                     : 'Esta loja aceita apenas pagamento online para pedidos com entrega.'}
                 </span>
               </div>

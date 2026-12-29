@@ -1752,6 +1752,7 @@ export const CatalogoPublico: React.FC = () => {
           l.frete_gratis_ativo = Boolean(l.frete_gratis_ativo);
           l.frete_gratis_valor_minimo = Number(l.frete_gratis_valor_minimo || 0);
           l.retirada_loja_ativa = Boolean(l.retirada_loja_ativa);
+          l.aceita_pagamento_na_entrega = l.aceita_pagamento_na_entrega === true;
           setLoja(l as unknown as Loja);
 
           try {
@@ -6254,6 +6255,7 @@ Fico no aguardo da confirmação! ✨`;
         ehEntregaExclusivaTransportadoraOuCorreios={
           decisaoPagamentoContexto.ehEntregaExclusivaTransportadoraOuCorreios
         }
+        ehEntregaAppTerceiro={Boolean(decisaoPagamentoContexto.ehEntregaAppTerceiro)}
         permitirAcertarNaLoja={decisaoPagamentoContexto.permitirAcertarNaLoja}
         permitirPagarNaEntrega={decisaoPagamentoContexto.permitirPagarNaEntrega}
         mercadoPagoDisponivel={mercadoPagoDisponivelCatalogo}

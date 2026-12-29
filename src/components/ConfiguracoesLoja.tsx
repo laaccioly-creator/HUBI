@@ -288,7 +288,7 @@ const gerarSnapshotConfig = (dados: any) => {
     stripeSecretKey: (dados.stripeSecretKey || '').trim(),
     picpayToken: (dados.picpayToken || '').trim(),
     picpaySellerToken: (dados.picpaySellerToken || '').trim(),
-    aceitaPagamentoNaEntrega: dados.aceitaPagamentoNaEntrega !== false,
+    aceitaPagamentoNaEntrega: dados.aceitaPagamentoNaEntrega === true,
     pixAtivo: Boolean(dados.pixAtivo),
     pixChave: (dados.pixChave || '').trim(),
     pixOrientacoes: (dados.pixOrientacoes || '').trim(),
@@ -1168,7 +1168,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
   };
 
   // Meios Manuais / Presenciais
-  const [aceitaPagamentoNaEntrega, setAceitaPagamentoNaEntrega] = useState<boolean>(loja?.aceita_pagamento_na_entrega !== false);
+  const [aceitaPagamentoNaEntrega, setAceitaPagamentoNaEntrega] = useState<boolean>(loja?.aceita_pagamento_na_entrega === true);
   const [pixAtivo, setPixAtivo] = useState<boolean>(true);
   const [pixChave, setPixChave] = useState<string>('');
   const [pixOrientacoes, setPixOrientacoes] = useState<string>('');
@@ -1400,7 +1400,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
       setPicpaySellerToken(picpay.seller_token || '');
 
       // Pagamentos Manuais
-      setAceitaPagamentoNaEntrega(loja.aceita_pagamento_na_entrega !== false);
+      setAceitaPagamentoNaEntrega(loja.aceita_pagamento_na_entrega === true);
       setPixAtivo(pagManuais.pix_ativo ?? true);
       setPixChave(pagManuais.pix_chave || loja.whatsapp || '');
       setPixOrientacoes(pagManuais.pix_orientacoes || '');
@@ -1624,7 +1624,7 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
           stripeSecretKey: stripe.secret_key || '',
           picpayToken: picpay.token || '',
           picpaySellerToken: picpay.seller_token || '',
-          aceitaPagamentoNaEntrega: loja.aceita_pagamento_na_entrega !== false,
+          aceitaPagamentoNaEntrega: loja.aceita_pagamento_na_entrega === true,
           pixAtivo: pagManuais.pix_ativo ?? true,
           pixChave: pagManuais.pix_chave || loja.whatsapp || '',
           pixOrientacoes: pagManuais.pix_orientacoes || '',
@@ -2018,10 +2018,38 @@ export const ConfiguracoesLoja: React.FC<ConfiguracoesLojaProps> = ({ subTelaIni
                 endereco_cidade: enderecoCidade,
                 endereco_estado: enderecoEstado,
                 gemini_api_key: geminiApiKey.trim(),
+                aceita_pagamento_na_entrega: Boolean(aceitaPagamentoNaEntrega),
                 configuracoes_extras: novasExtras
               })
               .eq('id', loja.id);
-            if (erroMinimo) throw erroMinimo;
+            if (erroMinimo) {
+              const { error: erroMinimoSemCol } = await supabase
+                .from('lojas')
+                .update({
+                  nome_fantasia: nomeLoja,
+                  razao_social: razaoSocial,
+                  numero_documento: documento,
+                  tipo_documento: documento.replace(/\D/g, '').length > 11 ? 'CNPJ' : 'CPF',
+                  telefone,
+                  whatsapp,
+                  email,
+                  instagram,
+                  sobre_loja: sobreLoja,
+                  url_logo: urlLogo,
+                  endereco_logradouro: enderecoLogradouro,
+                  endereco_numero: enderecoNumero,
+                  endereco_bairro: enderecoBairro,
+                  endereco_complemento: enderecoComplemento,
+                  endereco_cep: enderecoCep,
+                  endereco_cidade: enderecoCidade,
+                  endereco_estado: enderecoEstado,
+                  gemini_api_key: geminiApiKey.trim(),
+                  configuracoes_extras: novasExtras
+                })
+                .eq('id', loja.id);
+              if (erroMinimoSemCol) throw erroMinimoSemCol;
+              console.warn('[ConfiguracoesLoja] Não foi possível salvar aceita_pagamento_na_entrega:', erroMinimo.message);
+            }
           }
         } else {
           throw error;

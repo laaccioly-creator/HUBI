@@ -12,6 +12,7 @@ export interface ContextoDecisaoPagamentoCatalogo {
 export interface ResultadoDecisaoPagamentoCatalogo {
   ehEntrega: boolean;
   ehEntregaExclusivaTransportadoraOuCorreios: boolean;
+  ehEntregaAppTerceiro?: boolean;
   permitirAcertarNaLoja: boolean;
   permitirPagarNaEntrega: boolean;
   resumoModalidade: string;
@@ -153,9 +154,10 @@ export function avaliarOpcoesDecisaoPagamentoCatalogo(
     return {
       ehEntrega: true,
       ehEntregaExclusivaTransportadoraOuCorreios: false,
+      ehEntregaAppTerceiro: ehAppTerceiro,
       permitirAcertarNaLoja: false,
       permitirPagarNaEntrega: !ehAppTerceiro && aceitaPagamentoNaEntrega === true,
-      resumoModalidade: 'Entrega Local'
+      resumoModalidade: ehAppTerceiro ? 'Entrega via Aplicativo' : 'Entrega Local'
     };
   }
 
