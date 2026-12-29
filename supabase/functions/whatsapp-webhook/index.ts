@@ -4779,6 +4779,16 @@ async function salvarPedidoNoBanco(
         .single();
 
       if (erroUpdPed || !pedAtualizado) {
+        const detalheUpd = `code=${erroUpdPed?.code || "n/a"} msg=${erroUpdPed?.message || "sem retorno"} details=${erroUpdPed?.details || "n/a"} hint=${erroUpdPed?.hint || "n/a"} | etapa=update_pre_venda | sessao=${sessaoId || "n/a"}`;
+        console.error("[WhatsAppWebhook] Erro ao atualizar pré-venda:", sanitizarTextoLogWebhook(detalheUpd, telefoneCliente));
+        await registrarErroSistemaWebhook(supabaseAdmin, {
+          lojaId: loja.id,
+          nivel: "ERROR",
+          contexto: "salvar_pedido_pre_venda_update",
+          codigoErro: erroUpdPed?.code || "PRE_VENDA_UPDATE_ERROR",
+          mensagem: detalheUpd,
+          telefone: telefoneCliente
+        });
         return { success: false, erro: "Erro ao atualizar pré-venda no banco de dados." };
       }
       pedidoAlvo = pedAtualizado;
@@ -4788,11 +4798,11 @@ async function salvarPedidoNoBanco(
         .insert({
           loja_id: loja.id,
           cliente_id: clienteIdentificado?.id || null,
-          cliente_nome_avulso: args.nome_cliente || clienteIdentificado?.nomeCompleto || "Cliente WhatsApp",
-          cliente_telefone_avulso: telefoneCliente,
-          whatsapp_sessao_id: sessaoId,
+          cliente_nome_avulso: String(args.nome_cliente || clienteIdentificado?.nomeCompleto || "Cliente WhatsApp").slice(0, 150),
+          cliente_telefone_avulso: telefoneCliente ? String(telefoneCliente).replace(/[^\d+]/g, "").slice(0, 20) : null,
+          whatsapp_sessao_id: sessaoId || null,
           expira_em: expiraEm5Min,
-          origem: "whatsapp_bot",
+          origem: "catalogo_online",
           tabela_preco_aplicada: "varejo",
           status: "pre_venda",
           status_pagamento: "aguardando_pagamento",
@@ -4810,6 +4820,7 @@ async function salvarPedidoNoBanco(
           observacoes: args.observacoes_gerais ? String(args.observacoes_gerais).slice(0, 400) : null,
           data_venda: agoraIso,
           metadados: {
+            canal_origem: "whatsapp_bot",
             tipo_entrega: tipoEntregaEfetivo,
             entrega_confirmada: entregaConfirmada,
             pagamento_confirmado: pagamentoConfirmado,
@@ -4822,7 +4833,16 @@ async function salvarPedidoNoBanco(
         .single();
 
       if (erroCriarPedido || !novoPedido) {
-        console.error("[WhatsAppWebhook] Erro ao criar pré-venda:", erroCriarPedido?.message);
+        const detalheIns = `code=${erroCriarPedido?.code || "n/a"} msg=${erroCriarPedido?.message || "sem retorno"} details=${erroCriarPedido?.details || "n/a"} hint=${erroCriarPedido?.hint || "n/a"} | etapa=insert_pre_venda | sessao=${sessaoId || "n/a"} | itens=${itensValidados.length}`;
+        console.error("[WhatsAppWebhook] Erro ao criar pré-venda:", sanitizarTextoLogWebhook(detalheIns, telefoneCliente));
+        await registrarErroSistemaWebhook(supabaseAdmin, {
+          lojaId: loja.id,
+          nivel: "ERROR",
+          contexto: "salvar_pedido_pre_venda_insert",
+          codigoErro: erroCriarPedido?.code || "PRE_VENDA_INSERT_ERROR",
+          mensagem: detalheIns,
+          telefone: telefoneCliente
+        });
         return { success: false, erro: "Erro ao registrar a pré-venda no banco de dados." };
       }
       pedidoAlvo = novoPedido;
@@ -4839,7 +4859,16 @@ async function salvarPedidoNoBanco(
       .insert(itensComPedidoId);
 
     if (erroItens) {
-      console.error("[WhatsAppWebhook] Erro ao criar itens da pré-venda:", erroItens.message);
+      const detalheItens = `code=${erroItens.code || "n/a"} msg=${erroItens.message || "sem retorno"} details=${erroItens.details || "n/a"} hint=${erroItens.hint || "n/a"} | etapa=insert_itens_pre_venda | pedido_id=${pedidoAlvo.id} | itens=${itensComPedidoId.length}`;
+      console.error("[WhatsAppWebhook] Erro ao criar itens da pré-venda:", sanitizarTextoLogWebhook(detalheItens, telefoneCliente));
+      await registrarErroSistemaWebhook(supabaseAdmin, {
+        lojaId: loja.id,
+        nivel: "ERROR",
+        contexto: "salvar_pedido_pre_venda_itens",
+        codigoErro: erroItens.code || "PRE_VENDA_ITENS_ERROR",
+        mensagem: detalheItens,
+        telefone: telefoneCliente
+      });
       if (!pedidoExistente) {
         await supabaseAdmin.from("pedidos").delete().eq("id", pedidoAlvo.id);
       }
@@ -4882,7 +4911,16 @@ async function salvarPedidoNoBanco(
         : "Deseja acrescentar mais algum produto ou já posso fechar o seu pedido?"
     };
   } catch (err: any) {
-    console.error("[WhatsAppWebhook] Exceção em salvarPedidoNoBanco:", err?.message || err);
+    const detalheExc = `code=${err?.code || "EXCEPTION"} msg=${err?.message || String(err)} | etapa=excecao_salvar_pedido | sessao=${sessaoId || "n/a"}`;
+    console.error("[WhatsAppWebhook] Exceção em salvarPedidoNoBanco:", sanitizarTextoLogWebhook(detalheExc, telefoneCliente));
+    await registrarErroSistemaWebhook(supabaseAdmin, {
+      lojaId: loja.id,
+      nivel: "ERROR",
+      contexto: "salvar_pedido_pre_venda_excecao",
+      codigoErro: err?.code || "PRE_VENDA_EXCEPTION",
+      mensagem: detalheExc,
+      telefone: telefoneCliente
+    });
     return { success: false, erro: "Erro inesperado ao salvar pré-venda." };
   }
 }
