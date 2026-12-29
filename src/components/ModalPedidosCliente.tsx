@@ -27,6 +27,7 @@ interface ModalPedidosClienteProps {
   onExplorarCatalogo?: () => void;
   onPagarPedido?: (pedido: Pedido) => void;
   onAbrirMinhaAgenda?: () => void;
+  onRastrearPedido?: (pedidoIdOuNumero: string) => void;
 }
 
 const STATUS_ENCERRADOS_PEDIDO = new Set([
@@ -168,7 +169,8 @@ export const ModalPedidosCliente: React.FC<ModalPedidosClienteProps> = ({
   corTema = '#10B981',
   onExplorarCatalogo,
   onPagarPedido,
-  onAbrirMinhaAgenda
+  onAbrirMinhaAgenda,
+  onRastrearPedido
 }) => {
   const [pedidos, setPedidos] = useState<Pedido[]>([]);
   const [pedidoIdsComAgendamento, setPedidoIdsComAgendamento] = useState<Set<string>>(new Set());
@@ -661,15 +663,29 @@ export const ModalPedidosCliente: React.FC<ModalPedidosClienteProps> = ({
                       </button>
                     )}
 
-                    <a
-                      href={`/order-tracking/${ped.id || ped.numero_pedido}`}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 font-medium text-[11px] border border-slate-300 dark:border-slate-600 transition cursor-pointer shadow-xs whitespace-nowrap"
-                    >
-                      <span>Rastrear</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
+                    {onRastrearPedido ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          onClose();
+                          onRastrearPedido(String(ped.id || ped.numero_pedido));
+                        }}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 font-medium text-[11px] border border-slate-300 dark:border-slate-600 transition cursor-pointer shadow-xs whitespace-nowrap"
+                      >
+                        <span>Rastrear</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </button>
+                    ) : (
+                      <a
+                        href={`/order-tracking/${ped.id || ped.numero_pedido}`}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-white dark:bg-slate-800 hover:bg-slate-100 dark:hover:bg-slate-700 text-emerald-600 dark:text-emerald-400 hover:text-emerald-700 dark:hover:text-emerald-300 font-medium text-[11px] border border-slate-300 dark:border-slate-600 transition cursor-pointer shadow-xs whitespace-nowrap"
+                      >
+                        <span>Rastrear</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    )}
                   </div>
                 </div>
               </div>

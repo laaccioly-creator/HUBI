@@ -75,7 +75,7 @@ export const ModalEscolhaPagamento: React.FC<ModalEscolhaPagamentoProps> = ({
       return { permitido: true, motivo: '' };
     }
 
-    if (loja?.aceita_pagamento_na_entrega === false) {
+    if (loja?.aceita_pagamento_na_entrega !== true) {
       return {
         permitido: false,
         motivo: 'Esta loja não aceita pagamento presencial na entrega.'

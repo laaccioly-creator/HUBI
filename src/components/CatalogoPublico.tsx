@@ -46,11 +46,13 @@ import { ModalEnderecoClienteCatalogo, DadosEnderecoCliente } from './ModalEnder
 import { ModalDetalhesProdutoCatalogo } from './ModalDetalhesProdutoCatalogo';
 import { ModalOnboardingCliente } from './ModalOnboardingCliente';
 import { ModalPedidosCliente } from './ModalPedidosCliente';
+import { PedidoAndamentoPublico } from './PedidoAndamentoPublico';
+import { overlayStackService } from '../services/overlayStackService';
 import { ModalFavoritosCliente } from './ModalFavoritosCliente';
 import { ModalNotificacoesCliente } from './ModalNotificacoesCliente';
 import { ModalCadernetaClienteCatalogo } from './ModalCadernetaClienteCatalogo';
 import { ModalPagamentoFechamentoCatalogo } from './catalogo/ModalPagamentoFechamentoCatalogo';
-import { ModalDecisaoPagamentoCatalogo } from './catalogo/ModalDecisaoPagamentoCatalogo';
+import { ModalDecisaoPagamentoCatalogo, DadosPagamentoEntregaCatalogo } from './catalogo/ModalDecisaoPagamentoCatalogo';
 import { avaliarOpcoesDecisaoPagamentoCatalogo } from './catalogo/regrasDecisaoPagamentoCatalogo';
 import { ModalMeusDadosCliente } from './catalogo/ModalMeusDadosCliente';
 import { ModalAgendarServicoCatalogo } from './catalogo/ModalAgendarServicoCatalogo';
@@ -409,6 +411,7 @@ export const CatalogoPublico: React.FC = () => {
   // Modo de exibição
   const [modoExibicaoPublico, setModoExibicaoPublico] = useState<ModoExibicaoCatalogo>('grade');
   const [pedidoConcluidoModal, setPedidoConcluidoModal] = useState<PedidoConcluidoInfo | null>(null);
+  const [pedidoAndamentoModalId, setPedidoAndamentoModalId] = useState<string | null>(null);
   const [pixCopiado, setPixCopiado] = useState<boolean>(false);
 
   // Tratamento do Retorno Mercado Pago & Polling do Pix
@@ -855,7 +858,7 @@ export const CatalogoPublico: React.FC = () => {
   const [pedidoParaPagamento, setPedidoParaPagamento] = useState<any | null>(null);
   const [pedidoIdPendentePagar, setPedidoIdPendentePagar] = useState<string | null>(null);
   const [modalDecisaoPagamentoAberto, setModalDecisaoPagamentoAberto] = useState<boolean>(false);
-  const [acaoDecisaoPagamentoCarregando, setAcaoDecisaoPagamentoCarregando] = useState<'pagar_agora' | 'acertar_na_loja' | null>(null);
+  const [acaoDecisaoPagamentoCarregando, setAcaoDecisaoPagamentoCarregando] = useState<'pagar_agora' | 'acertar_na_loja' | 'pagar_na_entrega' | null>(null);
   const [erroDecisaoPagamento, setErroDecisaoPagamento] = useState<string | null>(null);
   const [formaPagamentoCatalogoEscolhida, setFormaPagamentoCatalogoEscolhida] = useState<string>('');
   const [pixCopiadoCheckout, setPixCopiadoCheckout] = useState<boolean>(false);
@@ -947,18 +950,36 @@ export const CatalogoPublico: React.FC = () => {
     };
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === 'Escape') {
+        if (overlayStackService.handleEscape()) {
+          return;
+        }
         setMenuUsuarioAberto(false);
         setDrawerMenuMobileAberto(false);
         setModalDadosLojaAberto(false);
       }
     };
+    const handlePopstateOverlay = () => {
+      overlayStackService.handlePopstate();
+    };
     document.addEventListener('mousedown', handleClickOutside);
     document.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('popstate', handlePopstateOverlay);
     return () => {
       document.removeEventListener('mousedown', handleClickOutside);
       document.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('popstate', handlePopstateOverlay);
     };
   }, [menuUsuarioAberto, drawerMenuMobileAberto, modalDadosLojaAberto]);
+
+  // Bloqueia o scroll do fundo quando o acompanhamento de pedido abre em overlay
+  useEffect(() => {
+    if (!pedidoAndamentoModalId) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [pedidoAndamentoModalId]);
 
   // Listener para sincronização e fechamento do modal de pedidos quando navegado a partir do tracking
   useEffect(() => {
@@ -2342,10 +2363,18 @@ export const CatalogoPublico: React.FC = () => {
         temProdutoFisico: temProdutoFisicoCatalogo,
         temServico: temServicoCatalogo,
         isEntregaIntegradaNaVisita,
+        aceitaPagamentoNaEntrega: loja?.aceita_pagamento_na_entrega === true,
         pedidoEntrega,
         formaEntregaEscolhida
       }),
-    [temProdutoFisicoCatalogo, temServicoCatalogo, isEntregaIntegradaNaVisita, pedidoEntrega, formaEntregaEscolhida]
+    [
+      temProdutoFisicoCatalogo,
+      temServicoCatalogo,
+      isEntregaIntegradaNaVisita,
+      loja?.aceita_pagamento_na_entrega,
+      pedidoEntrega,
+      formaEntregaEscolhida
+    ]
   );
 
   const mercadoPagoDisponivelCatalogo = Boolean(
@@ -2925,13 +2954,15 @@ export const CatalogoPublico: React.FC = () => {
   const confirmarEnvioPedidoCatalogo = async (options?: {
     ehPesagemPrevia?: boolean;
     abrirModalPagamento?: boolean;
-    decisaoPagamento?: 'pagar_agora' | 'acertar_na_loja';
+    decisaoPagamento?: 'pagar_agora' | 'acertar_na_loja' | 'pagar_na_entrega';
+    pagamentoEntrega?: DadosPagamentoEntregaCatalogo;
   }) => {
     if (!loja?.id || carrinho.length === 0) return;
 
     const ehPesagemPrevia = Boolean(options?.ehPesagemPrevia || exigePesagemPrevia);
     const abrirModalPagamento = Boolean(options?.abrirModalPagamento);
     const decisaoPagamento = options?.decisaoPagamento;
+    const pagamentoEntrega = options?.pagamentoEntrega;
 
     const telFallbackCliente =
       clienteSelecionado?.whatsapp || clienteSelecionado?.telefone || clienteSelecionado?.telefone2 || '';
@@ -2951,6 +2982,19 @@ export const CatalogoPublico: React.FC = () => {
         'O pagamento online (Mercado Pago) não está configurado para esta loja no momento.'
       );
       return;
+    }
+
+    if (decisaoPagamento === 'pagar_na_entrega') {
+      if (!decisaoPagamentoContexto.permitirPagarNaEntrega || loja?.aceita_pagamento_na_entrega !== true) {
+        setErroDecisaoPagamento(
+          'Esta loja não aceita pagamento presencial na entrega. Selecione "Pagar agora".'
+        );
+        return;
+      }
+      if (!pagamentoEntrega?.formaPagamento) {
+        setErroDecisaoPagamento('Selecione a forma de pagamento que você usará na entrega.');
+        return;
+      }
     }
 
     let opcaoEscolhidaObj = null;
@@ -3246,6 +3290,8 @@ export const CatalogoPublico: React.FC = () => {
         ? 'aguardando_pesagem'
         : decisaoPagamento === 'pagar_agora'
         ? 'mercado_pago'
+        : decisaoPagamento === 'pagar_na_entrega' && pagamentoEntrega
+        ? pagamentoEntrega.formaPagamento
         : decisaoPagamento === 'acertar_na_loja'
         ? 'acertar_na_loja'
         : abrirModalPagamento
@@ -3253,6 +3299,32 @@ export const CatalogoPublico: React.FC = () => {
         : formaPagamentoCatalogoEscolhida;
       const ehFiado = formaPagamentoEfetiva === 'fiado';
       const ehCaderneta = formaPagamentoEfetiva === 'caderneta';
+      const trocoParaEntrega =
+        decisaoPagamento === 'pagar_na_entrega' &&
+        pagamentoEntrega?.formaPagamento === 'dinheiro' &&
+        pagamentoEntrega.precisaTroco &&
+        pagamentoEntrega.trocoPara &&
+        pagamentoEntrega.trocoPara > 0
+          ? Number(pagamentoEntrega.trocoPara.toFixed(2))
+          : null;
+      const rotuloPagamentoEntrega =
+        pagamentoEntrega?.formaPagamento === 'cartao_credito'
+          ? 'Cartão de Crédito'
+          : pagamentoEntrega?.formaPagamento === 'cartao_debito'
+          ? 'Cartão de Débito'
+          : 'Dinheiro';
+      const observacaoBase = observacoes?.trim() || '';
+      const observacoesComTroco =
+        decisaoPagamento === 'pagar_na_entrega'
+          ? [
+              observacaoBase,
+              trocoParaEntrega !== null
+                ? `Pagamento na entrega: Dinheiro (Troco para R$ ${trocoParaEntrega.toFixed(2).replace('.', ',')})`
+                : `Pagamento na entrega: ${rotuloPagamentoEntrega}`
+            ]
+              .filter(Boolean)
+              .join(' | ')
+          : observacaoBase;
 
       const ehSomenteServicoCheckout = temServicoCatalogo && !temProdutoFisicoCatalogo;
       const enderecoEntregaCheckout = ehSomenteServicoCheckout
@@ -3285,12 +3357,12 @@ export const CatalogoPublico: React.FC = () => {
         valor_desconto: Number(descontoCupom || 0),
         valor_total: total,
         saldo_devedor: total,
-        troco_para: null,
+        troco_para: trocoParaEntrega,
         cupom_id: (cupomAplicado?.id && isUuidValido(cupomAplicado.id)) ? cupomAplicado.id : null,
         cupom_codigo: cupomAplicado?.codigo || null,
         valor_desconto_cupom: Number(descontoCupom || 0),
         endereco_entrega: enderecoEntregaCheckout,
-        observacoes: observacoes?.trim() || null,
+        observacoes: observacoesComTroco || null,
         forma_entrega_id: ehSomenteServicoCheckout ? null : formaEntregaIdSanitizada,
         nome_transportadora: ehSomenteServicoCheckout
           ? null
@@ -3658,11 +3730,22 @@ export const CatalogoPublico: React.FC = () => {
             forma_tipo: formaPagamentoEfetiva,
             forma_nome:
               formaCorrespondente?.nome ||
-              (formaPagamentoEfetiva === 'mercado_pago' ? 'Mercado Pago' : formaPagamentoEfetiva),
+              (formaPagamentoEfetiva === 'mercado_pago'
+                ? 'Mercado Pago'
+                : decisaoPagamento === 'pagar_na_entrega'
+                ? rotuloPagamentoEntrega
+                : formaPagamentoEfetiva),
             valor: total,
-            valor_entregue: null,
+            valor_entregue: trocoParaEntrega,
             parcelas: 1
           }]);
+          if (trocoParaEntrega !== null) {
+            await supabase
+              .from('pedidos')
+              .update({ troco_para: trocoParaEntrega })
+              .eq('id', pedidoCriado.id)
+              .eq('loja_id', loja.id);
+          }
         } catch (errPagCat) {
           console.warn('Aviso ao vincular forma de pagamento prevista do catálogo:', errPagCat);
         }
@@ -3747,6 +3830,8 @@ export const CatalogoPublico: React.FC = () => {
         ? `${rotulosAfericaoCarrinho.emojiWhatsapp} ${rotuloStatusAfericaoCarrinho} (estimativa)`
         : decisaoPagamento === 'pagar_agora'
         ? 'Pagamento Online (Mercado Pago)'
+        : decisaoPagamento === 'pagar_na_entrega'
+        ? `Pagar na entrega (${rotuloPagamentoEntrega}${trocoParaEntrega !== null ? ` — troco para R$ ${trocoParaEntrega.toFixed(2).replace('.', ',')}` : ''})`
         : decisaoPagamento === 'acertar_na_loja'
         ? 'Acertar na loja'
         : (opcaoEscolhidaObj?.nome || (
@@ -3827,6 +3912,8 @@ Fico no aguardo da confirmação! ✨`;
 
       const tituloModalPosPedido = possuiEscalonamentoGerencia
         ? `Solicitação #${pedidoCriado.numero_pedido} Recebida!`
+        : decisaoPagamento === 'pagar_na_entrega'
+        ? `Pedido #${pedidoCriado.numero_pedido} Registrado!`
         : decisaoPagamento === 'acertar_na_loja'
         ? `Pedido #${pedidoCriado.numero_pedido} Registrado!`
         : decisaoPagamento === 'pagar_agora'
@@ -3835,6 +3922,8 @@ Fico no aguardo da confirmação! ✨`;
 
       const mensagemModalPosPedido = possuiEscalonamentoGerencia
         ? 'Recebemos sua solicitação para a data desejada! Nossa gerência já foi acionada para organizar a equipe e confirmar seu horário pelo WhatsApp. O pagamento ficará retido e só será liberado após a confirmação.'
+        : decisaoPagamento === 'pagar_na_entrega'
+        ? `Seu pedido foi registrado com sucesso! O pagamento será feito na entrega via ${rotuloPagamentoEntrega}${trocoParaEntrega !== null ? ` (troco para R$ ${trocoParaEntrega.toFixed(2).replace('.', ',')})` : ''}.`
         : decisaoPagamento === 'acertar_na_loja'
         ? 'Seu pedido foi registrado com sucesso e aguarda pagamento diretamente na loja.'
         : decisaoPagamento === 'pagar_agora'
@@ -4088,13 +4177,11 @@ Fico no aguardo da confirmação! ✨`;
     Number(clienteSelecionado?.saldo_devedor_caderneta || 0),
     Number(clienteSelecionado?.saldo_devedor_fiado || 0)
   );
+  const cadernetaAtiva = loja?.caderneta_ativa === true;
   const exibirCadernetaCliente = Boolean(
+    cadernetaAtiva &&
     clienteSelecionado &&
-    (
-      saldoContaClienteExibicao > 0 ||
-      (loja?.caderneta_ativa && clienteSelecionado.permite_caderneta) ||
-      (!loja?.caderneta_ativa && clienteSelecionado.permite_fiado)
-    )
+    (saldoContaClienteExibicao > 0 || clienteSelecionado.permite_caderneta)
   );
 
   const voltarInicioCatalogo = () => {
@@ -4160,17 +4247,19 @@ Fico no aguardo da confirmação! ✨`;
           <User className="w-3.5 h-3.5 text-emerald-500" />
           <span>Meus Dados</span>
         </button>
-        <button
-          type="button"
-          onClick={() => {
-            setMenuUsuarioAberto(false);
-            setModalCadernetaAberto(true);
-          }}
-          className="w-full px-3.5 py-2 text-left text-xs text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer font-semibold"
-        >
-          <FileText className="w-3.5 h-3.5 text-amber-500" />
-          <span>Minha Conta</span>
-        </button>
+        {cadernetaAtiva && (
+          <button
+            type="button"
+            onClick={() => {
+              setMenuUsuarioAberto(false);
+              setModalCadernetaAberto(true);
+            }}
+            className="w-full px-3.5 py-2 text-left text-xs text-slate-700 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800 flex items-center gap-2 cursor-pointer font-semibold"
+          >
+            <FileText className="w-3.5 h-3.5 text-amber-500" />
+            <span>Minha Conta</span>
+          </button>
+        )}
         <button
           type="button"
           onClick={() => {
@@ -6162,7 +6251,11 @@ Fico no aguardo da confirmação! ✨`;
         valorTotal={total}
         quantidadeItens={totalItens}
         resumoModalidade={decisaoPagamentoContexto.resumoModalidade}
+        ehEntregaExclusivaTransportadoraOuCorreios={
+          decisaoPagamentoContexto.ehEntregaExclusivaTransportadoraOuCorreios
+        }
         permitirAcertarNaLoja={decisaoPagamentoContexto.permitirAcertarNaLoja}
+        permitirPagarNaEntrega={decisaoPagamentoContexto.permitirPagarNaEntrega}
         mercadoPagoDisponivel={mercadoPagoDisponivelCatalogo}
         carregandoAcao={acaoDecisaoPagamentoCarregando}
         erroMensagem={erroDecisaoPagamento}
@@ -6171,6 +6264,12 @@ Fico no aguardo da confirmação! ✨`;
         }}
         onAcertarNaLoja={() => {
           void confirmarEnvioPedidoCatalogo({ decisaoPagamento: 'acertar_na_loja' });
+        }}
+        onPagarNaEntrega={(dados) => {
+          void confirmarEnvioPedidoCatalogo({
+            decisaoPagamento: 'pagar_na_entrega',
+            pagamentoEntrega: dados
+          });
         }}
         onCancelar={() => {
           if (acaoDecisaoPagamentoCarregando !== null) return;
@@ -6301,14 +6400,19 @@ Fico no aguardo da confirmação! ✨`;
                 <p className="text-xs text-slate-300">
                   Identificamos o seu pagamento com sucesso! O pedido está como <strong>PAGO</strong> e já foi enviado para a produção.
                 </p>
-                <Link
-                  to={`/order-tracking/${pedidoConcluidoModal.numeroPedido}`}
-                  className="inline-flex items-center gap-1.5 text-xs text-emerald-400 underline hover:text-emerald-300 font-semibold pt-1"
-                  target="_blank"
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idAlvo = String(pedidoConcluidoModal.numeroPedido);
+                    setPedidoConcluidoModal(null);
+                    setPixAprovadoEmTempoReal(false);
+                    setPedidoAndamentoModalId(idAlvo);
+                  }}
+                  className="inline-flex items-center gap-1.5 text-xs text-emerald-400 underline hover:text-emerald-300 font-semibold pt-1 cursor-pointer"
                 >
                   <ShoppingBag className="w-3.5 h-3.5" />
                   <span>Acompanhar status do pedido</span>
-                </Link>
+                </button>
               </div>
             )}
 
@@ -6353,13 +6457,19 @@ Fico no aguardo da confirmação! ✨`;
             )}
 
             <div className="space-y-2 pt-2">
-              <Link
-                to={`/order-tracking/${pedidoConcluidoModal.numeroPedido}`}
+              <button
+                type="button"
+                onClick={() => {
+                  const idAlvo = String(pedidoConcluidoModal.numeroPedido);
+                  setPedidoConcluidoModal(null);
+                  setPixAprovadoEmTempoReal(false);
+                  setPedidoAndamentoModalId(idAlvo);
+                }}
                 className="hubi-btn-neutral w-full py-3 px-4 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs sm:text-sm flex items-center justify-center gap-2 transition cursor-pointer shadow-lg shadow-emerald-600/25 active:scale-98"
               >
                 <ShoppingBag className="w-4 h-4" />
                 <span>Acompanhar Pedido #{pedidoConcluidoModal.numeroPedido}</span>
-              </Link>
+              </button>
 
               <button
                 type="button"
@@ -6428,14 +6538,18 @@ Fico no aguardo da confirmação! ✨`;
 
             <div className="space-y-2 pt-2">
               {modalRetornoMP.sucesso && (
-                <Link
-                  to={`/order-tracking/${modalRetornoMP.pedidoNumero}`}
+                <button
+                  type="button"
+                  onClick={() => {
+                    const idAlvo = String(modalRetornoMP.pedidoNumero);
+                    setModalRetornoMP(null);
+                    setPedidoAndamentoModalId(idAlvo);
+                  }}
                   className="hubi-btn-neutral w-full py-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-lg shadow-emerald-600/25 transition cursor-pointer"
-                  target="_blank"
                 >
                   <ShoppingBag className="w-4 h-4" />
                   <span>Acompanhar Pedido Online</span>
-                </Link>
+                </button>
               )}
 
               <button
@@ -6557,7 +6671,26 @@ Fico no aguardo da confirmação! ✨`;
           setModalPedidosAberto(false);
           abrirAgendaCliente();
         }}
+        onRastrearPedido={(idOuNumero) => {
+          setPedidoAndamentoModalId(idOuNumero);
+        }}
       />
+
+      {/* OVERLAY DE ANDAMENTO DO PEDIDO DENTRO DO CATÁLOGO */}
+      {pedidoAndamentoModalId && (
+        <div
+          className="fixed inset-0 z-[80] overflow-y-auto overscroll-contain bg-slate-950/60 backdrop-blur-xs animate-in fade-in"
+          role="dialog"
+          aria-modal="true"
+          aria-label={`Andamento do pedido ${pedidoAndamentoModalId}`}
+        >
+          <PedidoAndamentoPublico
+            pedidoId={pedidoAndamentoModalId}
+            isModal
+            onClose={() => setPedidoAndamentoModalId(null)}
+          />
+        </div>
+      )}
 
       {/* MODAL MINHA AGENDA DO CLIENTE */}
       {loja && loja.trabalha_com_agenda && (
@@ -6613,7 +6746,7 @@ Fico no aguardo da confirmação! ✨`;
       />
 
       {/* MODAL DA CADERNETA / MINHA CONTA DO CLIENTE NO CATÁLOGO */}
-      {modalCadernetaAberto && (
+      {modalCadernetaAberto && cadernetaAtiva && (
         <ModalCadernetaClienteCatalogo
           isOpen={modalCadernetaAberto}
           onClose={() => setModalCadernetaAberto(false)}
@@ -7006,27 +7139,29 @@ Fico no aguardo da confirmação! ✨`;
                 )}
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  setDrawerMenuMobileAberto(false);
-                  if (!clienteSelecionado?.id) {
-                    setModalOnboardingMotivo('geral');
-                    setModalOnboardingAberto(true);
-                  } else {
-                    setModalCadernetaAberto(true);
-                  }
-                }}
-                className="w-full px-3.5 py-3 rounded-2xl flex items-center gap-3 text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-900 transition cursor-pointer text-left"
-              >
-                <FileText className="w-4 h-4 text-emerald-500 shrink-0" />
-                <span className="flex-1">Minha Caderneta</span>
-                {saldoContaClienteExibicao > 0 && (
-                  <span className="text-[11px] font-extrabold text-emerald-600 dark:text-emerald-400">
-                    {formatarMoeda(saldoContaClienteExibicao)}
-                  </span>
-                )}
-              </button>
+              {cadernetaAtiva && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDrawerMenuMobileAberto(false);
+                    if (!clienteSelecionado?.id) {
+                      setModalOnboardingMotivo('geral');
+                      setModalOnboardingAberto(true);
+                    } else {
+                      setModalCadernetaAberto(true);
+                    }
+                  }}
+                  className="w-full px-3.5 py-3 rounded-2xl flex items-center gap-3 text-xs font-bold text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-900 transition cursor-pointer text-left"
+                >
+                  <FileText className="w-4 h-4 text-emerald-500 shrink-0" />
+                  <span className="flex-1">Minha Caderneta</span>
+                  {saldoContaClienteExibicao > 0 && (
+                    <span className="text-[11px] font-extrabold text-emerald-600 dark:text-emerald-400">
+                      {formatarMoeda(saldoContaClienteExibicao)}
+                    </span>
+                  )}
+                </button>
+              )}
 
               <button
                 type="button"

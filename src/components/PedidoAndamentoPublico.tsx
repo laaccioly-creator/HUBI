@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useRef } from 'react';
-import { useParams, Link } from 'react-router-dom';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
+import { useParams } from 'react-router-dom';
 import {
+  ArrowLeft,
   Package,
   MapPin,
   Phone,
@@ -56,6 +57,7 @@ import {
   isEmailSinteticoHubi
 } from '../utils/reciboServicoHelper';
 import { useTheme } from '../contexts/ThemeContext';
+import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
 import {
   consolidarHistoricoPedidos,
   formatarDataHoraHistorico
@@ -70,8 +72,20 @@ import {
   pedidoEhPixCatalogo
 } from '../services/comprovantePedidoService';
 
-export const PedidoAndamentoPublico: React.FC = () => {
-  const { id } = useParams<{ id: string }>();
+export interface PedidoAndamentoPublicoProps {
+  pedidoId?: string;
+  onClose?: () => void;
+  isModal?: boolean;
+}
+
+export const PedidoAndamentoPublico: React.FC<PedidoAndamentoPublicoProps> = ({
+  pedidoId: pedidoIdProp,
+  onClose,
+  isModal = false
+}) => {
+  const { id: routeId } = useParams<{ id: string }>();
+  const id = pedidoIdProp || routeId;
+  const ehModal = Boolean(isModal || onClose);
   const { isDark } = useTheme();
   const [pedido, setPedido] = useState<Pedido | null>(null);
   const [loja, setLoja] = useState<Loja | null>(null);
@@ -91,6 +105,32 @@ export const PedidoAndamentoPublico: React.FC = () => {
   const [erroComprovante, setErroComprovante] = useState<string | null>(null);
   const [refreshTrigger, setRefreshTrigger] = useState<number>(0);
   const reciboRef = useRef<HTMLDivElement>(null);
+
+  const fecharModalComprovante = useCallback(() => {
+    setModalComprovanteAberto(false);
+    setArquivoComprovante(null);
+    setComprovanteEnviadoSucesso(false);
+    setLinkWhatsappComprovante(null);
+    setErroComprovante(null);
+  }, []);
+
+  const fecharAndamentoModal = useCallback(() => {
+    onClose?.();
+  }, [onClose]);
+
+  useRegisterOverlay(
+    Boolean(ehModal && onClose),
+    fecharAndamentoModal,
+    `pedido-andamento-modal-${id || 'ativo'}`,
+    'modal'
+  );
+
+  useRegisterOverlay(
+    modalComprovanteAberto,
+    fecharModalComprovante,
+    `pedido-andamento-comprovante-${id || 'ativo'}`,
+    'modal'
+  );
 
   useEffect(() => {
     if (!arquivoComprovante || !arquivoComprovante.type.startsWith('image/')) {
@@ -256,7 +296,18 @@ export const PedidoAndamentoPublico: React.FC = () => {
 
   if (carregando) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-slate-300 p-4">
+      <div className={`relative ${ehModal ? 'min-h-full' : 'min-h-screen'} bg-slate-950 flex flex-col items-center justify-center text-slate-300 p-4`}>
+        {ehModal && onClose && (
+          <button
+            type="button"
+            onClick={fecharAndamentoModal}
+            className="hubi-btn-close-x absolute top-4 right-4 p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer"
+            title="Fechar andamento do pedido"
+            aria-label="Fechar andamento do pedido"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        )}
         <div className="w-10 h-10 border-4 border-emerald-500 border-t-transparent rounded-full animate-spin mb-4" />
         <p className="text-sm font-medium">Carregando andamento do seu pedido...</p>
       </div>
@@ -265,12 +316,39 @@ export const PedidoAndamentoPublico: React.FC = () => {
 
   if (!pedido) {
     return (
-      <div className="min-h-screen bg-slate-950 flex flex-col items-center justify-center text-slate-300 p-4 text-center">
-        <AlertCircle className="w-12 h-12 text-amber-500 mb-3" />
-        <h2 className="text-lg font-bold text-slate-100">Pedido não encontrado</h2>
-        <p className="text-xs text-slate-400 mt-1 max-w-sm">
-          Verifique o link informado ou entre em contato com a loja para mais informações.
-        </p>
+      <div className={`relative ${ehModal ? 'min-h-full' : 'min-h-screen'} bg-slate-950 flex flex-col items-center justify-center text-slate-300 p-4 text-center space-y-4`}>
+        {ehModal && onClose && (
+          <button
+            type="button"
+            onClick={fecharAndamentoModal}
+            className="hubi-btn-close-x absolute top-4 right-4 p-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 transition cursor-pointer"
+            title="Fechar andamento do pedido"
+            aria-label="Fechar andamento do pedido"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        )}
+        <AlertCircle className="w-12 h-12 text-amber-500" />
+        <div>
+          <h2 className="text-lg font-bold text-slate-100">Pedido não encontrado</h2>
+          <p className="text-xs text-slate-400 mt-1 max-w-sm">
+            Verifique o link informado ou entre em contato com a loja para mais informações.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => {
+            if (ehModal && onClose) {
+              fecharAndamentoModal();
+            } else {
+              window.location.href = '/catalog?fechar_pedidos=true';
+            }
+          }}
+          className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold transition cursor-pointer"
+        >
+          <ArrowLeft className="w-4 h-4" />
+          <span>{ehModal ? 'Fechar' : 'Voltar ao catálogo'}</span>
+        </button>
       </div>
     );
   }
@@ -470,6 +548,10 @@ export const PedidoAndamentoPublico: React.FC = () => {
 
   const handleIniciarNovaCompra = (e?: React.MouseEvent) => {
     if (e) e.preventDefault();
+    if (ehModal && onClose) {
+      fecharAndamentoModal();
+      return;
+    }
     try {
       localStorage.setItem('hubi_fechar_pedidos_catalogo', Date.now().toString());
     } catch {
@@ -608,30 +690,86 @@ export const PedidoAndamentoPublico: React.FC = () => {
   }
 
   return (
-    <div className={`min-h-screen pb-16 font-sans transition-colors duration-200 ${
+    <div className={`${ehModal ? 'min-h-full' : 'min-h-screen'} pb-16 font-sans transition-colors duration-200 ${
       isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-100 text-slate-900'
     }`}>
-      {/* TOPO COM LOGO DA LOJA */}
-      <div className={`border-b py-4 px-4 flex justify-center sticky top-0 z-20 backdrop-blur-md ${
-        isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white/95 border-slate-200'
-      }`}>
-        {logoUrl ? (
-          <img src={logoUrl} alt={loja?.nome_fantasia} className="h-10 max-w-[180px] object-contain" />
-        ) : (
-          <div className="flex items-center gap-2 font-black text-base text-emerald-500">
-            <Store className="w-5 h-5" />
-            <span className={isDark ? 'text-white' : 'text-slate-900'}>{loja?.nome_fantasia || 'Rubi'}</span>
+      {/* TOPO / CABEÇALHO */}
+      {ehModal && onClose ? (
+        <div className={`border-b py-3.5 px-4 sticky top-0 z-30 backdrop-blur-md ${
+          isDark ? 'bg-slate-900/95 border-slate-800' : 'bg-white/95 border-slate-200'
+        }`}>
+          <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              {logoUrl ? (
+                <img src={logoUrl} alt={loja?.nome_fantasia} className="h-8 max-w-[110px] object-contain shrink-0" />
+              ) : (
+                <Package className="w-5 h-5 text-emerald-600 shrink-0" />
+              )}
+              <span className={`font-bold text-sm sm:text-base truncate ${isDark ? 'text-slate-100' : 'text-black'}`}>
+                Andamento do pedido #{pedido.numero_pedido || pedido.id.slice(0, 5)}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={fecharAndamentoModal}
+              className={`hubi-btn-close-x p-2 rounded-xl border transition cursor-pointer shrink-0 ${
+                isDark
+                  ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200 hover:text-white'
+                  : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-700 hover:text-black'
+              }`}
+              title="Fechar andamento do pedido"
+              aria-label="Fechar andamento do pedido"
+            >
+              <X className="w-5 h-5" />
+            </button>
           </div>
-        )}
-      </div>
+        </div>
+      ) : (
+        <div className={`border-b py-4 px-4 sticky top-0 z-20 backdrop-blur-md ${
+          isDark ? 'bg-slate-900/90 border-slate-800' : 'bg-white/95 border-slate-200'
+        }`}>
+          <div className="max-w-5xl mx-auto flex items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={handleIniciarNovaCompra}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border text-xs font-bold transition cursor-pointer shrink-0 ${
+                isDark
+                  ? 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-slate-200'
+                  : 'bg-slate-100 hover:bg-slate-200 border-slate-200 text-slate-800'
+              }`}
+              title="Voltar ao catálogo"
+              aria-label="Voltar ao catálogo"
+            >
+              <ArrowLeft className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">Voltar ao catálogo</span>
+              <span className="sm:hidden">Voltar</span>
+            </button>
+
+            <div className="flex items-center justify-center min-w-0">
+              {logoUrl ? (
+                <img src={logoUrl} alt={loja?.nome_fantasia} className="h-9 max-w-[160px] object-contain" />
+              ) : (
+                <div className="flex items-center gap-2 font-black text-base text-emerald-500">
+                  <Store className="w-5 h-5 shrink-0" />
+                  <span className={`truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>{loja?.nome_fantasia || 'Rubi'}</span>
+                </div>
+              )}
+            </div>
+
+            <div className="w-[70px] sm:w-[132px] shrink-0" aria-hidden="true" />
+          </div>
+        </div>
+      )}
 
       <div className="max-w-5xl mx-auto px-4 pt-6 space-y-6">
-        <div className="flex items-center gap-2 text-sm sm:text-base">
-          <Package className="w-5 h-5 text-emerald-600 shrink-0" />
-          <span className={`font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
-            Andamento do pedido #{pedido.numero_pedido || pedido.id.slice(0, 5)}
-          </span>
-        </div>
+        {!ehModal && (
+          <div className="flex items-center gap-2 text-sm sm:text-base">
+            <Package className="w-5 h-5 text-emerald-600 shrink-0" />
+            <span className={`font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
+              Andamento do pedido #{pedido.numero_pedido || pedido.id.slice(0, 5)}
+            </span>
+          </div>
+        )}
 
         {/* GRID PRINCIPAL: STATUS (ESQUERDA) + RECIBO (DIREITA) */}
         <div className="grid grid-cols-1 md:grid-cols-12 gap-6 items-start">

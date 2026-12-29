@@ -4,13 +4,16 @@ export interface ContextoDecisaoPagamentoCatalogo {
   temProdutoFisico: boolean;
   temServico: boolean;
   isEntregaIntegradaNaVisita?: boolean;
+  aceitaPagamentoNaEntrega?: boolean;
   pedidoEntrega?: Partial<PedidoEntrega> | null;
   formaEntregaEscolhida?: { tipo?: string | null; nome?: string | null } | null;
 }
 
 export interface ResultadoDecisaoPagamentoCatalogo {
+  ehEntrega: boolean;
   ehEntregaExclusivaTransportadoraOuCorreios: boolean;
   permitirAcertarNaLoja: boolean;
+  permitirPagarNaEntrega: boolean;
   resumoModalidade: string;
 }
 
@@ -31,10 +34,12 @@ const PALAVRAS_CHAVE_TRANSPORTADORA_CORREIOS = [
 ];
 
 /**
- * Avalia se o pedido do catálogo online permite "Acertar na loja" ou exige pagamento online imediato.
- * Regra:
- * - Produto físico com entrega exclusivamente via Transportadora ou Correios (sem retirada/serviço): somente "Pagar agora".
- * - Retirada na loja, entrega própria local ou serviço (incluindo pedidos híbridos com serviço): "Pagar agora" e "Acertar na loja".
+ * Avalia as opções de pagamento do modal "Como deseja pagar?" no Catálogo Online:
+ * - Retirada na loja, serviço puro ou entrega integrada na visita: permite "Acertar na loja".
+ * - Entrega / frete via Transportadora ou Correios: somente "Pagar agora".
+ * - Entrega / frete local / própria:
+ *   - `aceitaPagamentoNaEntrega === true`: permite "Pagar na entrega" (exigindo método + troco se dinheiro).
+ *   - `aceitaPagamentoNaEntrega !== true`: oculta totalmente pagamento na entrega / acertar na loja.
  */
 export function avaliarOpcoesDecisaoPagamentoCatalogo(
   ctx: ContextoDecisaoPagamentoCatalogo
@@ -43,19 +48,22 @@ export function avaliarOpcoesDecisaoPagamentoCatalogo(
     temProdutoFisico,
     temServico,
     isEntregaIntegradaNaVisita = false,
+    aceitaPagamentoNaEntrega = false,
     pedidoEntrega,
     formaEntregaEscolhida
   } = ctx;
 
-  if (temServico || !temProdutoFisico || isEntregaIntegradaNaVisita) {
+  if ((temServico && !temProdutoFisico) || !temProdutoFisico || isEntregaIntegradaNaVisita) {
     const ehAtendimentoExterno =
       pedidoEntrega?.tipo_atendimento === 'entrega' ||
       isEntregaIntegradaNaVisita ||
       String(pedidoEntrega?.transportadora_nome || '').toLowerCase().includes('domic');
 
     return {
+      ehEntrega: false,
       ehEntregaExclusivaTransportadoraOuCorreios: false,
       permitirAcertarNaLoja: true,
+      permitirPagarNaEntrega: false,
       resumoModalidade: temServico
         ? ehAtendimentoExterno
           ? 'Atendimento em Domicílio'
@@ -79,8 +87,10 @@ export function avaliarOpcoesDecisaoPagamentoCatalogo(
 
   if (ehRetirada) {
     return {
+      ehEntrega: false,
       ehEntregaExclusivaTransportadoraOuCorreios: false,
       permitirAcertarNaLoja: true,
+      permitirPagarNaEntrega: false,
       resumoModalidade: 'Retirada na Loja'
     };
   }
@@ -89,14 +99,6 @@ export function avaliarOpcoesDecisaoPagamentoCatalogo(
     provedor === 'frete_proprio' ||
     tipoOperacao === 'frota_propria' ||
     tipoOperacao === 'motoboy';
-
-  if (ehEntregaPropriaExplicita) {
-    return {
-      ehEntregaExclusivaTransportadoraOuCorreios: false,
-      permitirAcertarNaLoja: true,
-      resumoModalidade: 'Entrega Local'
-    };
-  }
 
   const nomeTransportadoraOuForma = [
     pedidoEntrega?.transportadora_nome,
@@ -118,26 +120,51 @@ export function avaliarOpcoesDecisaoPagamentoCatalogo(
   );
 
   const ehTransportadoraOuCorreios =
-    provedorExternoTransportadora ||
-    tipoEntrega === 'transportadora' ||
-    operacaoTransportadora ||
-    formaTransportadora ||
-    Boolean(String(pedidoEntrega?.servico_correios || '').trim()) ||
-    Boolean(String(pedidoEntrega?.transportadora_id || '').trim()) ||
-    nomeIndicaTransportadora;
+    !ehEntregaPropriaExplicita &&
+    (provedorExternoTransportadora ||
+      tipoEntrega === 'transportadora' ||
+      operacaoTransportadora ||
+      formaTransportadora ||
+      Boolean(String(pedidoEntrega?.servico_correios || '').trim()) ||
+      Boolean(String(pedidoEntrega?.transportadora_id || '').trim()) ||
+      nomeIndicaTransportadora);
 
   if (ehTransportadoraOuCorreios) {
     return {
+      ehEntrega: true,
       ehEntregaExclusivaTransportadoraOuCorreios: true,
       permitirAcertarNaLoja: false,
+      permitirPagarNaEntrega: false,
       resumoModalidade: 'Envio via Transportadora / Correios'
     };
   }
 
+  const ehFreteOuEntrega =
+    ehEntregaPropriaExplicita ||
+    tipoAtendimento === 'entrega' ||
+    tipoOperacao === 'entrega' ||
+    tipoOperacao === 'app_entrega' ||
+    provedor === 'uber' ||
+    (Boolean(tipoForma) && tipoForma !== 'retirada') ||
+    Number(pedidoEntrega?.valor_frete || 0) > 0;
+
+  if (ehFreteOuEntrega) {
+    const ehAppTerceiro = provedor === 'uber' || tipoOperacao === 'app_entrega';
+    return {
+      ehEntrega: true,
+      ehEntregaExclusivaTransportadoraOuCorreios: false,
+      permitirAcertarNaLoja: false,
+      permitirPagarNaEntrega: !ehAppTerceiro && aceitaPagamentoNaEntrega === true,
+      resumoModalidade: 'Entrega Local'
+    };
+  }
+
   return {
+    ehEntrega: false,
     ehEntregaExclusivaTransportadoraOuCorreios: false,
     permitirAcertarNaLoja: true,
-    resumoModalidade: tipoAtendimento === 'entrega' ? 'Entrega Local' : 'Retirada na Loja'
+    permitirPagarNaEntrega: false,
+    resumoModalidade: 'Retirada na Loja'
   };
 }
 

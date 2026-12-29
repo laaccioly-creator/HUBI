@@ -148,14 +148,14 @@ export const ModalCadernetaClienteCatalogo: React.FC<ModalCadernetaClienteCatalo
   };
 
   useEffect(() => {
-    if (isOpen && cliente?.id && loja?.id) {
+    if (isOpen && cliente?.id && loja?.id && loja.caderneta_ativa === true) {
       setModoPagamento(false);
       setPagamentoSucesso(null);
       carregarDados();
     }
-  }, [isOpen, cliente?.id, loja?.id]);
+  }, [isOpen, cliente?.id, loja?.id, loja?.caderneta_ativa]);
 
-  if (!isOpen || !cliente) return null;
+  if (!isOpen || !cliente || loja?.caderneta_ativa !== true) return null;
 
   const saldoAtual = Number(resumo?.saldoDevedor || 0);
 

@@ -469,7 +469,7 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
   // Pagamento presencial (dinheiro/cartão na entrega) é permitido exclusivamente se NÃO for liquidação de caderneta e:
   // 1) For retirada na loja (balcão); ou
   // 2) For entrega própria da loja (NÃO terceirizada por Uber/Correios/Jadlog/Melhor Envio) com pagamento na entrega habilitado na loja
-  const aceitaPagamentoNaEntrega = loja?.aceita_pagamento_na_entrega !== false;
+  const aceitaPagamentoNaEntrega = loja?.aceita_pagamento_na_entrega === true;
   const presencialPermitido = !ehModoCaderneta && (ehRetirada || (!ehFreteTerceirizado && ehEnvio && aceitaPagamentoNaEntrega));
 
   const limiteDisponivelCaderneta = useMemo(() => {
