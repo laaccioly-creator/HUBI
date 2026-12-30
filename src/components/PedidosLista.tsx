@@ -72,7 +72,7 @@ import {
   type AgendamentoReciboInput,
   type PedidoReciboInput
 } from '../utils/reciboServicoHelper';
-import { PrintService, formatarDataRecibo, obterDadosPagamentoRecibo } from '../services/printService';
+import { PrintService, formatarDataRecibo, obterDadosPagamentoRecibo, obterRotuloCanalPedido } from '../services/printService';
 import { whatsappWalletService } from '../services/whatsappWalletService';
 import { dashboardJevService } from '../services/dashboardJevService';
 import { extrairObservacaoLimpa, formatarMoeda, normalizarTelefoneComDDI } from '../utils/formatters';
@@ -684,9 +684,50 @@ export const PedidosLista: React.FC = () => {
     [usuarios]
   );
 
+  const ehAgendamentoComboOuGerencia = (ag?: AgendamentoServico | null): boolean => {
+    if (!ag) return false;
+    const ehComboOuEquipe =
+      ag.modo_atendimento === 'equipe' ||
+      Boolean(ag.combo_multi_dias) ||
+      (ag.alocacoes_equipe?.length || 0) > 0 ||
+      Boolean(ag.produto?.eh_combo);
+    const statusAg = String(ag.status_agendamento || '');
+    return (
+      ag.requer_acao_gerencia === true ||
+      statusAg === 'aguardando_alocacao_gerencia' ||
+      (ehComboOuEquipe &&
+        statusAg !== 'confirmado' &&
+        (Boolean(ag.combo_multi_dias) || statusAg === 'pendente' || statusAg === 'agendado'))
+    );
+  };
+
+  const pedidoPossuiServicoOuAgendamento = (ped?: Pedido | null): boolean => {
+    if (!ped || ped.status === 'cancelado') return false;
+    if (agendamentosComboPorPedido[ped.id]) return true;
+    const ags = (ped as { agendamentos?: unknown[]; agendamentos_servicos?: unknown[] }).agendamentos ||
+      (ped as { agendamentos_servicos?: unknown[] }).agendamentos_servicos;
+    if (Array.isArray(ags) && ags.length > 0) return true;
+    const itensPed = ped.itens || ped.itens_pedido || [];
+    return itensPed.some((it: any) =>
+      it?.tipo_item === 'servico' ||
+      it?.produto?.tipo_item === 'servico' ||
+      it?.requer_agendamento === true ||
+      it?.produto?.requer_agendamento === true
+    );
+  };
+
+  const handleAbrirAgendaDoPedido = (ped: Pedido) => {
+    const ag = agendamentosComboPorPedido[ped.id];
+    if (ag && podeGerenciarAgendaCombo && ehAgendamentoComboOuGerencia(ag)) {
+      setAgendamentoParaGerenciarCombo(ag);
+      return;
+    }
+    navigate(ag?.data_agendamento ? `/agenda?data=${ag.data_agendamento}` : '/agenda');
+  };
+
   const carregarAgendamentosComboPendentes = useCallback(
     async (pedidoIds: string[]) => {
-      if (!loja?.id || !podeGerenciarAgendaCombo || pedidoIds.length === 0) {
+      if (!loja?.id || pedidoIds.length === 0) {
         setAgendamentosComboPorPedido({});
         return;
       }
@@ -717,20 +758,10 @@ export const PedidosLista: React.FC = () => {
 
         const mapa: Record<string, AgendamentoServico> = {};
         for (const ag of hidratados) {
-          if (!ag.pedido_id || mapa[ag.pedido_id]) continue;
-          const ehComboOuEquipe =
-            ag.modo_atendimento === 'equipe' ||
-            Boolean(ag.combo_multi_dias) ||
-            (ag.alocacoes_equipe?.length || 0) > 0 ||
-            Boolean(ag.produto?.eh_combo);
-          const statusAg = String(ag.status_agendamento || '');
-          const elegivelAgendaCombo =
-            ag.requer_acao_gerencia === true ||
-            statusAg === 'aguardando_alocacao_gerencia' ||
-            (ehComboOuEquipe &&
-              statusAg !== 'confirmado' &&
-              (Boolean(ag.combo_multi_dias) || statusAg === 'pendente' || statusAg === 'agendado'));
-          if (elegivelAgendaCombo) {
+          if (!ag.pedido_id) continue;
+          const atual = mapa[ag.pedido_id];
+          // Armazena qualquer agendamento vinculado, priorizando combo/gerência quando houver múltiplos
+          if (!atual || (!ehAgendamentoComboOuGerencia(atual) && ehAgendamentoComboOuGerencia(ag))) {
             mapa[ag.pedido_id] = ag;
           }
         }
@@ -739,7 +770,7 @@ export const PedidosLista: React.FC = () => {
         console.warn('Aviso ao carregar agendamentos pendentes de organização nos pedidos:', err);
       }
     },
-    [loja?.id, podeGerenciarAgendaCombo]
+    [loja?.id]
   );
 
   const pedidoIdsAtivosChave = useMemo(
@@ -3613,7 +3644,13 @@ export const PedidosLista: React.FC = () => {
           }}
           agendamentosComboPorPedido={agendamentosComboPorPedido}
           podeGerenciarAgendaCombo={podeGerenciarAgendaCombo}
-          onAbrirGerenciarAgendaCombo={(ag) => setAgendamentoParaGerenciarCombo(ag)}
+          onAbrirGerenciarAgendaCombo={(ag) => {
+          if (podeGerenciarAgendaCombo && ehAgendamentoComboOuGerencia(ag)) {
+            setAgendamentoParaGerenciarCombo(ag);
+          } else {
+            navigate(ag?.data_agendamento ? `/agenda?data=${ag.data_agendamento}` : '/agenda');
+          }
+        }}
         />
       </div>
 
@@ -5270,7 +5307,7 @@ export const PedidosLista: React.FC = () => {
                                 <>
                                   <User className={`w-3.5 h-3.5 ${isDark ? 'text-slate-300' : 'text-black'}`} />
                                   <span className={`font-medium ${isDark ? 'text-slate-300' : 'text-black'}`}>
-                                    {pedido.origem === 'catalogo_online' ? 'Catálogo Online' : (pedido.vendedor?.nome_completo || 'Vendedor')}
+                                    {obterRotuloCanalPedido(pedido, { fallbackVendedor: 'Vendedor' })}
                                   </span>
                                 </>
                               )}
@@ -5378,21 +5415,24 @@ export const PedidosLista: React.FC = () => {
                                   </button>
                                 )}
 
-                                {podeGerenciarAgendaCombo &&
-                                  Boolean(agendamentosComboPorPedido[pedido.id]) && (
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        setAgendamentoParaGerenciarCombo(agendamentosComboPorPedido[pedido.id]);
-                                      }}
-                                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold whitespace-nowrap bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 shadow-xs transition cursor-pointer active:scale-95"
-                                      title="Organizar Agenda do Combo"
-                                    >
-                                      <Calendar className="w-3.5 h-3.5" />
-                                      <span>Agenda</span>
-                                    </button>
-                                  )}
+                                {pedidoPossuiServicoOuAgendamento(pedido) && (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleAbrirAgendaDoPedido(pedido);
+                                    }}
+                                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold whitespace-nowrap bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 shadow-xs transition cursor-pointer active:scale-95"
+                                    title={
+                                      ehAgendamentoComboOuGerencia(agendamentosComboPorPedido[pedido.id])
+                                        ? 'Organizar Agenda do Combo'
+                                        : 'Abrir Agenda do Serviço'
+                                    }
+                                  >
+                                    <Calendar className="w-3.5 h-3.5" />
+                                    <span>Agenda</span>
+                                  </button>
+                                )}
 
                                 {podeEditarPedido(pedido) && (
                                   <button

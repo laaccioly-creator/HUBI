@@ -18,6 +18,7 @@ import {
   formatarDataHoraCurtaRecibo,
   obterDadosPagamentoRecibo,
   obterInfoEntregaRecibo,
+  obterRotuloCanalPedido,
   PrintService
 } from '../services/printService';
 import { ReceiptPdfService } from '../services/receiptPdfService';
@@ -370,9 +371,7 @@ export const ModalReciboPedido: React.FC<ModalReciboPedidoProps> = ({
                   {pedAtual.origem === 'catalogo_online' ? 'Canal / Vendedor:' : 'Vendedor:'}
                 </span>
                 <p className="font-bold text-slate-900">
-                  {pedAtual.origem === 'catalogo_online'
-                    ? 'Catálogo Online (Pedido Online)'
-                    : pedAtual.vendedor?.nome_completo || 'Caixa / Balcão'}
+                  {obterRotuloCanalPedido(pedAtual, { completo: true, fallbackVendedor: 'Caixa / Balcão' })}
                 </p>
               </div>
 

@@ -3914,23 +3914,28 @@ const GEMINI_TOOLS_DECLARATIONS = [
             tipo_entrega: {
               type: "STRING",
               enum: ["entrega", "retirada"],
-              description: "Método de recebimento escolhido pelo cliente (opcional ao apenas adicionar ao carrinho/pré-reserva; assume retirada até o cliente confirmar entrega)."
+              description: "Método de recebimento escolhido pelo cliente (opcional ao apenas adicionar ao carrinho/pré-reserva)."
+            },
+            modalidade_envio: {
+              type: "STRING",
+              description: "Nome da modalidade de envio/recebimento escolhida pelo cliente dentre as opções ativas da loja (ex.: 'Retirada na loja', 'Frete próprio', 'Uber Direct', 'Correios / Melhor Envio', 'Transportadora')."
             },
             endereco_entrega: {
               type: "OBJECT",
               properties: {
+                cep: { type: "STRING" },
                 logradouro: { type: "STRING" },
                 numero: { type: "STRING" },
                 bairro: { type: "STRING" },
                 complemento: { type: "STRING" },
                 ponto_referencia: { type: "STRING" }
               },
-              description: "Dados de endereço completos (obrigatório se tipo_entrega for 'entrega')."
+              description: "Dados de endereço/CEP (confirmar antes de calcular frete ou fechar entrega)."
             },
             forma_pagamento: {
               type: "STRING",
-              enum: ["pix", "cartao_credito", "cartao_debito", "dinheiro"],
-              description: "Forma de pagamento confirmada pelo cliente (opcional ao apenas adicionar ao carrinho/pré-reserva; assume pix até o cliente informar outra)."
+              enum: ["pagar_agora", "acertar_na_loja", "pix", "cartao_credito", "cartao_debito", "dinheiro"],
+              description: "Decisão ou forma de pagamento escolhida pelo cliente."
             },
             troco_para: {
               type: "NUMBER",
@@ -4100,7 +4105,7 @@ const GEMINI_TOOLS_DECLARATIONS = [
       },
       {
         name: "confirmar_fechamento_whatsapp",
-        description: "Efetiva definitivamente a pré-marcação de agenda ('pre_agendado' -> 'confirmado') e/ou pré-venda de produtos ('pre_venda' -> 'confirmado'), realizando baixa de estoque e disparando o comprovante automático imediatamente sem perguntar forma de pagamento nem exigir modalidade de entrega. Chame imediatamente quando o cliente confirmar o encerramento (ex: 'não, pode fechar o pedido', 'pode confirmar', 'fecha para mim', 'pode marcar', 'só isso', 'não', 'confirma').",
+        description: "Avança/conclui a pré-marcação de agenda ('pre_agendado' -> 'confirmado') e/ou o pré-pedido de produtos ('pre_venda' -> 'pendente' / 'aguardando_pagamento'). Para SERVIÇOS puros, confirma imediatamente sem perguntar entrega/pagamento. Para PRODUTOS físicos, valida as opções reais de envio/recebimento da loja (loja_shipping_configs e formas_entrega), endereço/CEP e a regra de pagamento (lojas.aceita_pagamento_na_entrega); se ainda faltar escolha de envio, endereço ou decisão de pagamento, retorna a instrução exata com as opções ativas e o link ?pagar_pedido=<pedido_id> quando aplicável.",
         parameters: {
           type: "OBJECT",
           properties: {
@@ -4112,12 +4117,28 @@ const GEMINI_TOOLS_DECLARATIONS = [
             tipo_entrega: {
               type: "STRING",
               enum: ["entrega", "retirada"],
-              description: "Método de recebimento caso informado agora para pedido de produto."
+              description: "Método de recebimento escolhido pelo cliente para pedido de produto."
+            },
+            modalidade_envio: {
+              type: "STRING",
+              description: "Nome exato da opção de envio escolhida dentre as opções ativas da loja."
+            },
+            cep_entrega: {
+              type: "STRING",
+              description: "CEP de entrega informado/confirmado pelo cliente."
+            },
+            endereco_entrega_texto: {
+              type: "STRING",
+              description: "Endereço completo de entrega confirmado pelo cliente."
             },
             forma_pagamento: {
               type: "STRING",
-              enum: ["pix", "cartao_credito", "cartao_debito", "dinheiro"],
-              description: "Forma de pagamento caso informada agora para pedido de produto."
+              enum: ["pagar_agora", "acertar_na_loja", "caderneta", "fiado", "cartao_credito", "cartao_debito", "dinheiro"],
+              description: "Decisão ou forma de pagamento escolhida pelo cliente (não processar gateway Pix/Mercado Pago no WhatsApp; para pagamento online use pagar_agora e envie o link direto ?pagar_pedido=<pedido_id>)."
+            },
+            troco_para: {
+              type: "NUMBER",
+              description: "Valor para troco caso o cliente pague em dinheiro na entrega."
             }
           }
         }
@@ -4702,25 +4723,19 @@ async function salvarPedidoNoBanco(
     const temServicoPedido = todosItensCombinados.some((it: any) => it.tipo_item === "servico");
     const ehPedidoHibrido = temProdutoPedido && temServicoPedido;
 
-    // 2. Calcular taxa de entrega / frete
+    // 2. Calcular taxa de entrega / frete usando somente opções ativas da loja
+    const opcoesEnvioLoja = await listarOpcoesEnvioLojaWebhook(supabaseAdmin, loja, null, null, subtotalProdutos);
     const tipoEntregaEfetivo = args.tipo_entrega || pedidoExistente?.metadados?.tipo_entrega || "retirada";
+    const modalidadeEnvioArg = String(args.modalidade_envio || pedidoExistente?.metadados?.modalidade_envio || "").trim();
+    const opcaoEnvioSelecionada = selecionarOpcaoEnvioWebhook(opcoesEnvioLoja.opcoes, tipoEntregaEfetivo, modalidadeEnvioArg);
     let valorFrete = 0;
     if (tipoEntregaEfetivo === "entrega") {
-      const { data: shippingConfig } = await supabaseAdmin
-        .from("loja_shipping_configs")
-        .select("frete_proprio_ativo, frete_proprio_valor_padrao, frete_gratis_ativo, frete_gratis_valor_minimo")
-        .eq("loja_id", loja.id)
-        .maybeSingle();
-
-      const freteGratisAtivo = Boolean(shippingConfig?.frete_gratis_ativo || loja.frete_gratis_ativo);
-      const freteGratisMin = Number(shippingConfig?.frete_gratis_valor_minimo || loja.frete_gratis_valor_minimo || 0);
-
-      if (freteGratisAtivo && freteGratisMin > 0 && subtotalConsolidado >= freteGratisMin) {
+      if (opcoesEnvioLoja.elegivelFreteGratis && (!opcaoEnvioSelecionada || !opcaoEnvioSelecionada.somente_online)) {
         valorFrete = 0;
-      } else if (shippingConfig?.frete_proprio_ativo) {
-        valorFrete = Number(shippingConfig.frete_proprio_valor_padrao || 12.00);
+      } else if (opcaoEnvioSelecionada && typeof opcaoEnvioSelecionada.valor_frete === "number") {
+        valorFrete = opcaoEnvioSelecionada.valor_frete;
       } else {
-        valorFrete = 12.00;
+        valorFrete = 0;
       }
     }
 
@@ -4735,18 +4750,19 @@ async function salvarPedidoNoBanco(
         end.logradouro ? `${end.logradouro}, ${end.numero || "S/N"}` : null,
         end.bairro ? `Bairro: ${end.bairro}` : null,
         end.complemento ? `Compl: ${end.complemento}` : null,
+        end.cep ? `CEP: ${end.cep}` : null,
         end.ponto_referencia ? `Ponto de Ref: ${end.ponto_referencia}` : null
       ].filter(Boolean);
       if (partes.length > 0) {
         enderecoTexto = partes.join(" - ");
       } else if (!pedidoExistente?.endereco_entrega) {
-        enderecoTexto = clienteIdentificado?.enderecoPrincipal || "Endereço informado no WhatsApp";
+        enderecoTexto = clienteIdentificado?.enderecoPrincipal || "Endereço a confirmar com o cliente";
       }
     }
 
     let pedidoAlvo: any = pedidoExistente;
-    const formaPgtoEfetiva = args.forma_pagamento || pedidoExistente?.forma_pagamento_catalogo || "pix";
-    const entregaConfirmada = Boolean(args.tipo_entrega || pedidoExistente?.metadados?.entrega_confirmada);
+    const formaPgtoEfetiva = args.forma_pagamento || pedidoExistente?.forma_pagamento_catalogo || "a_definir";
+    const entregaConfirmada = Boolean(args.tipo_entrega || args.modalidade_envio || pedidoExistente?.metadados?.entrega_confirmada);
     const pagamentoConfirmado = Boolean(args.forma_pagamento || pedidoExistente?.metadados?.pagamento_confirmado);
 
     if (pedidoAlvo) {
@@ -7106,23 +7122,316 @@ async function criarAgendamentoServicoNoBanco(
  * Efetiva definitivamente uma pré-reserva ('pre_venda' / 'pre_agendado') após confirmação do cliente,
  * revalidando expiração, baixando estoque de produtos de forma idempotente e disparando o comprovante único.
  */
+interface OpcaoEnvioWebhook {
+  id: string;
+  codigo: string;
+  nome: string;
+  tipo: "retirada" | "entrega";
+  forma_entrega_id: string | null;
+  provedor: "retirada_loja" | "frete_proprio" | "uber" | "melhor_envio" | "transportadora";
+  valor_frete: number | null;
+  valor_texto: string;
+  prazo_texto?: string | null;
+  elegivel_frete_gratis: boolean;
+  somente_online: boolean;
+  requer_endereco_cep: boolean;
+}
+
+async function listarOpcoesEnvioLojaWebhook(
+  supabaseAdmin: any,
+  loja: any,
+  shippingCfgParam?: any | null,
+  formasEntregaParam?: any[] | null,
+  subtotalProdutos = 0
+): Promise<{
+  opcoes: OpcaoEnvioWebhook[];
+  freteGratisAtivo: boolean;
+  freteGratisMinimo: number;
+  elegivelFreteGratis: boolean;
+  aceitaPagamentoNaEntrega: boolean;
+  resumoListaTexto: string;
+}> {
+  let shipping = shippingCfgParam;
+  if (shipping === undefined || shipping === null) {
+    const { data } = await supabaseAdmin
+      .from("loja_shipping_configs")
+      .select("*")
+      .eq("loja_id", loja.id)
+      .maybeSingle();
+    shipping = data || {};
+  }
+
+  let formas: any[] = Array.isArray(formasEntregaParam) ? formasEntregaParam : [];
+  if (formasEntregaParam === undefined || formasEntregaParam === null) {
+    const { data } = await supabaseAdmin
+      .from("formas_entrega")
+      .select("id, nome, tipo, valor_taxa, tempo_estimado, ativo")
+      .eq("loja_id", loja.id)
+      .eq("ativo", true)
+      .order("nome", { ascending: true });
+    formas = data || [];
+  }
+
+  const configExtras = loja?.configuracoes_extras || {};
+  const entregaRetirada = configExtras.entrega_retirada || {};
+  const freteGratisAtivo = Boolean(shipping?.frete_gratis_ativo || loja?.frete_gratis_ativo);
+  const freteGratisMinimo = Number(shipping?.frete_gratis_valor_minimo || loja?.frete_gratis_valor_minimo || 0);
+  const elegivelFreteGratis = Boolean(
+    freteGratisAtivo && freteGratisMinimo > 0 && Number(subtotalProdutos || 0) >= freteGratisMinimo
+  );
+  const aceitaPagamentoNaEntrega = loja?.aceita_pagamento_na_entrega === true;
+
+  const opcoes: OpcaoEnvioWebhook[] = [];
+  const formaRetirada = formas.find((f: any) => String(f.tipo || "").toLowerCase() === "retirada");
+  const permiteRetirada = Boolean(
+    loja?.retirada_loja_ativa ||
+    shipping?.permite_retirada_loja ||
+    shipping?.retirada_balcao_ativa ||
+    shipping?.retirada_loja_ativa ||
+    entregaRetirada?.trabalho_com_retirada ||
+    formaRetirada
+  );
+
+  if (permiteRetirada) {
+    opcoes.push({
+      id: "retirada",
+      codigo: "retirada",
+      nome: formaRetirada?.nome || "Retirada na loja",
+      tipo: "retirada",
+      forma_entrega_id: formaRetirada?.id || null,
+      provedor: "retirada_loja",
+      valor_frete: 0,
+      valor_texto: "Grátis",
+      prazo_texto: formaRetirada?.tempo_estimado || null,
+      elegivel_frete_gratis: false,
+      somente_online: false,
+      requer_endereco_cep: false
+    });
+  }
+
+  let jaIncluiuFreteProprio = false;
+  if (shipping?.frete_proprio_ativo === true) {
+    const tipoCobr = String(shipping.frete_proprio_tipo_cobranca || "fixo").toLowerCase();
+    const valBase = tipoCobr === "gratis" ? 0 : Number(shipping.frete_proprio_valor_padrao || 0);
+    const gratuito = elegivelFreteGratis || valBase === 0;
+    opcoes.push({
+      id: "frete_proprio",
+      codigo: "frete_proprio",
+      nome: String(shipping.frete_proprio_nome || "Frete próprio da loja").trim(),
+      tipo: "entrega",
+      forma_entrega_id: null,
+      provedor: "frete_proprio",
+      valor_frete: gratuito ? 0 : valBase,
+      valor_texto: elegivelFreteGratis
+        ? `Grátis (pedido atingiu R$ ${formatarMoedaBr(freteGratisMinimo)})`
+        : valBase > 0
+          ? `R$ ${formatarMoedaBr(valBase)}`
+          : tipoCobr === "manual"
+            ? "A combinar"
+            : "Grátis",
+      prazo_texto: shipping.frete_proprio_prazo_estimado || null,
+      elegivel_frete_gratis: elegivelFreteGratis,
+      somente_online: false,
+      requer_endereco_cep: true
+    });
+    jaIncluiuFreteProprio = true;
+  }
+
+  if (shipping?.uber_ativo === true) {
+    opcoes.push({
+      id: "uber",
+      codigo: "uber",
+      nome: "Uber Direct",
+      tipo: "entrega",
+      forma_entrega_id: null,
+      provedor: "uber",
+      valor_frete: null,
+      valor_texto: "Calculado conforme endereço/CEP",
+      prazo_texto: "Entrega expressa",
+      elegivel_frete_gratis: false,
+      somente_online: true,
+      requer_endereco_cep: true
+    });
+  }
+
+  if (shipping?.melhor_envio_ativo === true) {
+    opcoes.push({
+      id: "melhor_envio",
+      codigo: "melhor_envio",
+      nome: "Correios / Melhor Envio",
+      tipo: "entrega",
+      forma_entrega_id: null,
+      provedor: "melhor_envio",
+      valor_frete: null,
+      valor_texto: "Calculado conforme CEP",
+      prazo_texto: null,
+      elegivel_frete_gratis: false,
+      somente_online: true,
+      requer_endereco_cep: true
+    });
+  }
+
+  for (const f of formas) {
+    const tipoF = String(f.tipo || "").toLowerCase();
+    const nomeF = String(f.nome || "").trim();
+    const nomeNorm = normalizarTextoSimples(nomeF);
+    if (!nomeF || tipoF === "retirada") continue;
+
+    if (
+      jaIncluiuFreteProprio &&
+      (tipoF === "proprio" || tipoF === "frota_propria") &&
+      (nomeNorm.includes("proprio") || nomeNorm.includes("loja"))
+    ) {
+      continue;
+    }
+
+    const ehTranspOuCorreios =
+      tipoF === "transportadora" ||
+      tipoF === "correios" ||
+      /correio|sedex|pac|jadlog|melhor\s*envio|transportadora/.test(nomeNorm);
+    const ehAppTerceiro =
+      tipoF === "app_entrega" || /\b(uber|99|lalamove|ifood|rappi)\b/.test(nomeNorm);
+    const taxaNum = Number(f.valor_taxa || 0);
+    const ehGratuitoPorMin = !ehTranspOuCorreios && !ehAppTerceiro && elegivelFreteGratis;
+    const valorFinal = ehGratuitoPorMin ? 0 : taxaNum > 0 ? taxaNum : (ehTranspOuCorreios || ehAppTerceiro ? null : 0);
+
+    opcoes.push({
+      id: String(f.id),
+      codigo: ehTranspOuCorreios ? "transportadora" : ehAppTerceiro ? "app_entrega" : tipoF || "entrega",
+      nome: nomeF,
+      tipo: "entrega",
+      forma_entrega_id: String(f.id),
+      provedor: ehTranspOuCorreios ? "transportadora" : ehAppTerceiro ? "uber" : "frete_proprio",
+      valor_frete: valorFinal,
+      valor_texto: ehGratuitoPorMin
+        ? `Grátis (pedido atingiu R$ ${formatarMoedaBr(freteGratisMinimo)})`
+        : valorFinal === null
+          ? "Calculado conforme endereço/CEP"
+          : valorFinal > 0
+            ? `R$ ${formatarMoedaBr(valorFinal)}`
+            : "Grátis / A combinar",
+      prazo_texto: f.tempo_estimado || null,
+      elegivel_frete_gratis: ehGratuitoPorMin,
+      somente_online: ehTranspOuCorreios || ehAppTerceiro,
+      requer_endereco_cep: true
+    });
+  }
+
+  const resumoListaTexto = opcoes.length > 0
+    ? opcoes
+        .map((op, i) => {
+          const prazo = op.prazo_texto ? ` — ${op.prazo_texto}` : "";
+          const badgeOnline = op.somente_online ? " (pagamento online)" : "";
+          return `${i + 1}. ${op.nome}: ${op.valor_texto}${prazo}${badgeOnline}`;
+        })
+        .join("\n")
+    : "Consulte disponibilidade de entrega ou retirada com nossa equipe.";
+
+  return {
+    opcoes,
+    freteGratisAtivo,
+    freteGratisMinimo,
+    elegivelFreteGratis,
+    aceitaPagamentoNaEntrega,
+    resumoListaTexto
+  };
+}
+
+function selecionarOpcaoEnvioWebhook(
+  opcoes: OpcaoEnvioWebhook[],
+  tipoEntrega?: string | null,
+  modalidadeTexto?: string | null
+): OpcaoEnvioWebhook | null {
+  if (!opcoes.length) return null;
+  const modNorm = normalizarTextoSimples(String(modalidadeTexto || ""));
+  if (modNorm) {
+    const porNomeExato = opcoes.find((o) => normalizarTextoSimples(o.nome) === modNorm || o.id === modalidadeTexto);
+    if (porNomeExato) return porNomeExato;
+    if (/\bretirada|retirar|balcao|loja\b/.test(modNorm)) {
+      return opcoes.find((o) => o.tipo === "retirada") || null;
+    }
+    if (/\buber\b/.test(modNorm)) {
+      return opcoes.find((o) => o.codigo === "uber" || normalizarTextoSimples(o.nome).includes("uber")) || null;
+    }
+    if (/\bcorreio|sedex|pac|melhor\s*envio\b/.test(modNorm)) {
+      return opcoes.find((o) => o.codigo === "melhor_envio" || /correio|melhor/.test(normalizarTextoSimples(o.nome))) || null;
+    }
+    if (/\btransportadora|jadlog\b/.test(modNorm)) {
+      return opcoes.find((o) => o.codigo === "transportadora" || normalizarTextoSimples(o.nome).includes("transportadora")) || null;
+    }
+    if (/\bfrete\s*proprio|motoboy|proprio|local\b/.test(modNorm)) {
+      return opcoes.find((o) => o.codigo === "frete_proprio" || o.provedor === "frete_proprio") || null;
+    }
+    const porParcial = opcoes.find((o) => {
+      const n = normalizarTextoSimples(o.nome);
+      return n.includes(modNorm) || modNorm.includes(n);
+    });
+    if (porParcial) return porParcial;
+  }
+
+  if (tipoEntrega === "retirada") {
+    return opcoes.find((o) => o.tipo === "retirada") || null;
+  }
+  if (tipoEntrega === "entrega") {
+    const entregas = opcoes.filter((o) => o.tipo === "entrega");
+    return entregas.length === 1 ? entregas[0] : null;
+  }
+  return null;
+}
+
 function extrairPreferenciasFechamentoTexto(texto?: string | null): {
   tipoEntrega?: "retirada" | "entrega";
-  formaPagamento?: "pix" | "cartao_credito" | "cartao_debito" | "dinheiro";
+  modalidadeEnvio?: string;
+  decisaoPagamento?: "pagar_agora" | "acertar_na_loja" | "pagar_na_entrega";
+  formaPagamento?: "pagar_agora" | "acertar_na_loja" | "caderneta" | "fiado" | "pix" | "cartao_credito" | "cartao_debito" | "dinheiro";
+  trocoPara?: number;
+  cep?: string;
 } {
-  const norm = normalizarTextoSimples(String(texto || ""));
+  const bruto = String(texto || "");
+  const norm = normalizarTextoSimples(bruto);
   if (!norm) return {};
 
   let tipoEntrega: "retirada" | "entrega" | undefined;
+  let modalidadeEnvio: string | undefined;
   if (/\b(retirar|retirada|balcao|buscar|pegar na loja|no salao|vou buscar)\b/i.test(norm)) {
     tipoEntrega = "retirada";
-  } else if (/\b(entrega|entregar|delivery|motoboy|em casa|mandar entregar)\b/i.test(norm)) {
+    modalidadeEnvio = "retirada";
+  } else if (/\buber\b/i.test(norm)) {
+    tipoEntrega = "entrega";
+    modalidadeEnvio = "uber";
+  } else if (/\b(correios|sedex|pac|melhor envio)\b/i.test(norm)) {
+    tipoEntrega = "entrega";
+    modalidadeEnvio = "melhor_envio";
+  } else if (/\b(transportadora|jadlog)\b/i.test(norm)) {
+    tipoEntrega = "entrega";
+    modalidadeEnvio = "transportadora";
+  } else if (/\b(frete proprio|entrega propria|motoboy)\b/i.test(norm)) {
+    tipoEntrega = "entrega";
+    modalidadeEnvio = "frete_proprio";
+  } else if (/\b(entrega|entregar|delivery|em casa|mandar entregar|receber)\b/i.test(norm)) {
     tipoEntrega = "entrega";
   }
 
-  let formaPagamento: "pix" | "cartao_credito" | "cartao_debito" | "dinheiro" | undefined;
-  if (/\bpix\b/i.test(norm)) {
-    formaPagamento = "pix";
+  let decisaoPagamento: "pagar_agora" | "acertar_na_loja" | "pagar_na_entrega" | "caderneta" | "fiado" | undefined;
+  if (/\b(pagar agora|pelo link|link de pagamento|mercado pago|online)\b/i.test(norm)) {
+    decisaoPagamento = "pagar_agora";
+  } else if (/\bcaderneta\b/i.test(norm)) {
+    decisaoPagamento = "caderneta";
+  } else if (/\bfiado\b/i.test(norm)) {
+    decisaoPagamento = "fiado";
+  } else if (/\b(acertar na loja|pagar na loja|na retirada)\b/i.test(norm)) {
+    decisaoPagamento = "acertar_na_loja";
+  } else if (/\b(pagar na entrega|na entrega|ao receber)\b/i.test(norm)) {
+    decisaoPagamento = "pagar_na_entrega";
+  }
+
+  let formaPagamento: "pagar_agora" | "acertar_na_loja" | "caderneta" | "fiado" | "pix" | "cartao_credito" | "cartao_debito" | "dinheiro" | undefined;
+  if (/\bcaderneta\b/i.test(norm)) {
+    formaPagamento = "caderneta";
+  } else if (/\bfiado\b/i.test(norm)) {
+    formaPagamento = "fiado";
+  } else if (/\bpix\b/i.test(norm)) {
+    formaPagamento = "pagar_agora";
   } else if (/\bcredito\b/i.test(norm)) {
     formaPagamento = "cartao_credito";
   } else if (/\bdebito\b/i.test(norm)) {
@@ -7131,9 +7440,29 @@ function extrairPreferenciasFechamentoTexto(texto?: string | null): {
     formaPagamento = "cartao_credito";
   } else if (/\b(dinheiro|especie)\b/i.test(norm)) {
     formaPagamento = "dinheiro";
+  } else if (decisaoPagamento === "pagar_agora") {
+    formaPagamento = "pagar_agora";
+  } else if (decisaoPagamento === "acertar_na_loja") {
+    formaPagamento = "acertar_na_loja";
   }
 
-  return { tipoEntrega, formaPagamento };
+  let trocoPara: number | undefined;
+  const matchTroco = bruto.match(/troco\s*(?:para|pra)?\s*R?\$?\s*([\d.,]+)/i);
+  if (matchTroco && matchTroco[1]) {
+    const clean = matchTroco[1].includes(",") && matchTroco[1].includes(".")
+      ? matchTroco[1].replace(/\./g, "").replace(",", ".")
+      : matchTroco[1].replace(",", ".");
+    const num = parseFloat(clean);
+    if (Number.isFinite(num) && num > 0) trocoPara = Number(num.toFixed(2));
+  }
+
+  let cep: string | undefined;
+  const matchCep = bruto.match(/\b(\d{5})[-\s]?(\d{3})\b/);
+  if (matchCep) {
+    cep = `${matchCep[1]}-${matchCep[2]}`;
+  }
+
+  return { tipoEntrega, modalidadeEnvio, decisaoPagamento, formaPagamento, trocoPara, cep };
 }
 
 async function confirmarFechamentoPreReservaNoBanco(
@@ -7285,77 +7614,381 @@ async function confirmarFechamentoPreReservaNoBanco(
     const temAgendamentos = agsList.length > 0;
     const itensFisicosCheck = itensList.filter((it: any) => it.tipo_item !== "servico" && it.produto_id);
     const temProdutosFisicos = itensFisicosCheck.length > 0;
+    const appBaseUrlCheckout = obterAppBaseUrl(urlPublicaSistema);
+    const linkPagamentoDireto = `${obterLinkCatalogoLoja(loja, urlPublicaSistema)}?pagar_pedido=${pedidoPre.id}`;
 
     let metadadosPedidoAtual = { ...(pedidoPre.metadados || {}) };
+    let modalidadeEnvioResumo = String(metadadosPedidoAtual.modalidade_envio || "").trim();
+    let tipoEntregaFinalResumo: "retirada" | "entrega" = metadadosPedidoAtual.tipo_entrega === "entrega" ? "entrega" : "retirada";
+    let opcaoEnvioFinal: OpcaoEnvioWebhook | null = null;
+    let fluxoPagamentoInstrucao = "";
+
     if (temProdutosFisicos) {
+      const subtotalProdutosCheck = Number(
+        itensFisicosCheck
+          .reduce((acc: number, it: any) => acc + Number(it.subtotal || 0), 0)
+          .toFixed(2)
+      );
+      const opcoesInfo = await listarOpcoesEnvioLojaWebhook(supabaseAdmin, loja, null, null, subtotalProdutosCheck);
       const prefsTexto = extrairPreferenciasFechamentoTexto(opcoes?.textoMensagemAtual);
+
       const tipoEntregaArg = opcoes?.args?.tipo_entrega as ("entrega" | "retirada" | undefined);
-      const formaPgtoArg = opcoes?.args?.forma_pagamento as ("pix" | "cartao_credito" | "cartao_debito" | "dinheiro" | undefined);
+      const modalidadeArg = String(opcoes?.args?.modalidade_envio || "").trim();
+      const cepArg = String(opcoes?.args?.cep_entrega || prefsTexto.cep || "").trim();
+      const enderecoArg = String(opcoes?.args?.endereco_entrega_texto || "").trim();
+      const formaPgtoArg = opcoes?.args?.forma_pagamento as
+        | ("pagar_agora" | "acertar_na_loja" | "caderneta" | "fiado" | "pix" | "cartao_credito" | "cartao_debito" | "dinheiro" | undefined);
+      const trocoArg = opcoes?.args?.troco_para ? Number(opcoes.args.troco_para) : prefsTexto.trocoPara;
 
-      const tipoEntregaInformado = tipoEntregaArg || prefsTexto.tipoEntrega;
-      const formaPgtoInformada = formaPgtoArg || prefsTexto.formaPagamento;
+      const modalidadeEfetivaTexto = modalidadeArg || prefsTexto.modalidadeEnvio || String(metadadosPedidoAtual.modalidade_envio || "").trim();
+      const tipoEntregaInformado =
+        tipoEntregaArg ||
+        prefsTexto.tipoEntrega ||
+        (metadadosPedidoAtual.entrega_confirmada ? metadadosPedidoAtual.tipo_entrega : undefined);
 
-      if (tipoEntregaInformado || formaPgtoInformada) {
-        let valorFreteNovo = Number(pedidoPre.valor_frete || 0);
-        const subtotalAtual = Number(pedidoPre.subtotal || 0);
-        const taxaDomAtual = Number(pedidoPre.valor_taxa_domicilio || 0);
+      // ETAPA 1A: Perguntar primeiro se prefere Retirada na loja ou Entrega / Frete
+      const temOpcaoRetirada = opcoesInfo.opcoes.some((o) => o.tipo === "retirada");
+      const opcoesSomenteEntrega = opcoesInfo.opcoes.filter((o) => o.tipo === "entrega");
+      if (!tipoEntregaInformado && !modalidadeEfetivaTexto) {
+        const resumoTipos = [
+          temOpcaoRetirada ? "1. *Retirada na loja* (Grátis)" : null,
+          opcoesSomenteEntrega.length > 0 ? `${temOpcaoRetirada ? "2." : "1."} *Entrega / Frete*` : null
+        ].filter(Boolean).join("\n");
 
-        if (tipoEntregaInformado === "retirada") {
+        return {
+          success: true,
+          confirmado: false,
+          precisa_escolher_recebimento: true,
+          etapa: "escolha_recebimento",
+          opcoes_envio: opcoesInfo.opcoes,
+          frete_gratis_ativo: opcoesInfo.freteGratisAtivo,
+          frete_gratis_valor_minimo: opcoesInfo.freteGratisMinimo,
+          elegivel_frete_gratis: opcoesInfo.elegivelFreteGratis,
+          instrucao_resposta:
+            `Etapa 1 — Pergunte primeiro como o cliente prefere receber o pedido:\n${resumoTipos}\nNÃO pergunte forma de pagamento ainda e NÃO assuma Uber Direct.`
+        };
+      }
+
+      // ETAPA 1B: Se escolheu Entrega / Frete, confirmar endereço/CEP antes de listar/calcular
+      const enderecoAtualPedido = String(pedidoPre.endereco_entrega || "").trim();
+      const temEnderecoValido = Boolean(
+        enderecoArg ||
+        cepArg ||
+        (enderecoAtualPedido &&
+          enderecoAtualPedido !== "Retirada no balcão da loja" &&
+          enderecoAtualPedido !== "Endereço a confirmar com o cliente") ||
+        clienteIdentificado?.enderecoPrincipal
+      );
+      if (tipoEntregaInformado === "entrega" && !temEnderecoValido) {
+        return {
+          success: true,
+          confirmado: false,
+          precisa_endereco_entrega: true,
+          etapa: "endereco_cep",
+          instrucao_resposta:
+            "Perfeito! Como você escolheu *Entrega / Frete*, confirme por favor o **endereço completo e o CEP** para eu listar as opções de entrega disponíveis e o frete."
+        };
+      }
+
+      opcaoEnvioFinal = selecionarOpcaoEnvioWebhook(
+        opcoesInfo.opcoes,
+        tipoEntregaInformado || null,
+        modalidadeEfetivaTexto || null
+      );
+
+      // ETAPA 1C: Se ainda não escolheu a opção específica de entrega ativa da loja, lista apenas as compatíveis/ativas
+      if (!opcaoEnvioFinal) {
+        const listaEntregaAtiva = opcoesSomenteEntrega.length > 0
+          ? opcoesSomenteEntrega
+              .map((op, i) => {
+                const prazo = op.prazo_texto ? ` — ${op.prazo_texto}` : "";
+                const tagOnline = op.somente_online ? " (pagamento online)" : "";
+                return `${i + 1}. ${op.nome}: ${op.valor_texto}${prazo}${tagOnline}`;
+              })
+              .join("\n")
+          : opcoesInfo.resumoListaTexto;
+
+        return {
+          success: true,
+          confirmado: false,
+          precisa_escolher_envio: true,
+          etapa: "escolha_modalidade_frete",
+          opcoes_envio: opcoesSomenteEntrega.length > 0 ? opcoesSomenteEntrega : opcoesInfo.opcoes,
+          frete_gratis_ativo: opcoesInfo.freteGratisAtivo,
+          frete_gratis_valor_minimo: opcoesInfo.freteGratisMinimo,
+          elegivel_frete_gratis: opcoesInfo.elegivelFreteGratis,
+          instrucao_resposta:
+            `Apresente APENAS as opções de entrega ativas nesta loja e peça para o cliente escolher uma:\n${listaEntregaAtiva}` +
+            (opcoesInfo.elegivelFreteGratis
+              ? `\nDestaque claramente que o pedido atingiu o mínimo de R$ ${formatarMoedaBr(opcoesInfo.freteGratisMinimo)} e tem **Frete Grátis** nas opções locais elegíveis!`
+              : opcoesInfo.freteGratisAtivo && opcoesInfo.freteGratisMinimo > 0
+                ? `\nMencione: Frete Grátis disponível a partir de R$ ${formatarMoedaBr(opcoesInfo.freteGratisMinimo)}.`
+                : "") +
+            "\nNÃO assuma nenhuma modalidade antes da escolha do cliente e NÃO pergunte forma de pagamento ainda."
+        };
+      }
+
+      tipoEntregaFinalResumo = opcaoEnvioFinal.tipo;
+      modalidadeEnvioResumo = opcaoEnvioFinal.nome;
+
+      // Recalcular frete com base na modalidade real escolhida
+      const subtotalAtual = Number(pedidoPre.subtotal || 0);
+      const taxaDomAtual = Number(pedidoPre.valor_taxa_domicilio || 0);
+      let valorFreteNovo = 0;
+      if (tipoEntregaFinalResumo === "entrega") {
+        if (opcoesInfo.elegivelFreteGratis && !opcaoEnvioFinal.somente_online) {
           valorFreteNovo = 0;
-        } else if (tipoEntregaInformado === "entrega") {
-          const { data: shippingCfg } = await supabaseAdmin
-            .from("loja_shipping_configs")
-            .select("frete_proprio_ativo, frete_proprio_valor_padrao, frete_gratis_ativo, frete_gratis_valor_minimo")
-            .eq("loja_id", loja.id)
-            .maybeSingle();
-          const fgAtivo = Boolean(shippingCfg?.frete_gratis_ativo || loja.frete_gratis_ativo);
-          const fgMin = Number(shippingCfg?.frete_gratis_valor_minimo || loja.frete_gratis_valor_minimo || 0);
-          if (fgAtivo && fgMin > 0 && subtotalAtual >= fgMin) {
-            valorFreteNovo = 0;
-          } else if (shippingCfg?.frete_proprio_ativo) {
-            valorFreteNovo = Number(shippingCfg.frete_proprio_valor_padrao || 12.0);
-          } else if (valorFreteNovo <= 0) {
-            valorFreteNovo = 12.0;
-          }
+        } else if (typeof opcaoEnvioFinal.valor_frete === "number") {
+          valorFreteNovo = opcaoEnvioFinal.valor_frete;
+        } else {
+          valorFreteNovo = Number(pedidoPre.valor_frete || 0);
         }
+      }
+      const totalRecalc = Number((subtotalAtual + valorFreteNovo + taxaDomAtual).toFixed(2));
+      const enderecoFinalTexto =
+        tipoEntregaFinalResumo === "retirada"
+          ? "Retirada no balcão da loja"
+          : [
+              enderecoArg ||
+                (enderecoAtualPedido && enderecoAtualPedido !== "Retirada no balcão da loja"
+                  ? enderecoAtualPedido
+                  : clienteIdentificado?.enderecoPrincipal || "Endereço informado no WhatsApp"),
+              cepArg && !String(enderecoArg || enderecoAtualPedido).includes(cepArg) ? `CEP: ${cepArg}` : null
+            ]
+              .filter(Boolean)
+              .join(" - ");
 
-        const totalRecalc = Number((subtotalAtual + valorFreteNovo + taxaDomAtual).toFixed(2));
-        metadadosPedidoAtual = {
-          ...metadadosPedidoAtual,
-          tipo_entrega: tipoEntregaInformado || metadadosPedidoAtual.tipo_entrega || "retirada",
-          entrega_confirmada: true,
-          pagamento_confirmado: true
-        };
+      // Persistir modalidade e valor do frete em public.pedido_entregas (CHECK: uber | melhor_envio | retirada_loja | frete_proprio)
+      const provedorTabelaEntrega: "retirada_loja" | "frete_proprio" | "uber" | "melhor_envio" =
+        opcaoEnvioFinal.provedor === "retirada_loja"
+          ? "retirada_loja"
+          : opcaoEnvioFinal.provedor === "uber"
+            ? "uber"
+            : opcaoEnvioFinal.provedor === "melhor_envio"
+              ? "melhor_envio"
+              : "frete_proprio";
 
-        const patchParcial: Record<string, any> = {
-          forma_pagamento_catalogo: formaPgtoInformada || pedidoPre.forma_pagamento_catalogo || "pix",
-          valor_frete: valorFreteNovo,
-          valor_total: totalRecalc,
-          saldo_devedor: totalRecalc,
-          expira_em: calcularExpiraEm5MinIso(),
-          atualizado_em: agoraIso,
-          metadados: metadadosPedidoAtual
-        };
-        if (tipoEntregaInformado === "retirada") {
-          patchParcial.endereco_entrega = "Retirada no balcão da loja";
-        } else if (tipoEntregaInformado === "entrega" && (!pedidoPre.endereco_entrega || pedidoPre.endereco_entrega === "Retirada no balcão da loja")) {
-          patchParcial.endereco_entrega = clienteIdentificado?.enderecoPrincipal || "Endereço informado no WhatsApp";
+      try {
+        const { error: errPedEntrega } = await supabaseAdmin
+          .from("pedido_entregas")
+          .upsert(
+            {
+              pedido_id: pedidoPre.id,
+              tipo_atendimento: tipoEntregaFinalResumo,
+              destino_cep: tipoEntregaFinalResumo === "entrega" ? (cepArg ? cepArg.slice(0, 9) : null) : null,
+              destino_logradouro: tipoEntregaFinalResumo === "entrega" ? enderecoFinalTexto.slice(0, 255) : null,
+              provedor: provedorTabelaEntrega,
+              transportadora_nome: opcaoEnvioFinal.nome.slice(0, 100),
+              servico_codigo: opcaoEnvioFinal.codigo.slice(0, 100),
+              valor_frete: valorFreteNovo,
+              prazo_estimado_texto: opcaoEnvioFinal.prazo_texto ? opcaoEnvioFinal.prazo_texto.slice(0, 100) : null,
+              status_envio: "pendente",
+              atualizado_em: agoraIso
+            },
+            { onConflict: "pedido_id" }
+          );
+
+        if (errPedEntrega) {
+          await registrarErroSistemaWebhook(supabaseAdmin, {
+            lojaId: loja.id,
+            nivel: "WARN",
+            contexto: "salvar_pedido_entregas_whatsapp",
+            codigoErro: errPedEntrega.code || "PEDIDO_ENTREGAS_ERROR",
+            mensagem: `code=${errPedEntrega.code || "n/a"} msg=${errPedEntrega.message || "n/a"} details=${errPedEntrega.details || "n/a"} | pedido_id=${pedidoPre.id}`,
+            telefone: telefoneCliente
+          });
         }
+      } catch (errPeExc: any) {
+        await registrarErroSistemaWebhook(supabaseAdmin, {
+          lojaId: loja.id,
+          nivel: "WARN",
+          contexto: "salvar_pedido_entregas_whatsapp",
+          codigoErro: "PEDIDO_ENTREGAS_EXC",
+          mensagem: String(errPeExc?.message || errPeExc),
+          telefone: telefoneCliente
+        });
+      }
 
+      // ETAPA 2: Direcionamento de Pagamento (sem processar gateway no WhatsApp)
+      const cadernetaElegivel =
+        loja?.caderneta_ativa === true && clienteIdentificado?.possuiCadernetaAtiva === true;
+      const fiadoElegivel = clienteIdentificado?.possuiFiadoAtivo === true;
+      const pagamentoEntregaElegivel =
+        tipoEntregaFinalResumo === "entrega" &&
+        !opcaoEnvioFinal.somente_online &&
+        opcoesInfo.aceitaPagamentoNaEntrega === true;
+
+      const formaPgtoBruta = formaPgtoArg || prefsTexto.formaPagamento;
+      const formaPgtoInformada =
+        formaPgtoBruta === "caderneta" && !cadernetaElegivel
+          ? undefined
+          : formaPgtoBruta === "fiado" && !fiadoElegivel
+            ? undefined
+            : (formaPgtoBruta === "cartao_credito" || formaPgtoBruta === "cartao_debito" || formaPgtoBruta === "dinheiro") &&
+              tipoEntregaFinalResumo === "entrega" &&
+              !pagamentoEntregaElegivel
+              ? undefined
+              : formaPgtoBruta;
+
+      const ehEntregaSomenteOnline =
+        tipoEntregaFinalResumo === "entrega" &&
+        !cadernetaElegivel &&
+        !fiadoElegivel &&
+        !pagamentoEntregaElegivel;
+
+      const freteLabel =
+        tipoEntregaFinalResumo === "retirada"
+          ? "Grátis (Retirada)"
+          : valorFreteNovo === 0
+            ? (opcoesInfo.elegivelFreteGratis ? "Grátis (Frete Grátis)" : "A calcular / Grátis")
+            : `R$ ${formatarMoedaBr(valorFreteNovo)}`;
+
+      // Sempre grava modalidade e frete em public.pedidos imediatamente após Etapa 1
+      metadadosPedidoAtual = {
+        ...metadadosPedidoAtual,
+        tipo_entrega: tipoEntregaFinalResumo,
+        modalidade_envio: modalidadeEnvioResumo,
+        entrega_confirmada: true
+      };
+      const basePatchEntrega: Record<string, any> = {
+        forma_entrega_id: opcaoEnvioFinal.forma_entrega_id,
+        nome_transportadora: tipoEntregaFinalResumo === "entrega" ? opcaoEnvioFinal.nome : null,
+        tipo_operacao: tipoEntregaFinalResumo,
+        valor_frete: valorFreteNovo,
+        valor_total: totalRecalc,
+        saldo_devedor: totalRecalc,
+        endereco_entrega: enderecoFinalTexto,
+        atualizado_em: agoraIso,
+        metadados: metadadosPedidoAtual
+      };
+
+      if (tipoEntregaFinalResumo === "retirada" && !formaPgtoInformada) {
         await supabaseAdmin
           .from("pedidos")
-          .update(patchParcial)
+          .update({ ...basePatchEntrega, expira_em: calcularExpiraEm5MinIso() })
           .eq("id", pedidoPre.id)
           .eq("loja_id", loja.id);
 
-        pedidoPre = { ...pedidoPre, ...patchParcial };
-      } else {
-        metadadosPedidoAtual = {
-          ...metadadosPedidoAtual,
-          tipo_entrega: metadadosPedidoAtual.tipo_entrega || "retirada",
-          entrega_confirmada: true,
-          pagamento_confirmado: true
+        return {
+          success: true,
+          confirmado: false,
+          precisa_decisao_pagamento: true,
+          etapa: "direcionamento_pagamento",
+          modalidade_envio: modalidadeEnvioResumo,
+          valor_frete: 0,
+          valor_total: totalRecalc,
+          link_pagamento: linkPagamentoDireto,
+          instrucao_resposta:
+            `Modalidade salva: *${modalidadeEnvioResumo}* (${freteLabel}). Agora pergunte se o cliente prefere:\n` +
+            `1. *Pagar agora pelo link* (${linkPagamentoDireto})\n` +
+            `2. *Acertar na loja*\nNÃO tente processar Pix nem cartão dentro da conversa.`
         };
+      }
+
+      if (tipoEntregaFinalResumo === "entrega" && !ehEntregaSomenteOnline && !formaPgtoInformada) {
+        await supabaseAdmin
+          .from("pedidos")
+          .update({ ...basePatchEntrega, expira_em: calcularExpiraEm5MinIso() })
+          .eq("id", pedidoPre.id)
+          .eq("loja_id", loja.id);
+
+        const opcoesPgtoEntrega: string[] = [
+          `*Pagamento Online* — pelo link: ${linkPagamentoDireto}`
+        ];
+        if (cadernetaElegivel) {
+          opcoesPgtoEntrega.push("*Caderneta*");
+        }
+        if (fiadoElegivel) {
+          opcoesPgtoEntrega.push("*Fiado*");
+        }
+        if (pagamentoEntregaElegivel) {
+          opcoesPgtoEntrega.push(
+            "*Pagar na entrega* (informe se será *Cartão de Crédito*, *Cartão de Débito* ou *Dinheiro* — se for dinheiro, avise se precisa de troco e para quanto)"
+          );
+        }
+        const listaPgtoFmt = opcoesPgtoEntrega.map((t, i) => `${i + 1}. ${t}`).join("\n");
+
+        return {
+          success: true,
+          confirmado: false,
+          precisa_decisao_pagamento: true,
+          etapa: "direcionamento_pagamento",
+          caderneta_elegivel: cadernetaElegivel,
+          fiado_elegivel: fiadoElegivel,
+          aceita_pagamento_na_entrega: pagamentoEntregaElegivel,
+          modalidade_envio: modalidadeEnvioResumo,
+          valor_frete: valorFreteNovo,
+          valor_total: totalRecalc,
+          link_pagamento: linkPagamentoDireto,
+          instrucao_resposta:
+            `Modalidade salva: *${modalidadeEnvioResumo}* (${freteLabel}). Agora ofereça APENAS estas opções de pagamento:\n${listaPgtoFmt}\nNÃO processe Mercado Pago nem Pix dentro da conversa.`
+        };
+      }
+
+      const formaPgtoSalvar = ehEntregaSomenteOnline || formaPgtoInformada === "pagar_agora" || formaPgtoInformada === "pix"
+        ? "mercado_pago"
+        : formaPgtoInformada || "a_definir";
+
+      const trocoFinal =
+        formaPgtoSalvar === "dinheiro" && trocoArg && trocoArg > 0 ? Number(trocoArg.toFixed(2)) : null;
+
+      metadadosPedidoAtual = {
+        ...metadadosPedidoAtual,
+        pagamento_confirmado: !ehEntregaSomenteOnline && formaPgtoSalvar !== "mercado_pago",
+        decisao_pagamento: ehEntregaSomenteOnline || formaPgtoSalvar === "mercado_pago"
+          ? "pagar_agora"
+          : formaPgtoSalvar === "caderneta"
+            ? "caderneta"
+            : formaPgtoSalvar === "fiado"
+              ? "fiado"
+              : tipoEntregaFinalResumo === "retirada"
+                ? "acertar_na_loja"
+                : "pagar_na_entrega"
+      };
+
+      const obsEntrega =
+        formaPgtoSalvar === "dinheiro" && trocoFinal !== null
+          ? `Pré-pedido via WhatsApp (Rubi IA) | Troco para R$ ${formatarMoedaBr(trocoFinal)}`
+          : pedidoPre.observacoes || "Pré-pedido via WhatsApp (Rubi IA)";
+
+      const patchParcial: Record<string, any> = {
+        ...basePatchEntrega,
+        forma_pagamento_catalogo: formaPgtoSalvar,
+        troco_para: trocoFinal,
+        observacoes: obsEntrega,
+        metadados: metadadosPedidoAtual
+      };
+
+      await supabaseAdmin
+        .from("pedidos")
+        .update(patchParcial)
+        .eq("id", pedidoPre.id)
+        .eq("loja_id", loja.id);
+
+      pedidoPre = { ...pedidoPre, ...patchParcial };
+
+      if (ehEntregaSomenteOnline || formaPgtoSalvar === "mercado_pago") {
+        fluxoPagamentoInstrucao =
+          `Informe exatamente: *Pré-pedido recebido / Aguardando pagamento*. Modalidade: *${modalidadeEnvioResumo}* (${freteLabel}). ` +
+          `Envie exatamente esta orientação com o link direto: "Clique no link abaixo para efetuar o pagamento. Assim que o pagamento for confirmado, enviaremos seu pedido." ${linkPagamentoDireto}`;
+      } else if (formaPgtoSalvar === "caderneta") {
+        fluxoPagamentoInstrucao = `Informe exatamente: *Pré-pedido recebido / Aguardando pagamento*. Modalidade: *${modalidadeEnvioResumo}* (${freteLabel}). Forma escolhida: *Caderneta*.`;
+      } else if (formaPgtoSalvar === "fiado") {
+        fluxoPagamentoInstrucao = `Informe exatamente: *Pré-pedido recebido / Aguardando pagamento*. Modalidade: *${modalidadeEnvioResumo}* (${freteLabel}). Forma escolhida: *Fiado*.`;
+      } else if (tipoEntregaFinalResumo === "retirada") {
+        fluxoPagamentoInstrucao = `Informe exatamente: *Pré-pedido recebido / Aguardando pagamento*. Modalidade: *${modalidadeEnvioResumo}* (${freteLabel}). Pagamento: *Acertar na loja* (ou se preferir pagar online agora: ${linkPagamentoDireto}).`;
+      } else if (formaPgtoSalvar === "dinheiro" && trocoFinal === null) {
+        fluxoPagamentoInstrucao = `Informe exatamente: *Pré-pedido recebido / Aguardando pagamento*. Modalidade: *${modalidadeEnvioResumo}* (${freteLabel}). Pagamento na entrega em *Dinheiro*. Pergunte se o cliente precisa de troco e para qual valor.`;
+      } else {
+        const descPgto =
+          formaPgtoSalvar === "cartao_credito"
+            ? "Cartão de Crédito"
+            : formaPgtoSalvar === "cartao_debito"
+              ? "Cartão de Débito"
+              : formaPgtoSalvar === "dinheiro"
+                ? `Dinheiro${trocoFinal !== null ? ` (troco para R$ ${formatarMoedaBr(trocoFinal)})` : ""}`
+                : formaPgtoSalvar;
+        fluxoPagamentoInstrucao = `Informe exatamente: *Pré-pedido recebido / Aguardando pagamento*. Modalidade: *${modalidadeEnvioResumo}* (${freteLabel}). Pagamento na entrega via *${descPgto}*.`;
       }
     }
 
@@ -7668,7 +8301,21 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
         const resumoItensTxt = itensList
           .map((it: any) => `• ${Number(it.quantidade || 1)}x ${it.nome_produto} (R$ ${formatarMoedaBr(it.subtotal)})`)
           .join("\n");
-        const msgPedConf = `✅ *Pedido Confirmado - ${nomeLojaWpp}*\n\nOlá, *${nomeFinal}*! Recebemos seu pedido *#${pedidoPre.numero_pedido}*:\n\n${resumoItensTxt}\n\n💰 *Total:* R$ ${formatarMoedaBr(pedidoPre.valor_total)}\n\nEm breve nossa equipe iniciará o preparo!`.trim();
+        const freteTxtOut =
+          tipoEntregaFinalResumo === "retirada"
+            ? "Grátis (Retirada)"
+            : Number(pedidoPre.valor_frete || 0) === 0
+              ? "Grátis"
+              : `R$ ${formatarMoedaBr(pedidoPre.valor_frete)}`;
+        const linkOut =
+          pedidoPre.forma_pagamento_catalogo === "mercado_pago" ||
+          (tipoEntregaFinalResumo === "entrega" &&
+            loja?.aceita_pagamento_na_entrega !== true &&
+            pedidoPre.forma_pagamento_catalogo !== "caderneta" &&
+            pedidoPre.forma_pagamento_catalogo !== "fiado")
+            ? `\n\n💳 *Pagar online:* ${linkPagamentoDireto}`
+            : "";
+        const msgPedConf = `📝 *Pré-pedido recebido / Aguardando pagamento - ${nomeLojaWpp}*\n\nOlá, *${nomeFinal}*! Registramos seu pré-pedido *#${pedidoPre.numero_pedido}*:\n\n${resumoItensTxt}\n\n🚚 *Envio:* ${modalidadeEnvioResumo || (tipoEntregaFinalResumo === "retirada" ? "Retirada na loja" : "Entrega")}\n📦 *Frete:* ${freteTxtOut}\n💰 *Total:* R$ ${formatarMoedaBr(pedidoPre.valor_total)}${linkOut ? `\n\nClique no link abaixo para efetuar o pagamento. Assim que o pagamento for confirmado, enviaremos seu pedido.${linkOut}` : "\n\nO envio/separação final ocorrerá conforme a confirmação do pagamento."}`.trim();
         const respPedOut = await fetch(`${supabaseUrlEnv}/functions/v1/whatsapp-outbound-dispatch`, {
           method: "POST",
           headers: {
@@ -7736,8 +8383,16 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
       comprovante_automatico_enviado: comprovanteAutomaticoEnviado,
       instrucao_resposta: comprovanteAutomaticoEnviado
         ? "O comprovante completo com o link já foi enviado acima automaticamente. Responda em apenas 1 ou 2 frases curtas confirmando sem citar número interno de pedido e sem repetir a lista de serviços nem o link."
-        : "Confirme imediatamente usando exatamente resumo_totais_formatado (sem citar número interno de pedido e sem perguntar forma de pagamento), agrupando a data uma única vez se todos os serviços forem no mesmo dia e incluindo o link único se houver agendamento.",
+        : fluxoPagamentoInstrucao
+          ? `${fluxoPagamentoInstrucao} Use exatamente resumo_totais_formatado (sem citar número interno de pedido).${temAgendamentos ? " Inclua também o link único de confirmação do agendamento." : ""}`
+          : "Confirme imediatamente usando exatamente resumo_totais_formatado (sem citar número interno de pedido e sem perguntar forma de pagamento), agrupando a data uma única vez se todos os serviços forem no mesmo dia e incluindo o link único se houver agendamento.",
       pedido_id: pedidoPre.id,
+      status_pedido: statusFinalPedido,
+      status_pagamento: "aguardando_pagamento",
+      modalidade_envio: modalidadeEnvioResumo || null,
+      valor_frete: Number(pedidoPre.valor_frete || 0),
+      link_pagamento: temProdutosFisicos ? linkPagamentoDireto : null,
+      aceita_pagamento_na_entrega: loja?.aceita_pagamento_na_entrega === true,
       subtotal_servicos: subtotalServicosConf,
       subtotal_produtos: subtotalProdutosConf,
       valor_total: Number(pedidoPre.valor_total || 0),
@@ -9141,7 +9796,7 @@ async function getCatalogoLoja(
 
   try {
     // Consultar Produtos/Serviços, Categorias, Configurações de Frete e Profissionais de Serviços em paralelo
-    const [prodsRes, catsRes, shippingRes, servProfsRes, usuariosLojaRes] = await Promise.all([
+    const [prodsRes, catsRes, shippingRes, formasEntregaRes, servProfsRes, usuariosLojaRes] = await Promise.all([
       supabaseAdmin
         .from("produtos")
         .select(`
@@ -9179,6 +9834,12 @@ async function getCatalogoLoja(
         .select("*")
         .eq("loja_id", loja.id)
         .maybeSingle(),
+      supabaseAdmin
+        .from("formas_entrega")
+        .select("id, nome, tipo, valor_taxa, tempo_estimado, ativo")
+        .eq("loja_id", loja.id)
+        .eq("ativo", true)
+        .order("nome", { ascending: true }),
       supabaseAdmin
         .from("servico_profissionais")
         .select("produto_id, usuario_id, duracao_customizada_minutos")
@@ -9342,34 +10003,40 @@ async function getCatalogoLoja(
       ? enderecoArray.join(", ")
       : "Consulte nosso balcão de atendimento";
 
-    const permiteRetirada = Boolean(
-      shipping.permite_retirada_loja ||
-      shipping.retirada_balcao_ativa ||
-      shipping.retirada_loja_ativa ||
-      entregaRetirada.trabalho_com_retirada
+    const opcoesEnvioInfo = await listarOpcoesEnvioLojaWebhook(
+      supabaseAdmin,
+      loja,
+      shipping,
+      formasEntregaRes?.data || [],
+      0
     );
-    const retiradaTexto = permiteRetirada
+    const retiradaTexto = opcoesEnvioInfo.opcoes.some((o) => o.tipo === "retirada")
       ? `Retirada disponível no balcão da loja (${origemEndereco}) - Grátis`
       : "Retirada presencial não disponível no momento";
 
-    const freteFixo = Number(shipping.frete_proprio_valor_padrao || 0);
-    const taxaEntregaDesc = freteFixo > 0 ? `Taxa padrão de R$ ${formatarMoedaBr(freteFixo)}` : "Consulte taxa conforme o bairro";
-    const deliveryTexto = entregaRetirada.descricao_entregas ||
-      `Entregas para Fortaleza e região metropolitana via UBER envios / Motoboy (${taxaEntregaDesc})`;
+    const opcoesEntregaSomente = opcoesEnvioInfo.opcoes.filter((o) => o.tipo === "entrega");
+    const deliveryTexto = opcoesEntregaSomente.length > 0
+      ? opcoesEntregaSomente.map((o) => `${o.nome} (${o.valor_texto}${o.somente_online ? ", pagamento online" : ""})`).join(" | ")
+      : (entregaRetirada.descricao_entregas || "Nenhuma modalidade de entrega configurada no momento — consulte nossa equipe.");
 
-    const freteGratisAtivo = Boolean(shipping.frete_gratis_ativo || loja.frete_gratis_ativo);
-    const freteGratisMin = Number(shipping.frete_gratis_valor_minimo || loja.frete_gratis_valor_minimo || 0);
+    const freteGratisAtivo = opcoesEnvioInfo.freteGratisAtivo;
+    const freteGratisMin = opcoesEnvioInfo.freteGratisMinimo;
     const freteGratisTexto = freteGratisAtivo && freteGratisMin > 0
       ? `Frete Grátis disponível para compras a partir de R$ ${formatarMoedaBr(freteGratisMin)}`
-      : "Consulte condições de entrega";
+      : "Não configurado";
 
+    const aceitaPagEntregaLoja = opcoesEnvioInfo.aceitaPagamentoNaEntrega;
     const chavePix = pagamentos.pix_chave ? `Chave: ${pagamentos.pix_chave}` : "Chave Pix informada ao fechar o pedido";
     const pixTexto = pagamentos.pix_ativo !== false ? `Pix (${chavePix})` : "Não aceito";
     const cartaoTexto = (pagamentos.credito_ativo !== false || pagamentos.debito_ativo !== false)
-      ? "Cartões de Crédito e Débito (maquininha na entrega ou link digital seguro)"
+      ? (aceitaPagEntregaLoja
+          ? "Cartões de Crédito e Débito (na entrega, retirada ou link online)"
+          : "Cartões de Crédito e Débito (link online seguro; na entrega somente pagamento online antecipado)")
       : "Consulte condições";
     const dinheiroTexto = pagamentos.dinheiro_ativo !== false
-      ? "Dinheiro em espécie (favor informar se necessita de troco)"
+      ? (aceitaPagEntregaLoja
+          ? "Dinheiro em espécie (na entrega ou retirada — informe se precisa de troco)"
+          : "Dinheiro em espécie (apenas retirada/balcão; entregas exigem pagamento online antecipado)")
       : "Não aceito";
 
     const tempoEstimadoEntrega = configExtras.horarios_funcionamento?.tempoEntrega || "30 a 50 minutos";
@@ -9403,7 +10070,7 @@ async function getCatalogoLoja(
       dadosOperacionais: {
         origemEndereco: "Consulte nosso balcão",
         retiradaTexto: "Consulte balcão",
-        deliveryTexto: "Entregas para Fortaleza e região metropolitana",
+        deliveryTexto: "Consulte as modalidades de entrega disponíveis com nossa equipe",
         freteGratisTexto: "",
         pixTexto: "Pix",
         cartaoTexto: "Cartões",
@@ -9842,7 +10509,7 @@ ${preReservaAtiva.agendamentos.length > 0 ? `- Procedimentos pré-agendados:\n${
   return `  • ${ag.produto?.nome || "Serviço"}${ehAcomp ? ` (para ${nomeAg})` : ""} com ${ag.profissional?.nome_completo || "Profissional"} em ${formatarDataBrNatural(ag.data_agendamento, true)} das ${String(ag.hora_inicio || "").slice(0, 5)} às ${String(ag.hora_fim || "").slice(0, 5)}`;
 }).join("\n")}` : ""}
 ${preReservaAtiva.itens.filter((it: any) => it.tipo_item !== "servico").length > 0 ? `- Produtos separados:\n${preReservaAtiva.itens.filter((it: any) => it.tipo_item !== "servico").map((it: any) => `  • ${it.quantidade}x ${it.nome_produto} (R$ ${formatarMoedaBr(it.subtotal)})`).join("\n")}` : ""}
-- REGRA DE ENCERRAMENTO IMEDIATO: Se o cliente autorizar o fechamento (*"não"*, *"não, pode fechar o pedido"*, *"só isso"*, *"pode confirmar"*, *"pode confirmar o pedido"*, *"fecha o pedido"*, *"fecha para mim"*, *"confirma para mim"*, *"pode marcar"*, *"confirma"*, *"fechado"*), chame \`confirmar_fechamento_whatsapp\` IMEDIATAMENTE (com \`tipo: "ambos"\` se houver agendamento e produtos, ou \`"pedido"\` / \`"agendamento"\`) — NUNCA pergunte forma de pagamento (Pix, cartão ou dinheiro) nem exija modalidade de entrega! Se pedir mais itens/serviços, adicione usando \`criar_agendamento_servico\` ou \`registrar_pedido\`, apresente o resumo usando o bloco \`resumo_totais_formatado\` e pergunte: *"Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?"* (ou *"Deseja acrescentar mais algum produto ou já posso fechar o seu pedido?"* para produtos).
+- REGRA DE ENCERRAMENTO: Se o cliente autorizar o fechamento (*"não"*, *"não, pode fechar o pedido"*, *"só isso"*, *"pode confirmar"*, *"pode confirmar o pedido"*, *"fecha o pedido"*, *"fecha para mim"*, *"confirma para mim"*, *"pode marcar"*, *"confirma"*, *"fechado"*), chame \`confirmar_fechamento_whatsapp\` (com \`tipo: "agendamento"\` se houver apenas serviços, \`"pedido"\` para produtos, ou \`"ambos"\`). Para **serviços puros**, confirma imediatamente sem perguntar entrega nem pagamento; para **produtos físicos**, siga exatamente a \`instrucao_resposta\` retornada (modalidades reais de envio, endereço/CEP, frete grátis quando elegível e regra de \`lojas.aceita_pagamento_na_entrega\`). Se pedir mais itens/serviços, adicione usando \`criar_agendamento_servico\` ou \`registrar_pedido\`, apresente o resumo usando o bloco \`resumo_totais_formatado\` e pergunte: *"Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?"* (ou *"Deseja acrescentar mais algum produto ou já posso fechar o seu pedido?"* para produtos).
 `;
       })()
     : "";
@@ -9885,8 +10552,9 @@ DADOS DA LOJA & PARÂMETROS OPERACIONAIS:
 - Nome da Loja: ${nomeLoja}
 - Endereço / Localização: ${dadosOperacionais.origemEndereco}
 - Retirada no Balcão: ${dadosOperacionais.retiradaTexto}
-- Entregas: ${dadosOperacionais.deliveryTexto}
+- Modalidades de Entrega Ativas (NUNCA presuma Uber Direct se houver outras opções): ${dadosOperacionais.deliveryTexto}
 - Política de Frete Grátis: ${dadosOperacionais.freteGratisTexto}
+- Pagamento na Entrega: ${loja?.aceita_pagamento_na_entrega === true ? "ATIVADO (entregas locais aceitam Crédito, Débito ou Dinheiro com troco)" : "DESATIVADO (entregas exigem pagamento online antes do envio)"}
 - Formas de Pagamento Aceitas:
   • Pix: ${dadosOperacionais.pixTexto}
   • Cartões: ${dadosOperacionais.cartaoTexto}
@@ -9972,7 +10640,11 @@ ${catalogoFormatado}
    - **Para Produtos (Pré-Venda / Seleção por Número):** Quando o cliente pedir um produto genérico/ambíguo com mais de 1 opção disponível (ex.: *"acrescentar um shampoo"*), **NUNCA** adicione um item automaticamente via \`registrar_pedido\`: informe a quantidade exata encontrada, liste as opções numeradas (ou os 3 destaques) e envie o link do catálogo já filtrado (\`?busca=<termo>&ver=vitrine\`). SOMENTE quando houver **exatamente 1** correspondência clara ou o cliente escolher um item específico (pelo número da lista ou nome inequívoco), acione imediatamente \`registrar_pedido\` para adicioná-los ao carrinho/pré-reserva de 5 minutos em \`pre_venda\` (não precisa esperar o endereço ou forma de pagamento para colocar no carrinho). Em seguida, confirme os itens adicionados usando exatamente a formatação limpa de totais (\`resumo_totais_formatado\`, sem citar número interno do pedido e sem pedir forma de pagamento) e pergunte exatamente: *"Deseja acrescentar mais algum produto ou já posso fechar o seu pedido?"* (ou *"Deseja acrescentar mais algum item ou já posso fechar o seu pedido?"* se houver serviços juntos).
    - **Para Serviços (Pré-Marcação):** Entenda TODOS os serviços pedidos -> consulte a disponibilidade em \`consultar_horarios_servico\` -> ao receber o horário (mesmo sem preferência de profissional), acione \`criar_agendamento_servico\` (que cria a pré-reserva de 5 minutos em \`pre_agendado\`). Quando todos os serviços forem na mesma data, cite a data **uma única vez** na frase de abertura (*"Deixei pré-reservado para você por 5 minutos para segunda-feira, dia 7 de dezembro:"*) e omita a data dentro de cada item (*"• CORTE MASCULINO com Martinha — às 9h"*), usando a formatação limpa de totais (\`resumo_totais_formatado\`) e encerrando com: *"Deseja incluir mais algum serviço no seu pedido ou já posso confirmar na agenda?"*
    - **Adição de Novos Itens:** Se o cliente pedir novos itens ou procedimentos, chame novamente \`registrar_pedido\` / \`criar_agendamento_servico\` para somar à mesma pré-reserva (renovando os 5 minutos), apresente o resumo consolidado atualizado com \`resumo_totais_formatado\` (sem repetir a data por linha e sem citar número interno \`#\`) e repita a pergunta de encerramento.
-   - **Efetivação Definitiva Imediata na Confirmação:** SOMENTE quando o cliente confirmar o encerramento (*"não"*, *"não, pode fechar o pedido"*, *"só isso"*, *"pode confirmar"*, *"pode confirmar o pedido"*, *"fecha o pedido"*, *"fecha para mim"*, *"confirma para mim"*, *"pode marcar"*, *"pode fechar"*, *"confirma"*, *"fechado"*), acione \`confirmar_fechamento_whatsapp\` **IMEDIATAMENTE** (com \`tipo: "ambos"\` se houver agendamento e pedido, ou \`"pedido"\` / \`"agendamento"\`). **NUNCA** pergunte forma de pagamento (Pix, cartão ou dinheiro) nem bloqueie pedindo modalidade de entrega para confirmar! Se \`comprovante_automatico_enviado\` for \`true\`, responda em apenas 1–2 frases curtas confirmando sem citar número interno \`#\` e sem repetir a lista de serviços nem o link. Caso contrário, envie a confirmação imediata usando \`resumo_totais_formatado\` (sem citar número interno \`#\`) e o **1 único \`link_confirmacao\`** (quando houver agendamento).
+   - **Efetivação de Agendamentos vs Fechamento de Produtos:**
+  * Se for **apenas agendamento de serviço**, ao confirmar (*"pode marcar"*, *"confirma"*, *"só isso"*), chame \`confirmar_fechamento_whatsapp\` com \`tipo: "agendamento"\` imediatamente sem perguntar pagamento nem entrega.
+  * Se houver **produtos físicos**, siga **exatamente** estas 2 etapas (NUNCA tente processar Pix ou Mercado Pago dentro do WhatsApp!):
+    1) **Etapa 1 — Recebimento / Frete:** chame \`confirmar_fechamento_whatsapp\` para perguntar primeiro **Retirada na loja** ou **Entrega / Frete**; se entrega, confirme endereço/CEP e liste apenas as opções ativas da loja (destacando **Frete Grátis** quando elegível).
+    2) **Etapa 2 — Direcionamento de Pagamento:** siga rigorosamente a \`instrucao_resposta\` retornada (oferecendo apenas opções elegíveis: **Caderneta**, **Fiado**, **Pagar na entrega** ou **Acertar na loja** conforme regras reais, e sempre enviando o link direto \`?pagar_pedido=<pedido_id>\` com a mensagem *"Clique no link abaixo para efetuar o pagamento. Assim que o pagamento for confirmado, enviaremos seu pedido."*). Use sempre **"Pré-pedido recebido / Aguardando pagamento"** enquanto não estiver pago!
    - **Transbordo Humano:** Se o cliente pedir para falar com um atendente humano ou demonstrar insatisfação recorrente, acione \`solicitar_atendente_humano\`.
 
 6. USO DE FERRAMENTAS / FUNCTION CALLING:

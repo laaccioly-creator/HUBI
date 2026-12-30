@@ -62,7 +62,35 @@ export const formatarDataHoraCurtaRecibo = (dataIso?: string | null): string => 
   }
 };
 
+export const ehPedidoWhatsAppBot = (pedido?: { metadados?: unknown } | null): boolean => {
+  const meta = (pedido as { metadados?: { canal_origem?: string } | null } | null)?.metadados;
+  return meta?.canal_origem === 'whatsapp_bot';
+};
+
+export const obterRotuloCanalPedido = (
+  pedido?: { origem?: string | null; vendedor?: { nome_completo?: string | null } | null; metadados?: unknown } | null,
+  opcoes?: { completo?: boolean; fallbackVendedor?: string }
+): string => {
+  if (ehPedidoWhatsAppBot(pedido)) {
+    return 'WhatsApp (Rubi IA)';
+  }
+  if (pedido?.origem === 'mercadolivre') {
+    return 'Mercado Livre';
+  }
+  if (pedido?.origem === 'catalogo_online') {
+    return opcoes?.completo ? 'Catálogo Online (Pedido Online)' : 'Catálogo Online';
+  }
+  return pedido?.vendedor?.nome_completo || opcoes?.fallbackVendedor || 'Caixa / Balcão';
+};
+
 export const formatarVendedorRecibo = (pedido: Pedido): { label: string; valor: string; ehCatalogo: boolean; contato?: string } => {
+  if (ehPedidoWhatsAppBot(pedido)) {
+    return {
+      label: 'Canal / Vendedor',
+      valor: 'WhatsApp (Rubi IA)',
+      ehCatalogo: true
+    };
+  }
   const ehCatalogo = pedido.origem === 'catalogo_online';
   if (ehCatalogo) {
     return {
@@ -272,6 +300,8 @@ export const obterDadosPagamentoRecibo = (pedido: Pedido): InfoPagamentoRecibo =
       let origemGateway: string | undefined = undefined;
       if (ehMercadoPago) {
         origemGateway = 'Mercado Pago';
+      } else if (ehPedidoWhatsAppBot(pedido)) {
+        origemGateway = 'WhatsApp (Rubi IA)';
       } else if (pedido.origem === 'catalogo_online') {
         origemGateway = 'Catálogo Online';
       } else {
@@ -294,7 +324,7 @@ export const obterDadosPagamentoRecibo = (pedido: Pedido): InfoPagamentoRecibo =
 
     itensPag.push({
       forma: tituloModalidade,
-      origemGateway: ehCatalogo ? 'Catálogo Online' : 'PDV / Balcão',
+      origemGateway: ehPedidoWhatsAppBot(pedido) ? 'WhatsApp (Rubi IA)' : ehCatalogo ? 'Catálogo Online' : 'PDV / Balcão',
       valor: totalPago,
       dataPagamento: pedido.data_pagamento || pedido.atualizado_em || pedido.data_venda
     });

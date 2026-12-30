@@ -26,7 +26,8 @@ import {
   formatarDataRecibo,
   formatarDataHoraCurtaRecibo,
   obterDadosPagamentoRecibo,
-  obterInfoEntregaRecibo
+  obterInfoEntregaRecibo,
+  obterRotuloCanalPedido
 } from '../services/printService';
 import { ReceiptPdfService } from '../services/receiptPdfService';
 import { obterInfoVencimentoFiado, extrairInfoPagamentoEntrega } from '../utils/statusPedidoUtils';
@@ -410,9 +411,10 @@ export const ReciboPublico: React.FC = () => {
               {pedido.origem === 'catalogo_online' ? 'Canal / Vendedor:' : 'Vendedor:'}
             </span>
             <p className="font-bold text-slate-900">
-              {pedido.origem === 'catalogo_online'
-                ? 'Catálogo Online (Pedido Online)'
-                : pedido.vendedor?.nome_completo || (pedido as unknown as { nome_vendedor?: string }).nome_vendedor || 'Caixa / Balcão'}
+              {obterRotuloCanalPedido(pedido, {
+                completo: true,
+                fallbackVendedor: (pedido as unknown as { nome_vendedor?: string }).nome_vendedor || 'Caixa / Balcão'
+              })}
             </p>
           </div>
 

@@ -115,7 +115,7 @@ import {
 const extrairHistoricoPedidoMobile = (pedido: Pedido): HistoricoItem[] => {
   return extrairHistoricoPedidoConsolidado(pedido);
 };
-import { PrintService, formatarDataRecibo, obterDadosPagamentoRecibo } from '../services/printService';
+import { PrintService, formatarDataRecibo, obterDadosPagamentoRecibo, ehPedidoWhatsAppBot, obterRotuloCanalPedido } from '../services/printService';
 import { ClientePerfilMobile } from './ClientePerfilMobile';
 import { MobileHeader } from './layout/MobileHeader';
 import { ModalHistoricoFiadoCliente } from './ModalHistoricoFiadoCliente';
@@ -942,7 +942,9 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
         const cli = p.cliente_id ? mapaClientes.get(p.cliente_id) : null;
         const cliNome = (cli?.nome || p.cliente?.nome || '').toLowerCase();
         const vendedorNome = (
-          p.origem === 'mercadolivre'
+          ehPedidoWhatsAppBot(p)
+            ? 'whatsapp rubi ia'
+            : p.origem === 'mercadolivre'
             ? 'mercado livre'
             : p.origem === 'catalogo_online'
             ? 'catálogo online'
@@ -1114,7 +1116,9 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
         const cli = p.cliente_id ? mapaClientes.get(p.cliente_id) : null;
         const cliNome = (cli?.nome || p.cliente?.nome || '').toLowerCase();
         const vendedorNome = (
-          p.origem === 'mercadolivre'
+          ehPedidoWhatsAppBot(p)
+            ? 'whatsapp rubi ia'
+            : p.origem === 'mercadolivre'
             ? 'mercado livre'
             : p.origem === 'catalogo_online'
             ? 'catálogo online'
@@ -1280,9 +1284,9 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
   // =========================================================================
   if (pedidoSelecionado) {
     const cli = pedidoSelecionado.cliente_id ? mapaClientes.get(pedidoSelecionado.cliente_id) : null;
-    const nomeVendedor = pedidoSelecionado.origem === 'catalogo_online'
-      ? 'Catálogo Online'
-      : (pedidoSelecionado.vendedor_id ? mapaUsuarios.get(pedidoSelecionado.vendedor_id) : 'Operador');
+    const nomeVendedor = obterRotuloCanalPedido(pedidoSelecionado, {
+      fallbackVendedor: pedidoSelecionado.vendedor_id ? (mapaUsuarios.get(pedidoSelecionado.vendedor_id) || 'Operador') : 'Operador'
+    });
 
     const itensPedido = pedidoSelecionado.itens || pedidoSelecionado.itens_pedido || [];
 
@@ -1673,11 +1677,9 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                   <div className="flex items-center justify-between">
                     <span className={isDark ? 'text-slate-400' : 'text-slate-900 font-medium'}>Origem / Vendedor:</span>
                     <span className={`font-bold ${isDark ? 'text-slate-100' : 'text-black'}`}>
-                      {pedidoSelecionado.origem === 'mercadolivre'
-                        ? 'Mercado Livre'
-                        : pedidoSelecionado.origem === 'catalogo_online'
-                        ? 'Catálogo Online'
-                        : (mapaUsuarios.get(pedidoSelecionado.vendedor_id || '') || pedidoSelecionado.vendedor?.nome_completo || 'Vendedor')}
+                      {obterRotuloCanalPedido(pedidoSelecionado, {
+                        fallbackVendedor: mapaUsuarios.get(pedidoSelecionado.vendedor_id || '') || pedidoSelecionado.vendedor?.nome_completo || 'Vendedor'
+                      })}
                     </span>
                   </div>
                   {(() => {
@@ -2382,21 +2384,38 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
               <span>Opções</span>
             </button>
 
-            {podeGerenciarAgendaCombo &&
-              pedidoSelecionado.status !== 'cancelado' &&
-              agendamentosComboPorPedido &&
-              agendamentosComboPorPedido[pedidoSelecionado.id] &&
-              onAbrirGerenciarAgendaCombo && (
+            {(() => {
+              const agDetalhe = agendamentosComboPorPedido?.[pedidoSelecionado.id];
+              const agsArr = (pedidoSelecionado as { agendamentos?: unknown[]; agendamentos_servicos?: unknown[] }).agendamentos ||
+                (pedidoSelecionado as { agendamentos_servicos?: unknown[] }).agendamentos_servicos;
+              const temItemServ = (pedidoSelecionado.itens || pedidoSelecionado.itens_pedido || []).some((it: any) =>
+                it?.tipo_item === 'servico' ||
+                it?.produto?.tipo_item === 'servico' ||
+                it?.requer_agendamento === true ||
+                it?.produto?.requer_agendamento === true
+              );
+              const mostrarBtnAgenda =
+                pedidoSelecionado.status !== 'cancelado' &&
+                (Boolean(agDetalhe) || (Array.isArray(agsArr) && agsArr.length > 0) || temItemServ);
+              if (!mostrarBtnAgenda) return null;
+              return (
                 <button
                   type="button"
-                  onClick={() => onAbrirGerenciarAgendaCombo(agendamentosComboPorPedido[pedidoSelecionado.id])}
+                  onClick={() => {
+                    if (agDetalhe && onAbrirGerenciarAgendaCombo) {
+                      onAbrirGerenciarAgendaCombo(agDetalhe);
+                    } else {
+                      navigate(agDetalhe?.data_agendamento ? `/agenda?data=${agDetalhe.data_agendamento}` : '/agenda');
+                    }
+                  }}
                   className="h-12 px-4 rounded-2xl bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-semibold text-xs whitespace-nowrap flex items-center gap-1.5 shadow-xs transition cursor-pointer shrink-0 active:scale-95"
-                  title="Organizar Agenda do Combo"
+                  title="Abrir Agenda do Serviço"
                 >
                   <Calendar className="w-4 h-4" />
                   <span>Agenda</span>
                 </button>
-              )}
+              );
+            })()}
 
             {pedidoSelecionado.status === 'cancelado' ? (
               <div
@@ -3663,11 +3682,9 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
               <div className="space-y-1.5">
                 {grupo.pedidos.map((ped) => {
                   const cli = ped.cliente_id ? mapaClientes.get(ped.cliente_id) : null;
-                  const vendedor = ped.origem === 'mercadolivre'
-                    ? 'Mercado Livre'
-                    : ped.origem === 'catalogo_online'
-                    ? 'Catálogo Online'
-                    : (ped.vendedor_id ? mapaUsuarios.get(ped.vendedor_id) : 'Operador');
+                  const vendedor = obterRotuloCanalPedido(ped, {
+                    fallbackVendedor: ped.vendedor_id ? (mapaUsuarios.get(ped.vendedor_id) || 'Operador') : 'Operador'
+                  });
                   const cancelado = ped.status === 'cancelado';
 
                   return (
@@ -3699,24 +3716,39 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                         </div>
 
                         <div className="flex items-center gap-1.5 shrink-0">
-                          {podeGerenciarAgendaCombo &&
-                            ped.status !== 'cancelado' &&
-                            agendamentosComboPorPedido &&
-                            agendamentosComboPorPedido[ped.id] &&
-                            onAbrirGerenciarAgendaCombo && (
+                          {(() => {
+                            const agCard = agendamentosComboPorPedido?.[ped.id];
+                            const agsCard = (ped as { agendamentos?: unknown[]; agendamentos_servicos?: unknown[] }).agendamentos ||
+                              (ped as { agendamentos_servicos?: unknown[] }).agendamentos_servicos;
+                            const temItemServCard = (ped.itens || ped.itens_pedido || []).some((it: any) =>
+                              it?.tipo_item === 'servico' ||
+                              it?.produto?.tipo_item === 'servico' ||
+                              it?.requer_agendamento === true ||
+                              it?.produto?.requer_agendamento === true
+                            );
+                            const mostrarAgendaCard =
+                              ped.status !== 'cancelado' &&
+                              (Boolean(agCard) || (Array.isArray(agsCard) && agsCard.length > 0) || temItemServCard);
+                            if (!mostrarAgendaCard) return null;
+                            return (
                               <button
                                 type="button"
                                 onClick={(e) => {
                                   e.stopPropagation();
-                                  onAbrirGerenciarAgendaCombo(agendamentosComboPorPedido[ped.id]);
+                                  if (agCard && onAbrirGerenciarAgendaCombo) {
+                                    onAbrirGerenciarAgendaCombo(agCard);
+                                  } else {
+                                    navigate(agCard?.data_agendamento ? `/agenda?data=${agCard.data_agendamento}` : '/agenda');
+                                  }
                                 }}
                                 className="px-2 py-0.5 rounded-lg text-[10px] font-semibold whitespace-nowrap bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 flex items-center gap-1 shadow-xs transition cursor-pointer active:scale-95"
-                                title="Organizar Agenda do Combo"
+                                title="Abrir Agenda do Serviço"
                               >
                                 <Calendar className="w-3 h-3" />
                                 <span>Agenda</span>
                               </button>
-                            )}
+                            );
+                          })()}
                           {Boolean((ped.comprovante_pagamento_url || '').trim()) && (
                             <button
                               type="button"
