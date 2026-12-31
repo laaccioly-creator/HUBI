@@ -3,7 +3,7 @@
 // Deploy: npx supabase functions deploy whatsapp-outbound-dispatch
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { resolverCredenciaisMetaSaida } from "../_shared/whatsappMetaConfig.ts";
 
 const corsHeaders = {
@@ -137,7 +137,7 @@ function sanitizarMensagemLog(texto: string, foneMeta?: string): string {
 }
 
 async function registrarLogSistema(
-  supabaseAdmin: ReturnType<typeof createClient>,
+  supabaseAdmin: SupabaseClient<any>,
   params: {
     lojaId?: string | null;
     usuarioId?: string | null;
@@ -164,7 +164,7 @@ async function registrarLogSistema(
 }
 
 async function enviarRequisicaoMetaGraph(
-  supabaseAdmin: ReturnType<typeof createClient>,
+  supabaseAdmin: SupabaseClient<any>,
   params: {
     lojaId: string;
     usuarioId?: string | null;
@@ -359,7 +359,7 @@ serve(async (req: Request) => {
     lojaIdCapturado = loja_id || null;
     usuarioIdCapturado = usuario_id || null;
 
-    const mensagemTextoEfetiva = (mensagem_texto || mensagem || "").trim();
+    let mensagemTextoEfetiva = (mensagem_texto || mensagem || "").trim();
 
     if (!loja_id || !telefone_destino || !mensagemTextoEfetiva) {
       return new Response(
@@ -373,7 +373,7 @@ serve(async (req: Request) => {
       );
     }
 
-    const urlManual = construirUrlManualWhatsApp(telefone_destino, mensagemTextoEfetiva);
+    let urlManual = construirUrlManualWhatsApp(telefone_destino, mensagemTextoEfetiva);
     const foneMeta = normalizarTelefoneBrasil(telefone_destino);
 
     // 1. Carregar dados da loja e parâmetros globais da plataforma
@@ -451,7 +451,7 @@ serve(async (req: Request) => {
     if (pedido_id) {
       const { data: pedDb } = await supabaseAdmin
         .from("pedidos")
-        .select("cliente_id, numero_pedido, valor_total, cliente_nome_avulso")
+        .select("cliente_id, numero_pedido, valor_total, cliente_nome_avulso, forma_pagamento_catalogo, metadados")
         .eq("id", pedido_id)
         .eq("loja_id", loja_id)
         .maybeSingle();
@@ -467,6 +467,45 @@ serve(async (req: Request) => {
         }
         if (pedDb.cliente_nome_avulso) {
           clienteNomeResolvido = String(pedDb.cliente_nome_avulso).trim();
+        }
+
+        const formaPgtoDb = String(pedDb.forma_pagamento_catalogo || "").trim().toLowerCase();
+        const metaPedDb = (pedDb.metadados || {}) as Record<string, any>;
+        const decisaoPgtoDb = String(metaPedDb.decisao_pagamento || "").trim().toLowerCase();
+        const tipoEntregaDb = String(metaPedDb.tipo_entrega || "").trim().toLowerCase();
+        const ehOnlineDb =
+          formaPgtoDb === "mercado_pago" ||
+          formaPgtoDb === "pix" ||
+          decisaoPgtoDb === "pagar_agora";
+        const ehRetiradaDb =
+          !ehOnlineDb &&
+          (decisaoPgtoDb === "acertar_na_loja" ||
+            (tipoEntregaDb === "retirada" && formaPgtoDb !== "caderneta" && formaPgtoDb !== "fiado"));
+        const ehEntregaDb =
+          !ehOnlineDb &&
+          !ehRetiradaDb &&
+          (decisaoPgtoDb === "pagar_na_entrega" ||
+            ["cartao_credito", "cartao_debito", "dinheiro"].includes(formaPgtoDb));
+
+        if (ehEntregaDb || ehRetiradaDb) {
+          const rotuloAto = ehRetiradaDb ? "retirada" : "entrega";
+          const mensagemCorrigida = mensagemTextoEfetiva
+            .replace(
+              /📝\s*(\*?)Pr[ée]-pedido recebido\s*\/\s*Aguardando pagamento/gi,
+              `✅ $1Pedido confirmado • Pagamento na ${rotuloAto}`
+            )
+            .replace(
+              /Pr[ée]-pedido recebido\s*\/\s*Aguardando pagamento/gi,
+              `Pedido confirmado • Pagamento na ${rotuloAto}`
+            )
+            .replace(
+              /O envio\/separa[çc][ãa]o final ocorrer[aá] conforme a confirma[çc][ãa]o do pagamento\.?/gi,
+              `O pagamento será realizado no ato da ${rotuloAto}.`
+            );
+          if (mensagemCorrigida !== mensagemTextoEfetiva) {
+            mensagemTextoEfetiva = mensagemCorrigida;
+            urlManual = construirUrlManualWhatsApp(telefone_destino, mensagemTextoEfetiva);
+          }
         }
       }
     }

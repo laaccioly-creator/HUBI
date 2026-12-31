@@ -3,7 +3,7 @@
 // Deploy: npx supabase functions deploy whatsapp-webhook --no-verify-jwt
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import * as lamejs from "https://esm.sh/@breezystack/lamejs@1.2.7";
 import { resolverTokenMetaReceptivo } from "../_shared/whatsappMetaConfig.ts";
 import {
@@ -22,7 +22,7 @@ declare const EdgeRuntime: {
   waitUntil: (promise: Promise<any>) => void;
 } | undefined;
 
-let supabaseAdminSingleton: ReturnType<typeof createClient> | null = null;
+let supabaseAdminSingleton: SupabaseClient<any> | null = null;
 function obterSupabaseAdmin() {
   if (!supabaseAdminSingleton) {
     const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
@@ -1354,12 +1354,21 @@ async function processarEventoWhatsApp(payload: any) {
       const lojasCadastradas = new Set<string>();
 
       if (ultimos8.length >= 8) {
-        let { data: clientesMatch, error: erroMatch } = await supabaseAdmin
+        const { data: clientesMatchInicial, error: erroMatch } = await supabaseAdmin
           .from("clientes")
           .select("id, loja_id, telefone, telefone2, whatsapp, ativo")
           .in("loja_id", lojasIds)
           .eq("ativo", true)
           .or(`telefone.ilike.%${ultimos8}%,whatsapp.ilike.%${ultimos8}%,telefone2.ilike.%${ultimos8}%`);
+
+        let clientesMatch: Array<{
+          id: any;
+          loja_id: any;
+          telefone?: any;
+          telefone2?: any;
+          whatsapp?: any;
+          ativo?: any;
+        }> | null = clientesMatchInicial;
 
         if (erroMatch) {
           const fallbackMatch = await supabaseAdmin
@@ -2296,7 +2305,7 @@ async function processarEventoWhatsApp(payload: any) {
       if (historicoRespostaPersistido) return;
       historicoRespostaPersistido = true;
 
-      const tarefasPosResposta: Promise<unknown>[] = [
+      const tarefasPosResposta: PromiseLike<unknown>[] = [
         salvarMensagemIa(supabaseAdmin, conversa.id, loja.id, respostaGemini),
         supabaseAdmin.rpc("incrementar_consumo_whatsapp", {
           p_loja_id: loja.id,
@@ -2866,16 +2875,33 @@ function rotuloProfissionalComEspecialidade(prof: {
   return nome || "Profissional";
 }
 
-/**
- * Função pura (zero tokens de LLM) que higieniza o texto para leitura curta em TTS,
- * removendo URLs/markdown/símbolos e convertendo datas, horários e valores para fala natural.
- */
-function prepararTextoLeituraCurta(texto: string, maxChars = 280): string {
+function removerExemplosEntreParenteses(texto: string): string {
+  if (!texto) return "";
+  return texto
+    .replace(
+      /\s*\(\s*(?:por\s+exemplos?|por\s+ex\.?|p\.?\s*ex\.?|exemplos?|ex\.?|como|tipo|tais\s+como|incluindo|entre\s+outros)\b[^)]*\)/gi,
+      ""
+    )
+    .replace(/\s*\(([^)]{18,})\)/g, (full, conteudo) => {
+      if (/R\$\s*\d|\d{1,2}(?::\d{2}|h\d{0,2})\b|\d{2}\/\d{2}/i.test(conteudo)) {
+        return full;
+      }
+      const qtdVirgulas = (conteudo.match(/,/g) || []).length;
+      if (qtdVirgulas >= 2 || (qtdVirgulas >= 1 && /\bou\b/i.test(conteudo))) {
+        return "";
+      }
+      return full;
+    })
+    .replace(/\s+([,.;!?])/g, "$1")
+    .replace(/[ \t]{2,}/g, " ");
+}
+
+function limparTextoParaTtsSemTruncar(texto: string): string {
   if (!texto) return "";
 
-  let limpo = texto
+  return removerExemplosEntreParenteses(texto)
     .replace(/\[PRODUTOS(?:_RECOMENDADOS)?:\s*[^\]]+\]/gi, "")
-    .replace(/(?:🔗\s*)?(?:Consultar,\s*remarcar\s*ou\s*cancelar|Se preferir ver a grade completa|Confira(?: no)? cat[aá]logo|Veja(?: os)? detalhes|Veja(?: no)? cat[aá]logo|Acesse(?: o)? cat[aá]logo|Acesse aqui|Link(?:\s+do\s+cat[aá]logo)?|Cat[aá]logo(?:\s+online)?)\s*:?\s*(?:https?:\/\/|www\.)\S+/gi, "")
+    .replace(/(?:🔗\s*)?(?:Consultar,\s*remarcar\s*ou\s*cancelar|Se preferir ver a grade completa|Confira\s+no\s+link|Confira(?: no)? cat[aá]logo|Veja\s+tamb[ée]m|Veja(?: os)? detalhes|Veja(?: no)? cat[aá]logo|Acesse(?: o)? cat[aá]logo|Acesse aqui|Link(?:\s+do\s+cat[aá]logo)?|Cat[aá]logo(?:\s+online)?)\s*:?\s*(?:https?:\/\/|www\.)\S+/gi, "")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/https?:\/\/\S+/gi, "")
     .replace(/\bwww\.\S+/gi, "")
@@ -2897,16 +2923,191 @@ function prepararTextoLeituraCurta(texto: string, maxChars = 280): string {
     .replace(/\s+[-–—]\s+/g, ", ")
     .replace(/[•▪◦]/g, ", ")
     .replace(/[\p{Extended_Pictographic}\u{FE0F}\u{200D}]/gu, "")
+    .replace(/…/g, ".")
     .replace(/\r?\n+/g, ". ")
     .replace(/(?<=[^\s,.\!\?:;])\s+(com(?:\s+[ao])?\s+[A-ZÁÉÍÓÚÂÊÔÃÕÇ][a-záéíóúâêôãõç]+)/g, ", $1")
+    .replace(/([!?])\s*\./g, "$1")
     .replace(/,\s*,+/g, ",")
+    .replace(/\.{2,}/g, ".")
     .replace(/\s*\.\s*\./g, ".")
-    .replace(/,\s*\./g, ".")
+    .replace(/,\s*([.!?])/g, "$1")
+    .replace(/\s+([,.;!?])/g, "$1")
     .replace(/^\s*[,.:;]+\s*/, "")
     .replace(/\s{2,}/g, " ")
     .trim();
+}
 
+function separarFrasesParaTts(texto: string): string[] {
+  const partesBrutas = (texto || "")
+    .split(/(?<=[.!?])\s+/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const frases: string[] = [];
+  const abrevs = /\b(?:sr|sra|srta|dr|dra|prof|profa|ex|obs|etc|tel|av|p\.ex|nº|n°)\.$/i;
+  for (const parte of partesBrutas) {
+    if (frases.length > 0 && abrevs.test(frases[frases.length - 1])) {
+      frases[frases.length - 1] = `${frases[frases.length - 1]} ${parte}`;
+    } else {
+      frases.push(parte);
+    }
+  }
+  return frases.filter((f) => f.length >= 2);
+}
+
+function ehChamadaParaAcaoTts(frase: string): boolean {
+  return /\b(?:me\s+(?:avisa|avise|diz|diga|fala|fale|conta|conte|manda|mande|informa|informe|envia|envie|confirma|confirme)|pode\s+(?:me\s+)?(?:falar|digitar|responder|enviar|mandar|escolher|confirmar)|[ée]\s+s[óo]\s+(?:me\s+)?(?:falar|digitar|dizer|responder|enviar|mandar|escolher)|se\s+for\s+em\s+dinheiro|precisa(?:r)?\s+de\s+troco)\b/i.test(
+    frase
+  );
+}
+
+function encurtarIntroducaoPergunta(frase: string): string {
+  const limpa = frase.trim();
+  const match = limpa.match(
+    /^(?:para\s+(?:que\s+)?(?:eu\s+)?(?:te\s+|lhe\s+|poder\s+|podermos\s+)?(?:ajudar|auxiliar|indicar|recomendar|encontrar|achar|escolher|selecionar|filtrar|buscar|verificar|atender|facilitar|confirmar|finalizar|agilizar)[^,]{0,80},\s*)([\s\S]+)$/i
+  );
+  if (!match) return limpa;
+  const resto = match[1].trim();
+  if (
+    !/^(?:qual|quais|que|quem|onde|quando|como|quanto|quantos|quantas|voc[eê]|vc|prefere|deseja|busca|procura|tem|gostaria|pode|me\s+(?:diz|diga|fala|fale|conta|conte|informa|informe))(?=$|[\s,.;:!?])/i.test(
+      resto
+    )
+  ) {
+    return limpa;
+  }
+  return resto.charAt(0).toUpperCase() + resto.slice(1);
+}
+
+function resumirPriorizandoPerguntas(
+  textoLimpo: string,
+  maxChars: number,
+  forcarEnxugamento = false
+): string {
+  const frases = separarFrasesParaTts(textoLimpo);
+  if (frases.length === 0) return "";
+
+  const regexSaudacaoPergunta =
+    /^(?:oi|ol[aá]|bom dia|boa tarde|boa noite)?[\s,!.]*tudo\s+(?:bem|certo|joia|[óo]timo)\s*\?$/i;
+  const regexAberturaVazia =
+    /^(?:com\s+certeza|claro|perfeito|[óo]timo|maravilha|excelente|entendi|show|beleza|sem\s+problemas?|oi|ol[aá]|bom\s+dia|boa\s+tarde|boa\s+noite|tudo\s+bem|que\s+legal|que\s+[óo]timo|fique\s+tranquil[oa]|pode\s+deixar|com\s+muito\s+prazer|imagina)[!.…]*$/i;
+
+  const acoesSubstantivas: string[] = [];
+  const perguntasSaudacao: string[] = [];
+  const naoPerguntas: string[] = [];
+
+  for (let i = 0; i < frases.length; i++) {
+    const f = frases[i];
+    if (f.includes("?")) {
+      if (regexSaudacaoPergunta.test(f)) {
+        perguntasSaudacao.push(f);
+      } else {
+        acoesSubstantivas.push(encurtarIntroducaoPergunta(f));
+      }
+    } else if (ehChamadaParaAcaoTts(f)) {
+      acoesSubstantivas.push(f);
+    } else {
+      naoPerguntas.push(f);
+    }
+  }
+
+  const todasPerguntas =
+    acoesSubstantivas.length > 0 ? acoesSubstantivas : perguntasSaudacao;
+  if (todasPerguntas.length === 0) return "";
+
+  if (!forcarEnxugamento && textoLimpo.length <= maxChars) {
+    return textoLimpo;
+  }
+
+  const introsSubstantivas = naoPerguntas.filter((f) => !regexAberturaVazia.test(f));
+  const introsCandidatas =
+    introsSubstantivas.length > 0
+      ? introsSubstantivas
+      : textoLimpo.length <= 100
+        ? naoPerguntas
+        : [];
+
+  const perguntasSelecionadas: string[] = [];
+  let tamanhoPerguntas = 0;
+
+  for (let i = todasPerguntas.length - 1; i >= 0; i--) {
+    const p = todasPerguntas[i];
+    const extra = perguntasSelecionadas.length > 0 ? 1 : 0;
+    if (tamanhoPerguntas + extra + p.length <= maxChars) {
+      perguntasSelecionadas.unshift(p);
+      tamanhoPerguntas += extra + p.length;
+    }
+  }
+
+  if (perguntasSelecionadas.length === 0) {
+    const ultimaPergunta = todasPerguntas[todasPerguntas.length - 1];
+    const trecho = ultimaPergunta.slice(0, Math.max(10, maxChars - 1));
+    const ultimaVirgula = trecho.lastIndexOf(",");
+    const ultimoEspaco = trecho.lastIndexOf(" ");
+    const corte = ultimaVirgula >= 25 ? ultimaVirgula : ultimoEspaco;
+    const base = (corte > 0 ? trecho.slice(0, corte) : trecho)
+      .replace(/[,.:;!?]+$/, "")
+      .replace(/\s+(?:e|ou|de|da|do|das|dos|para|por|com|em|na|no|nas|nos|a|o|as|os)$/i, "")
+      .trim();
+    return `${base}?`;
+  }
+
+  const blocoPerguntas = perguntasSelecionadas.join(" ");
+  const espacoIntro = maxChars - blocoPerguntas.length - 1;
+
+  if (espacoIntro < 20 || introsCandidatas.length === 0) {
+    return blocoPerguntas;
+  }
+
+  const primeiraIntro = introsCandidatas[0];
+  if (primeiraIntro.length <= espacoIntro) {
+    return `${primeiraIntro} ${blocoPerguntas}`;
+  }
+
+  const trechoIntro = primeiraIntro.slice(0, espacoIntro - 1);
+  const ultimaVirgulaIntro = Math.max(trechoIntro.lastIndexOf(","), trechoIntro.lastIndexOf(";"));
+  if (ultimaVirgulaIntro >= 25) {
+    const introCurta = trechoIntro.slice(0, ultimaVirgulaIntro).replace(/[,.:;]+$/, "").trim();
+    if (introCurta.length >= 20) {
+      return `${introCurta}. ${blocoPerguntas}`;
+    }
+  }
+
+  return blocoPerguntas;
+}
+
+function extrairPerguntasFiltroNaoGenericas(texto: string): string[] {
+  const limpo = limparTextoParaTtsSemTruncar(texto);
+  if (!limpo || !limpo.includes("?")) return [];
+
+  const regexPerguntaGenericaLista =
+    /\b(?:qual\s+(?:n[úu]mero|op[çc][ãa]o|del[ae]s?|item)|escolh|colocar\s+no\s+carrinho|posso\s+(?:adicionar|reservar|fechar|confirmar)|quer\s+adicionar|qual\s+dia\s+(?:voc[eê]\s+)?prefere|tudo\s+(?:bem|certo|joia|[óo]timo))\b/i;
+
+  return separarFrasesParaTts(limpo)
+    .filter((f) => f.includes("?") && !regexPerguntaGenericaLista.test(f))
+    .map((f) => encurtarIntroducaoPergunta(f));
+}
+
+/**
+ * Função pura (zero tokens de LLM) que higieniza o texto para leitura curta em TTS,
+ * removendo URLs/markdown/símbolos/exemplos entre parênteses, convertendo datas, horários e valores
+ * para fala natural e priorizando perguntas (`?`) ao enxugar textos longos.
+ */
+function prepararTextoLeituraCurta(
+  texto: string,
+  maxChars = 280,
+  priorizarPerguntas = false
+): string {
+  const limpo = limparTextoParaTtsSemTruncar(texto);
   if (!limpo) return "";
+
+  if (
+    (limpo.includes("?") || ehChamadaParaAcaoTts(limpo)) &&
+    (priorizarPerguntas || limpo.length > maxChars)
+  ) {
+    const resumidoComPergunta = resumirPriorizandoPerguntas(limpo, maxChars, priorizarPerguntas);
+    if (resumidoComPergunta) return resumidoComPergunta;
+  }
+
   if (limpo.length <= maxChars) return limpo;
 
   const trecho = limpo.slice(0, maxChars);
@@ -2923,7 +3124,11 @@ function prepararTextoLeituraCurta(texto: string, maxChars = 280): string {
     const ultimaVirgula = trecho.lastIndexOf(",");
     const ultimoEspaco = trecho.lastIndexOf(" ");
     const corte = ultimaVirgula >= 20 ? ultimaVirgula : ultimoEspaco;
-    baseResumida = corte > 0 ? `${trecho.slice(0, corte).trim()}.` : `${trecho.trim()}.`;
+    const baseSemConector = (corte > 0 ? trecho.slice(0, corte) : trecho)
+      .trim()
+      .replace(/\s+(?:e|ou|de|da|do|das|dos|para|por|com|em|na|no|nas|nos|a|o|as|os)$/i, "")
+      .trim();
+    baseResumida = `${baseSemConector}.`;
   }
 
   return baseResumida;
@@ -2964,12 +3169,94 @@ function gerarResumoFaladoCurtoTts(
     return prepararTextoLeituraCurta(bruto, 260);
   }
 
+  const brutoSemUrls = bruto.replace(/https?:\/\/\S+|www\.\S+/gi, "");
+  const ehRetiradaConfirmada =
+    /\b(?:pedido\s+confirmado\s*[•\-–—]?\s*pagamento\s+na\s+retirada|o\s+pagamento\s+ser[aá]\s+realizado\s+no\s+ato\s+da\s+retirada)\b/i.test(
+      bruto
+    );
+  const ehEntregaConfirmada =
+    /\b(?:pedido\s+confirmado\s*[•\-–—]?\s*pagamento\s+na\s+entrega|o\s+pagamento\s+ser[aá]\s+realizado\s+no\s+ato\s+da\s+entrega)\b/i.test(
+      bruto
+    );
+  const ehPerguntaEscolhaPagamento =
+    brutoSemUrls.includes("?") &&
+    /\b(?:como\s+(?:voc[eê]\s+)?prefere\s+pagar|qual\s+(?:a\s+)?forma\s+de\s+pagamento|prefere\s+pagar|quer\s+pagar|cr[ée]dito\s+ou\s+d[ée]bito)\b/i.test(
+      brutoSemUrls
+    );
+  const ehAguardandoPagamentoPedido =
+    !ehRetiradaConfirmada &&
+    !ehEntregaConfirmada &&
+    !ehPerguntaEscolhaPagamento &&
+    /\b(?:aguardando\s+pagamento|pr[ée]-?pedido\s+recebido|clique\s+no\s+link(?:\s+abaixo)?\s+para\s+(?:efetuar|realizar|fazer)\s+o\s+pagamento|assim\s+que\s+o\s+pagamento\s+for\s+confirmado|envio\/?separa[çc][ãa]o\s+final\s+ocorrer[aá]\s+conforme\s+a\s+confirma[çc][ãa]o\s+do\s+pagamento)\b/i.test(
+      bruto
+    );
+  const temLinkPagamentoOnline =
+    /pagar_pedido=|clique\s+no\s+link(?:\s+abaixo)?\s+para\s+(?:efetuar|realizar|fazer)\s+o\s+pagamento|link\s+(?:abaixo|de\s+pagamento)\s+para\s+(?:efetuar|realizar|fazer)\s+o\s+pagamento/i.test(
+      bruto
+    ) ||
+    (/https?:\/\/|www\.|\/catalogo\//i.test(bruto) &&
+      /\b(?:pagar\s+online|pagamento\s+online|link\s+de\s+pagamento|efetuar\s+o\s+pagamento)\b/i.test(
+        bruto
+      ));
+
+  const extrairTotalFaladoPedido = () => {
+    const matchTotalConf = bruto.match(
+      /total(?:\s+(?:geral|estimado|do\s+pedido|de))?[*_\s:]*R\$\s*([\d.,]+)/i
+    );
+    return matchTotalConf
+      ? prepararTextoLeituraCurta(`R$ ${matchTotalConf[1]}`, 60).replace(/\.$/, "")
+      : "";
+  };
+
+  const anexarPerguntaFinalSeExistir = (base: string) => {
+    if (!brutoSemUrls.includes("?")) return base;
+    const perguntasFinais = separarFrasesParaTts(limparTextoParaTtsSemTruncar(bruto))
+      .filter((f) => f.includes("?"))
+      .map((f) => encurtarIntroducaoPergunta(f));
+    const ultimaPergunta = perguntasFinais[perguntasFinais.length - 1];
+    if (!ultimaPergunta) return base;
+    const combinado = `${base} ${ultimaPergunta}`.trim();
+    return combinado.length <= 280 ? combinado : base;
+  };
+
+  // Ramo 0: Finalização aguardando pagamento / pré-pedido recebido (nunca anunciar como já pago/em separação)
+  if (ehAguardandoPagamentoPedido) {
+    if (/\bcomprovante completo\b/i.test(bruto)) {
+      return prepararTextoLeituraCurta(bruto, 240);
+    }
+    const totalConfFalado = extrairTotalFaladoPedido();
+    const introRegistro = totalConfFalado
+      ? `Prontinho! Registramos seu pedido no total de ${totalConfFalado}.`
+      : "Prontinho! Registramos seu pedido.";
+
+    if (temLinkPagamentoOnline) {
+      return anexarPerguntaFinalSeExistir(
+        `${introRegistro} Para darmos sequência e enviarmos, é só clicar no link que deixei aqui no texto e efetuar o pagamento.`
+      );
+    }
+    if (/\bcaderneta\b/i.test(bruto)) {
+      return anexarPerguntaFinalSeExistir(
+        `${introRegistro} Ele foi registrado na caderneta e aguarda confirmação para seguirmos com o envio.`
+      );
+    }
+    if (/\bfiado\b/i.test(bruto)) {
+      return anexarPerguntaFinalSeExistir(
+        `${introRegistro} Ele foi registrado no fiado e aguarda confirmação para seguirmos com o envio.`
+      );
+    }
+    return anexarPerguntaFinalSeExistir(
+      `${introRegistro} Ele está aguardando pagamento para darmos sequência ao envio.`
+    );
+  }
+
   const ehConfirmacaoFinal =
+    ehRetiradaConfirmada ||
+    ehEntregaConfirmada ||
     /\b(?:seu pedido j[aá] est[aá] confirmado|pedido confirmado|confirmado com sucesso|foram confirmados|foi confirmado|agendamento confirmado|tudo certo!\s*(?:seus? agendamentos?|agendamento confirmado)|comprovante completo)\b/i.test(
       bruto
     );
 
-  // Ramo 0: Mensagem de confirmação final (nunca confundir lista de itens confirmados com vitrine)
+  // Ramo 0.1: Mensagem de confirmação final (nunca confundir lista de itens confirmados com vitrine)
   if (ehConfirmacaoFinal) {
     if (/\bcomprovante completo\b/i.test(bruto)) {
       return prepararTextoLeituraCurta(bruto, 240);
@@ -2987,32 +3274,127 @@ function gerarResumoFaladoCurtoTts(
         );
       return prepararTextoLeituraCurta(linhasConf.join(" "), 260);
     }
-    const matchTotalConf = bruto.match(/total(?:\s+geral)?\s*:?\s*\*?\s*R\$\s*([\d.,]+)/i);
-    const totalConfFalado = matchTotalConf
-      ? prepararTextoLeituraCurta(`R$ ${matchTotalConf[1]}`, 60).replace(/\.$/, "")
-      : "";
+    const totalConfFalado = extrairTotalFaladoPedido();
+    if (ehRetiradaConfirmada) {
+      const baseRetirada = totalConfFalado
+        ? `Prontinho! Seu pedido está confirmado, com o total de ${totalConfFalado}. O pagamento será realizado no ato da retirada.`
+        : "Prontinho! Seu pedido está confirmado. O pagamento será realizado no ato da retirada.";
+      return anexarPerguntaFinalSeExistir(baseRetirada);
+    }
+    if (ehEntregaConfirmada) {
+      const baseEntrega = totalConfFalado
+        ? `Prontinho! Seu pedido está confirmado, com o total de ${totalConfFalado}. O pagamento será realizado no ato da entrega.`
+        : "Prontinho! Seu pedido está confirmado. O pagamento será realizado no ato da entrega.";
+      return anexarPerguntaFinalSeExistir(baseEntrega);
+    }
     return totalConfFalado
       ? `Prontinho! Seu pedido já está confirmado, com o total de ${totalConfFalado}. Nossa equipe já recebeu e está cuidando de tudo com carinho!`
       : "Prontinho! Seu pedido já está confirmado. Nossa equipe já recebeu e está separando tudo com muito carinho!";
   }
 
-  const ehResumoPreReservaOuPedido =
-    /\b(?:pr[ée]-reserva|pr[ée]-reservad[oa]|itens separados|subtotal|taxa de entrega|total geral|total estimado)\b/i.test(
+  // Ramo 0.5: Escolha de pagamento e troco (deve ter precedência sobre pré-reserva/total)
+  const ehPagamentoETroco =
+    /\b(?:pagar\s+online|link\s+de\s+pagamento|pagar\s+na\s+entrega|forma\s+de\s+pagamento|como\s+(?:voc[eê]\s+)?prefere\s+pagar|precisa(?:r)?\s+de\s+troco|troco\s+para)\b/i.test(
       bruto
+    ) &&
+    (bruto.includes("?") || ehChamadaParaAcaoTts(bruto));
+
+  if (ehPagamentoETroco) {
+    const matchTotalPag = bruto.match(
+      /total(?:\s+geral|\s+estimado|\s+do\s+pedido)?[*_\s:]*R\$\s*([\d.,]+)/i
     );
+    const totalPagFalado = matchTotalPag
+      ? prepararTextoLeituraCurta(`R$ ${matchTotalPag[1]}`, 60).replace(/\.$/, "")
+      : "";
+    const prefixoTotal = totalPagFalado ? `Total de ${totalPagFalado}.` : "";
+    const textoSemLista = bruto
+      .split(/\r?\n/)
+      .filter(
+        (l) =>
+          !/^\s*(?:\d{1,2}\s*[\.\)\-:]|[•*-])\s+/.test(l) &&
+          !/^(?:subtotal|taxa de entrega|total(?:\s+geral|\s+estimado|\s+do\s+pedido)?)\b/i.test(
+            l.replace(/^[•*\-\s💰🛒]+/, "")
+          )
+      )
+      .join("\n");
+    const tetoPerguntas = Math.max(120, 260 - (prefixoTotal ? prefixoTotal.length + 1 : 0));
+    const limpoSemLista = limparTextoParaTtsSemTruncar(textoSemLista);
+    const frasesPag = separarFrasesParaTts(limpoSemLista);
+    const acoesPag = frasesPag
+      .filter((f) => f.includes("?") || ehChamadaParaAcaoTts(f))
+      .map((f) => (f.includes("?") ? encurtarIntroducaoPergunta(f) : f));
+    const blocoPag =
+      acoesPag.length > 0
+        ? prepararTextoLeituraCurta(acoesPag.join(" "), tetoPerguntas, true)
+        : prepararTextoLeituraCurta(textoSemLista, tetoPerguntas, true);
+    if (prefixoTotal && blocoPag) {
+      return `${prefixoTotal} ${blocoPag}`;
+    }
+    if (blocoPag) return blocoPag;
+    if (prefixoTotal) return `${prefixoTotal} Prefere pagar online pelo link ou na entrega?`;
+  }
+
+  // Ramo 0.6: Entrega vs. retirada (deve ter precedência sobre pré-reserva/total)
+  const ehEntregaVsRetirada =
+    /\b(?:retirar\s+na\s+loja|retirada\s+na\s+loja|buscar\s+na\s+loja|receber\s+(?:no\s+seu\s+endere[çc]o|em\s+casa|l[aá]|por\s+entrega)|entrega\s+ou\s+retirada|retirar\s+ou\s+receber|entrega\s+pr[óo]pria|frete\s+gr[aá]tis)\b/i.test(
+      bruto
+    ) &&
+    (bruto.includes("?") || /\b(?:prefere|escolha|quer\s+receber|quer\s+retirar)\b/i.test(bruto));
+
+  if (ehEntregaVsRetirada) {
+    const textoSemLista = bruto
+      .split(/\r?\n/)
+      .filter(
+        (l) =>
+          !/^\s*(?:\d{1,2}\s*[\.\)\-:]|[•*-])\s+/.test(l) &&
+          !/^(?:subtotal|total(?:\s+geral|\s+estimado|\s+do\s+pedido)?)\b/i.test(
+            l.replace(/^[•*\-\s💰🛒]+/, "")
+          )
+      )
+      .join("\n");
+    const limpoEntrega = limparTextoParaTtsSemTruncar(textoSemLista);
+    const frasesEntrega = separarFrasesParaTts(limpoEntrega);
+    const perguntasEntrega = frasesEntrega
+      .filter((f) => f.includes("?"))
+      .map((f) => encurtarIntroducaoPergunta(f));
+    const fraseBeneficio = frasesEntrega.find(
+      (f) =>
+        !f.includes("?") &&
+        /\b(?:frete\s+gr[aá]tis|entrega\s+pr[óo]pria|taxa\s+de\s+entrega|endere[çc]o\s+cadastrado|sem\s+custo|gr[aá]tis|reais)\b/i.test(
+          f
+        )
+    );
+    if (perguntasEntrega.length > 0) {
+      const blocoPergEntrega = perguntasEntrega.join(" ");
+      if (fraseBeneficio && `${fraseBeneficio} ${blocoPergEntrega}`.length <= 260) {
+        return `${fraseBeneficio} ${blocoPergEntrega}`;
+      }
+      return prepararTextoLeituraCurta(blocoPergEntrega, 260, true);
+    }
+    const resumoEntrega = prepararTextoLeituraCurta(textoSemLista, 260, true);
+    if (resumoEntrega) return resumoEntrega;
+  }
+
+  const ehResumoPreReservaOuPedido =
+    /\b(?:pr[ée]-reserva|pr[ée]-reservad[oa]|itens separados|subtotal|total geral|total estimado)\b/i.test(
+      bruto
+    ) || /\btaxa de entrega\s*:?\s*[*_]*\s*(?:R\$\s*\d|gr[aá]tis)/i.test(bruto);
 
   // Ramo 1: Resumo financeiro ou pré-reserva (nunca confundir Subtotal/Total com lista de vitrine)
   if (ehResumoPreReservaOuPedido) {
     const ehResumoFinanceiroPedido =
-      /\b(?:subtotal|taxa de entrega|total geral|total estimado|itens separados)\b/i.test(bruto) ||
+      /\b(?:subtotal|total geral|total estimado|itens separados)\b/i.test(bruto) ||
+      /\btaxa de entrega\s*:?\s*[*_]*\s*(?:R\$\s*\d|gr[aá]tis)/i.test(bruto) ||
       (!/\b(?:agendad|profissional|às\s+\d)\b/i.test(bruto) && /\btotal\b/i.test(bruto));
 
     if (ehResumoFinanceiroPedido) {
-      const matchTotal = bruto.match(/total(?:\s+geral|\s+estimado)?\s*:?\s*\*?\s*R\$\s*([\d.,]+)/i);
+      const matchTotal = bruto.match(/total(?:\s+geral|\s+estimado)?[*_\s:]*R\$\s*([\d.,]+)/i);
       const totalFalado = matchTotal ? prepararTextoLeituraCurta(`R$ ${matchTotal[1]}`, 60).replace(/\.$/, "") : "";
+      const palavraItem =
+        /\bproduto/i.test(bruto) && !/\bservi[çc]o/i.test(bruto) ? "produto" : "item";
       const frasePedido = totalFalado
-        ? `Deixei seu pedido em pré-reserva por 5 minutos, com o total de ${totalFalado}. Deseja acrescentar mais algum item ou já posso fechar o seu pedido?`
-        : "Deixei os itens separados em pré-reserva por 5 minutos. Deseja acrescentar mais algum item ou já posso fechar o seu pedido?";
+        ? `Deixei os itens em pré-reserva por 5 minutos, total de ${totalFalado}. Deseja acrescentar mais algum ${palavraItem} ou já posso fechar o pedido?`
+        : `Deixei os itens separados em pré-reserva por 5 minutos. Deseja acrescentar mais algum ${palavraItem} ou já posso fechar o pedido?`;
       return frasePedido;
     }
 
@@ -3104,7 +3486,7 @@ function gerarResumoFaladoCurtoTts(
   }
 
   if (!respostaContemListaOuLink(bruto)) {
-    return prepararTextoLeituraCurta(bruto, Math.min(280, Math.max(maxChars, 220)));
+    return prepararTextoLeituraCurta(bruto, Math.min(280, Math.max(maxChars, 220)), true);
   }
 
   const temLink = /https?:\/\/|www\.|\/catalogo\//i.test(bruto);
@@ -3166,6 +3548,19 @@ function gerarResumoFaladoCurtoTts(
 
     // Ramo 4: Lista curta específica (2 a 4 itens sem link, sem vitrine reduzida)
     if (!ehVitrineDestaquesOuCatalogo && !temLink && temLista && qtdOpcoes <= 4) {
+      // Regra para listas de produtos: NUNCA ler os itens um por um no áudio
+      if (!ehFluxoAgendamento) {
+        const textoSemLista = linhas
+          .filter((l) => !/^\s*(?:\d{1,2}\s*[\.\)\-:]|[•*-])\s+/.test(l))
+          .join("\n");
+        const perguntasFiltroLista = extrairPerguntasFiltroNaoGenericas(textoSemLista);
+        if (perguntasFiltroLista.length > 0) {
+          const msgFiltroLista = `Separei ótimas opções para você e mandei a relação aqui no texto. ${perguntasFiltroLista.join(" ")}`;
+          return prepararTextoLeituraCurta(msgFiltroLista, Math.max(maxChars, 240), true);
+        }
+        return "Separei ótimas opções para você e mandei a relação logo aqui no texto. Se quiser algum deles, é só me falar o número que eu incluo no carrinho, ou me diz se procura alguma marca específica.";
+      }
+
       const nomesCurto = linhasLista
         .map((linha) => {
           const semIndice = linha.replace(/^\s*(?:\d{1,2}\s*[\.\)\-:]|[•*-])\s+/, "").trim();
@@ -3182,9 +3577,7 @@ function gerarResumoFaladoCurtoTts(
 
       if (nomesCurto.length >= 2) {
         const listaFalada = formatarListaNomesBr(nomesCurto);
-        const msgComNomes = ehFluxoAgendamento
-          ? `Temos ${listaFalada}. Pode me falar o número da opção e o dia que você prefere!`
-          : `Temos ${listaFalada}. Pode falar ou digitar o número que eu já coloco no seu carrinho!`;
+        const msgComNomes = `Temos ${listaFalada}. Pode me falar o número da opção e o dia que você prefere!`;
         if (msgComNomes.length <= maxChars) {
           return prepararTextoLeituraCurta(msgComNomes, maxChars);
         }
@@ -3205,12 +3598,31 @@ function gerarResumoFaladoCurtoTts(
     } else if (temLista) {
       complementoNatural = ehFluxoAgendamento
         ? `Enviei as ${qtdOpcoes} opções numeradas no texto acima. Pode me falar o número da opção e o dia que você prefere.`
-        : `Enviei as ${qtdOpcoes} opções numeradas no texto acima. É só falar ou digitar o número que eu já coloco no seu carrinho.`;
+        : "Separei diversas opções para você e mandei a relação logo aqui no texto. Se quiser algum deles, é só me falar o número que eu incluo no carrinho, ou me diz se procura alguma marca específica.";
     } else {
       complementoNatural = "Enviei todos os detalhes e o link aqui no texto acima.";
     }
 
   const maxCharsEfetivo = temLista && temLink ? Math.max(maxChars, 260) : maxChars;
+
+  if (!temLista && temLink && bruto.includes("?")) {
+    const resumoComPergunta = prepararTextoLeituraCurta(bruto, maxCharsEfetivo, true);
+    if (resumoComPergunta) {
+      return resumoComPergunta;
+    }
+  }
+
+  if (temLista && !temLink && !ehFluxoAgendamento) {
+    const textoSemLista = linhas
+      .filter((l) => !/^\s*(?:\d{1,2}\s*[\.\)\-:]|[•*-])\s+/.test(l))
+      .join("\n");
+    const perguntasFiltroLista = extrairPerguntasFiltroNaoGenericas(textoSemLista);
+    if (perguntasFiltroLista.length > 0) {
+      const msgFiltroLista = `Separei diversas opções para você e mandei a relação aqui no texto. ${perguntasFiltroLista.join(" ")}`;
+      return prepararTextoLeituraCurta(msgFiltroLista, Math.max(maxCharsEfetivo, 240), true);
+    }
+    return complementoNatural;
+  }
 
   if (aberturaLimpa && `${aberturaLimpa} ${complementoNatural}`.length <= maxCharsEfetivo) {
     return prepararTextoLeituraCurta(`${aberturaLimpa} ${complementoNatural}`, maxCharsEfetivo);
@@ -3586,7 +3998,7 @@ async function uploadAudioMeta(
     const formData = new FormData();
     formData.append("messaging_product", "whatsapp");
     formData.append("type", mimeType);
-    formData.append("file", new Blob([bytes], { type: mimeType }), filename);
+    formData.append("file", new Blob([bytes.slice()], { type: mimeType }), filename);
 
     const resp = await fetch(`https://graph.facebook.com/v21.0/${metaPhoneNumberId}/media`, {
       method: "POST",
@@ -3935,7 +4347,7 @@ const GEMINI_TOOLS_DECLARATIONS = [
             forma_pagamento: {
               type: "STRING",
               enum: ["pagar_agora", "acertar_na_loja", "pix", "cartao_credito", "cartao_debito", "dinheiro"],
-              description: "Decisão ou forma de pagamento escolhida pelo cliente."
+              description: "Decisão ou forma de pagamento escolhida pelo cliente. NUNCA assuma cartao_credito ou cartao_debito se o cliente disser apenas 'cartão'; pergunte primeiro se é crédito ou débito."
             },
             troco_para: {
               type: "NUMBER",
@@ -4134,7 +4546,7 @@ const GEMINI_TOOLS_DECLARATIONS = [
             forma_pagamento: {
               type: "STRING",
               enum: ["pagar_agora", "acertar_na_loja", "caderneta", "fiado", "cartao_credito", "cartao_debito", "dinheiro"],
-              description: "Decisão ou forma de pagamento escolhida pelo cliente (não processar gateway Pix/Mercado Pago no WhatsApp; para pagamento online use pagar_agora e envie o link direto ?pagar_pedido=<pedido_id>)."
+              description: "Decisão ou forma de pagamento escolhida pelo cliente (não processar gateway Pix/Mercado Pago no WhatsApp; para pagamento online use pagar_agora e envie o link direto ?pagar_pedido=<pedido_id>). NUNCA assuma cartao_credito ou cartao_debito se o cliente disser apenas 'cartão'; pergunte primeiro se é crédito ou débito antes de finalizar."
             },
             troco_para: {
               type: "NUMBER",
@@ -4540,7 +4952,7 @@ async function salvarPedidoNoBanco(
       const mapaCats = new Map<string, string>(
         (catsVisRes.data || []).map((c: any) => [c.id, String(c.nome || "")])
       );
-      catalogoFisicoVisivelCache = (prodsVisRes.data || [])
+      const lista = (prodsVisRes.data || [])
         .filter((p: any) => p.exclusivo_combo !== true && p.exibir_catalogo !== false)
         .filter((p: any) => {
           if (p.quantidade_estoque === null || p.quantidade_estoque === undefined) return true;
@@ -4552,7 +4964,8 @@ async function salvarPedidoNoBanco(
           _categoriaNome: (p.categoria_id && mapaCats.get(p.categoria_id)) || "",
           _subcategoriaNome: (p.subcategoria_id && mapaCats.get(p.subcategoria_id)) || ""
         }));
-      return catalogoFisicoVisivelCache;
+      catalogoFisicoVisivelCache = lista;
+      return lista;
     };
 
     const normSemAcento = (s: string) =>
@@ -7382,8 +7795,9 @@ function selecionarOpcaoEnvioWebhook(
 function extrairPreferenciasFechamentoTexto(texto?: string | null): {
   tipoEntrega?: "retirada" | "entrega";
   modalidadeEnvio?: string;
-  decisaoPagamento?: "pagar_agora" | "acertar_na_loja" | "pagar_na_entrega";
+  decisaoPagamento?: "pagar_agora" | "acertar_na_loja" | "pagar_na_entrega" | "caderneta" | "fiado";
   formaPagamento?: "pagar_agora" | "acertar_na_loja" | "caderneta" | "fiado" | "pix" | "cartao_credito" | "cartao_debito" | "dinheiro";
+  cartaoSemEspecificar?: boolean;
   trocoPara?: number;
   cep?: string;
 } {
@@ -7426,22 +7840,26 @@ function extrairPreferenciasFechamentoTexto(texto?: string | null): {
   }
 
   let formaPagamento: "pagar_agora" | "acertar_na_loja" | "caderneta" | "fiado" | "pix" | "cartao_credito" | "cartao_debito" | "dinheiro" | undefined;
+  let cartaoSemEspecificar = false;
+  const temCredito = /\bcredito\b/i.test(norm);
+  const temDebito = /\bdebito\b/i.test(norm);
   if (/\bcaderneta\b/i.test(norm)) {
     formaPagamento = "caderneta";
   } else if (/\bfiado\b/i.test(norm)) {
     formaPagamento = "fiado";
   } else if (/\bpix\b/i.test(norm)) {
     formaPagamento = "pagar_agora";
-  } else if (/\bcredito\b/i.test(norm)) {
+  } else if (temCredito && !temDebito) {
     formaPagamento = "cartao_credito";
-  } else if (/\bdebito\b/i.test(norm)) {
+  } else if (temDebito && !temCredito) {
     formaPagamento = "cartao_debito";
-  } else if (/\bcartao\b/i.test(norm)) {
-    formaPagamento = "cartao_credito";
-  } else if (/\b(dinheiro|especie)\b/i.test(norm)) {
-    formaPagamento = "dinheiro";
   } else if (decisaoPagamento === "pagar_agora") {
     formaPagamento = "pagar_agora";
+  } else if (/\bcartao\b/i.test(norm) || (temCredito && temDebito)) {
+    // NUNCA assumir crédito ou débito quando o cliente mencionar apenas "cartão"
+    cartaoSemEspecificar = true;
+  } else if (/\b(dinheiro|especie)\b/i.test(norm)) {
+    formaPagamento = "dinheiro";
   } else if (decisaoPagamento === "acertar_na_loja") {
     formaPagamento = "acertar_na_loja";
   }
@@ -7462,7 +7880,7 @@ function extrairPreferenciasFechamentoTexto(texto?: string | null): {
     cep = `${matchCep[1]}-${matchCep[2]}`;
   }
 
-  return { tipoEntrega, modalidadeEnvio, decisaoPagamento, formaPagamento, trocoPara, cep };
+  return { tipoEntrega, modalidadeEnvio, decisaoPagamento, formaPagamento, cartaoSemEspecificar, trocoPara, cep };
 }
 
 async function confirmarFechamentoPreReservaNoBanco(
@@ -7472,7 +7890,7 @@ async function confirmarFechamentoPreReservaNoBanco(
   clienteIdentificado: ClienteIdentificadoContexto | null,
   sessaoId: string | null,
   urlPublicaSistema?: string | null,
-  opcoes?: { args?: any; textoMensagemAtual?: string }
+  opcoes?: { args?: any; textoMensagemAtual?: string | null }
 ): Promise<Record<string, any>> {
   try {
     const agoraIso = new Date().toISOString();
@@ -7862,6 +8280,45 @@ async function confirmarFechamentoPreReservaNoBanco(
         metadados: metadadosPedidoAtual
       };
 
+      const cartaoAmbiguoBloqueiaFechamento =
+        Boolean(prefsTexto.cartaoSemEspecificar) &&
+        prefsTexto.decisaoPagamento !== "pagar_agora" &&
+        (!formaPgtoArg ||
+          formaPgtoArg === "cartao_credito" ||
+          formaPgtoArg === "cartao_debito" ||
+          formaPgtoArg === "acertar_na_loja") &&
+        ((tipoEntregaFinalResumo === "entrega" && pagamentoEntregaElegivel) ||
+          tipoEntregaFinalResumo === "retirada");
+
+      if (cartaoAmbiguoBloqueiaFechamento) {
+        await supabaseAdmin
+          .from("pedidos")
+          .update({ ...basePatchEntrega, expira_em: calcularExpiraEm5MinIso() })
+          .eq("id", pedidoPre.id)
+          .eq("loja_id", loja.id);
+
+        const perguntaCartao =
+          tipoEntregaFinalResumo === "entrega"
+            ? "Perfeito! Será cartão de crédito ou de débito para levarmos a maquininha na entrega?"
+            : "Perfeito! Será cartão de crédito ou de débito?";
+
+        return {
+          success: true,
+          confirmado: false,
+          precisa_decisao_pagamento: true,
+          precisa_especificar_cartao: true,
+          etapa: "especificar_tipo_cartao",
+          modalidade_envio: modalidadeEnvioResumo,
+          valor_frete: valorFreteNovo,
+          valor_total: totalRecalc,
+          link_pagamento: linkPagamentoDireto,
+          pergunta_cliente: perguntaCartao,
+          instrucao_resposta:
+            `NÃO finalize o pedido ainda e NÃO assuma cartão de crédito nem de débito. ` +
+            `Pergunte exatamente de forma direta: "${perguntaCartao}"`
+        };
+      }
+
       if (tipoEntregaFinalResumo === "retirada" && !formaPgtoInformada) {
         await supabaseAdmin
           .from("pedidos")
@@ -7976,9 +8433,9 @@ async function confirmarFechamentoPreReservaNoBanco(
       } else if (formaPgtoSalvar === "fiado") {
         fluxoPagamentoInstrucao = `Informe exatamente: *Pré-pedido recebido / Aguardando pagamento*. Modalidade: *${modalidadeEnvioResumo}* (${freteLabel}). Forma escolhida: *Fiado*.`;
       } else if (tipoEntregaFinalResumo === "retirada") {
-        fluxoPagamentoInstrucao = `Informe exatamente: *Pré-pedido recebido / Aguardando pagamento*. Modalidade: *${modalidadeEnvioResumo}* (${freteLabel}). Pagamento: *Acertar na loja* (ou se preferir pagar online agora: ${linkPagamentoDireto}).`;
+        fluxoPagamentoInstrucao = `Informe exatamente: *Pedido confirmado • Pagamento na retirada*. Modalidade: *${modalidadeEnvioResumo}* (${freteLabel}). Pagamento: *Acertar na loja*. O pagamento será realizado no ato da retirada (se preferir pagar online agora, segue o link opcional: ${linkPagamentoDireto}).`;
       } else if (formaPgtoSalvar === "dinheiro" && trocoFinal === null) {
-        fluxoPagamentoInstrucao = `Informe exatamente: *Pré-pedido recebido / Aguardando pagamento*. Modalidade: *${modalidadeEnvioResumo}* (${freteLabel}). Pagamento na entrega em *Dinheiro*. Pergunte se o cliente precisa de troco e para qual valor.`;
+        fluxoPagamentoInstrucao = `Informe exatamente: *Pedido confirmado • Pagamento na entrega*. Modalidade: *${modalidadeEnvioResumo}* (${freteLabel}). Pagamento na entrega em *Dinheiro*. O pagamento será realizado no ato da entrega. Pergunte se o cliente precisa de troco e para qual valor.`;
       } else {
         const descPgto =
           formaPgtoSalvar === "cartao_credito"
@@ -7987,8 +8444,10 @@ async function confirmarFechamentoPreReservaNoBanco(
               ? "Cartão de Débito"
               : formaPgtoSalvar === "dinheiro"
                 ? `Dinheiro${trocoFinal !== null ? ` (troco para R$ ${formatarMoedaBr(trocoFinal)})` : ""}`
-                : formaPgtoSalvar;
-        fluxoPagamentoInstrucao = `Informe exatamente: *Pré-pedido recebido / Aguardando pagamento*. Modalidade: *${modalidadeEnvioResumo}* (${freteLabel}). Pagamento na entrega via *${descPgto}*.`;
+                : formaPgtoSalvar === "a_definir"
+                  ? "no ato da entrega"
+                  : formaPgtoSalvar;
+        fluxoPagamentoInstrucao = `Informe exatamente: *Pedido confirmado • Pagamento na entrega*. Modalidade: *${modalidadeEnvioResumo}* (${freteLabel}). Pagamento na entrega via *${descPgto}*. O pagamento será realizado no ato da entrega.`;
       }
     }
 
@@ -8194,7 +8653,7 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
               : `Na nossa loja: ${loja.endereco_logradouro || ""} ${loja.endereco_numero || ""}`.trim();
 
           const datasDistintas = Array.from(
-            new Set(resumoAgendamentos.map((agItem: any) => agItem.data_agendamento).filter(Boolean))
+            new Set<string>(resumoAgendamentos.map((agItem: any) => String(agItem.data_agendamento || "")).filter(Boolean))
           );
           const mesmaData = datasDistintas.length === 1;
           const locaisDistintos = Array.from(
@@ -8307,15 +8766,72 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
             : Number(pedidoPre.valor_frete || 0) === 0
               ? "Grátis"
               : `R$ ${formatarMoedaBr(pedidoPre.valor_frete)}`;
-        const linkOut =
-          pedidoPre.forma_pagamento_catalogo === "mercado_pago" ||
+        const decisaoPgtoPedido = String(
+          pedidoPre?.metadados?.decisao_pagamento || metadadosPedidoAtual?.decisao_pagamento || ""
+        )
+          .trim()
+          .toLowerCase();
+        const formaPgtoPedido = String(pedidoPre?.forma_pagamento_catalogo || "")
+          .trim()
+          .toLowerCase();
+        const exigePagamentoOnline =
+          formaPgtoPedido === "mercado_pago" ||
+          formaPgtoPedido === "pix" ||
+          decisaoPgtoPedido === "pagar_agora" ||
           (tipoEntregaFinalResumo === "entrega" &&
             loja?.aceita_pagamento_na_entrega !== true &&
-            pedidoPre.forma_pagamento_catalogo !== "caderneta" &&
-            pedidoPre.forma_pagamento_catalogo !== "fiado")
-            ? `\n\n💳 *Pagar online:* ${linkPagamentoDireto}`
+            formaPgtoPedido !== "caderneta" &&
+            formaPgtoPedido !== "fiado");
+        const ehPagamentoNaRetiradaOut =
+          !exigePagamentoOnline &&
+          (decisaoPgtoPedido === "acertar_na_loja" ||
+            (tipoEntregaFinalResumo === "retirada" &&
+              formaPgtoPedido !== "caderneta" &&
+              formaPgtoPedido !== "fiado"));
+        const ehPagamentoNaEntregaOut =
+          !exigePagamentoOnline &&
+          !ehPagamentoNaRetiradaOut &&
+          (decisaoPgtoPedido === "pagar_na_entrega" ||
+            (tipoEntregaFinalResumo === "entrega" &&
+              ["cartao_credito", "cartao_debito", "dinheiro"].includes(formaPgtoPedido)));
+        const rotuloFormaPgtoOut =
+          formaPgtoPedido === "cartao_credito"
+            ? "Cartão de Crédito"
+            : formaPgtoPedido === "cartao_debito"
+              ? "Cartão de Débito"
+              : formaPgtoPedido === "dinheiro"
+                ? `Dinheiro${pedidoPre.troco_para ? ` (troco para R$ ${formatarMoedaBr(pedidoPre.troco_para)})` : ""}`
+                : formaPgtoPedido === "caderneta"
+                  ? "Caderneta"
+                  : formaPgtoPedido === "fiado"
+                    ? "Fiado"
+                    : "";
+        const linhaPgtoOut =
+          (ehPagamentoNaEntregaOut || ehPagamentoNaRetiradaOut) && rotuloFormaPgtoOut
+            ? `\n💳 *Pagamento:* ${rotuloFormaPgtoOut} (${ehPagamentoNaRetiradaOut ? "na retirada" : "na entrega"})`
             : "";
-        const msgPedConf = `📝 *Pré-pedido recebido / Aguardando pagamento - ${nomeLojaWpp}*\n\nOlá, *${nomeFinal}*! Registramos seu pré-pedido *#${pedidoPre.numero_pedido}*:\n\n${resumoItensTxt}\n\n🚚 *Envio:* ${modalidadeEnvioResumo || (tipoEntregaFinalResumo === "retirada" ? "Retirada na loja" : "Entrega")}\n📦 *Frete:* ${freteTxtOut}\n💰 *Total:* R$ ${formatarMoedaBr(pedidoPre.valor_total)}${linkOut ? `\n\nClique no link abaixo para efetuar o pagamento. Assim que o pagamento for confirmado, enviaremos seu pedido.${linkOut}` : "\n\nO envio/separação final ocorrerá conforme a confirmação do pagamento."}`.trim();
+        const linkOut = exigePagamentoOnline
+          ? `\n\n💳 *Pagar online:* ${linkPagamentoDireto}`
+          : "";
+        const tituloMsgPed = ehPagamentoNaEntregaOut
+          ? `✅ *Pedido confirmado • Pagamento na entrega - ${nomeLojaWpp}*`
+          : ehPagamentoNaRetiradaOut
+            ? `✅ *Pedido confirmado • Pagamento na retirada - ${nomeLojaWpp}*`
+            : `📝 *Pré-pedido recebido / Aguardando pagamento - ${nomeLojaWpp}*`;
+        const introMsgPed =
+          ehPagamentoNaEntregaOut || ehPagamentoNaRetiradaOut
+            ? `Olá, *${nomeFinal}*! Confirmamos seu pedido *#${pedidoPre.numero_pedido}*:`
+            : `Olá, *${nomeFinal}*! Registramos seu pré-pedido *#${pedidoPre.numero_pedido}*:`;
+        const rodapeMsgPed = ehPagamentoNaEntregaOut
+          ? "\n\nO pagamento será realizado no ato da entrega."
+          : ehPagamentoNaRetiradaOut
+            ? "\n\nO pagamento será realizado no ato da retirada."
+            : exigePagamentoOnline
+              ? linkOut
+                ? `\n\nClique no link abaixo para efetuar o pagamento. Assim que o pagamento for confirmado, enviaremos seu pedido.${linkOut}`
+                : "\n\nO envio/separação final ocorrerá conforme a confirmação do pagamento."
+              : `\n\nForma de pagamento selecionada: *${rotuloFormaPgtoOut || "A combinar"}*.`;
+        const msgPedConf = `${tituloMsgPed}\n\n${introMsgPed}\n\n${resumoItensTxt}\n\n🚚 *Envio:* ${modalidadeEnvioResumo || (tipoEntregaFinalResumo === "retirada" ? "Retirada na loja" : "Entrega")}\n📦 *Frete:* ${freteTxtOut}${linhaPgtoOut}\n💰 *Total:* R$ ${formatarMoedaBr(pedidoPre.valor_total)}${rodapeMsgPed}`.trim();
         const respPedOut = await fetch(`${supabaseUrlEnv}/functions/v1/whatsapp-outbound-dispatch`, {
           method: "POST",
           headers: {
@@ -8388,7 +8904,12 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
           : "Confirme imediatamente usando exatamente resumo_totais_formatado (sem citar número interno de pedido e sem perguntar forma de pagamento), agrupando a data uma única vez se todos os serviços forem no mesmo dia e incluindo o link único se houver agendamento.",
       pedido_id: pedidoPre.id,
       status_pedido: statusFinalPedido,
-      status_pagamento: "aguardando_pagamento",
+      status_pagamento:
+        metadadosPedidoAtual?.decisao_pagamento === "pagar_na_entrega"
+          ? "pagamento_na_entrega"
+          : metadadosPedidoAtual?.decisao_pagamento === "acertar_na_loja"
+            ? "pagamento_na_retirada"
+            : "aguardando_pagamento",
       modalidade_envio: modalidadeEnvioResumo || null,
       valor_frete: Number(pedidoPre.valor_frete || 0),
       link_pagamento: temProdutosFisicos ? linkPagamentoDireto : null,
@@ -8512,6 +9033,9 @@ function formatarRespostaFallbackPreAgendamento(resAg: Record<string, any>): str
 
 function formatarRespostaFallbackConfirmacao(resConf: Record<string, any>): string {
   if (!resConf.success || !resConf.confirmado) {
+    if (resConf.pergunta_cliente) {
+      return String(resConf.pergunta_cliente);
+    }
     return resConf.erro || "Não consegui confirmar a reserva agora. Gostaria de tentar novamente?";
   }
   const listaAgs: any[] = Array.isArray(resConf.agendamentos) ? resConf.agendamentos : [];
@@ -10644,7 +11168,7 @@ ${catalogoFormatado}
   * Se for **apenas agendamento de serviço**, ao confirmar (*"pode marcar"*, *"confirma"*, *"só isso"*), chame \`confirmar_fechamento_whatsapp\` com \`tipo: "agendamento"\` imediatamente sem perguntar pagamento nem entrega.
   * Se houver **produtos físicos**, siga **exatamente** estas 2 etapas (NUNCA tente processar Pix ou Mercado Pago dentro do WhatsApp!):
     1) **Etapa 1 — Recebimento / Frete:** chame \`confirmar_fechamento_whatsapp\` para perguntar primeiro **Retirada na loja** ou **Entrega / Frete**; se entrega, confirme endereço/CEP e liste apenas as opções ativas da loja (destacando **Frete Grátis** quando elegível).
-    2) **Etapa 2 — Direcionamento de Pagamento:** siga rigorosamente a \`instrucao_resposta\` retornada (oferecendo apenas opções elegíveis: **Caderneta**, **Fiado**, **Pagar na entrega** ou **Acertar na loja** conforme regras reais, e sempre enviando o link direto \`?pagar_pedido=<pedido_id>\` com a mensagem *"Clique no link abaixo para efetuar o pagamento. Assim que o pagamento for confirmado, enviaremos seu pedido."*). Use sempre **"Pré-pedido recebido / Aguardando pagamento"** enquanto não estiver pago!
+    2) **Etapa 2 — Direcionamento de Pagamento:** siga rigorosamente a \`instrucao_resposta\` retornada (oferecendo apenas opções elegíveis: **Caderneta**, **Fiado**, **Pagar na entrega** ou **Acertar na loja** conforme regras reais, e sempre enviando o link direto \`?pagar_pedido=<pedido_id>\` com a mensagem *"Clique no link abaixo para efetuar o pagamento. Assim que o pagamento for confirmado, enviaremos seu pedido."* quando o pagamento for online). Se o cliente disser apenas **"cartão"** (sem especificar crédito ou débito), **NÃO finalize** o pedido e **NÃO assuma crédito por padrão**: pergunte diretamente *"Perfeito! Será cartão de crédito ou de débito?"* (para entrega, pode perguntar se é para levar a maquininha na entrega) e só registre/conclua após a resposta explícita (**crédito**, **débito**, dinheiro ou Pix). Use **"Pré-pedido recebido / Aguardando pagamento"** apenas para pagamentos antecipados online (Pix/link ainda pendentes). Quando o cliente escolher **pagamento na entrega** ou **pagamento na retirada**, use o cabeçalho **"Pedido confirmado • Pagamento na entrega"** (ou **"na retirada"**) e informe que o pagamento será realizado no ato da entrega/retirada — nunca diga "Aguardando pagamento" nem "envio conforme confirmação do pagamento".
    - **Transbordo Humano:** Se o cliente pedir para falar com um atendente humano ou demonstrar insatisfação recorrente, acione \`solicitar_atendente_humano\`.
 
 6. USO DE FERRAMENTAS / FUNCTION CALLING:
