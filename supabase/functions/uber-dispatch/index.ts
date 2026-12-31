@@ -5,6 +5,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { resolverCredenciaisPlataforma } from "../_shared/credenciaisPlataforma.ts";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -207,10 +208,16 @@ serve(async (req: Request) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "uber-dispatch", "/functions/v1/uber-dispatch");
+  let lojaId: string | undefined;
+
   try {
     const body = await req.json().catch(() => ({}));
     const pedidoId = body.pedidoId || body.pedido_id;
-    let lojaId = body.loja_id || body.lojaId;
+    lojaId = body.loja_id || body.lojaId;
     const customPayload = body.payload;
 
     if (!pedidoId && !lojaId) {
@@ -222,10 +229,6 @@ serve(async (req: Request) => {
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
-
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-    const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
     let pedido: any = null;
     let loja: any = null;
@@ -431,6 +434,12 @@ serve(async (req: Request) => {
 
       if (!quoteRes.ok) {
         console.warn(`[uber-dispatch] Cotação rejeitada pela Uber (${quoteRes.status}):`, quoteData);
+        await log.warn({
+          lojaId: lojaId || null,
+          contexto: "cotacao_uber",
+          codigoErro: `UBER_QUOTE_HTTP_${quoteRes.status}`,
+          mensagem: `Cotação Uber Direct rejeitada (HTTP ${quoteRes.status}): ${quoteData?.message || quoteData?.code || "sem detalhes"}`,
+        });
         let msgAmigavel = "Endereço não atendido pela Uber Direct no momento.";
         const rawMsg = (quoteData.message || quoteData.code || "").toLowerCase();
         if (
@@ -713,6 +722,12 @@ serve(async (req: Request) => {
 
     if (!uberResponse.ok) {
       console.error("[uber-dispatch] Erro API Uber Direct:", uberResponse.status, uberResponseText);
+      await log.error({
+        lojaId: lojaId || null,
+        contexto: "criar_entrega_uber",
+        codigoErro: `UBER_HTTP_${uberResponse.status}`,
+        mensagem: `Erro API Uber Direct (HTTP ${uberResponse.status}): ${uberData?.message || uberResponseText.slice(0, 400)}`,
+      });
 
       const rawCode = String(uberData.code || "").toLowerCase();
       const rawMsg = String(uberData.message || "").toLowerCase();
@@ -775,11 +790,19 @@ serve(async (req: Request) => {
       }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const msgErr = err instanceof Error ? err.message : "Erro interno inesperado no despacho da Uber Direct.";
     console.error("ERRO INTERNO EDGE FUNCTION:", err);
+    await log.fatal({
+      lojaId: lojaId || null,
+      contexto: "excecao_uber_dispatch",
+      codigoErro: "UBER_DISPATCH_FATAL",
+      mensagem: "Exceção não tratada no despacho Uber Direct.",
+      erro: err,
+    });
     return new Response(
       JSON.stringify({
-        error: err.message || "Erro interno inesperado no despacho da Uber Direct.",
+        error: msgErr,
         code: "INTERNAL_EDGE_ERROR",
       }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }

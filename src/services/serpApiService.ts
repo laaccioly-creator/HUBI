@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { logger } from './loggerService';
 import { Loja } from '../types';
 import { validarGtinGs1 } from '../utils/gdmMercadoLivreMapper';
 
@@ -59,6 +60,16 @@ const logSerpAviso = (titulo: string, ...detalhes: any[]) => {
 };
 
 const logSerpErro = (titulo: string, ...detalhes: any[]) => {
+  const primeiroErro = detalhes.find((d) => d instanceof Error);
+  const detalheTexto = detalhes
+    .map((d) => (d instanceof Error ? d.message : typeof d === 'string' ? d : (() => { try { return JSON.stringify(d); } catch { return String(d); } })()))
+    .join(' | ')
+    .slice(0, 600);
+  logger.error(
+    'SerpApiService',
+    'erro_busca_serper',
+    primeiroErro || new Error(`${titulo}${detalheTexto ? `: ${detalheTexto}` : ''}`)
+  );
   console.error(
     `%c[HUBI SERPER ❌]%c ${titulo}`,
     'background: #dc2626; color: #ffffff; font-weight: bold; padding: 2px 6px; border-radius: 4px;',

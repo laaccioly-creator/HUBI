@@ -94,7 +94,7 @@ import {
   CategoriaFiltroConsolidada
 } from '../utils/categoriasHierarquia';
 import { audioService } from '../services/audioService';
-import { registrarDiagnosticoMobile } from '../services/loggerService';
+import { logger, registrarDiagnosticoMobile } from '../services/loggerService';
 import { MobileHeader } from './layout/MobileHeader';
 import { ModalEntradaEstoque } from './ModalEntradaEstoque';
 import { ModalDetalhesProduto } from './ModalDetalhesProduto';
@@ -323,7 +323,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
       if (error) throw error;
       await onRecarregar();
     } catch (err) {
-      console.error('Erro ao alterar destaque:', err);
+      logger.error('ProdutosMobile', 'alterar_destaque', err, { loja_id: loja?.id });
       setMensagemFeedback({ texto: 'Não foi possível alterar o destaque do produto.', tipo: 'erro' });
     } finally {
       setAlternandoDestaqueId(null);
@@ -756,7 +756,7 @@ export const ProdutosMobile: React.FC<ProdutosMobileProps> = ({
         };
         sessionStorage.setItem(`hubi_mob_filtro_sessao_${usuario.id}`, JSON.stringify(dados));
       } catch (e) {
-        console.error('Erro ao salvar filtros mobile na sessão:', e);
+        logger.warn('ProdutosMobile', 'salvar_filtros_sessao', e instanceof Error ? e.message : String(e));
       }
     }, [filtroSemEstoque, filtroMinimo, filtroAcimaMinimo, filtroSemControle, categoriasFiltro, subcategoriaFiltro, grupoFiltro, filtroAtivo, usuario?.id]);
 
@@ -850,7 +850,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
           descontoAutoatacado = Number((loja as any)?.desconto_padrao_autoatacado_percentual) || 25;
         }
       } catch (e) {
-        console.error('Erro ao ler regras de precificação:', e);
+        logger.warn('ProdutosMobile', 'ler_regras_precificacao', e instanceof Error ? e.message : String(e));
       }
     }
 
@@ -1741,7 +1741,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       setFormData(prev => ({ ...prev, corEtiqueta: cor }));
       setModalCorEtiquetaAberto(false);
     } catch (err: any) {
-      console.error('Erro ao aplicar cor em massa:', err);
+      logger.error('ProdutosMobile', 'aplicar_cor_em_massa', err, { loja_id: loja?.id });
       setMensagemFeedback({ texto: 'Erro ao aplicar cor a todos os produtos.', tipo: 'erro' });
     } finally {
       setSalvandoProduto(false);
@@ -2188,7 +2188,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         setMensagemFeedback({ texto: '✨ Produto atualizado e enriquecido com sucesso pela IA!', tipo: 'sucesso' });
       }
     } catch (err: any) {
-      console.error('Erro na atualização do produto com IA:', err);
+      logger.error('ProdutosMobile', 'atualizar_produto_ia', err, { loja_id: loja?.id });
       const msgErro =
         (err instanceof Error ? err.message : String(err?.message || '')).trim() ||
         'Erro ao atualizar com IA. Tente novamente.';
@@ -2765,7 +2765,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         setTelaAtiva('lista');
       }
     } catch (err: any) {
-      console.error('Erro ao salvar produto:', err);
+      logger.error('ProdutosMobile', 'salvar_produto', err, { loja_id: loja?.id });
       setMensagemFeedback({ texto: formatarErroSalvamentoProduto(err), tipo: 'erro' });
     } finally {
       setSalvandoProduto(false);
@@ -3179,7 +3179,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
         abrirEditarProduto(data as unknown as Produto);
       }
     } catch (err: any) {
-      console.error('Erro ao clonar:', err);
+      logger.error('ProdutosMobile', 'clonar_produto', err, { loja_id: loja?.id });
       setMensagemFeedback({ texto: 'Erro ao clonar produto.', tipo: 'erro' });
     } finally {
       setSalvandoProduto(false);
@@ -3702,7 +3702,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       }
       setModalCategoriasAberto(false);
     } catch (err: any) {
-      console.error('Erro ao criar categoria:', err);
+      logger.error('ProdutosMobile', 'criar_categoria', err, { loja_id: loja?.id });
     } finally {
       setCriandoNovaCategoria(false);
     }
@@ -3856,7 +3856,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
       }
     } catch (e: unknown) {
       const msg = e instanceof Error ? e.message : 'Não foi possível carregar e comprimir a foto.';
-      console.error('Erro ao processar arquivo de foto:', e);
+      logger.error('ProdutosMobile', 'processar_arquivo_foto', e, { loja_id: loja?.id });
       setMensagemFeedback({ texto: msg, tipo: 'erro' });
     } finally {
       revogarPreviewUrl(previewGerada);
@@ -8015,7 +8015,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                         }));
                         setMensagemFeedback({ texto: '✨ Medidas e peso de envio preenchidos com IA!', tipo: 'sucesso' });
                       } catch (err: any) {
-                        console.error('Erro ao estimar medidas com IA:', err);
+                        logger.error('ProdutosMobile', 'estimar_medidas_ia', err, { loja_id: loja?.id });
                         setFormData(prev => ({
                           ...prev,
                           pesoKg: prev.pesoKg || '0.35',
@@ -8867,7 +8867,7 @@ const [focarItemComboMobileId, setFocarItemComboMobileId] = useState<string | nu
                               err instanceof Error
                                 ? err.message
                                 : 'Não foi possível processar a imagem selecionada.';
-                            console.error('Erro ao comprimir imagem para IA:', err);
+                            logger.error('ProdutosMobile', 'comprimir_imagem_ia', err, { loja_id: loja?.id });
                             setMensagemFeedback({ texto: msg, tipo: 'erro' });
                           } finally {
                             revogarPreviewUrl(previewGerada);

@@ -3,6 +3,7 @@
 // Governança: supabase-rls-guard (filtro estrito por loja_id) e pii-leak-detector
 
 import { supabase, supabaseFunctionsBaseUrl } from '../lib/supabase';
+import { logger } from './loggerService';
 import { validarGtinGs1 } from '../utils/gdmMercadoLivreMapper';
 
 export interface MarketplaceContaLoja {
@@ -169,7 +170,7 @@ export const mercadoLivreService = {
       .maybeSingle();
 
     if (error) {
-      console.error('[mercadoLivreService] Erro ao buscar conta ML:', error.message);
+      logger.error('MercadoLivreService', 'buscar_conta_ml', error, { loja_id: lojaId });
       return null;
     }
 
@@ -292,7 +293,7 @@ export const mercadoLivreService = {
       .order('criado_em', { ascending: false });
 
     if (error) {
-      console.error('[mercadoLivreService] Erro ao listar anúncios:', error.message);
+      logger.error('MercadoLivreService', 'listar_anuncios_ml', error, { loja_id: lojaId });
       return [];
     }
 

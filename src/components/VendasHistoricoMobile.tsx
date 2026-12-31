@@ -50,6 +50,7 @@ import { useTheme } from '../contexts/ThemeContext';
 import { usePermissions } from '../hooks/usePermissions';
 import { useFeedbackModal } from '../contexts/FeedbackContext';
 import { MelhorEnvioService } from '../services/melhorEnvioService';
+import { logger } from '../services/loggerService';
 import { supabase } from '../lib/supabase';
 import { MobileHeader } from './layout/MobileHeader';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
@@ -351,7 +352,21 @@ export const VendasHistoricoMobile: React.FC<VendasHistoricoMobileProps> = ({
         window.open(url, '_blank', 'noopener,noreferrer');
         mostrarToast('Etiqueta oficial aberta!', 'sucesso');
         if (pe?.id) {
-          supabase.from('pedido_entregas').update({ link_etiqueta: url }).eq('id', pe.id).eq('loja_id', loja.id).then();
+          supabase
+            .from('pedido_entregas')
+            .update({ link_etiqueta: url })
+            .eq('pedido_id', ped.id)
+            .then(({ error: errLink }) => {
+              if (errLink) {
+                logger.error('VendasHistoricoMobile', 'atualizar_link_etiqueta', errLink, {
+                  loja_id: loja.id
+                });
+              }
+            }, (errEx: unknown) => {
+              logger.error('VendasHistoricoMobile', 'atualizar_link_etiqueta_excecao', errEx, {
+                loja_id: loja.id
+              });
+            });
         }
       } else {
         mostrarToast('Etiqueta não disponível para esta venda.', 'aviso');

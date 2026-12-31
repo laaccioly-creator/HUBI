@@ -198,8 +198,29 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
         atualizado_em: new Date().toISOString(),
       };
 
-      if (senhaCertificadoNova.trim()) {
-        payload.certificado_senha_criptografada = senhaCertificadoNova.trim();
+      const senhaInformada = senhaCertificadoNova.trim();
+      let senhaCriptografadaSalva = false;
+
+      // Senha do Certificado A1 nunca é gravada em texto puro pelo navegador;
+      // é enviada exclusivamente à Edge Function autenticada (AES-256-GCM no backend).
+      if (senhaInformada) {
+        const { data: respSenha, error: errSenha } = await supabase.functions.invoke(
+          'fiscal-salvar-senha-certificado',
+          {
+            body: {
+              loja_id: loja.id,
+              senha_certificado: senhaInformada,
+            },
+          }
+        );
+
+        if (errSenha || !respSenha?.sucesso) {
+          throw new Error(
+            respSenha?.error ||
+              'Não foi possível proteger e salvar a senha do certificado A1 no servidor.'
+          );
+        }
+        senhaCriptografadaSalva = true;
       }
 
       const { error } = await supabase
@@ -211,7 +232,12 @@ export const ConfiguracoesFiscal: React.FC<ConfiguracoesFiscalProps> = ({
         throw new Error('Não foi possível salvar as configurações fiscais da loja.');
       }
 
-      aoAtualizarLoja?.(payload as Partial<Loja>);
+      aoAtualizarLoja?.({
+        ...(payload as Partial<Loja>),
+        ...(senhaCriptografadaSalva
+          ? { certificado_senha_criptografada: 'enc:v1:protected' }
+          : {}),
+      });
       const novoSnap = JSON.stringify({ ...form, senhaCertificadoNova: '' });
       setSenhaCertificadoNova('');
       setSnapshotInicial(novoSnap);

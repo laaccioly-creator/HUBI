@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { logger } from './loggerService';
 import {
   SessaoCaixa,
   MovimentacaoCaixa,
@@ -141,7 +142,7 @@ export async function buscarUltimoFechamentoCaixa(
 
     return null;
   } catch (err) {
-    console.error('Erro ao buscar último fechamento de caixa:', err);
+    logger.error('CaixaService', 'buscar_ultimo_fechamento', err, { loja_id: lojaId });
     return null;
   }
 }
@@ -267,7 +268,7 @@ export const caixaService = {
 
       return data && data.length > 0 ? (data[0] as SessaoCaixa) : null;
     } catch (err) {
-      console.error('Erro ao consultar sessão ativa de caixa:', err);
+      logger.error('CaixaService', 'consultar_sessao_ativa', err, { loja_id: lojaId });
       return null;
     }
   },
@@ -305,7 +306,7 @@ export const caixaService = {
 
       return fallback && fallback.length > 0 ? (fallback[0] as SessaoCaixa) : null;
     } catch (err) {
-      console.error('Erro ao consultar qualquer sessão ativa da loja:', err);
+      logger.error('CaixaService', 'obter_qualquer_sessao_ativa', err, { loja_id: lojaId });
       return null;
     }
   },
@@ -690,7 +691,7 @@ export const caixaService = {
         .eq('loja_id', lojaId)
         .eq('pedido_id', pedidoId);
     } catch (errEstorno) {
-      console.warn('[caixaService] Falha ao estornar movimentações/transações do pedido cancelado:', errEstorno);
+      logger.error('CaixaService', 'estornar_movimentacoes_pedido_cancelado', errEstorno, { loja_id: lojaId });
     }
   },
 
@@ -799,7 +800,7 @@ export const caixaService = {
         }
       }
     } catch (errSync) {
-      console.warn('Aviso ao sincronizar vendas online na sessão de caixa:', errSync);
+      logger.warn('CaixaService', 'sincronizar_vendas_online_sessao', String(errSync));
     }
 
     let totalVendasDinheiro = 0;
@@ -832,7 +833,7 @@ export const caixaService = {
           pedidosCanceladosIds = new Set(pedsCancelados.map(p => p.id.toLowerCase()));
         }
       } catch (errCanc) {
-        console.warn('Aviso ao consultar pedidos cancelados na sessão de caixa:', errCanc);
+        logger.warn('CaixaService', 'consultar_pedidos_cancelados_sessao', String(errCanc));
       }
     }
 
@@ -1196,7 +1197,7 @@ export const caixaService = {
 
       return lista;
     } catch (err) {
-      console.error('Erro ao listar histórico de sessões:', err);
+      logger.error('CaixaService', 'listar_historico_sessoes', err, { loja_id: lojaId });
       return [];
     }
   },

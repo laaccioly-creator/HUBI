@@ -6,6 +6,7 @@ import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { obterConfigMpPlataforma } from "../_shared/mpPlataformaConfig.ts";
 import { obterConfigFiscalPlataforma } from "../_shared/fiscalProviderConfig.ts";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -56,11 +57,20 @@ serve(async (req: Request) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "fiscal-criar-recarga-mp", "/functions/v1/fiscal-criar-recarga-mp");
+  let lojaIdCapturado: string | null = null;
+  let usuarioIdCapturado: string | null = null;
+
   try {
     const body = (await req.json().catch(() => ({}))) as Partial<CriarRecargaFiscalPayload>;
     const lojaId = String(body.loja_id || "").trim();
     const valorRecarga = Number(body.valor_recarga || 0);
     const usuarioId = body.usuario_id || null;
+    lojaIdCapturado = lojaId || null;
+    usuarioIdCapturado = usuarioId;
 
     if (!lojaId || !Number.isFinite(valorRecarga) || valorRecarga <= 0) {
       return new Response(
@@ -70,10 +80,6 @@ serve(async (req: Request) => {
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
-
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-    const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
     const [configMp, configFiscal] = await Promise.all([
       obterConfigMpPlataforma(supabaseAdmin),
@@ -126,6 +132,13 @@ serve(async (req: Request) => {
         "[fiscal-criar-recarga-mp] Falha ao registrar intenção no ledger:",
         erroTransacao?.message
       );
+      await log.error({
+        lojaId: loja.id,
+        usuarioId,
+        contexto: "inserir_ledger_fiscal",
+        codigoErro: erroTransacao?.code || "FISCAL_LEDGER_ERROR",
+        erro: erroTransacao,
+      });
       return new Response(
         JSON.stringify({
           error: "Não foi possível registrar a intenção de recarga na carteira fiscal.",
@@ -136,6 +149,13 @@ serve(async (req: Request) => {
 
     const tokenFinal = configMp.mpAccessToken;
     if (!tokenFinal) {
+      await log.error({
+        lojaId: loja.id,
+        usuarioId,
+        contexto: "token_mp_ausente",
+        codigoErro: "MP_TOKEN_AUSENTE",
+        mensagem: "Gateway Mercado Pago da plataforma não configurado para recarga fiscal.",
+      });
       return new Response(
         JSON.stringify({
           error: "Gateway Mercado Pago da plataforma não configurado.",
@@ -201,6 +221,13 @@ serve(async (req: Request) => {
 
     const prefData = await mpPrefRes.json().catch(() => ({}));
     if (!mpPrefRes.ok || !prefData?.id) {
+      await log.error({
+        lojaId: loja.id,
+        usuarioId,
+        contexto: "criar_preferencia_recarga_fiscal",
+        codigoErro: `MP_HTTP_${mpPrefRes.status}`,
+        mensagem: `Erro ao criar preferência de recarga fiscal no Mercado Pago: ${prefData?.message || "sem detalhes"}`,
+      });
       return new Response(
         JSON.stringify({
           error:
@@ -240,6 +267,14 @@ serve(async (req: Request) => {
       "[fiscal-criar-recarga-mp] Erro interno:",
       err instanceof Error ? err.message : "Erro"
     );
+    await log.fatal({
+      lojaId: lojaIdCapturado,
+      usuarioId: usuarioIdCapturado,
+      contexto: "excecao_recarga_fiscal",
+      codigoErro: "MP_RECARGA_FISCAL_FATAL",
+      mensagem: "Exceção não tratada ao criar recarga fiscal via Mercado Pago.",
+      erro: err,
+    });
     return new Response(
       JSON.stringify({
         error: "Ocorreu um erro inesperado ao iniciar a recarga da carteira fiscal.",

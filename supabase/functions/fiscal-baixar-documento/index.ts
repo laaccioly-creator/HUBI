@@ -3,7 +3,8 @@
 // Deploy: npx supabase functions deploy fiscal-baixar-documento
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { registrarLogEdge } from "../_shared/sistemaLogs.ts";
 import { obterConfigFiscalPlataforma } from "../_shared/fiscalProviderConfig.ts";
 import { sanitizarObjetoFiscalParaLog } from "../_shared/fiscalErrorFormatter.ts";
 
@@ -34,32 +35,35 @@ function urlEhPermitidaProvedor(targetUrlStr: string, apiBaseUrl: string): boole
 }
 
 async function registrarLogErroDownload(
-  supabaseAdmin: ReturnType<typeof createClient>,
+  supabaseAdmin: SupabaseClient<any>,
   params: {
     lojaId?: string | null;
     usuarioId?: string | null;
+    nivel?: "ERROR" | "WARN" | "FATAL" | "INFO";
     codigoErro?: string | null;
     mensagem: string;
     detalhe?: Record<string, unknown>;
+    erro?: unknown;
   }
 ): Promise<void> {
-  try {
-    await supabaseAdmin.from("sistema_logs").insert({
-      loja_id: params.lojaId || null,
-      usuario_id: params.usuarioId || null,
-      nivel: "ERROR",
-      origem: "fiscal-baixar-documento",
-      contexto: "proxy_download_documento_fiscal",
-      codigo_erro: params.codigoErro ? String(params.codigoErro).slice(0, 50) : null,
-      rota_url: "/functions/v1/fiscal-baixar-documento",
-      mensagem: params.mensagem.slice(0, 1000),
-      stack_trace: params.detalhe
-        ? JSON.stringify(sanitizarObjetoFiscalParaLog(params.detalhe)).slice(0, 4000)
-        : null,
-    });
-  } catch {
-    // Nunca interrompe resposta ao usuário
-  }
+  const stackJs = params.erro instanceof Error && params.erro.stack ? params.erro.stack : "";
+  const detalheJson = params.detalhe
+    ? JSON.stringify(sanitizarObjetoFiscalParaLog(params.detalhe))
+    : "";
+  const stackCombinado = [stackJs, detalheJson].filter(Boolean).join("\n---\n") || null;
+
+  await registrarLogEdge(supabaseAdmin, {
+    lojaId: params.lojaId,
+    usuarioId: params.usuarioId,
+    nivel: params.nivel || "ERROR",
+    origem: "fiscal-baixar-documento",
+    contexto: "proxy_download_documento_fiscal",
+    codigoErro: params.codigoErro,
+    rotaUrl: "/functions/v1/fiscal-baixar-documento",
+    mensagem: params.mensagem,
+    erro: params.erro,
+    stackTrace: stackCombinado,
+  });
 }
 
 serve(async (req: Request) => {
@@ -74,7 +78,7 @@ serve(async (req: Request) => {
     );
   }
 
-  let supabaseAdminRef: ReturnType<typeof createClient> | null = null;
+  let supabaseAdminRef: SupabaseClient<any> | null = null;
   let lojaIdLog: string | null = null;
   let usuarioIdLog: string | null = null;
 
@@ -97,10 +101,10 @@ serve(async (req: Request) => {
     const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
     const authHeader = req.headers.get("Authorization") || "";
 
-    const supabaseUser = createClient(supabaseUrl, supabaseAnonKey, {
+    const supabaseUser = createClient<any>(supabaseUrl, supabaseAnonKey, {
       global: { headers: { Authorization: authHeader } },
     });
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+    const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
     supabaseAdminRef = supabaseAdmin;
 
     const { data: userData, error: userErr } = await supabaseUser.auth.getUser();
@@ -267,10 +271,12 @@ serve(async (req: Request) => {
       await registrarLogErroDownload(supabaseAdminRef, {
         lojaId: lojaIdLog,
         usuarioId: usuarioIdLog,
+        nivel: "FATAL",
         codigoErro: "INTERNAL_ERR",
         mensagem: `Erro interno ao baixar documento fiscal: ${
           err instanceof Error ? err.message : "Erro desconhecido"
         }`,
+        erro: err,
       });
     }
     return new Response(

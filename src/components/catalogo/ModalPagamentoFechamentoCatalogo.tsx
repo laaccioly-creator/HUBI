@@ -45,6 +45,7 @@ import { formatarMoeda, formatarValorBRL } from '../../utils/formatters';
 import { ModalDefinirEnvio } from '../pedidos/ModalDefinirEnvio';
 import { ShippingOrchestrator } from '../../services/shippingOrchestrator';
 import { paymentGatewayService } from '../../services/paymentGatewayService';
+import { logger } from '../../services/loggerService';
 import {
   abrirWhatsappComprovanteDireto,
   enviarComprovantePedidoCatalogo,
@@ -981,7 +982,7 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
         onClose();
       }
     } catch (err: any) {
-      console.error('Erro ao salvar previsão de pagamento:', err);
+      logger.error('ModalPagamentoFechamentoCatalogo', 'salvar_previsao_pagamento', err, { loja_id: loja?.id });
       setErroMsg(err.message || 'Erro ao salvar formas de pagamento.');
     } finally {
       setSalvando(false);
@@ -1298,7 +1299,7 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
             return;
           }
         } catch (mpErr) {
-          console.warn('Aviso ao gerar link Mercado Pago:', mpErr);
+          logger.error('ModalPagamentoFechamentoCatalogo', 'gerar_link_mercado_pago', mpErr, { loja_id: loja?.id });
         }
       }
 
@@ -1347,7 +1348,7 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
       onPagamentoConcluido(objAtualizado);
       onClose();
     } catch (err: any) {
-      console.error('Erro ao registrar pagamento:', err);
+      logger.error('ModalPagamentoFechamentoCatalogo', 'registrar_pagamento_catalogo', err, { loja_id: loja?.id });
       setErroMsg(err.message || 'Erro ao processar pagamento. Tente novamente.');
     } finally {
       setProcessando(false);
@@ -2103,7 +2104,7 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
                 await recarregarPedido();
                 setModalDefinirEnvioAberto(false);
               } catch (err: any) {
-                console.error('Erro ao confirmar frete no fechamento:', err);
+                logger.error('ModalPagamentoFechamentoCatalogo', 'confirmar_frete_fechamento_catalogo', err, { loja_id: loja?.id });
                 setErroMsg(err?.message || 'Erro ao definir opção de frete.');
               }
             }}

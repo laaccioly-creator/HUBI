@@ -1,6 +1,7 @@
 import { LojaShippingConfig, OpcaoFreteCotada, CotacaoItemProduto, PedidoEntrega, PacoteEnvioCotacao } from '../types/shipping';
 import { Loja, Pedido } from '../types';
 import { supabase } from '../lib/supabase';
+import { logger } from './loggerService';
 
 export interface SolicitacaoMelhorEnvioParams {
   loja: Loja;
@@ -337,7 +338,7 @@ export class MelhorEnvioService {
 
       if (!response.ok) {
         const erroTexto = await response.text();
-        console.warn(`[MelhorEnvio] Resposta com erro da API (${response.status}):`, erroTexto);
+        logger.warn('MelhorEnvioService', 'cotacao_erro_api', `HTTP ${response.status}: ${erroTexto.slice(0, 300)}`);
         return [];
       }
 
@@ -345,7 +346,7 @@ export class MelhorEnvioService {
       return this.processarResultadoCotacoes(cotacoesRaw);
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : String(err);
-      console.warn('[MelhorEnvio] Exceção durante a cotação de fretes direta (possível bloqueio CORS do navegador):', msg);
+      logger.warn('MelhorEnvioService', 'cotacao_direta_excecao', msg);
       return [];
     }
   }
@@ -574,14 +575,14 @@ export class MelhorEnvioService {
         ''
       ).toUpperCase();
 
-      if (servicoNome.includes('SEDEX')) {
-        resolvedService = 2; // 2: SEDEX no Melhor Envio
-      } else if (servicoNome.includes('PAC')) {
-        resolvedService = 1; // 1: PAC no Melhor Envio
-      } else if (servicoNome.includes('.PACKAGE') || servicoNome.includes('PACKAGE')) {
+      if (servicoNome.includes('.PACKAGE') || servicoNome.includes('PACKAGE')) {
         resolvedService = 3; // 3: Jadlog .Package
-      } else if (servicoNome.includes('.COM') || servicoNome.includes('COM')) {
+      } else if (servicoNome.includes('.COM') || (servicoNome.includes('JADLOG') && servicoNome.includes('COM'))) {
         resolvedService = 4; // 4: Jadlog .Com
+      } else if (/\bSEDEX\b/.test(servicoNome)) {
+        resolvedService = 2; // 2: SEDEX no Melhor Envio
+      } else if (/\bPAC\b/.test(servicoNome)) {
+        resolvedService = 1; // 1: PAC no Melhor Envio
       } else {
         resolvedService = 1;
       }
@@ -654,7 +655,7 @@ export class MelhorEnvioService {
         console.warn('[MelhorEnvio-Debug] Retorno Generate:', edgeData.debug_generate);
         console.warn('[MelhorEnvio-Debug] Retorno Print:', edgeData.debug_print);
         if (edgeData.motivo_real_api) {
-          console.error('>>> RESPOSTA COMPLETA DA API DO MELHOR ENVIO:', edgeData.motivo_real_api);
+          logger.error('MelhorEnvioService', 'despacho_motivo_real_api', edgeData.motivo_real_api, { loja_id: params.loja?.id });
         }
       }
 
@@ -676,7 +677,7 @@ export class MelhorEnvioService {
       }
 
       if (edgeData && !edgeData.sucesso) {
-        console.error('>>> RESPOSTA COMPLETA DA API DO MELHOR ENVIO:', edgeData.motivo_real_api || edgeData);
+        logger.error('MelhorEnvioService', 'despacho_recusado_api', edgeData.motivo_real_api || edgeData, { loja_id: params.loja?.id });
         const motivoRaw = JSON.stringify(edgeData.motivo_real_api || edgeData);
         
         if (
@@ -696,7 +697,7 @@ export class MelhorEnvioService {
       }
 
       if (edgeErr) {
-        console.error('[MelhorEnvio-Front] Falha detalhada:', edgeErr);
+        logger.error('MelhorEnvioService', 'despacho_edge_function_erro', edgeErr, { loja_id: params.loja?.id });
         let detalheErro = edgeErr.message || 'Falha na comunicação com o servidor do Melhor Envio.';
         try {
           if (edgeErr.context && typeof edgeErr.context.json === 'function') {
@@ -733,7 +734,7 @@ export class MelhorEnvioService {
         }
       }
     } catch (eEdge: any) {
-      console.error('[MelhorEnvio-Front] Falha detalhada:', eEdge);
+      logger.error('MelhorEnvioService', 'despacho_edge_function_excecao', eEdge, { loja_id: params.loja?.id });
       const msgEdge = eEdge.message || String(eEdge);
       if (
         !msgEdge.toLowerCase().includes('function not found') &&
@@ -772,7 +773,7 @@ export class MelhorEnvioService {
       }
 
       if (rpcError) {
-        console.error('[MelhorEnvio] Erro na chamada RPC:', rpcError.message);
+        logger.error('MelhorEnvioService', 'despacho_rpc_fallback_erro', rpcError, { loja_id: params.loja?.id });
         throw new Error(`Falha no servidor ao gerar envio: ${rpcError.message}`);
       }
 
@@ -780,7 +781,7 @@ export class MelhorEnvioService {
         throw new Error(rpcData.erro || 'Falha ao processar etiqueta no Melhor Envio.');
       }
     } catch (eRpc: any) {
-      console.error('[MelhorEnvio] Exceção no fallback RPC:', eRpc);
+      logger.error('MelhorEnvioService', 'despacho_rpc_fallback_excecao', eRpc, { loja_id: params.loja?.id });
       throw eRpc;
     }
 

@@ -28,6 +28,7 @@ import {
   FileText
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { logger } from '../services/loggerService';
 import {
   SELECT_AGENDAMENTO_PUBLICO_COM_RELACOES,
   SELECT_CLIENTE_PUBLICO,
@@ -225,6 +226,7 @@ export const PedidoAndamentoPublico: React.FC<PedidoAndamentoPublicoProps> = ({
           }
           setPedido(ped as unknown as Pedido);
           if (ped.loja_id) {
+            logger.definirContexto({ lojaId: ped.loja_id });
             const { data: lojaData } = await supabase
               .from('lojas')
               .select(SELECT_LOJA_PUBLICA)
@@ -246,7 +248,7 @@ export const PedidoAndamentoPublico: React.FC<PedidoAndamentoPublicoProps> = ({
           }
         }
       } catch (err) {
-        console.error('Erro ao carregar andamento do pedido:', err);
+        logger.error('PedidoAndamentoPublico', 'carregar_andamento_pedido', err);
       } finally {
         if (!cancelado) setCarregando(false);
       }
@@ -593,7 +595,7 @@ export const PedidoAndamentoPublico: React.FC<PedidoAndamentoPublicoProps> = ({
       setBaixandoPdf(true);
       await ReceiptPdfService.baixarPdfRecibo(reciboRef.current, pedido, loja);
     } catch (err) {
-      console.error('Erro ao gerar PDF do recibo:', err);
+      logger.error('PedidoAndamentoPublico', 'gerar_pdf_recibo', err, { loja_id: loja?.id });
     } finally {
       setBaixandoPdf(false);
     }

@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { logger } from './loggerService';
 import {
   EventoGatilhoWhatsapp,
   Loja,
@@ -753,10 +754,7 @@ export const whatsappWalletService = {
       } catch {}
 
       console.group('[HUBI MP RECARGA WHATSAPP DEBUG - ERRO]');
-      console.error('Erro na recarga Mercado Pago:', {
-        payload_enviado: payloadInvoke,
-        erro: detalheErro || error,
-      });
+      logger.error('WhatsappWalletService', 'recarga_mercado_pago_erro', detalheErro || error, { loja_id: payloadInvoke?.loja_id });
       console.groupEnd();
 
       throw new Error(detalheErro?.error || error.message || 'Falha ao gerar link do Mercado Pago.');

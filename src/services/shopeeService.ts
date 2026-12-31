@@ -2,6 +2,7 @@
 // Gerencia comunicação da camada React com shopee-oauth, shopee-estoque-sync e tabelas unificadas (plataforma='shopee').
 
 import { supabase, supabaseFunctionsBaseUrl } from '../lib/supabase';
+import { logger } from './loggerService';
 import {
   MarketplaceAnuncioItem,
   MlAtributoObrigatorioCategoria,
@@ -154,7 +155,7 @@ export const shopeeService = {
       .maybeSingle();
 
     if (error) {
-      console.error('[shopeeService] Erro ao buscar conta Shopee:', error.message);
+      logger.error('ShopeeService', 'buscar_conta_shopee', error, { loja_id: lojaId });
       return null;
     }
 
@@ -270,7 +271,7 @@ export const shopeeService = {
       .order('criado_em', { ascending: false });
 
     if (error) {
-      console.error('[shopeeService] Erro ao listar anúncios Shopee:', error.message);
+      logger.error('ShopeeService', 'listar_anuncios_shopee', error, { loja_id: lojaId });
       return [];
     }
 

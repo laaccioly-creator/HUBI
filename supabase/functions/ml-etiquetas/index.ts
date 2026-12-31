@@ -5,6 +5,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { obterAccessTokenValido, MercadoLivreError } from "../_shared/mlClient.ts";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -19,6 +20,9 @@ serve(async (req: Request) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "ml-etiquetas", "/functions/v1/ml-etiquetas");
+  let lojaIdCapturado: string | null = null;
 
   try {
     const url = new URL(req.url);
@@ -53,10 +57,10 @@ serve(async (req: Request) => {
       );
     }
 
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+    const supabaseAdminLocal = supabaseAdmin;
 
     // 2. Busca o pedido e valida o vínculo com a loja
-    const { data: pedido, error: erroPedido } = await supabaseAdmin
+    const { data: pedido, error: erroPedido } = await supabaseAdminLocal
       .from("pedidos")
       .select("id, loja_id, numero_pedido, ml_order_id, ml_shipment_id, ml_etiqueta_impressa")
       .eq("id", pedidoId)
@@ -68,6 +72,7 @@ serve(async (req: Request) => {
         { status: 404, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
+    lojaIdCapturado = pedido.loja_id;
 
     // 3. Validação multi-tenant: usuário pertence à loja do pedido?
     const { data: usuarioLoja } = await supabaseAdmin
@@ -132,6 +137,12 @@ serve(async (req: Request) => {
     if (!respEtiqueta.ok) {
       const erroTexto = await respEtiqueta.text().catch(() => "");
       console.error("[ml-etiquetas] Erro na API de etiquetas:", erroTexto);
+      await log.error({
+        lojaId: pedido.loja_id,
+        contexto: "baixar_etiqueta_ml",
+        codigoErro: `ML_ETIQ_HTTP_${respEtiqueta.status}`,
+        mensagem: `Erro na API de etiquetas do Mercado Envios (HTTP ${respEtiqueta.status}, pedido ${pedido.id}).`,
+      });
       return new Response(
         JSON.stringify({ error: "Não foi possível obter a etiqueta do Mercado Envios. Tente novamente em instantes." }),
         { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -161,11 +172,19 @@ serve(async (req: Request) => {
         "Content-Disposition": contentDisposition,
       },
     });
-  } catch (error: any) {
-    console.error("[ml-etiquetas] Exceção:", error?.message);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Erro interno ao processar a etiqueta de envio.";
+    console.error("[ml-etiquetas] Exceção:", msg);
     const statusCode = error instanceof MercadoLivreError ? error.statusCode : 500;
+    await log.fatal({
+      lojaId: lojaIdCapturado,
+      contexto: "excecao_ml_etiquetas",
+      codigoErro: error instanceof MercadoLivreError ? `ML_HTTP_${error.statusCode}` : "ML_ETIQUETAS_FATAL",
+      mensagem: "Exceção não tratada ao obter etiqueta Mercado Envios.",
+      erro: error,
+    });
     return new Response(
-      JSON.stringify({ error: error?.message || "Erro interno ao processar a etiqueta de envio." }),
+      JSON.stringify({ error: msg }),
       { status: statusCode, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }

@@ -925,11 +925,27 @@ export const ShippingFulfillmentSelector: React.FC<ShippingFulfillmentSelectorPr
         provedor: opcao.provedor,
         transportadora_nome: opcao.transportadora_nome,
         servico_codigo: opcao.servico_codigo,
-        servico_correios: (
-          opcao.servico_nome?.toUpperCase().includes('SEDEX') || opcao.transportadora_nome?.toUpperCase().includes('SEDEX') || String(opcao.servico_codigo) === '2' ? 'SEDEX' :
-          opcao.servico_nome?.toUpperCase().includes('PAC') || opcao.transportadora_nome?.toUpperCase().includes('PAC') || String(opcao.servico_codigo) === '1' ? 'PAC' :
-          opcao.servico_nome?.toUpperCase().includes('MINI') || opcao.transportadora_nome?.toUpperCase().includes('MINI') ? 'MINI_ENVIOS' : null
-        ),
+        servico_correios: (() => {
+          const servUpper = String(opcao.servico_nome || '').toUpperCase();
+          const transpUpper = String(opcao.transportadora_nome || '').toUpperCase();
+          const codStr = String(opcao.servico_codigo || '');
+          const texto = `${transpUpper} ${servUpper}`;
+          const ehTransportadoraPrivada =
+            /\b(JADLOG|AZUL|LOGGI|LATAM|BUSLOG|JET|TOTAL\s*EXPRESS)\b/.test(texto) ||
+            texto.includes('PACKAGE') ||
+            texto.includes('.COM');
+          if (ehTransportadoraPrivada) return null;
+          const ehCorreios =
+            transpUpper.includes('CORREIOS') ||
+            codStr === '1' ||
+            codStr === '2' ||
+            /\b(SEDEX|PAC|MINI\s*ENVIOS?)\b/.test(texto);
+          if (!ehCorreios) return null;
+          if (/\bSEDEX\b/.test(texto) || codStr === '2') return 'SEDEX';
+          if (/\bPAC\b/.test(texto) || codStr === '1') return 'PAC';
+          if (/\bMINI\s*ENVIOS?\b/.test(texto)) return 'MINI_ENVIOS';
+          return null;
+        })(),
         valor_frete: opcao.valor_frete,
         valor_original: opcao.valor_original ?? opcao.valor_frete,
         valor_subsidio: opcao.valor_subsidio ?? 0,

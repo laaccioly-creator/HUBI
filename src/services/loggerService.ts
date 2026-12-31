@@ -62,7 +62,49 @@ function sanitizarTexto(texto: string): string {
     .replace(/(?:\+?55\s?)?(?:\(?\d{2}\)?\s?)?(?:9?\d{4}[-\s]?\d{4})\b/g, '(**) *****-****')
     // Chaves de API / Bearer Tokens / Secrets
     .replace(/(Bearer\s+)[a-zA-Z0-9\-._~+/]+=*/gi, '$1[TOKEN_REDACTED]')
-    .replace(/(sk_live_[a-zA-Z0-9_]+|key-[a-zA-Z0-9_]+|serpapi_[a-zA-Z0-9_]+)/gi, '[API_KEY_REDACTED]');
+    .replace(/(sk_live_[a-zA-Z0-9_]+|key-[a-zA-Z0-9_]+|serpapi_[a-zA-Z0-9_]+|APP_USR-[A-Za-z0-9\-]+|TEST-[A-Za-z0-9\-]+)/gi, '[API_KEY_REDACTED]');
+}
+
+const QUERY_PARAMS_SENSIVEIS =
+  /^(?:access_token|refresh_token|id_token|token|api_?key|serpapi_key|client_secret|secret|password|senha|authorization|auth|jwt|code|csc_codigo|signature|sig|hash|cpf|cnpj|email|e-mail|telefone|whatsapp|fone|phone|celular)$/i;
+
+/**
+ * Sanitiza URL/rota removendo query params e hashes sensíveis (tokens, chaves, PII)
+ */
+function sanitizarRotaUrl(rota: string | null | undefined): string | null {
+  if (!rota) return null;
+  const bruta = String(rota).trim();
+  if (!bruta) return null;
+
+  try {
+    const base = 'https://hubi.local';
+    const url = new URL(bruta, base);
+    const paramsLimpos = new URLSearchParams();
+    url.searchParams.forEach((valor, chave) => {
+      if (QUERY_PARAMS_SENSIVEIS.test(chave)) {
+        paramsLimpos.set(chave, '[REDACTED]');
+      } else {
+        paramsLimpos.set(chave, sanitizarTexto(valor));
+      }
+    });
+    const queryStr = paramsLimpos.toString();
+    const caminhoBase = bruta.startsWith('http://') || bruta.startsWith('https://')
+      ? `${url.origin}${url.pathname}`
+      : url.pathname;
+    const resultado = queryStr ? `${caminhoBase}?${queryStr}` : caminhoBase;
+    return sanitizarTexto(resultado).slice(0, 255);
+  } catch {
+    return sanitizarTexto(bruta.split('#')[0]).slice(0, 255);
+  }
+}
+
+/**
+ * Sanitiza metadados de dispositivo/user-agent antes da persistência
+ */
+function sanitizarDispositivoInfo(info: string | null | undefined): string | null {
+  if (!info) return null;
+  const limpo = sanitizarTexto(String(info).trim()).replace(/[\r\n]+/g, ' ');
+  return limpo ? limpo.slice(0, 255) : null;
 }
 
 class LoggerService {
@@ -73,7 +115,19 @@ class LoggerService {
   private contextoGlobal: ContextoGlobalLogger = {};
 
   private constructor() {
-    // Singleton privado
+    // Registra flush automático para não perder erros ao fechar/ocultar aba ou app
+    if (typeof window !== 'undefined') {
+      window.addEventListener('pagehide', () => {
+        void this.flush();
+      });
+    }
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', () => {
+        if (document.visibilityState === 'hidden') {
+          void this.flush();
+        }
+      });
+    }
   }
 
   public static getInstance(): LoggerService {
@@ -262,8 +316,8 @@ class LoggerService {
       mensagem: mensagemSanitizada.slice(0, 4000),
       codigo_erro: (codigoErro || opcoes?.codigo_erro || null)?.toString().slice(0, 50),
       stack_trace: stackSanitizada ? stackSanitizada.slice(0, 6000) : null,
-      rota_url: (opcoes?.rota_url || rotaAtual)?.slice(0, 255),
-      dispositivo_info: (opcoes?.dispositivo_info || userAgent)?.slice(0, 255),
+      rota_url: sanitizarRotaUrl(opcoes?.rota_url || rotaAtual),
+      dispositivo_info: sanitizarDispositivoInfo(opcoes?.dispositivo_info || userAgent),
     };
 
     // Log visual no console em ambiente de desenvolvimento

@@ -1,4 +1,5 @@
 import { executarRequisicaoGemini } from './geminiService';
+import { logger } from './loggerService';
 import { buscarEspecificacoesProdutoSerper } from './serpApiService';
 import {
   ehSaudacaoCurtaCatalogo,
@@ -1864,15 +1865,7 @@ const tentarPreReservarHorarioCatalogo = async (params: {
         };
       }
 
-      console.error('[RubiCatalogo] Falha técnica ao criar pré-reserva de 5 minutos:', {
-        motivo: resPre.motivo,
-        lojaId: loja.id,
-        servicoId: servico.id,
-        profissionalId: profEscolhido.id,
-        dataYmd,
-        horaEscolhida,
-        horaFim
-      });
+      logger.error('RubiCatalogoService', 'criar_pre_reserva_5min', new Error(`Falha técnica ao criar pré-reserva: ${resPre.motivo || 'desconhecido'} (${dataYmd} ${horaEscolhida}-${horaFim})`), { loja_id: loja.id });
 
       return {
         ok: false,
@@ -2821,7 +2814,7 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
         valorTotalPedido = Number(rpcRes.valor_total ?? valorTotalEstimado);
       }
     } else if (erroRpcPedido && erroRpcPedido.code !== 'PGRST202' && erroRpcPedido.code !== '42883') {
-      console.error('[RubiCatalogo] Erro ao criar pedido do agendamento via RPC:', erroRpcPedido);
+      logger.error('RubiCatalogoService', 'criar_pedido_agendamento_rpc', erroRpcPedido, { loja_id: loja.id });
       return {
         texto: 'Não foi possível concluir seu agendamento agora ao registrar o pedido na agenda. Por favor, tente novamente ou toque em **Agendar** no serviço.',
         produtosSugeridos: [],
@@ -2860,7 +2853,7 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
         .single();
 
       if (errPed || !pedFallback?.id) {
-        console.error('[RubiCatalogo] Erro ao criar pedido fallback do agendamento:', errPed);
+        logger.error('RubiCatalogoService', 'criar_pedido_agendamento_fallback', errPed || new Error('Pedido fallback vazio'), { loja_id: loja.id });
         return {
           texto: 'Não foi possível registrar o seu agendamento no sistema agora. Verifique seus dados e tente novamente.',
           produtosSugeridos: [],
@@ -2989,10 +2982,7 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
       });
 
       if (!resAg.inseridos || resAg.inseridos.length === 0) {
-        console.error('[RubiCatalogo] Pedido criado mas gravação em agendamentos_servicos retornou vazia:', {
-          pedidoId,
-          numeroPedido,
-        });
+        logger.error('RubiCatalogoService', 'agendamentos_servicos_vazio', new Error(`Pedido ${numeroPedido || pedidoId} criado mas gravação em agendamentos_servicos retornou vazia`), { loja_id: loja.id });
         await supabase.from('itens_pedido').delete().eq('pedido_id', pedidoId).eq('loja_id', loja.id);
         await supabase.from('pedidos').delete().eq('id', pedidoId).eq('loja_id', loja.id);
         return {
@@ -3024,7 +3014,7 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
       pedidoConfirmado: true,
     };
   } catch (err) {
-    console.error('[RubiCatalogo] Exceção ao gravar pedido/agendamento no catálogo:', err);
+    logger.error('RubiCatalogoService', 'gravar_pedido_agendamento_excecao', err, { loja_id: loja.id });
     return {
       texto: 'Ocorreu um erro ao registrar o seu agendamento no banco de dados. Nada foi confirmado ainda — por favor, tente novamente em instantes.',
       produtosSugeridos: [],

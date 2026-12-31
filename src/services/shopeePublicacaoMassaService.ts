@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import { supabase } from '../lib/supabase';
+import { logger } from './loggerService';
 import { Categoria, Produto, VariacaoProduto } from '../types';
 import { formatarDataHoraLocal, obterDataLocalYYYYMMDD } from '../utils/dateTime';
 import { validarGtinGs1 } from '../utils/gdmMercadoLivreMapper';
@@ -215,12 +216,14 @@ async function criarRegistroLoteShopeeDb(
 
     if (error) {
       console.warn('[shopeePublicacaoMassaService] Erro ao criar cabeçalho do lote:', error.message);
+      logger.warn('ShopeePublicacaoMassaService', 'criar_cabecalho_lote', error.message);
       return { loteId: null, shopId: shopIdResolvido };
     }
 
     return { loteId: data?.id || null, shopId: shopIdResolvido };
   } catch (err) {
     console.warn('[shopeePublicacaoMassaService] Exceção ao criar lote:', err);
+    logger.warn('ShopeePublicacaoMassaService', 'criar_lote_excecao', String(err));
     return { loteId: null, shopId: params.shopId || null };
   }
 }
@@ -279,6 +282,7 @@ async function persistirItemLoteShopeeEContadores(params: {
       .eq('loja_id', params.lojaId);
   } catch (err) {
     console.warn('[shopeePublicacaoMassaService] Erro ao persistir item do lote:', err);
+    logger.warn('ShopeePublicacaoMassaService', 'persistir_item_lote', String(err));
   }
 }
 

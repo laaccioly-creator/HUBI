@@ -48,6 +48,7 @@ import { useTheme } from '../../contexts/ThemeContext';
 import { usePermissions } from '../../hooks/usePermissions';
 import { useFeedbackModal } from '../../contexts/FeedbackContext';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
+import { logger } from '../../services/loggerService';
 import {
   agendamentoService,
   compararAgendamentosPorPrioridadeCronologica,
@@ -322,7 +323,7 @@ export const AgendaServicosLoja: React.FC = () => {
       if (silencioso) {
         console.warn('[AgendaServicosLoja] Falha no refresh silencioso da agenda:', err);
       } else if (reqId === seqRequisicaoAgendaRef.current) {
-        console.error('[AgendaServicosLoja] Erro ao carregar agendamentos:', err);
+        logger.error('AgendaServicosLoja', 'carregar_agendamentos', err, { loja_id: loja?.id });
         setAgendamentos([]);
         const errMsg = err instanceof Error ? err.message : String(err || 'Erro ao consultar agendamentos.');
         mostrarErro(errMsg, 'Erro ao Carregar Agenda');
@@ -664,7 +665,7 @@ export const AgendaServicosLoja: React.FC = () => {
           prev.map((item) => (item.id === agendamentoId ? itemAnteriorEscal : item))
         );
       }
-      console.error('[AgendaServicosLoja] Erro ao alterar status:', err instanceof Error ? err.name : 'status_update_error');
+      logger.error('AgendaServicosLoja', 'alterar_status_agendamento', err, { loja_id: loja?.id });
       const errMsg =
         err instanceof Error && err.message && !/sqlstate|postgres|relation|column|constraint/i.test(err.message)
           ? err.message
@@ -3253,7 +3254,7 @@ const ModalNovoAgendamentoAvulso: React.FC<ModalNovoAgendamentoAvulsoProps> = ({
         }
       })
       .catch((err) => {
-        console.error('Erro ao calcular horários livres:', err);
+        logger.warn('AgendaServicosLoja', 'calcular_horarios_livres', err instanceof Error ? err.message : String(err), { loja_id: lojaId });
       })
       .finally(() => {
         if (ativo) setCarregandoSlots(false);
@@ -3310,7 +3311,7 @@ const ModalNovoAgendamentoAvulso: React.FC<ModalNovoAgendamentoAvulsoProps> = ({
       mostrarSucesso('Agendamento criado com sucesso!');
       onAgendamentoCriado();
     } catch (err: unknown) {
-      console.error('Erro ao criar agendamento:', err);
+      logger.error('AgendaServicosLoja', 'criar_agendamento', err, { loja_id: lojaId });
       const errMsg = err instanceof Error ? err.message : 'Falha ao registrar agendamento.';
       mostrarErro(errMsg);
     } finally {
@@ -3703,7 +3704,7 @@ const ModalRemarcarAgendamentoRetaguarda: React.FC<ModalRemarcarAgendamentoRetag
         if (ativo) setSlotsDisponiveis(slots);
       })
       .catch((err) => {
-        console.error('Erro ao calcular slots para remarcação:', err);
+        logger.warn('AgendaServicosLoja', 'calcular_slots_remarcacao', err instanceof Error ? err.message : String(err), { loja_id: agendamento.loja_id });
       })
       .finally(() => {
         if (ativo) setCarregandoSlots(false);
@@ -3732,7 +3733,7 @@ const ModalRemarcarAgendamentoRetaguarda: React.FC<ModalRemarcarAgendamentoRetag
       );
       onRemarcado();
     } catch (err: unknown) {
-      console.error('Erro ao remarcar agendamento:', err);
+      logger.error('AgendaServicosLoja', 'remarcar_agendamento', err, { loja_id: agendamento.loja_id });
       const errMsg = err instanceof Error ? err.message : 'Falha ao remarcar horário.';
       mostrarErro(errMsg);
     } finally {

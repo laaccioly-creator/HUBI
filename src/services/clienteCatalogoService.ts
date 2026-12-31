@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { logger } from './loggerService';
 import {
   SELECT_CLIENTE_CARRINHO_PUBLICO,
   SELECT_CLIENTE_NOTIFICACAO_PUBLICA,
@@ -191,7 +192,7 @@ export const ClienteCatalogoService = {
       });
 
       if (rpcError) {
-        console.error('Erro na RPC de autenticação do catálogo:', rpcError);
+        logger.error('ClienteCatalogoService', 'autenticar_cliente_rpc', rpcError);
         return { sucesso: false, erro: 'Não foi possível verificar suas credenciais. Tente novamente.' };
       }
 
@@ -235,7 +236,7 @@ export const ClienteCatalogoService = {
 
       return { sucesso: true, cliente: clientePublico };
     } catch (err: any) {
-      console.error('Exceção ao autenticar cliente:', err);
+      logger.error('ClienteCatalogoService', 'autenticar_cliente_excecao', err);
       return { sucesso: false, erro: 'Falha na comunicação com o servidor. Verifique sua conexão.' };
     }
   },
@@ -355,7 +356,7 @@ export const ClienteCatalogoService = {
           erro: 'O celular informado já possui cadastro na loja. Por favor, clique em "Entrar" com sua senha.'
         };
       }
-      console.error('Erro ao cadastrar cliente no catálogo:', err);
+      logger.error('ClienteCatalogoService', 'cadastrar_cliente_catalogo', err);
       return { sucesso: false, erro: 'Erro ao registrar cadastro. Tente novamente.' };
     }
   },
@@ -436,7 +437,7 @@ export const ClienteCatalogoService = {
         return { favoritado: true };
       }
     } catch (err) {
-      console.error('Erro ao alternar favorito:', err);
+      logger.error('ClienteCatalogoService', 'alternar_favorito', err);
       throw err;
     }
   },

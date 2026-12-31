@@ -4,6 +4,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -24,6 +25,12 @@ serve(async (req: Request) => {
     );
   }
 
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "melhor-envio-webhook", "/functions/v1/melhor-envio-webhook");
+  let lojaIdEncontrada: string | null = null;
+
   try {
     const body = await req.json().catch(() => ({}));
 
@@ -39,10 +46,6 @@ serve(async (req: Request) => {
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
-
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-    const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
     // Mapear status logístico
     let statusEnvioMapeado: string | null = null;
@@ -83,7 +86,6 @@ serve(async (req: Request) => {
     // Localizar o pedido correspondente no Supabase
     // 1. Tentar por pedido_entregas (codigo_rastreio ou cotacao_id)
     let pedidoIdEncontrado: string | null = null;
-    let lojaIdEncontrada: string | null = null;
 
     if (trackingCode) {
       const { data: entPorCod } = await supabaseAdmin
@@ -122,13 +124,23 @@ serve(async (req: Request) => {
     const agora = new Date().toISOString();
 
     // 1. Atualizar pedido_entregas
-    await supabaseAdmin
+    const { error: errUpdEntrega } = await supabaseAdmin
       .from("pedido_entregas")
       .update({
         status_envio: statusEnvioMapeado,
         atualizado_em: agora,
       })
       .eq("pedido_id", pedidoIdEncontrado);
+
+    if (errUpdEntrega) {
+      await log.error({
+        lojaId: lojaIdEncontrada,
+        contexto: "atualizar_pedido_entregas",
+        codigoErro: errUpdEntrega.code || "ME_ENTREGA_UPDATE_ERROR",
+        mensagem: `Falha ao atualizar status_envio='${statusEnvioMapeado}' para pedido ${pedidoIdEncontrado}.`,
+        erro: errUpdEntrega,
+      });
+    }
 
     // 2. Se foi entregue, atualizar pedidos.status para 'entregue' (se não estiver concluído ou cancelado)
     const { data: pedAtual } = await supabaseAdmin
@@ -151,10 +163,20 @@ serve(async (req: Request) => {
         updatePayload.status = "entregue";
       }
 
-      await supabaseAdmin
+      const { error: errUpdPedido } = await supabaseAdmin
         .from("pedidos")
         .update(updatePayload)
         .eq("id", pedidoIdEncontrado);
+
+      if (errUpdPedido) {
+        await log.error({
+          lojaId: lojaIdEncontrada,
+          contexto: "atualizar_pedido",
+          codigoErro: errUpdPedido.code || "ME_PEDIDO_UPDATE_ERROR",
+          mensagem: `Falha ao atualizar pedido ${pedidoIdEncontrado} via webhook Melhor Envio.`,
+          erro: errUpdPedido,
+        });
+      }
     }
 
     return new Response(
@@ -166,7 +188,14 @@ serve(async (req: Request) => {
       }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
+    await log.fatal({
+      lojaId: lojaIdEncontrada,
+      contexto: "excecao_webhook",
+      codigoErro: "ME_WEBHOOK_FATAL",
+      mensagem: "Exceção não tratada ao processar webhook do Melhor Envio.",
+      erro: err,
+    });
     return new Response(
       JSON.stringify({ sucesso: false, erro: "Erro ao processar webhook do Melhor Envio." }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }

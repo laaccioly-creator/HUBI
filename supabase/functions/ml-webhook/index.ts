@@ -5,6 +5,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { obterAccessTokenValido, MercadoLivreError } from "../_shared/mlClient.ts";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -19,11 +20,19 @@ serve(async (req: Request) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "ml-webhook", "/functions/v1/ml-webhook");
+  let lojaIdCapturado: string | null = null;
 
   try {
     const payload = await req.json().catch(() => null);
 
     if (!payload || !payload.resource || !payload.topic) {
+      await log.warn({
+        contexto: "payload_incompleto",
+        codigoErro: "PAYLOAD_INCOMPLETO",
+        mensagem: "Notificação Mercado Livre recebida com payload incompleto (resource/topic ausentes).",
+      });
       return new Response(
         JSON.stringify({ error: "Payload de notificação incompleto." }),
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -38,8 +47,6 @@ serve(async (req: Request) => {
       sent,
     } = payload;
 
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
-
     // 1. Identifica a loja correspondente pelo ml_user_id (vendedor)
     const { data: conta, error: erroConta } = await supabaseAdmin
       .from("marketplace_contas")
@@ -51,11 +58,19 @@ serve(async (req: Request) => {
     if (erroConta || !conta) {
       // Retorna 200 para evitar que o Mercado Livre retente indefinidamente
       console.warn(`[ml-webhook] Notificação recebida para vendedor não cadastrado: ${mlUserId}`);
+      if (erroConta) {
+        await log.error({
+          contexto: "buscar_conta_ml",
+          codigoErro: erroConta.code || "ML_CONTA_ERROR",
+          erro: erroConta,
+        });
+      }
       return new Response(
         JSON.stringify({ sucesso: false, mensagem: "Vendedor não vinculado a nenhuma loja da Rubi." }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
+    lojaIdCapturado = conta.loja_id;
 
     if (conta.status_conexao === "desconectado") {
       return new Response(
@@ -149,7 +164,18 @@ serve(async (req: Request) => {
         );
       }
 
-      const { token } = await obterAccessTokenValido(supabaseAdmin, conta.loja_id);
+      let token: string;
+      try {
+        ({ token } = await obterAccessTokenValido(supabaseAdmin, conta.loja_id));
+      } catch (errToken) {
+        await log.error({
+          lojaId: conta.loja_id,
+          contexto: "obter_token_ml_items",
+          codigoErro: errToken instanceof MercadoLivreError ? String(errToken.statusCode || "ML_TOKEN_ERROR") : "ML_TOKEN_ERROR",
+          erro: errToken,
+        });
+        throw errToken;
+      }
       const respItem = await fetch(
         `https://api.mercadolibre.com/items/${mlItemId}?attributes=id,status,sub_status,permalink,price`,
         {
@@ -185,6 +211,12 @@ serve(async (req: Request) => {
       }
 
       if (!respItem.ok) {
+        await log.error({
+          lojaId: conta.loja_id,
+          contexto: "consultar_anuncio_ml",
+          codigoErro: `ML_ITEM_HTTP_${respItem.status}`,
+          mensagem: `Falha HTTP ${respItem.status} ao consultar anúncio ${mlItemId} no Mercado Livre.`,
+        });
         throw new Error(`Falha HTTP ${respItem.status} ao consultar anúncio ${mlItemId} no Mercado Livre.`);
       }
 
@@ -271,10 +303,12 @@ serve(async (req: Request) => {
 
     // Processamento do tópico 'orders_v2'
     if (topic !== "orders_v2") {
-      await supabaseAdmin
-        .from("marketplace_pedidos_webhook")
-        .update({ status_processamento: "ignorado", mensagem_resultado: `Tópico ${topic} não requer processamento.` })
-        .eq("id", webhookLog.id);
+      if (webhookLog?.id) {
+        await supabaseAdmin
+          .from("marketplace_pedidos_webhook")
+          .update({ status_processamento: "ignorado", mensagem_resultado: `Tópico ${topic} não requer processamento.` })
+          .eq("id", webhookLog.id);
+      }
 
       return new Response(
         JSON.stringify({ sucesso: true, mensagem: `Tópico ${topic} recebido com sucesso.` }),
@@ -283,7 +317,18 @@ serve(async (req: Request) => {
     }
 
     // 3. Consulta os detalhes oficiais do pedido na API do Mercado Livre
-    const { token } = await obterAccessTokenValido(supabaseAdmin, conta.loja_id);
+    let token: string;
+    try {
+      ({ token } = await obterAccessTokenValido(supabaseAdmin, conta.loja_id));
+    } catch (errToken) {
+      await log.error({
+        lojaId: conta.loja_id,
+        contexto: "obter_token_ml_order",
+        codigoErro: errToken instanceof MercadoLivreError ? String(errToken.statusCode || "ML_TOKEN_ERROR") : "ML_TOKEN_ERROR",
+        erro: errToken,
+      });
+      throw errToken;
+    }
 
     const respOrder = await fetch(`https://api.mercadolibre.com/orders/${mlResourceId}`, {
       headers: {
@@ -293,6 +338,12 @@ serve(async (req: Request) => {
     });
 
     if (!respOrder.ok) {
+      await log.error({
+        lojaId: conta.loja_id,
+        contexto: "consultar_pedido_ml",
+        codigoErro: `ML_ORDER_HTTP_${respOrder.status}`,
+        mensagem: `Falha HTTP ${respOrder.status} ao consultar detalhes do pedido ${mlResourceId} no Mercado Livre.`,
+      });
       throw new Error(`Falha HTTP ${respOrder.status} ao consultar detalhes do pedido ${mlResourceId} no Mercado Livre.`);
     }
 
@@ -300,13 +351,15 @@ serve(async (req: Request) => {
 
     // Apenas pedidos com status 'paid' geram baixa física imediata e pedido ativo
     if (orderData.status !== "paid") {
-      await supabaseAdmin
-        .from("marketplace_pedidos_webhook")
-        .update({
-          status_processamento: "ignorado",
-          mensagem_resultado: `Pedido com status '${orderData.status}' (aguardando confirmação de pagamento).`,
-        })
-        .eq("id", webhookLog.id);
+      if (webhookLog?.id) {
+        await supabaseAdmin
+          .from("marketplace_pedidos_webhook")
+          .update({
+            status_processamento: "ignorado",
+            mensagem_resultado: `Pedido com status '${orderData.status}' (aguardando confirmação de pagamento).`,
+          })
+          .eq("id", webhookLog.id);
+      }
 
       return new Response(
         JSON.stringify({ sucesso: true, mensagem: `Pedido ${mlResourceId} ainda não está pago (status: ${orderData.status}).` }),
@@ -333,13 +386,15 @@ serve(async (req: Request) => {
       .maybeSingle();
 
     if (!anuncioVinculado) {
-      await supabaseAdmin
-        .from("marketplace_pedidos_webhook")
-        .update({
-          status_processamento: "erro",
-          mensagem_resultado: `O anúncio ${mlItemId} não possui vínculo com nenhum produto cadastrado na Rubi.`,
-        })
-        .eq("id", webhookLog.id);
+      if (webhookLog?.id) {
+        await supabaseAdmin
+          .from("marketplace_pedidos_webhook")
+          .update({
+            status_processamento: "erro",
+            mensagem_resultado: `O anúncio ${mlItemId} não possui vínculo com nenhum produto cadastrado na Rubi.`,
+          })
+          .eq("id", webhookLog.id);
+      }
 
       return new Response(
         JSON.stringify({ sucesso: false, error: `Anúncio ${mlItemId} não vinculado à Rubi.` }),
@@ -383,13 +438,22 @@ serve(async (req: Request) => {
 
     if (erroRpc || !novoPedidoId) {
       console.error("[ml-webhook] Erro ao executar RPC processar_pedido_mercado_livre_atomico:", erroRpc);
-      await supabaseAdmin
-        .from("marketplace_pedidos_webhook")
-        .update({
-          status_processamento: "erro",
-          mensagem_resultado: erroRpc?.message?.slice(0, 500) || "Erro ao gravar pedido e abater estoque.",
-        })
-        .eq("id", webhookLog.id);
+      await log.error({
+        lojaId: conta.loja_id,
+        contexto: "rpc_processar_pedido_ml",
+        codigoErro: erroRpc?.code || "RPC_ML_ORDER_ERROR",
+        mensagem: `Erro na RPC processar_pedido_mercado_livre_atomico para pedido ML ${mlResourceId}.`,
+        erro: erroRpc,
+      });
+      if (webhookLog?.id) {
+        await supabaseAdmin
+          .from("marketplace_pedidos_webhook")
+          .update({
+            status_processamento: "erro",
+            mensagem_resultado: erroRpc?.message?.slice(0, 500) || "Erro ao gravar pedido e abater estoque.",
+          })
+          .eq("id", webhookLog.id);
+      }
 
       return new Response(
         JSON.stringify({ error: "Falha ao gravar pedido localmente." }),
@@ -398,15 +462,17 @@ serve(async (req: Request) => {
     }
 
     // 7. Atualiza o webhook log como processado com sucesso
-    await supabaseAdmin
-      .from("marketplace_pedidos_webhook")
-      .update({
-        status_processamento: "processado",
-        pedido_interno_id: novoPedidoId,
-        mensagem_resultado: `Pedido #${mlResourceId} importado com sucesso. Saldo local abatido.`,
-        processado_em: new Date().toISOString(),
-      })
-      .eq("id", webhookLog.id);
+    if (webhookLog?.id) {
+      await supabaseAdmin
+        .from("marketplace_pedidos_webhook")
+        .update({
+          status_processamento: "processado",
+          pedido_interno_id: novoPedidoId,
+          mensagem_resultado: `Pedido #${mlResourceId} importado com sucesso. Saldo local abatido.`,
+          processado_em: new Date().toISOString(),
+        })
+        .eq("id", webhookLog.id);
+    }
 
     return new Response(
       JSON.stringify({
@@ -416,8 +482,15 @@ serve(async (req: Request) => {
       }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
-  } catch (error: any) {
-    console.error("[ml-webhook] Erro inesperado:", error?.message);
+  } catch (error: unknown) {
+    console.error("[ml-webhook] Erro inesperado:", error instanceof Error ? error.message : String(error));
+    await log.fatal({
+      lojaId: lojaIdCapturado,
+      contexto: "excecao_webhook",
+      codigoErro: "ML_WEBHOOK_FATAL",
+      mensagem: "Exceção não tratada no processamento do webhook Mercado Livre.",
+      erro: error,
+    });
     return new Response(
       JSON.stringify({ error: "Erro interno no processamento do webhook." }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }

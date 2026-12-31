@@ -11,6 +11,7 @@ import {
   espelharImagemExternaNoStorage,
   normalizarUrlImagemExterna,
 } from "../_shared/imagemStorageHelper.ts";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -116,7 +117,7 @@ async function enviarBufferFotoAoMercadoLivre(
   const timerUpload = setTimeout(() => controllerUpload.abort(), 15000);
 
   try {
-    const blob = new Blob([bytes], { type: mime });
+    const blob = new Blob([bytes.slice()], { type: mime });
     const formData = new FormData();
     formData.append("file", blob, `foto_${indice + 1}.${ext}`);
 
@@ -663,10 +664,14 @@ serve(async (req: Request) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "ml-estoque-sync", "/functions/v1/ml-estoque-sync");
+  let lojaIdCapturado: string | null = null;
 
   try {
     const corpo = await req.json().catch(() => ({}));
     const { action, loja_id } = corpo;
+    lojaIdCapturado = loja_id ? String(loja_id) : null;
 
     if (!loja_id) {
       return new Response(
@@ -674,8 +679,6 @@ serve(async (req: Request) => {
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
-
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
     // =========================================================================
     // AÇÃO 0: CONSULTAR CATEGORIA E ATRIBUTOS OBRIGATÓRIOS (consultar_categoria)
@@ -958,6 +961,12 @@ serve(async (req: Request) => {
       if (erroVinculo) {
         // Se falhar o upsert pelo formato de expressão, busca ou insere direto
         console.error("[ml-estoque-sync] Erro ao gravar vínculo:", erroVinculo.message);
+        await log.error({
+          lojaId: loja_id,
+          contexto: "gravar_vinculo_anuncio_ml",
+          codigoErro: erroVinculo.code || "ML_VINCULO_ERROR",
+          erro: erroVinculo,
+        });
       }
 
       // Retroalimenta EAN/GTIN do anúncio do Mercado Livre para o cadastro interno, quando válido
@@ -1000,7 +1009,15 @@ serve(async (req: Request) => {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({ available_quantity: estoqueAtual }),
-      }).catch((e) => console.error("[ml-estoque-sync] Falha ao atualizar estoque pós-vínculo:", e));
+      }).catch(async (e) => {
+        console.error("[ml-estoque-sync] Falha ao atualizar estoque pós-vínculo:", e);
+        await log.warn({
+          lojaId: loja_id,
+          contexto: "atualizar_estoque_pos_vinculo",
+          codigoErro: "ML_ESTOQUE_SYNC_WARN",
+          erro: e,
+        });
+      });
 
       return new Response(
         JSON.stringify({
@@ -1296,6 +1313,13 @@ serve(async (req: Request) => {
           `[ml-estoque-sync] Erro definitivo ao criar item no ML (${categoriaAlvo}):`,
           JSON.stringify(ultimoErroMl?.cause ?? ultimoErroMl, null, 2)
         );
+        await log.error({
+          lojaId: loja_id,
+          contexto: "publicar_anuncio_ml",
+          codigoErro: "ML_PUBLISH_ERROR",
+          mensagem: `Erro ao publicar anúncio no ML (${categoriaAlvo}): ${ultimoErroMl?.cause?.[0]?.message || ultimoErroMl?.message || "Erro desconhecido"}`,
+          erro: ultimoErroMl,
+        });
         const detalhe = ultimoErroMl?.cause?.[0]?.message || ultimoErroMl?.message || "Erro desconhecido na API do Mercado Livre.";
 
         let camposFaltantes: string[] = [];
@@ -1623,11 +1647,19 @@ serve(async (req: Request) => {
       JSON.stringify({ error: `Ação '${action}' não reconhecida.` }),
       { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
-  } catch (error: any) {
-    console.error("[ml-estoque-sync] Exceção:", error?.message);
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : "Erro interno ao sincronizar com o Mercado Livre.";
+    console.error("[ml-estoque-sync] Exceção:", msg);
     const statusCode = error instanceof MercadoLivreError ? error.statusCode : 500;
+    await log.fatal({
+      lojaId: lojaIdCapturado,
+      contexto: "excecao_ml_estoque_sync",
+      codigoErro: error instanceof MercadoLivreError ? `ML_HTTP_${error.statusCode}` : "ML_SYNC_FATAL",
+      mensagem: "Exceção não tratada na sincronização de estoque/anúncios Mercado Livre.",
+      erro: error,
+    });
     return new Response(
-      JSON.stringify({ error: error?.message || "Erro interno ao sincronizar com o Mercado Livre." }),
+      JSON.stringify({ error: msg }),
       { status: statusCode, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }

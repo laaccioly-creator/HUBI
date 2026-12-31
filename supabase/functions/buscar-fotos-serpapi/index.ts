@@ -4,6 +4,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -286,6 +287,12 @@ serve(async (req: Request) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  const supabaseUrlLog = Deno.env.get("SUPABASE_URL") || "";
+  const supabaseKeyLog = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdminLog = supabaseUrlLog && supabaseKeyLog ? createClient<any>(supabaseUrlLog, supabaseKeyLog) : null;
+  const log = criarLoggerEdge(supabaseAdminLog, "buscar-fotos-serpapi", "/functions/v1/buscar-fotos-serpapi");
+  let lojaId = "";
+
   try {
     let q = "";
     let termoPrincipal = "";
@@ -295,7 +302,6 @@ serve(async (req: Request) => {
     let especialidadeLoja = "";
     let ancorarAspas = false;
     let apiKey = "";
-    let lojaId = "";
     let num = 10;
     let engine = "google_images";
     let ramoAtividade = "";
@@ -578,6 +584,12 @@ serve(async (req: Request) => {
         serperData.message?.toLowerCase?.().includes("invalid api key") ||
         serperData.message?.toLowerCase?.().includes("not registered")
       ) {
+        await log.warn({
+          lojaId: lojaId || null,
+          contexto: "serper_auth_invalida",
+          codigoErro: `SERPER_HTTP_${serperResponse.status}`,
+          mensagem: `Chave Serper inválida/expirada (HTTP ${serperResponse.status}).`,
+        });
         return {
           erroStatus: 401,
           erroMensagem: String(serperData.message || ""),
@@ -601,6 +613,12 @@ serve(async (req: Request) => {
         serperData.message?.toLowerCase?.().includes("quota") ||
         serperData.message?.toLowerCase?.().includes("rate limit")
       ) {
+        await log.warn({
+          lojaId: lojaId || null,
+          contexto: "serper_cota_excedida",
+          codigoErro: `SERPER_HTTP_${serperResponse.status}`,
+          mensagem: `Cota/rate limit do Serper atingido (HTTP ${serperResponse.status}).`,
+        });
         return {
           erroStatus: 429,
           erroMensagem: String(serperData.message || ""),
@@ -834,9 +852,17 @@ serve(async (req: Request) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       }
     );
-  } catch (error: any) {
+  } catch (error: unknown) {
+    const msgErr = error instanceof Error ? error.message : String(error);
+    await log.fatal({
+      lojaId: lojaId || null,
+      contexto: "excecao_buscar_fotos_serpapi",
+      codigoErro: "SERPER_FATAL",
+      mensagem: "Exceção não tratada ao buscar fotos via Serper.",
+      erro: error,
+    });
     return new Response(
-      JSON.stringify({ error: error.message, error_type: "general" }),
+      JSON.stringify({ error: msgErr, error_type: "general" }),
       {
         status: 500,
         headers: { ...corsHeaders, "Content-Type": "application/json" },

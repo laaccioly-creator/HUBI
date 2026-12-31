@@ -250,6 +250,13 @@ export class VendaService {
     const nomeAvulsoAg = itemComContatoAvulso?.agendamento?.cliente_nome_avulso?.trim() || pedidoEmEdicao?.cliente_nome_avulso || null;
     const whatsappAvulsoAg = itemComContatoAvulso?.agendamento?.cliente_whatsapp_avulso?.trim() || pedidoEmEdicao?.cliente_telefone_avulso || null;
 
+    const subtotalProdutos = Number(
+      itens
+        .filter((it) => (it.produto?.tipo_item || 'produto') !== 'servico')
+        .reduce((acc, it) => acc + Number(it.subtotal || 0), 0)
+        .toFixed(2)
+    );
+
     // Montagem do Payload para public.pedidos SEM passar numero_pedido no insert
     const dadosBasePedido: any = {
       loja_id: lojaId,
@@ -262,7 +269,7 @@ export class VendaService {
       status: statusFinal,
       status_pagamento: statusPagamento,
       subtotal,
-      subtotal_produtos: subtotal,
+      subtotal_produtos: subtotalProdutos,
       desconto_percentual: tipoDesconto === 'percentual' ? descontoPercentual : 0,
       valor_desconto: desconto,
       forma_entrega_id: formaEntregaIdSanitizada,
@@ -391,7 +398,7 @@ export class VendaService {
               .eq('loja_id', lojaId);
           }
         } catch (err) {
-          console.warn('[VendaService] Erro ao incrementar usos_count do cupom:', err);
+          logger.warn('VendaService', 'incrementar_usos_cupom', String(err), { loja_id: lojaId });
         }
       }
     }
@@ -720,9 +727,8 @@ export class VendaService {
     // Background task: não bloqueia resposta central
     taskAuditoria.catch(() => {});
 
-    // 4e. Baixa idempotente de estoque e sincronização Mercado Livre (Executados assincronamente em background)
+    // 4e. Baixa idempotente de estoque (aguardada em promessasPosVenda para evitar perda ao recarregar/fechar aba)
     if (STATUS_QUE_BAIXAM_ESTOQUE.includes(statusFinal)) {
-      estoqueBaixadoFlag = true;
       const taskEstoque = (async () => {
         try {
           const resEstoque = await EstoquePedidoService.baixarEstoquePedido({
@@ -731,8 +737,11 @@ export class VendaService {
             usuarioId,
             itens: itensFormatados as any
           });
+          if (resEstoque.estoqueBaixado) {
+            estoqueBaixadoFlag = true;
+          }
 
-          // 4f. Sincronização assíncrona de estoque com Mercado Livre para produtos vendidos
+          // 4f. Sincronização assíncrona de estoque com Mercado Livre/Shopee para produtos vendidos
           if (resEstoque.estoqueBaixado && itens && itens.length > 0) {
             const produtosIdsUnicos = Array.from(new Set(itens.map((i) => i.produto?.id).filter(Boolean)));
             for (const pId of produtosIdsUnicos) {
@@ -744,8 +753,7 @@ export class VendaService {
           logger.warn('VendaService', 'baixa_estoque', `Falha não-bloqueante ao processar baixa de estoque: ${errEst?.message || errEst}`, { loja_id: lojaId });
         }
       })();
-      // Background task: não bloqueia resposta central
-      taskEstoque.catch(() => {});
+      promessasPosVenda.push(taskEstoque);
     }
 
     // Aguardar conclusão concorrente apenas das tarefas centrais (Entrega, Fiado/Caderneta, Caixa)

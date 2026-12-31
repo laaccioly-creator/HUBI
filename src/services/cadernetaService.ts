@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { logger } from './loggerService';
 import { CadernetaLancamento, CicloCaderneta, Cliente } from '../types';
 import { SyncService, isUuidValido } from './syncService';
 import {
@@ -167,7 +168,7 @@ export class CadernetaService {
         estaVencido
       };
     } catch (err) {
-      console.error('[CadernetaService] Erro ao obter resumo do cliente:', err);
+      logger.error('CadernetaService', 'obter_resumo_cliente', err, { loja_id: lojaId });
       return null;
     }
   }
@@ -348,12 +349,12 @@ export class CadernetaService {
         .single();
 
       if (lancErr) {
-        console.warn('[CadernetaService] Aviso ao gravar em caderneta_lancamentos (saldo já atualizado):', lancErr);
+        logger.warn('CadernetaService', 'gravar_lancamento_compra', lancErr?.message || String(lancErr), { loja_id: params.lojaId });
       }
 
       return { sucesso: true, lancamento: lancamento as CadernetaLancamento | undefined };
     } catch (err: any) {
-      console.error('[CadernetaService] Exceção ao registrar compra:', err);
+      logger.error('CadernetaService', 'registrar_compra_caderneta', err, { loja_id: params.lojaId });
       return { sucesso: false, mensagem: 'Erro inesperado ao registrar compra na caderneta.' };
     }
   }
@@ -440,7 +441,7 @@ export class CadernetaService {
         });
 
       if (lancErr) {
-        console.warn('[CadernetaService] Aviso ao gravar lançamento de pagamento:', lancErr);
+        logger.warn('CadernetaService', 'gravar_lancamento_pagamento', lancErr?.message || String(lancErr), { loja_id: lojaId });
       }
 
       const dataIso = obterDataOperacaoISO();
@@ -479,7 +480,7 @@ export class CadernetaService {
 
       return { sucesso: true, saldoRestante: saldoPosterior };
     } catch (err: any) {
-      console.error('[CadernetaService] Exceção ao registrar pagamento:', err);
+      logger.error('CadernetaService', 'registrar_pagamento_caderneta', err, { loja_id: params.lojaId });
       return { sucesso: false, mensagem: 'Erro inesperado ao registrar pagamento na caderneta.' };
     }
   }
@@ -573,7 +574,7 @@ export class CadernetaService {
 
       return { sucesso: true };
     } catch (err: any) {
-      console.error('[CadernetaService] Exceção ao solicitar liquidação:', err);
+      logger.error('CadernetaService', 'solicitar_liquidacao_caderneta', err, { loja_id: params.lojaId });
       return { sucesso: false, mensagem: 'Erro ao registrar solicitação de pagamento.' };
     }
   }
@@ -704,7 +705,7 @@ export class CadernetaService {
 
       return { sucesso: true, saldoRestante: saldoPosterior };
     } catch (err: any) {
-      console.error('[CadernetaService] Exceção ao confirmar liquidação pendente:', err);
+      logger.error('CadernetaService', 'confirmar_liquidacao_pendente', err, { loja_id: params.lojaId });
       return { sucesso: false, mensagem: 'Erro ao confirmar o recebimento.' };
     }
   }
@@ -935,7 +936,7 @@ export class CadernetaService {
 
       return recalculadosAsc.reverse() as CadernetaLancamento[];
     } catch (err) {
-      console.error('[CadernetaService] Exceção ao listar extrato:', err);
+      logger.error('CadernetaService', 'listar_extrato_caderneta', err, { loja_id: lojaId });
       return [];
     }
   }
@@ -997,7 +998,7 @@ export class CadernetaService {
         });
 
       if (lancErr) {
-        console.error('[CadernetaService] Erro ao gravar lançamento de ajuste de pesagem:', lancErr);
+        logger.error('CadernetaService', 'ajuste_pesagem_lancamento', lancErr, { loja_id: lojaId });
         return { sucesso: false, mensagem: 'Falha ao registrar ajuste na caderneta.' };
       }
 
@@ -1012,6 +1013,7 @@ export class CadernetaService {
 
       return { sucesso: true, saldoNovo: Math.max(0, saldoPosterior) };
     } catch (e: any) {
+      logger.error('CadernetaService', 'ajustar_caderneta_pesagem', e, { loja_id: lojaId });
       return { sucesso: false, mensagem: e?.message || 'Erro inesperado ao ajustar caderneta.' };
     }
   }

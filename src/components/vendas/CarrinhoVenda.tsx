@@ -130,7 +130,12 @@ export const CarrinhoVenda: React.FC<CarrinhoVendaProps> = ({
           status: statusFinal,
           status_pagamento: 'aguardando_pagamento' as const,
           subtotal,
-          subtotal_produtos: subtotal,
+          subtotal_produtos: Number(
+            itens
+              .filter((it) => (it.produto?.tipo_item || 'produto') !== 'servico')
+              .reduce((acc, it) => acc + Number(it.precoUnitario || 0) * Number(it.quantidade || 0), 0)
+              .toFixed(2)
+          ),
           valor_desconto: 0,
           valor_frete: valorFreteFinal,
           forma_entrega_id: formaEntregaIdFinal,

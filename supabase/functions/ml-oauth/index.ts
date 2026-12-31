@@ -5,6 +5,7 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { gerarStateHmac, validarStateHmac, MlTokenResponse } from "../_shared/mlClient.ts";
 import { resolverCredenciaisPlataforma } from "../_shared/credenciaisPlataforma.ts";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -19,7 +20,9 @@ Deno.serve(async (req: Request) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-  const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "ml-oauth", "/functions/v1/ml-oauth");
+  let lojaIdCapturado: string | null = null;
 
   const credsPlat = await resolverCredenciaisPlataforma(supabaseAdmin, { supabaseUrl });
   const mlAppId = credsPlat.mercadoLivre.clientId;
@@ -44,9 +47,15 @@ Deno.serve(async (req: Request) => {
         const { valido, lojaId } = await validarStateHmac(state, stateSecret);
         if (!valido || !lojaId) {
           console.error("[ml-oauth] State inválido ou expirado no callback GET");
+          await log.warn({
+            contexto: "oauth_callback_state_invalido",
+            codigoErro: "ML_STATE_INVALIDO",
+            mensagem: "State HMAC inválido ou expirado no callback GET do Mercado Livre.",
+          });
           const redirectErro = `${hubiFrontendUrl}/config?ml_status=error&ml_msg=${encodeURIComponent("Parâmetro de sessão expirado ou inválido. Tente novamente.")}`;
           return Response.redirect(redirectErro, 302);
         }
+        lojaIdCapturado = lojaId;
 
         // 2. Troca do authorization_code pelo par de access_token e refresh_token
         const params = new URLSearchParams();
@@ -68,6 +77,13 @@ Deno.serve(async (req: Request) => {
         if (!respostaTroca.ok) {
           const erroJson = await respostaTroca.json().catch(() => ({}));
           console.error("[ml-oauth] Falha na troca do code por token no callback GET:", erroJson);
+          await log.error({
+            lojaId,
+            contexto: "oauth_callback_troca_token",
+            codigoErro: `ML_OAUTH_HTTP_${respostaTroca.status}`,
+            mensagem: `Falha na troca do code por token no callback GET (HTTP ${respostaTroca.status}).`,
+            erro: erroJson,
+          });
           const redirectErro = `${hubiFrontendUrl}/config?ml_status=error&ml_msg=${encodeURIComponent("Falha ao autorizar no Mercado Livre. Verifique as credenciais do aplicativo.")}&ml_error=${encodeURIComponent(JSON.stringify(erroJson))}`;
           return Response.redirect(redirectErro, 302);
         }
@@ -120,6 +136,12 @@ Deno.serve(async (req: Request) => {
 
         if (erroBusca) {
           console.error("[ml-oauth] Erro ao verificar conta existente:", erroBusca);
+          await log.error({
+            lojaId,
+            contexto: "oauth_buscar_conta",
+            codigoErro: erroBusca.code || "ML_CONTA_LOOKUP_ERROR",
+            erro: erroBusca,
+          });
         }
 
         let erroPersistencia: any = null;
@@ -139,6 +161,12 @@ Deno.serve(async (req: Request) => {
 
         if (erroPersistencia) {
           console.error("[ml-oauth] Erro ao gravar conta no banco via callback GET:", erroPersistencia);
+          await log.error({
+            lojaId,
+            contexto: "oauth_callback_salvar_conta",
+            codigoErro: erroPersistencia.code || "ML_CONTA_SAVE_ERROR",
+            erro: erroPersistencia,
+          });
           const redirectErro = `${hubiFrontendUrl}/config?ml_status=error&ml_msg=${encodeURIComponent("Erro ao salvar conta no banco de dados.")}&ml_error=${encodeURIComponent(erroPersistencia.message || JSON.stringify(erroPersistencia))}`;
           return Response.redirect(redirectErro, 302);
         }
@@ -281,6 +309,13 @@ Deno.serve(async (req: Request) => {
       if (!respostaTroca.ok) {
         const erroJson = await respostaTroca.json().catch(() => ({}));
         console.error("[ml-oauth] Erro na troca de code:", erroJson);
+        await log.error({
+          lojaId: lojaIdCapturado,
+          contexto: "oauth_post_troca_token",
+          codigoErro: `ML_OAUTH_HTTP_${respostaTroca.status}`,
+          mensagem: `Erro na troca de code OAuth Mercado Livre (HTTP ${respostaTroca.status}).`,
+          erro: erroJson,
+        });
         return new Response(
           JSON.stringify({ error: "Não foi possível autorizar o Mercado Livre com o código fornecido. Tente novamente." }),
           { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -335,6 +370,12 @@ Deno.serve(async (req: Request) => {
 
       if (erroUpsert) {
         console.error("[ml-oauth] Erro ao gravar conta no banco:", erroUpsert.message);
+        await log.error({
+          lojaId,
+          contexto: "oauth_post_salvar_conta",
+          codigoErro: erroUpsert.code || "ML_CONTA_UPSERT_ERROR",
+          erro: erroUpsert,
+        });
         return new Response(
           JSON.stringify({ error: "Falha ao salvar conexão do Mercado Livre no banco de dados." }),
           { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -355,8 +396,15 @@ Deno.serve(async (req: Request) => {
       JSON.stringify({ error: "Método HTTP não suportado." }),
       { status: 405, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
-  } catch (error: any) {
-    console.error("[ml-oauth] Exceção inesperada:", error?.message);
+  } catch (error: unknown) {
+    console.error("[ml-oauth] Exceção inesperada:", error instanceof Error ? error.message : String(error));
+    await log.fatal({
+      lojaId: lojaIdCapturado,
+      contexto: "excecao_ml_oauth",
+      codigoErro: "ML_OAUTH_FATAL",
+      mensagem: "Exceção não tratada no fluxo OAuth do Mercado Livre.",
+      erro: error,
+    });
     return new Response(
       JSON.stringify({ error: "Ocorreu um erro interno ao processar a autenticação com o Mercado Livre." }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }

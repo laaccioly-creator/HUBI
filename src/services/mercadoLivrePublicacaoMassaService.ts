@@ -1,5 +1,6 @@
 import * as XLSX from 'xlsx';
 import { supabase } from '../lib/supabase';
+import { logger } from './loggerService';
 import { Categoria, Produto, VariacaoProduto } from '../types';
 import { formatarDataHoraLocal, obterDataLocalYYYYMMDD } from '../utils/dateTime';
 import {
@@ -290,12 +291,14 @@ async function criarRegistroLoteDb(params: ParamsIniciarPublicacaoMassaMl): Prom
 
     if (error) {
       console.warn('[mercadoLivrePublicacaoMassaService] Erro ao criar cabeçalho do lote:', error.message);
+      logger.warn('MercadoLivrePublicacaoMassaService', 'criar_cabecalho_lote', error.message);
       return null;
     }
 
     return data?.id || null;
   } catch (err) {
     console.warn('[mercadoLivrePublicacaoMassaService] Exceção ao criar cabeçalho do lote:', err);
+    logger.warn('MercadoLivrePublicacaoMassaService', 'criar_cabecalho_lote_excecao', String(err));
     return null;
   }
 }
@@ -345,6 +348,7 @@ async function persistirItemLoteEContadores(params: {
 
     if (erroItem) {
       console.warn('[mercadoLivrePublicacaoMassaService] Erro ao gravar item do lote:', erroItem.message);
+      logger.warn('MercadoLivrePublicacaoMassaService', 'gravar_item_lote', erroItem.message);
     }
 
     const { error: erroLote } = await supabase
@@ -895,6 +899,7 @@ async function processarFilaEmSegundoPlano(params: ParamsIniciarPublicacaoMassaM
         .eq('loja_id', lojaId);
     } catch (errFinal) {
       console.warn('[mercadoLivrePublicacaoMassaService] Erro ao encerrar lote no banco:', errFinal);
+      logger.warn('MercadoLivrePublicacaoMassaService', 'encerrar_lote', String(errFinal));
     }
   }
 

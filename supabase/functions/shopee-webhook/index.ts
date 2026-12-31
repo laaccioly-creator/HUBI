@@ -10,6 +10,7 @@ import {
   obterCredenciaisAppShopee,
   verificarAssinaturaWebhookShopee,
 } from "../_shared/shopeeClient.ts";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -35,7 +36,9 @@ serve(async (req: Request) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-  const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "shopee-webhook", "/functions/v1/shopee-webhook");
+  let lojaIdCapturado: string | null = null;
 
   try {
     const rawBody = await req.text();
@@ -70,11 +73,19 @@ serve(async (req: Request) => {
 
     if (erroConta || !conta) {
       console.warn(`[shopee-webhook] Notificação para shop_id não cadastrado: ${shopId}`);
+      if (erroConta) {
+        await log.error({
+          contexto: "buscar_conta_shopee",
+          codigoErro: erroConta.code || "SHOPEE_CONTA_ERROR",
+          erro: erroConta,
+        });
+      }
       return new Response(
         JSON.stringify({ sucesso: false, mensagem: "Loja Shopee não vinculada ao Rubi." }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
+    lojaIdCapturado = conta.loja_id;
 
     // 2. Validação HMAC-SHA256 da Shopee quando houver Authorization + partnerKey configurado
     const authHeader = req.headers.get("Authorization");
@@ -84,6 +95,12 @@ serve(async (req: Request) => {
       const valido = await verificarAssinaturaWebhookShopee(req.url, rawBody, authHeader, partnerKey);
       if (!valido) {
         console.warn("[shopee-webhook] Assinatura HMAC inválida rejeitada.");
+        await log.warn({
+          lojaId: conta.loja_id,
+          contexto: "hmac_invalido",
+          codigoErro: "SHOPEE_HMAC_INVALIDO",
+          mensagem: `Assinatura HMAC inválida rejeitada no webhook Shopee (shop_id=${shopId}, code=${code}).`,
+        });
         return new Response(
           JSON.stringify({ error: "Assinatura HMAC inválida." }),
           { status: 401, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -150,7 +167,16 @@ serve(async (req: Request) => {
         partnerKey: auth.partnerKey,
         apiBase: auth.apiBase,
         queryParams: { item_id_list: [itemIdPush] },
-      }).catch(() => null);
+      }).catch(async (errApi) => {
+        await log.error({
+          lojaId: conta.loja_id,
+          contexto: "api_get_item_base_info",
+          codigoErro: "SHOPEE_ITEM_API_ERROR",
+          mensagem: `Erro na API Shopee ao consultar anúncio #${itemIdPush}.`,
+          erro: errApi,
+        });
+        return null;
+      });
 
       const item = resInfo?.response?.item_list?.[0];
       const statusPushRaw = String(payload?.data?.status || item?.item_status || "").toUpperCase();
@@ -328,6 +354,13 @@ serve(async (req: Request) => {
       );
 
       if (erroRpc || !novoPedidoId) {
+        await log.error({
+          lojaId: conta.loja_id,
+          contexto: "rpc_processar_pedido_shopee",
+          codigoErro: erroRpc?.code || "RPC_SHOPEE_ORDER_ERROR",
+          mensagem: `Erro na RPC processar_pedido_shopee_atomico para pedido Shopee ${orderSn}.`,
+          erro: erroRpc,
+        });
         if (webhookLog?.id) {
           await supabaseAdmin
             .from("marketplace_pedidos_webhook")
@@ -375,8 +408,15 @@ serve(async (req: Request) => {
       JSON.stringify({ sucesso: true, mensagem: "Evento Shopee recebido." }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
-  } catch (err: any) {
-    console.error("[shopee-webhook] Erro inesperado:", err?.message);
+  } catch (err: unknown) {
+    console.error("[shopee-webhook] Erro inesperado:", err instanceof Error ? err.message : String(err));
+    await log.fatal({
+      lojaId: lojaIdCapturado,
+      contexto: "excecao_webhook",
+      codigoErro: "SHOPEE_WEBHOOK_FATAL",
+      mensagem: "Exceção não tratada no processamento do webhook Shopee.",
+      erro: err,
+    });
     return new Response(
       JSON.stringify({ error: "Erro interno no processamento do webhook Shopee." }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }

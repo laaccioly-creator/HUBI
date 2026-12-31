@@ -1,5 +1,6 @@
 import { useState, useEffect } from 'react';
 import { supabase } from '../lib/supabase';
+import { logger } from '../services/loggerService';
 import { Pedido } from '../types';
 import { audioService } from '../services/audioService';
 
@@ -26,7 +27,7 @@ export const usePedidosRealtime = (lojaId?: string) => {
       if (error) throw error;
       if (data) setPedidos(data as unknown as Pedido[]);
     } catch (err) {
-      console.error(err);
+      logger.warn('usePedidosRealtime', 'carregar_pedidos_realtime', err instanceof Error ? err.message : String(err), { loja_id: lojaId });
     } finally {
       setCarregando(false);
     }

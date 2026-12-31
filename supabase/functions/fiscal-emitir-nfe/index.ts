@@ -3,7 +3,8 @@
 // Deploy: npx supabase functions deploy fiscal-emitir-nfe
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { registrarLogEdge } from "../_shared/sistemaLogs.ts";
 import {
   ConfigFiscalPlataformaResolvida,
   obterConfigFiscalPlataforma,
@@ -802,7 +803,7 @@ function obterAdaptadorProvedorNfe(provedor: string): AdaptadorProvedorNfe {
 }
 
 async function registrarLogErroFiscalNfe(
-  supabaseAdmin: ReturnType<typeof createClient>,
+  supabaseAdmin: SupabaseClient<any>,
   params: {
     lojaId?: string | null;
     usuarioId?: string | null;
@@ -813,25 +814,27 @@ async function registrarLogErroFiscalNfe(
     codigoErro?: string | null;
     mensagemResumo: string;
     detalheTecnico?: Record<string, unknown>;
+    erro?: unknown;
   }
 ): Promise<void> {
-  try {
-    await supabaseAdmin.from("sistema_logs").insert({
-      loja_id: params.lojaId || null,
-      usuario_id: params.usuarioId || null,
-      nivel: params.nivel || "ERROR",
-      origem: "fiscal-emitir-nfe",
-      contexto: params.contexto.slice(0, 120),
-      codigo_erro: params.codigoErro ? String(params.codigoErro).slice(0, 50) : null,
-      rota_url: "/functions/v1/fiscal-emitir-nfe",
-      mensagem: params.mensagemResumo.slice(0, 1000),
-      stack_trace: params.detalheTecnico
-        ? JSON.stringify(sanitizarObjetoFiscalParaLog(params.detalheTecnico)).slice(0, 4000)
-        : null,
-    });
-  } catch {
-    // Nunca interrompe o fluxo principal caso a gravação de auditoria falhe
-  }
+  const stackJs = params.erro instanceof Error && params.erro.stack ? params.erro.stack : "";
+  const detalheJson = params.detalheTecnico
+    ? JSON.stringify(sanitizarObjetoFiscalParaLog(params.detalheTecnico))
+    : "";
+  const stackCombinado = [stackJs, detalheJson].filter(Boolean).join("\n---\n") || null;
+
+  await registrarLogEdge(supabaseAdmin, {
+    lojaId: params.lojaId,
+    usuarioId: params.usuarioId,
+    nivel: params.nivel || "ERROR",
+    origem: "fiscal-emitir-nfe",
+    contexto: params.contexto,
+    codigoErro: params.codigoErro,
+    rotaUrl: "/functions/v1/fiscal-emitir-nfe",
+    mensagem: params.mensagemResumo,
+    erro: params.erro,
+    stackTrace: stackCombinado,
+  });
 }
 
 serve(async (req: Request) => {
@@ -842,7 +845,7 @@ serve(async (req: Request) => {
   let lojaIdLog: string | null = null;
   let pedidoIdLog: string | null = null;
   let usuarioIdLog: string | null = null;
-  let supabaseAdminLog: ReturnType<typeof createClient> | null = null;
+  let supabaseAdminLog: SupabaseClient<any> | null = null;
 
   try {
     const body = (await req.json().catch(() => ({}))) as Partial<EmitirNfeRequest>;
@@ -863,10 +866,10 @@ serve(async (req: Request) => {
     const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
     const authHeader = req.headers.get("Authorization") || "";
 
-    const supabaseUser = createClient(supabaseUrl, supabaseAnonKey, {
+    const supabaseUser = createClient<any>(supabaseUrl, supabaseAnonKey, {
       global: { headers: { Authorization: authHeader } },
     });
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+    const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
     supabaseAdminLog = supabaseAdmin;
 
     const { data: userData, error: userErr } = await supabaseUser.auth.getUser();
@@ -1338,11 +1341,13 @@ serve(async (req: Request) => {
         lojaId: lojaIdLog,
         usuarioId: usuarioIdLog,
         pedidoId: pedidoIdLog,
+        nivel: "FATAL",
         contexto: "excecao_interna_nfe",
         codigoErro: "INTERNAL_ERR",
         mensagemResumo: `Exceção interna ao emitir NF-e (pedido=${pedidoIdLog || "n/a"}): ${
           err instanceof Error ? err.message : "Erro desconhecido"
         }`,
+        erro: err,
         detalheTecnico: {
           pedido_id: pedidoIdLog,
           erro: err instanceof Error ? err.message : String(err),

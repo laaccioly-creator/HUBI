@@ -17,6 +17,7 @@ import {
   BookOpen
 } from 'lucide-react';
 import { supabase } from '../lib/supabase';
+import { logger } from '../services/loggerService';
 import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { Pedido, ItemPedido, FormaPagamento, StatusPagamento, TipoPagamento, Loja } from '../types';
@@ -33,7 +34,8 @@ import { formatarMoeda, formatarValorBRL } from '../utils/formatters';
 import {
   ehPedidoExclusivoServico,
   ehPedidoRetiradaOuSemEntregaExterna,
-  resolverStatusPosPagamentoRetirada
+  resolverStatusPosPagamentoRetirada,
+  ehEntregaLocalBaixaAutomatica
 } from '../utils/statusPedidoUtils';
 import { ModalDefinirEnvio } from './pedidos/ModalDefinirEnvio';
 import { ShippingOrchestrator } from '../services/shippingOrchestrator';
@@ -741,7 +743,7 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
         onClose();
       }
     } catch (err: any) {
-      console.error('Erro ao salvar formas de pagamento do pedido:', err);
+      logger.error('ModalPagamentoFechamento', 'salvar_formas_pagamento_pedido', err, { loja_id: loja?.id });
       setErroMsg(err.message || 'Erro ao salvar formas de pagamento.');
     } finally {
       setSalvando(false);
@@ -907,7 +909,7 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
         : Promise.resolve(
             supabase
               .from('pedido_entregas')
-              .select('id, pedido_id, tipo_atendimento, provedor, transportadora_nome, status_envio, valor_frete')
+              .select('id, pedido_id, tipo_atendimento, provedor, tipo_operacao, transportadora_nome, nome_transportadora, servico_codigo, servico_correios, codigo_rastreio, status_envio, valor_frete')
               .eq('pedido_id', pedido.id)
               .limit(1)
               .maybeSingle()
@@ -1023,7 +1025,7 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
               usuarioId: usuario?.id,
               numeroPedido: pedido.numero_pedido
             }).catch((errCad) => {
-              console.error('Erro ao registrar lançamento de caderneta:', errCad);
+              logger.error('ModalPagamentoFechamento', 'registrar_lancamento_caderneta', errCad, { loja_id: loja?.id });
             })
           );
         }
@@ -1044,7 +1046,7 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
               }
             })
             .catch((errBaixaEst) => {
-              console.warn('Aviso ao baixar estoque no recebimento do pedido:', errBaixaEst);
+              logger.error('ModalPagamentoFechamento', 'baixar_estoque_recebimento', errBaixaEst, { loja_id: lojaIdEfetivo });
             })
         );
       }
@@ -1101,7 +1103,7 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
                   }])
               ]);
             } catch (errFiadoCli) {
-              console.error('Erro ao debitar saldo fiado do cliente:', errFiadoCli);
+              logger.error('ModalPagamentoFechamento', 'debitar_saldo_fiado_cliente', errFiadoCli, { loja_id: lojaIdCli });
             }
           })()
         );
@@ -1150,7 +1152,7 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
                 ]);
               }
             } catch (cliErr) {
-              console.warn('Aviso ao abater fiado do cliente e devolver limite:', cliErr);
+              logger.error('ModalPagamentoFechamento', 'abater_fiado_cliente', cliErr, { loja_id: lojaIdCli });
             }
           })()
         );
@@ -1173,8 +1175,65 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
             dataPagamentoIso: dataIso,
             sessaoAtiva: sessaoCaixaEfetiva
           }).catch((errCaixa) => {
-            console.warn('Aviso ao registrar recebimento no caixa:', errCaixa);
+            logger.error('ModalPagamentoFechamento', 'registrar_recebimento_caixa', errCaixa, { loja_id: loja?.id });
           })
+        );
+      }
+
+      // Sincronização de entrega, agendamentos e alocações de equipe ao concluir pedido
+      if (lojaIdEfetivo && statusEfetivo === 'concluido') {
+        tarefasFinanceirasSecundarias.push(
+          (async () => {
+            try {
+              if (
+                peEfetivo &&
+                String(peEfetivo.status_envio || '').toLowerCase() === 'despachado' &&
+                ehEntregaLocalBaixaAutomatica(peEfetivo, pedido)
+              ) {
+                await supabase
+                  .from('pedido_entregas')
+                  .update({
+                    status_envio: 'entregue',
+                    entregue_em: dataIso,
+                    atualizado_em: dataIso
+                  })
+                  .eq('pedido_id', pedido.id)
+                  .eq('status_envio', 'despachado');
+              }
+            } catch (errEnt) {
+              logger.warn('ModalPagamentoFechamento', 'sincronizar_entrega_conclusao', String(errEnt), { loja_id: lojaIdEfetivo });
+            }
+          })(),
+          (async () => {
+            try {
+              await supabase
+                .from('agendamentos_servicos')
+                .update({
+                  status_agendamento: 'concluido',
+                  atualizado_em: dataIso
+                })
+                .eq('loja_id', lojaIdEfetivo)
+                .eq('pedido_id', pedido.id)
+                .in('status_agendamento', ['agendado', 'confirmado', 'em_atendimento', 'aguardando_alocacao_gerencia']);
+
+              const { data: agsVinculados } = await supabase
+                .from('agendamentos_servicos')
+                .select('id')
+                .eq('loja_id', lojaIdEfetivo)
+                .eq('pedido_id', pedido.id);
+              const agIds = (agsVinculados || []).map((a: { id: string }) => a.id).filter(Boolean);
+              if (agIds.length > 0) {
+                await supabase
+                  .from('agendamento_alocacoes_equipe')
+                  .update({ status_alocacao: 'concluido' })
+                  .eq('loja_id', lojaIdEfetivo)
+                  .in('agendamento_id', agIds)
+                  .not('status_alocacao', 'in', '(concluido,cancelado)');
+              }
+            } catch (errAg) {
+              logger.warn('ModalPagamentoFechamento', 'sincronizar_agendamentos_conclusao', String(errAg), { loja_id: lojaIdEfetivo });
+            }
+          })()
         );
       }
 
@@ -1238,7 +1297,7 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
       setSucessoModal(true);
       onPagamentoConcluido(objAtualizado);
     } catch (err: any) {
-      console.error('Erro ao receber pagamento:', err);
+      logger.error('ModalPagamentoFechamento', 'receber_pagamento_pedido', err, { loja_id: loja?.id });
       setErroMsg(err.message || 'Erro ao registrar pagamento. Tente novamente.');
     } finally {
       setProcessando(false);
@@ -1941,7 +2000,7 @@ export const ModalPagamentoFechamento: React.FC<ModalPagamentoFechamentoProps> =
                 await recarregarPedido();
                 setModalDefinirEnvioAberto(false);
               } catch (err: any) {
-                console.error('Erro ao confirmar frete no fechamento:', err);
+                logger.error('ModalPagamentoFechamento', 'confirmar_frete_fechamento', err, { loja_id: loja?.id });
                 setErroMsg(err?.message || 'Erro ao definir opção de frete.');
               }
             }}

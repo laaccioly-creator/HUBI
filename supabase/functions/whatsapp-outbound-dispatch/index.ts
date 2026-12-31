@@ -5,6 +5,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { resolverCredenciaisMetaSaida } from "../_shared/whatsappMetaConfig.ts";
+import { registrarLogEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -141,26 +142,28 @@ async function registrarLogSistema(
   params: {
     lojaId?: string | null;
     usuarioId?: string | null;
-    nivel: "ERROR" | "WARN";
+    nivel: "ERROR" | "WARN" | "FATAL" | "INFO";
     contexto: string;
     codigoErro?: string | null;
     mensagem: string;
+    erro?: unknown;
+    stackTrace?: string | null;
     foneMeta?: string;
   }
 ): Promise<void> {
-  try {
-    await supabaseAdmin.from("sistema_logs").insert({
-      loja_id: params.lojaId || null,
-      usuario_id: params.usuarioId || null,
-      nivel: params.nivel,
-      origem: "whatsapp-outbound-dispatch",
-      contexto: params.contexto.slice(0, 120),
-      codigo_erro: params.codigoErro ? params.codigoErro.slice(0, 50) : null,
-      mensagem: sanitizarMensagemLog(params.mensagem, params.foneMeta),
-    });
-  } catch {
-    // Observabilidade nunca deve interromper o fluxo principal
-  }
+  await registrarLogEdge(supabaseAdmin, {
+    lojaId: params.lojaId,
+    usuarioId: params.usuarioId,
+    nivel: params.nivel,
+    origem: "whatsapp-outbound-dispatch",
+    contexto: params.contexto,
+    codigoErro: params.codigoErro,
+    mensagem: params.mensagem,
+    erro: params.erro,
+    stackTrace: params.stackTrace,
+    rotaUrl: "/functions/v1/whatsapp-outbound-dispatch",
+    redigirValores: params.foneMeta ? [params.foneMeta] : undefined,
+  });
 }
 
 async function enviarRequisicaoMetaGraph(
@@ -242,6 +245,7 @@ async function enviarRequisicaoMetaGraph(
       contexto: params.contextoLog,
       codigoErro: "NETWORK_ERROR",
       mensagem: `Exceção de rede Meta Graph API (${params.modoEnvioTipo}) - ${msgRede}`,
+      erro: err,
       foneMeta: params.foneMeta,
     });
     return {
@@ -337,7 +341,7 @@ serve(async (req: Request) => {
   let usuarioIdCapturado: string | null = null;
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-  const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceKey);
 
   try {
     const body = (await req.json()) as DisparoPayload;
@@ -871,10 +875,11 @@ serve(async (req: Request) => {
     await registrarLogSistema(supabaseAdmin, {
       lojaId: lojaIdCapturado,
       usuarioId: usuarioIdCapturado,
-      nivel: "ERROR",
+      nivel: "FATAL",
       contexto: "excecao_motor",
       codigoErro: "INTERNAL_ERROR",
       mensagem: mensagemErro,
+      erro: err,
     });
     return new Response(
       JSON.stringify({

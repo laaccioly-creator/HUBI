@@ -19,6 +19,7 @@ import { useAuth } from '../contexts/AuthContext';
 import { useTheme } from '../contexts/ThemeContext';
 import { Produto, SessaoCaixa } from '../types';
 import { caixaService } from '../services/caixaService';
+import { logger } from '../services/loggerService';
 import { formatarMoeda } from '../utils/formatters';
 import { obterDataOperacaoISO, obterDataOperacaoYMD } from '../utils/dataOperacao';
 import { useRegisterOverlay } from '../hooks/useRegisterOverlay';
@@ -226,6 +227,29 @@ export const ModalEntradaEstoque: React.FC<ModalEntradaEstoqueProps> = ({
       setSalvando(true);
       setErroMsg(null);
 
+      const motivoBase =
+        tipoMovimento === 'entrada_compra'
+          ? 'Entrada de compra manual'
+          : tipoMovimento === 'baixa_perda'
+          ? 'Baixa por perda/avaria'
+          : 'Ajuste manual de inventário';
+      const motivoMovimento = observacao.trim()
+        ? `${motivoBase} - ${observacao.trim()}`
+        : motivoBase;
+
+      const registrosMovimentacao: Array<{
+        loja_id: string;
+        produto_id: string;
+        variacao_id: string | null;
+        pedido_id: null;
+        usuario_id: string | null;
+        tipo_movimentacao: TipoMovimento;
+        quantidade: number;
+        saldo_anterior: number;
+        saldo_posterior: number;
+        motivo: string;
+      }> = [];
+
       if (temVariacoes && produtoAtual.variacoes && produtoAtual.variacoes.length > 0) {
         // 1. Atualizar cada variação que teve alteração
         const promises = linhasVariacoes.map(async (linha) => {
@@ -250,6 +274,23 @@ export const ModalEntradaEstoque: React.FC<ModalEntradaEstoqueProps> = ({
             .eq('loja_id', loja.id);
 
           if (errV) throw errV;
+
+          const qtdLog =
+            tipoMovimento === 'ajuste_inventario'
+              ? Math.abs(novoEst - linha.estoqueAtual)
+              : Math.abs(qtdNum);
+          registrosMovimentacao.push({
+            loja_id: String(loja.id),
+            produto_id: produtoAtual.id,
+            variacao_id: linha.id,
+            pedido_id: null,
+            usuario_id: usuario?.id || null,
+            tipo_movimentacao: tipoMovimento,
+            quantidade: Number(qtdLog.toFixed(3)),
+            saldo_anterior: Number(linha.estoqueAtual.toFixed(3)),
+            saldo_posterior: Number(novoEst.toFixed(3)),
+            motivo: motivoMovimento
+          });
         });
 
         await Promise.all(promises);
@@ -268,8 +309,9 @@ export const ModalEntradaEstoque: React.FC<ModalEntradaEstoqueProps> = ({
 
       } else {
         // Produto simples sem variações
+        const saldoAnteriorSimples = Number(produtoAtual.quantidade_estoque || 0);
         const novoEstoqueSimples = calcularNovoEstoqueLinha(
-          Number(produtoAtual.quantidade_estoque || 0),
+          saldoAnteriorSimples,
           quantidadeSimples
         );
 
@@ -290,6 +332,41 @@ export const ModalEntradaEstoque: React.FC<ModalEntradaEstoqueProps> = ({
           .eq('loja_id', loja.id);
 
         if (erroProd) throw erroProd;
+
+        const qtdLogSimples =
+          tipoMovimento === 'ajuste_inventario'
+            ? Math.abs(novoEstoqueSimples - saldoAnteriorSimples)
+            : Math.abs(Number(quantidadeSimples) || 0);
+        registrosMovimentacao.push({
+          loja_id: String(loja.id),
+          produto_id: produtoAtual.id,
+          variacao_id: null,
+          pedido_id: null,
+          usuario_id: usuario?.id || null,
+          tipo_movimentacao: tipoMovimento,
+          quantidade: Number(qtdLogSimples.toFixed(3)),
+          saldo_anterior: Number(saldoAnteriorSimples.toFixed(3)),
+          saldo_posterior: Number(novoEstoqueSimples.toFixed(3)),
+          motivo: motivoMovimento
+        });
+      }
+
+      // Auditoria não-bloqueante em public.movimentacoes_estoque
+      if (registrosMovimentacao.length > 0) {
+        try {
+          const { error: errMov } = await supabase
+            .from('movimentacoes_estoque')
+            .insert(registrosMovimentacao);
+          if (errMov) {
+            logger.error('ModalEntradaEstoque', 'registrar_movimentacao_estoque', errMov, {
+              loja_id: String(loja.id)
+            });
+          }
+        } catch (errMovEx) {
+          logger.error('ModalEntradaEstoque', 'registrar_movimentacao_estoque_excecao', errMovEx, {
+            loja_id: String(loja.id)
+          });
+        }
       }
 
       // 3. Registrar saída no financeiro e, se escolhido, debitar da gaveta do caixa atual
@@ -366,7 +443,7 @@ export const ModalEntradaEstoque: React.FC<ModalEntradaEstoqueProps> = ({
       await onEstoqueAtualizado();
       onClose();
     } catch (err: unknown) {
-      console.error('Erro ao atualizar estoque:', err);
+      logger.error('ModalEntradaEstoque', 'atualizar_estoque', err, { loja_id: loja?.id });
       const mensagemErro =
         err instanceof Error
           ? err.message

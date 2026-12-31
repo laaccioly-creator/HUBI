@@ -1,6 +1,7 @@
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
 import { useAuth } from './AuthContext';
 import { supabase } from '../lib/supabase';
+import { logger } from '../services/loggerService';
 import {
   obterDataOperacao,
   obterDataOperacaoISO,
@@ -125,12 +126,12 @@ export const DataOperacaoProvider: React.FC<{ children: React.ReactNode }> = ({ 
       try {
         const { error } = await supabase.from('lojas').update({ configuracoes_extras: extras }).eq('id', loja.id);
         if (error) {
-          console.error('Erro ao salvar data simulada na loja:', error);
+          logger.error('DataOperacaoContext', 'salvar_data_simulada', error, { loja_id: loja.id });
         } else if (recarregarDadosLoja) {
           await recarregarDadosLoja();
         }
       } catch (e) {
-        console.error('Erro ao atualizar simulacao_data_operacao:', e);
+        logger.error('DataOperacaoContext', 'atualizar_simulacao_data_operacao', e, { loja_id: loja.id });
       }
     }
   }, [podeAlterarData, loja, recarregarDadosLoja]);
@@ -149,12 +150,12 @@ export const DataOperacaoProvider: React.FC<{ children: React.ReactNode }> = ({ 
       try {
         const { error } = await supabase.from('lojas').update({ configuracoes_extras: extras }).eq('id', loja.id);
         if (error) {
-          console.error('Erro ao restaurar data simulada na loja:', error);
+          logger.error('DataOperacaoContext', 'restaurar_data_simulada', error, { loja_id: loja.id });
         } else if (recarregarDadosLoja) {
           await recarregarDadosLoja();
         }
       } catch (e) {
-        console.error('Erro ao restaurar simulacao_data_operacao:', e);
+        logger.error('DataOperacaoContext', 'restaurar_simulacao_data_operacao', e, { loja_id: loja.id });
       }
     }
   }, [podeAlterarData, loja, recarregarDadosLoja]);

@@ -13,6 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { logger } from '../../services/loggerService';
 import { Loja } from '../../types';
 import { useTheme } from '../../contexts/ThemeContext';
 import {
@@ -151,6 +152,7 @@ export const ModalRecargaWhatsapp: React.FC<ModalRecargaWhatsappProps> = ({
         throw new Error('Link de checkout do Mercado Pago não retornado.');
       }
     } catch (e) {
+      logger.error('ModalRecargaWhatsapp', 'gerar_recarga_whatsapp', e, { loja_id: loja?.id });
       setErro(
         e instanceof Error
           ? e.message
@@ -178,6 +180,7 @@ export const ModalRecargaWhatsapp: React.FC<ModalRecargaWhatsappProps> = ({
       );
       setDadosPix(resposta);
     } catch (e) {
+      logger.error('ModalRecargaWhatsapp', 'gerar_recarga_whatsapp', e, { loja_id: loja?.id });
       setErro(
         e instanceof Error
           ? e.message
@@ -231,6 +234,7 @@ export const ModalRecargaWhatsapp: React.FC<ModalRecargaWhatsappProps> = ({
         aoConcluirRecarga?.(confirmacao.saldoPosterior);
       }
     } catch (e) {
+      logger.error('ModalRecargaWhatsapp', 'gerar_recarga_whatsapp', e, { loja_id: loja?.id });
       setErro(
         e instanceof Error
           ? e.message

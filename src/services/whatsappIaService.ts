@@ -1,5 +1,6 @@
 // Serviço de Frontend para Gestão e Conexão do Atendimento WhatsApp IA (BYOK + Meta Cloud API)
 import { supabase } from '../lib/supabase';
+import { logger } from './loggerService';
 import { ConsumoWhatsApp, WhatsAppConfigForm } from '../types/whatsapp';
 import { configuracoesPlataformaService } from './configuracoesPlataformaService';
 import { obterAnoMesLocalYYYYMM } from '../utils/dateTime';
@@ -147,7 +148,7 @@ export const carregarConfiguracoesWhatsApp = async (lojaId: string): Promise<Wha
       .maybeSingle();
 
     if (error) {
-      console.error('[carregarConfiguracoesWhatsApp] Erro Supabase:', error);
+      logger.error('WhatsappIaService', 'carregar_configuracoes_whatsapp', error, { loja_id: lojaId });
       throw error;
     }
 
@@ -206,7 +207,7 @@ export const salvarConfiguracoesWhatsApp = async (
       .eq('id', lojaId);
 
     if (error) {
-      console.error('[salvarConfiguracoesWhatsApp] Erro Supabase:', error);
+      logger.error('WhatsappIaService', 'salvar_configuracoes_whatsapp', error, { loja_id: lojaId });
       throw error;
     }
 
@@ -245,7 +246,7 @@ export const salvarConexaoMetaLoja = async (
       .eq('id', lojaId);
 
     if (error) {
-      console.error('[salvarConexaoMetaLoja] Erro Supabase:', error);
+      logger.error('WhatsappIaService', 'salvar_conexao_meta_loja', error, { loja_id: lojaId });
       throw error;
     }
 

@@ -5,6 +5,7 @@ import { PedidoEntrega } from '../../types/shipping';
 import { useFeedbackModal } from '../../contexts/FeedbackContext';
 import { ehUrlEtiquetaValida } from '../PedidosLista';
 import { MelhorEnvioService } from '../../services/melhorEnvioService';
+import { logger } from '../../services/loggerService';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
 import { supabase } from '../../lib/supabase';
@@ -280,7 +281,7 @@ export const ModalImprimirEtiqueta: React.FC<ModalImprimirEtiquetaProps> = ({
       }
     } catch (err: any) {
       abaPrevia?.close();
-      console.error('[DEBUG_ETIQUETA] Erro ao abrir etiqueta:', err);
+      logger.error('ModalImprimirEtiqueta', 'abrir_etiqueta_oficial', err, { loja_id: loja?.id });
       mostrarErro(err?.message || 'Falha ao abrir a Etiqueta Oficial.');
     } finally {
       setObtendoEtiquetaOficial(false);
@@ -312,7 +313,7 @@ export const ModalImprimirEtiqueta: React.FC<ModalImprimirEtiquetaProps> = ({
       }
     } catch (err: any) {
       abaPrevia?.close();
-      console.error('[DEBUG_ETIQUETA] Erro ao abrir DACE:', err);
+      logger.error('ModalImprimirEtiqueta', 'abrir_dace_oficial', err, { loja_id: loja?.id });
       mostrarErro(err?.message || 'Falha ao abrir a Declaração de Conteúdo.');
     } finally {
       setObtendoDace(false);
@@ -351,6 +352,7 @@ export const ModalImprimirEtiqueta: React.FC<ModalImprimirEtiquetaProps> = ({
         document.body.removeChild(a);
       }
     } catch (err: any) {
+      logger.error('ModalImprimirEtiqueta', 'baixar_pdf_etiqueta', err, { loja_id: loja?.id });
       mostrarErro(err?.message || 'Falha ao baixar o PDF.');
     } finally {
       setBaixandoPdf(false);

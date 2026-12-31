@@ -1,4 +1,5 @@
 import { supabase } from '../lib/supabase';
+import { logger } from './loggerService';
 import {
   LojaShippingConfig,
   ClienteEndereco,
@@ -286,7 +287,7 @@ export class ShippingOrchestrator {
         usuarioId: usuarioId || null
       });
     } catch (errEst) {
-      console.warn('[ShippingOrchestrator] Aviso ao garantir baixa de estoque:', errEst);
+      logger.warn('ShippingOrchestrator', 'garantir_baixa_estoque', String(errEst));
     }
   }
   /**
@@ -569,7 +570,7 @@ export class ShippingOrchestrator {
     }
 
     if (error) {
-      console.error('Erro ao atualizar loja_shipping_configs:', error);
+      logger.error('ShippingOrchestrator', 'atualizar_loja_shipping_configs', error);
       throw new Error('Não foi possível salvar as configurações de frete no momento. Tente novamente.');
     }
 
@@ -839,7 +840,7 @@ export class ShippingOrchestrator {
       .single();
 
     if (error) {
-      console.error('[ShippingOrchestrator] Erro ao cadastrar novo endereço:', error);
+      logger.error('ShippingOrchestrator', 'cadastrar_novo_endereco', error);
       throw new Error(`Erro ao cadastrar novo endereço: ${error.message}`);
     }
 
@@ -967,7 +968,7 @@ export class ShippingOrchestrator {
         })
           .then(opcao => ({ provedor: 'uber' as const, valor: opcao }))
           .catch(err => {
-            console.warn('[ShippingOrchestrator] Falha rejeitada no Uber Direct:', err);
+            logger.warn('ShippingOrchestrator', 'cotacao_uber_direct_rejeitada', String(err));
             return { provedor: 'uber' as const, valor: null };
           })
       );
@@ -979,7 +980,7 @@ export class ShippingOrchestrator {
         MelhorEnvioService.cotarFretes(configComCoordenadas, cepDestinoLimpo || destino_cep, subtotal, itens, pacote)
           .then(opcoes => ({ provedor: 'melhor_envio' as const, valor: opcoes }))
           .catch(err => {
-            console.warn('[ShippingOrchestrator] Falha rejeitada no Melhor Envio:', err);
+            logger.warn('ShippingOrchestrator', 'cotacao_melhor_envio_rejeitada', String(err));
             return { provedor: 'melhor_envio' as const, valor: [] };
           })
       );
@@ -1375,7 +1376,7 @@ export class ShippingOrchestrator {
     }
 
     if (error) {
-      console.error('[ShippingOrchestrator] Erro ao salvar dados de entrega:', error);
+      logger.error('ShippingOrchestrator', 'salvar_dados_entrega', error);
       throw new Error(`Erro ao salvar dados de entrega do pedido: ${error.message}`);
     }
 
@@ -1509,7 +1510,7 @@ export class ShippingOrchestrator {
       .eq('id', pedido.id);
 
     if (errUpdateUber) {
-      console.error('[ShippingOrchestrator] Falha ao atualizar status do pedido para enviado:', errUpdateUber);
+      logger.error('ShippingOrchestrator', 'atualizar_status_pedido_enviado_uber', errUpdateUber);
       throw new Error(`Falha ao persistir status enviado no pedido: ${errUpdateUber.message}`);
     }
 
@@ -1622,7 +1623,7 @@ export class ShippingOrchestrator {
 
       return resultado;
     } catch (err: any) {
-      console.error('[MelhorEnvio-Front] Falha detalhada:', err);
+      logger.error('ShippingOrchestrator', 'despacho_melhor_envio_falha', err);
       throw err;
     }
   }
@@ -2122,7 +2123,7 @@ export class ShippingOrchestrator {
         .select();
 
       if (error) {
-        console.error('[ERRO Supabase UPDATE formas_entrega]:', error);
+        logger.error('ShippingOrchestrator', 'update_formas_entrega', error);
         throw new Error(`Erro ao atualizar: ${error.message}`);
       }
 
@@ -2156,7 +2157,7 @@ export class ShippingOrchestrator {
       .select();
 
     if (error) {
-      console.error('[ERRO Supabase INSERT formas_entrega]:', error);
+      logger.error('ShippingOrchestrator', 'insert_formas_entrega', error);
       throw new Error(`Erro ao cadastrar forma de entrega: ${error.message}`);
     }
 
@@ -2257,7 +2258,7 @@ export class ShippingOrchestrator {
       .single();
 
     if (error) {
-      console.error('[ShippingOrchestrator] Erro ao criar app_entrega:', error);
+      logger.error('ShippingOrchestrator', 'criar_app_entrega', error);
       throw this.sanitizarErroLogistica(error, 'Erro ao cadastrar aplicativo de entrega.');
     }
     return data as AppEntrega;
@@ -2272,7 +2273,7 @@ export class ShippingOrchestrator {
       .eq('loja_id', lojaId);
 
     if (error) {
-      console.error('[ShippingOrchestrator] Erro ao atualizar app_entrega:', error);
+      logger.error('ShippingOrchestrator', 'atualizar_app_entrega', error);
       throw this.sanitizarErroLogistica(error, 'Erro ao atualizar aplicativo.');
     }
   }
@@ -2286,7 +2287,7 @@ export class ShippingOrchestrator {
       .eq('loja_id', lojaId);
 
     if (error) {
-      console.error('[ShippingOrchestrator] Erro ao excluir app_entrega:', error);
+      logger.error('ShippingOrchestrator', 'excluir_app_entrega', error);
       throw this.sanitizarErroLogistica(error, 'Erro ao excluir aplicativo.');
     }
   }
@@ -2358,7 +2359,7 @@ export class ShippingOrchestrator {
       .single();
 
     if (error) {
-      console.error('[ShippingOrchestrator] Erro ao criar transportadora:', error);
+      logger.error('ShippingOrchestrator', 'criar_transportadora', error);
       throw this.sanitizarErroLogistica(error, 'Erro ao cadastrar transportadora.');
     }
     return data as Transportadora;
@@ -2377,7 +2378,7 @@ export class ShippingOrchestrator {
       .eq('loja_id', lojaId);
 
     if (error) {
-      console.error('[ShippingOrchestrator] Erro ao atualizar transportadora:', error);
+      logger.error('ShippingOrchestrator', 'atualizar_transportadora', error);
       throw this.sanitizarErroLogistica(error, 'Erro ao atualizar transportadora.');
     }
   }
@@ -2391,7 +2392,7 @@ export class ShippingOrchestrator {
       .eq('loja_id', lojaId);
 
     if (error) {
-      console.error('[ShippingOrchestrator] Erro ao excluir transportadora:', error);
+      logger.error('ShippingOrchestrator', 'excluir_transportadora', error);
       throw this.sanitizarErroLogistica(error, 'Erro ao excluir transportadora.');
     }
   }
@@ -2777,7 +2778,7 @@ export class ShippingOrchestrator {
       : await queryUpdatePedido;
 
     if (errPed) {
-      console.error('[ShippingOrchestrator] Erro ao atualizar pedido:', errPed);
+      logger.error('ShippingOrchestrator', 'atualizar_pedido_entrega', errPed);
       throw new Error(`Erro ao atualizar pedido: ${errPed.message}`);
     }
 

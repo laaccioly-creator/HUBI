@@ -3,7 +3,8 @@
 // Deploy: npx supabase functions deploy recuperar-senha-whatsapp --no-verify-jwt
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { registrarLogEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -75,28 +76,30 @@ function extrairErroMeta(statusHttp: number, payload: unknown): ErroMetaDetalhe 
 }
 
 async function registrarLogMeta(
-  supabaseAdmin: ReturnType<typeof createClient>,
+  supabaseAdmin: SupabaseClient<any>,
   params: {
     lojaId?: string | null;
     usuarioId?: string | null;
-    nivel: "ERROR" | "WARN" | "INFO";
+    nivel: "ERROR" | "WARN" | "INFO" | "FATAL";
+    contexto?: string;
     codigoErro?: string | null;
     mensagem: string;
+    erro?: unknown;
+    stackTrace?: string | null;
   }
 ): Promise<void> {
-  try {
-    await supabaseAdmin.from("sistema_logs").insert({
-      loja_id: params.lojaId || null,
-      usuario_id: params.usuarioId || null,
-      nivel: params.nivel,
-      origem: "recuperar-senha-whatsapp",
-      contexto: "envio_meta_api",
-      codigo_erro: params.codigoErro ? params.codigoErro.slice(0, 50) : null,
-      mensagem: params.mensagem.slice(0, 1000),
-    });
-  } catch {
-    // Nunca interrompe o fluxo principal caso a gravação de observabilidade falhe
-  }
+  await registrarLogEdge(supabaseAdmin, {
+    lojaId: params.lojaId,
+    usuarioId: params.usuarioId,
+    nivel: params.nivel,
+    origem: "recuperar-senha-whatsapp",
+    contexto: params.contexto || "envio_meta_api",
+    codigoErro: params.codigoErro,
+    mensagem: params.mensagem,
+    erro: params.erro,
+    stackTrace: params.stackTrace,
+    rotaUrl: "/functions/v1/recuperar-senha-whatsapp",
+  });
 }
 
 async function enviarRequisicaoMeta(
@@ -214,7 +217,7 @@ function compararTempoConstante(a: string, b: string): boolean {
 }
 
 async function buscarOperadoresAtivosPorTelefone(
-  supabaseAdmin: ReturnType<typeof createClient>,
+  supabaseAdmin: SupabaseClient<any>,
   telefoneNormalizado: string
 ): Promise<OperadorVinculo[]> {
   const telSemDdi =
@@ -265,7 +268,7 @@ async function buscarOperadoresAtivosPorTelefone(
 }
 
 async function obterTokenValidoParaVerificacao(
-  supabaseAdmin: ReturnType<typeof createClient>,
+  supabaseAdmin: SupabaseClient<any>,
   telefoneNormalizado: string,
   codigo: string
 ): Promise<{
@@ -368,6 +371,10 @@ serve(async (req: Request) => {
     );
   }
 
+  let supabaseAdminRef: SupabaseClient<any> | null = null;
+  let lojaIdLog: string | null = null;
+  let usuarioIdLog: string | null = null;
+
   try {
     const body = (await req.json().catch(() => ({}))) as RecuperacaoPayload;
     const acao = body.acao;
@@ -395,7 +402,8 @@ serve(async (req: Request) => {
       );
     }
 
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
+    const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceKey);
+    supabaseAdminRef = supabaseAdmin;
 
     if (acao === "solicitar_token") {
       const operadores = await buscarOperadoresAtivosPorTelefone(
@@ -436,6 +444,15 @@ serve(async (req: Request) => {
         .single();
 
       if (errInsert || !tokenInserido?.id) {
+        await registrarLogMeta(supabaseAdmin, {
+          lojaId: operadores[0]?.loja_id,
+          usuarioId: operadores[0]?.id,
+          nivel: "ERROR",
+          contexto: "gerar_token_recuperacao",
+          codigoErro: errInsert?.code || "TOKEN_INSERT_FAILED",
+          mensagem: "Falha ao gravar token de recuperação de senha.",
+          erro: errInsert,
+        });
         return responderJson(
           {
             sucesso: false,
@@ -463,6 +480,8 @@ serve(async (req: Request) => {
       ).trim();
 
       const operadorPrincipal = operadores[0];
+      lojaIdLog = operadorPrincipal?.loja_id || null;
+      usuarioIdLog = operadorPrincipal?.id || null;
 
       if (!metaPhoneNumberId || !metaAccessToken) {
         await supabaseAdmin
@@ -700,6 +719,9 @@ serve(async (req: Request) => {
         );
       }
 
+      lojaIdLog = operadores[0]?.loja_id || null;
+      usuarioIdLog = operadores[0]?.id || null;
+
       const authIds = new Set<string>();
       for (const op of operadores) {
         if (op.usuario_auth_id) {
@@ -713,6 +735,15 @@ serve(async (req: Request) => {
           { password: novaSenhaLimpa }
         );
         if (authUpdateErr && authUpdateErr.status !== 404) {
+          await registrarLogMeta(supabaseAdmin, {
+            lojaId: lojaIdLog,
+            usuarioId: usuarioIdLog,
+            nivel: "ERROR",
+            contexto: "redefinir_senha_auth",
+            codigoErro: authUpdateErr.code || `HTTP_${authUpdateErr.status || 500}`,
+            mensagem: "Falha ao atualizar senha do usuário no Supabase Auth.",
+            erro: authUpdateErr,
+          });
           return responderJson(
             {
               sucesso: false,
@@ -732,6 +763,15 @@ serve(async (req: Request) => {
       );
 
       if (rpcHashErr) {
+        await registrarLogMeta(supabaseAdmin, {
+          lojaId: lojaIdLog,
+          usuarioId: usuarioIdLog,
+          nivel: "ERROR",
+          contexto: "atualizar_senha_hash_rpc",
+          codigoErro: rpcHashErr.code || "RPC_HASH_ERROR",
+          mensagem: "Falha na RPC atualizar_senha_hash_colaborador.",
+          erro: rpcHashErr,
+        });
         return responderJson(
           {
             sucesso: false,
@@ -757,7 +797,18 @@ serve(async (req: Request) => {
       { sucesso: false, erro: "Ação de recuperação não reconhecida." },
       400
     );
-  } catch {
+  } catch (err: unknown) {
+    if (supabaseAdminRef) {
+      await registrarLogMeta(supabaseAdminRef, {
+        lojaId: lojaIdLog,
+        usuarioId: usuarioIdLog,
+        nivel: "FATAL",
+        contexto: "excecao_recuperar_senha",
+        codigoErro: "INTERNAL_ERROR",
+        mensagem: err instanceof Error ? err.message : "Erro interno na recuperação de senha",
+        erro: err,
+      });
+    }
     return responderJson(
       {
         sucesso: false,

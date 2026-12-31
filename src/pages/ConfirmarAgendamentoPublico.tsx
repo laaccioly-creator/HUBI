@@ -21,6 +21,7 @@ import {
   Info,
   Users
 } from 'lucide-react';
+import { logger } from '../services/loggerService';
 import {
   agendamentoService,
   extrairDataExecucaoDeAlocacao,
@@ -187,6 +188,9 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
       setAgendamentosPedido(listaPedido);
       const dadosExtras = dados as AgendamentoPublicoComExtras;
       setAgendamento(dadosExtras);
+      if (dados.loja_id) {
+        logger.definirContexto({ lojaId: dados.loja_id });
+      }
       setProfissionalRemarcacaoId(dados.profissional_id);
       if (dadosExtras.loja_logo || dadosExtras.cor_primaria) {
         setLojaInfo((prev) => ({
@@ -222,7 +226,7 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
         console.warn('Erro ao listar profissionais habilitados:', errProfs);
       }
     } catch (e: unknown) {
-      console.error('Erro ao carregar agendamento:', e);
+      logger.error('ConfirmarAgendamentoPublico', 'carregar_agendamento', e);
       setErro('Não foi possível carregar os detalhes do agendamento. Tente novamente mais tarde.');
     } finally {
       setLoading(false);
@@ -342,7 +346,7 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
         setErro(res.mensagem || 'Não foi possível confirmar o agendamento.');
       }
     } catch (e: unknown) {
-      console.error('Erro ao confirmar presença:', e);
+      logger.error('ConfirmarAgendamentoPublico', 'confirmar_presenca', e, { loja_id: agendamento?.loja_id });
       setErro('Falha de comunicação ao confirmar presença. Tente novamente.');
     } finally {
       setProcessandoAcao(false);
@@ -426,7 +430,7 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
         setErro(res.mensagem || 'Não foi possível remarcar o atendimento.');
       }
     } catch (e: unknown) {
-      console.error('Erro ao remarcar agendamento:', e);
+      logger.error('ConfirmarAgendamentoPublico', 'remarcar_agendamento', e, { loja_id: agendamento?.loja_id });
       setErro('Falha de comunicação ao remarcar agendamento. Tente novamente.');
     } finally {
       setProcessandoAcao(false);
@@ -454,7 +458,7 @@ export const ConfirmarAgendamentoPublico: React.FC = () => {
         setErro(res.mensagem || 'Não foi possível cancelar o agendamento.');
       }
     } catch (e: unknown) {
-      console.error('Erro ao cancelar agendamento:', e);
+      logger.error('ConfirmarAgendamentoPublico', 'cancelar_agendamento', e, { loja_id: agendamento?.loja_id });
       setErro('Falha de comunicação ao cancelar agendamento. Tente novamente.');
     } finally {
       setProcessandoAcao(false);

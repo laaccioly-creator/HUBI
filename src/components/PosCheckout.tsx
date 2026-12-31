@@ -64,6 +64,7 @@ import { ReciboPedidoModal } from './pedidos/ReciboPedidoModal';
 import { ShippingFulfillmentSelector } from './shipping/ShippingFulfillmentSelector';
 import { ModalAtualizarEnderecoCliente } from './shipping/ModalAtualizarEnderecoCliente';
 import { ShippingOrchestrator } from '../services/shippingOrchestrator';
+import { logger } from '../services/loggerService';
 import { ShippingSelectionResult, LojaShippingConfig } from '../types/shipping';
 import { extrairObservacaoLimpa, formatarMoeda, formatarValorBRL, ehProdutoFracionado, obterSiglaUnidade, formatarLinhaCalculoItem } from '../utils/formatters';
 import { normalizarUnidadeAferivel, calcularPesoKgParaPersistencia } from '../utils/unidadesAferiveis';
@@ -825,7 +826,7 @@ export const PosCheckout: React.FC = () => {
         setFormasPagamento(fps);
         setFormaPagamentoEscolhida(prev => prev || fps[0]);
       } catch (err) {
-        console.error('Erro ao carregar dados do PDV:', err);
+        logger.error('PosCheckout', 'carregar_dados_pdv', err, { loja_id: loja?.id });
         setFormasPagamento(FORMAS_PADRAO);
         setFormaPagamentoEscolhida(prev => prev || FORMAS_PADRAO[0]);
       } finally {
@@ -1413,7 +1414,12 @@ export const PosCheckout: React.FC = () => {
         status: statusFinal as any,
         status_pagamento: 'aguardando_pagamento' as const,
         subtotal,
-        subtotal_produtos: subtotal,
+        subtotal_produtos: Number(
+          itens
+            .filter((it) => (it.produto?.tipo_item || 'produto') !== 'servico')
+            .reduce((acc, it) => acc + Number(it.subtotal || 0), 0)
+            .toFixed(2)
+        ),
         valor_desconto: Number(((desconto || 0) + (ehCupomFreteGratis ? 0 : (valorDescontoCupom || 0))).toFixed(2)),
         desconto_percentual: tipoDesconto === 'percentual' ? descontoPercentual : 0,
         cupom_id: cupomAplicado?.id || null,
@@ -1629,7 +1635,7 @@ export const PosCheckout: React.FC = () => {
         mostrarSucesso('Pedido salvo com sucesso', 'Sucesso!', aoConfirmarSucesso);
       }
     } catch (err: any) {
-      console.error('Erro ao salvar pedido:', err);
+      logger.error('PosCheckout', 'salvar_pedido_pendente', err, { loja_id: loja?.id });
       mostrarErro(`Erro ao salvar pedido: ${err.message || 'Tente novamente.'}`);
     } finally {
       setSalvandoPendente(false);
@@ -1779,7 +1785,12 @@ export const PosCheckout: React.FC = () => {
         status: statusFinal as any,
         status_pagamento: 'aguardando_pagamento' as const,
         subtotal,
-        subtotal_produtos: subtotal,
+        subtotal_produtos: Number(
+          itens
+            .filter((it) => (it.produto?.tipo_item || 'produto') !== 'servico')
+            .reduce((acc, it) => acc + Number(it.subtotal || 0), 0)
+            .toFixed(2)
+        ),
         desconto_percentual: tipoDesconto === 'percentual' ? descontoPercentual : 0,
         valor_desconto: Number(((desconto || 0) + (ehCupomFreteGratis ? 0 : (valorDescontoCupom || 0))).toFixed(2)),
         cupom_id: cupomAplicado?.id || null,
@@ -2043,7 +2054,7 @@ export const PosCheckout: React.FC = () => {
         mostrarSucesso('Pedido salvo com sucesso', 'Sucesso!', aoConfirmarSucesso);
       }
     } catch (err: any) {
-      console.error('Erro ao salvar pedido com forma de pagamento:', err);
+      logger.error('PosCheckout', 'salvar_pedido_com_forma_pagamento', err, { loja_id: loja?.id });
       // Rollback compensatório para impedir pedidos órfãos sem itens ou pagamentos
       if (pedidoCriadoId) {
         try {
@@ -2303,7 +2314,12 @@ export const PosCheckout: React.FC = () => {
         status: statusFinal as any,
         status_pagamento: statusPagamento,
         subtotal,
-        subtotal_produtos: subtotal,
+        subtotal_produtos: Number(
+          itens
+            .filter((it) => (it.produto?.tipo_item || 'produto') !== 'servico')
+            .reduce((acc, it) => acc + Number(it.subtotal || 0), 0)
+            .toFixed(2)
+        ),
         desconto_percentual: tipoDesconto === 'percentual' ? descontoPercentual : 0,
         valor_desconto: desconto,
         forma_entrega_id: (pedidoEntrega?.forma_entrega_id && SyncService.isUuidValido(pedidoEntrega.forma_entrega_id)) ? pedidoEntrega.forma_entrega_id : null,
@@ -2465,7 +2481,7 @@ export const PosCheckout: React.FC = () => {
           setSubTelaMobile('vender');
           return;
         } catch (nuvemErr: any) {
-          console.error('[PosCheckout] Erro ao gravar venda no Supabase:', nuvemErr);
+          logger.error('PosCheckout', 'gravar_venda_supabase', nuvemErr, { loja_id: loja?.id });
           let msgAmigavel = 'Falha ao gravar pedido no banco de dados. Verifique a conexão.';
           const rawMsg = String(nuvemErr?.message || '');
           if (rawMsg.includes('foreign key constraint') || rawMsg.includes('violates')) {
@@ -2603,7 +2619,7 @@ export const PosCheckout: React.FC = () => {
       setValorRecebidoDinheiro('');
       setSubTelaMobile('vender');
     } catch (err: any) {
-      console.error('Erro ao finalizar venda:', err);
+      logger.error('PosCheckout', 'finalizar_venda', err, { loja_id: loja?.id });
       mostrarErro(err.message || 'Tente novamente.', 'Erro ao processar venda');
     } finally {
       setFinalizandoVenda(false);
@@ -2629,7 +2645,7 @@ export const PosCheckout: React.FC = () => {
       ) {
         return;
       }
-      console.error('Erro ao compartilhar comprovante via WhatsApp:', err);
+      logger.error('PosCheckout', 'compartilhar_comprovante_whatsapp', err, { loja_id: loja?.id });
       const msg = err instanceof Error ? err.message : 'Falha ao abrir WhatsApp para envio do recibo.';
       mostrarErro(msg, 'Erro ao Compartilhar');
     } finally {
@@ -2652,7 +2668,7 @@ export const PosCheckout: React.FC = () => {
         loja
       );
     } catch (err: unknown) {
-      console.error('Erro ao baixar recibo em PDF:', err);
+      logger.error('PosCheckout', 'baixar_recibo_pdf', err, { loja_id: loja?.id });
       const msg = err instanceof Error ? err.message : 'Falha ao baixar PDF do recibo.';
       mostrarErro(msg, 'Erro no Download');
     } finally {

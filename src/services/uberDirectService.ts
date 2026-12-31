@@ -3,6 +3,7 @@ import { Loja, Pedido } from '../types';
 import { supabase } from '../lib/supabase';
 import { isUuidValido } from './syncService';
 import { obterCoordenadasPorCepOuEndereco } from '../utils/geoUtils';
+import { logger } from './loggerService';
 
 export interface UberCotacaoDetalhes {
   origem_logradouro?: string | null;
@@ -367,7 +368,7 @@ export class UberDirectService {
 
       if (!edgeErr && edgeRes) {
         if (edgeRes.cobertura_atendida === false || !edgeRes.sucesso) {
-          console.warn('[UberDirect] Rota rejeitada pela API da Uber Direct:', edgeRes.error || edgeRes.mensagem);
+          logger.warn('UberDirectService', 'cotacao_rota_rejeitada', String(edgeRes.error || edgeRes.mensagem || 'Rota rejeitada'));
           return {
             id: `uber-direct-disabled-${Date.now()}`,
             provedor: 'uber',
@@ -389,10 +390,10 @@ export class UberDirectService {
       }
 
       if (edgeErr) {
-        console.warn('[UberDirect] Retorno com erro na Edge Function uber-dispatch:', edgeErr.message);
+        logger.warn('UberDirectService', 'cotacao_edge_function_erro', edgeErr.message || String(edgeErr));
       }
     } catch (e: any) {
-      console.warn('[UberDirect] Exceção ao chamar Edge Function uber-dispatch:', e?.message || e);
+      logger.warn('UberDirectService', 'cotacao_edge_function_excecao', e?.message || String(e));
     }
 
     // -------------------------------------------------------------------------
@@ -533,7 +534,7 @@ export class UberDirectService {
           destinoCep = destinoCep || endDb.cep;
         }
       } catch (errEnd) {
-        console.warn('[UberDirectService] Falha ao buscar endereço de fallback no cliente:', errEnd);
+        logger.warn('UberDirectService', 'buscar_endereco_fallback_cliente', String(errEnd));
       }
     }
 
@@ -582,7 +583,7 @@ export class UberDirectService {
           clienteTelefone = clienteTelefone || cliDb.whatsapp || cliDb.telefone || '';
         }
       } catch (cliErr) {
-        console.warn('[UberDirectService] Falha ao buscar dados do cliente para dropoff:', cliErr);
+        logger.warn('UberDirectService', 'buscar_dados_cliente_dropoff', String(cliErr));
       }
     }
 
@@ -765,7 +766,7 @@ export class UberDirectService {
     });
 
     if (edgeErr || !edgeData) {
-      console.warn('[UberDirectService] Falha ao consultar status na Uber:', edgeErr);
+      logger.error('UberDirectService', 'consultar_status_entrega', edgeErr || new Error('Resposta vazia ao consultar status na Uber'));
       throw new Error(edgeErr?.message || 'Falha ao consultar status da entrega na Uber Direct.');
     }
 

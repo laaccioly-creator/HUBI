@@ -28,6 +28,7 @@ import {
   ChevronRight
 } from 'lucide-react';
 import { audioService } from '../services/audioService';
+import { logger } from '../services/loggerService';
 import {
   pararGeminiTTS,
   sintetizarAudioGeminiTTS
@@ -1243,7 +1244,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
         void falarMensagemGemini(msgRubiId, respostaRubi.texto);
       }
     } catch (e) {
-      console.error('Erro Rubi Catálogo:', e);
+      logger.error('ChatRubiCatalogo', 'enviar_mensagem_rubi', e);
       const erroTexto = 'Tive um pequeno contratempo, mas estou aqui! Pode me perguntar sobre nossos produtos, atacado, entregas e como fechar o seu pedido.';
       const erroMsgId = (Date.now() + 1).toString();
       setMensagens(prev => [

@@ -11,6 +11,7 @@ import {
   validarStateShopeeHmac,
 } from "../_shared/shopeeClient.ts";
 import { resolverCredenciaisPlataforma } from "../_shared/credenciaisPlataforma.ts";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -145,7 +146,9 @@ Deno.serve(async (req: Request) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-  const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "shopee-oauth", "/functions/v1/shopee-oauth");
+  let lojaIdCapturado: string | null = null;
 
   const credsPlat = await resolverCredenciaisPlataforma(supabaseAdmin, { supabaseUrl });
   const shopeeRedirectUri = credsPlat.shopee.redirectUri;
@@ -166,9 +169,15 @@ Deno.serve(async (req: Request) => {
 
         const { valido, lojaId } = await validarStateShopeeHmac(state, stateSecret);
         if (!valido || !lojaId || !Number.isFinite(shopId) || shopId <= 0) {
+          await log.warn({
+            contexto: "oauth_callback_state_invalido",
+            codigoErro: "SHOPEE_STATE_INVALIDO",
+            mensagem: "Sessão/state HMAC inválido ou expirado no callback GET da Shopee.",
+          });
           const redirectErro = `${hubiFrontendUrl}/config?tab=parceiros&shopee_status=error&shopee_msg=${encodeURIComponent("Sessão de autorização expirada ou inválida. Tente conectar novamente.")}`;
           return Response.redirect(redirectErro, 302);
         }
+        lojaIdCapturado = lojaId;
 
         try {
           const { partnerId, partnerKey, apiBase } = await obterCredenciaisAppShopee(supabaseAdmin, lojaId);
@@ -186,6 +195,12 @@ Deno.serve(async (req: Request) => {
           return Response.redirect(redirectSucesso, 302);
         } catch (errCallback: any) {
           console.error("[shopee-oauth] Erro no callback GET:", errCallback?.message);
+          await log.error({
+            lojaId,
+            contexto: "oauth_callback_troca_token",
+            codigoErro: errCallback?.statusCode ? `SHOPEE_HTTP_${errCallback.statusCode}` : "SHOPEE_CALLBACK_ERROR",
+            erro: errCallback,
+          });
           const redirectErro = `${hubiFrontendUrl}/config?tab=parceiros&shopee_status=error&shopee_msg=${encodeURIComponent(errCallback?.message || "Falha ao concluir conexão com a Shopee.")}`;
           return Response.redirect(redirectErro, 302);
         }
@@ -258,6 +273,7 @@ Deno.serve(async (req: Request) => {
       const corpo = await req.json().catch(() => ({}));
       const action = typeof corpo?.action === "string" ? corpo.action : "";
       const lojaId = typeof corpo?.loja_id === "string" ? corpo.loja_id.trim() : "";
+      if (lojaId) lojaIdCapturado = lojaId;
 
       if (action === "get_auth_url") {
         if (!lojaId) {
@@ -377,6 +393,13 @@ Deno.serve(async (req: Request) => {
     );
   } catch (err: any) {
     console.error("[shopee-oauth] Erro:", err?.message);
+    await log.fatal({
+      lojaId: lojaIdCapturado,
+      contexto: "excecao_shopee_oauth",
+      codigoErro: err?.statusCode ? `SHOPEE_HTTP_${err.statusCode}` : "SHOPEE_OAUTH_FATAL",
+      mensagem: "Exceção não tratada no fluxo OAuth da Shopee.",
+      erro: err,
+    });
     return new Response(
       JSON.stringify({ error: err?.userMessage || err?.message || "Erro interno ao processar autenticação Shopee." }),
       { status: err?.statusCode || 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }

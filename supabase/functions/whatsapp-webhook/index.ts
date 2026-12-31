@@ -16,6 +16,7 @@ import {
   ehErroChaveGeminiInvalida,
 } from "../_shared/geminiModelSelector.ts";
 import { montarBlocoIdentidadeLojaIA } from "../_shared/identidadeLojaIa.ts";
+import { registrarLogEdge } from "../_shared/sistemaLogs.ts";
 
 // Declaração global para suporte a background tasks no Supabase Deno EdgeRuntime
 declare const EdgeRuntime: {
@@ -55,6 +56,38 @@ function normalizarTelefoneComDdi(numero: string): string {
     return digitos;
   }
   if (digitos.length === 10 || digitos.length === 11) {
+    return `55${digitos}`;
+  }
+  return digitos;
+}
+
+/**
+ * Normaliza celular brasileiro para o padrão canônico de 13 dígitos (55 + DDD + 9 + 8 dígitos),
+ * preservando compatibilidade com a coluna/validações de public.clientes.
+ */
+function normalizarTelefoneCelular13Digitos(numero: string): string {
+  const digitos = normalizarTelefone(numero);
+  if (!digitos) return "";
+  if (digitos.length === 13 && digitos.startsWith("55")) {
+    return digitos;
+  }
+  if (digitos.length === 12 && digitos.startsWith("55")) {
+    const ddd = digitos.slice(2, 4);
+    const local8 = digitos.slice(4);
+    if (/^[6-9]/.test(local8)) {
+      return `55${ddd}9${local8}`;
+    }
+    return digitos;
+  }
+  if (digitos.length === 11) {
+    return `55${digitos}`;
+  }
+  if (digitos.length === 10) {
+    const ddd = digitos.slice(0, 2);
+    const local8 = digitos.slice(2);
+    if (/^[6-9]/.test(local8)) {
+      return `55${ddd}9${local8}`;
+    }
     return `55${digitos}`;
   }
   return digitos;
@@ -423,6 +456,17 @@ function enderecosNormalizadosBatem(
   return false;
 }
 
+function construirPatternSqlSemAcento(texto: string): string {
+  const base = normalizarTextoSimples(texto || "")
+    .replace(/\\/g, "")
+    .replace(/[%_]/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return base.replace(/[aeioucns]/gi, (ch) =>
+    /[aeiouc]/i.test(ch) ? "_" : ch
+  );
+}
+
 async function buscarClientesPorNomeComMatchEndereco(
   supabaseAdmin: any,
   lojaId: string,
@@ -439,22 +483,34 @@ async function buscarClientesPorNomeComMatchEndereco(
   const nomeNorm = normalizarTextoSimples(nomeBusca || "").replace(/\s+/g, " ").trim();
   if (!lojaId || nomeNorm.length < 3) return [];
 
-  // Usa índice idx_clientes_loja_nome_lower (sem bloquear homônimos)
+  // Pattern tolerante a acentos (ex.: "Janaina" encontra "Janaína") + filtro estrito em memória
+  const tokensPattern = nomeNorm
+    .split(" ")
+    .filter(Boolean)
+    .map((t) => construirPatternSqlSemAcento(t))
+    .join("%");
   const { data: rows, error } = await supabaseAdmin
     .from("clientes")
     .select("id, nome, telefone, whatsapp, endereco_cep, endereco_logradouro, endereco_numero, endereco_bairro")
     .eq("loja_id", lojaId)
     .eq("ativo", true)
-    .ilike("nome", `%${nomeBusca.trim().replace(/\s+/g, "%")}%`)
-    .limit(12);
+    .ilike("nome", `%${tokensPattern}%`)
+    .limit(40);
 
   if (error || !Array.isArray(rows) || rows.length === 0) return [];
 
-  // Prioriza match exato (normalizando espaços extras) quando existir
-  const exatos = rows.filter(
+  const tokensNorm = nomeNorm.split(" ").filter(Boolean);
+  const compativeis = rows.filter((r: any) => {
+    const rNorm = normalizarTextoSimples(String(r?.nome || "")).replace(/\s+/g, " ").trim();
+    return tokensNorm.every((tok) => rNorm.includes(tok));
+  });
+  if (compativeis.length === 0) return [];
+
+  // Prioriza match exato (sem acentos/caixa/espaços extras) quando existir
+  const exatos = compativeis.filter(
     (r: any) => normalizarTextoSimples(String(r?.nome || "")).replace(/\s+/g, " ").trim() === nomeNorm
   );
-  const candidatosBase = (exatos.length > 0 ? exatos : rows).slice(0, 8);
+  const candidatosBase = (exatos.length > 0 ? exatos : compativeis).slice(0, 8);
 
   // Carrega endereços de cliente_enderecos para titular e candidatos
   const idsParaEnd = Array.from(
@@ -576,12 +632,18 @@ async function localizarOuCriarPreCadastroAcompanhante(
         .from("clientes")
         .select("id, nome, whatsapp, telefone")
         .eq("loja_id", lojaId)
-        .ilike("nome", nomeAcomp);
+        .ilike("nome", construirPatternSqlSemAcento(nomeAcomp));
       if (filtroVinculoObs) {
         queryExistente = queryExistente.or(filtroVinculoObs);
       }
 
-      const { data: porNomeVinculado } = await queryExistente.limit(1).maybeSingle();
+      const { data: candidatosVinculados } = await queryExistente.limit(20);
+      const nomeAcompNorm = normalizarTextoSimples(nomeAcomp).replace(/\s+/g, " ").trim();
+      const porNomeVinculado = Array.isArray(candidatosVinculados)
+        ? candidatosVinculados.find(
+            (r: any) => normalizarTextoSimples(String(r?.nome || "")).replace(/\s+/g, " ").trim() === nomeAcompNorm
+          )
+        : null;
       if (porNomeVinculado?.id) {
         return {
           clienteId: porNomeVinculado.id,
@@ -1106,8 +1168,17 @@ serve(async (req: Request) => {
     }
 
     // Processamento em Background com EdgeRuntime.waitUntil para resposta < 5 segundos à Meta
-    const processamentoPromise = processarEventoWhatsApp(payload).catch((err) => {
+    const processamentoPromise = processarEventoWhatsApp(payload).catch(async (err) => {
       console.error("[WhatsAppWebhook] Erro no processamento assíncrono:", err?.message || err);
+      await registrarLogEdge(obterSupabaseAdmin(), {
+        nivel: "FATAL",
+        origem: "whatsapp-webhook",
+        contexto: "excecao_processamento_webhook",
+        codigoErro: "UNHANDLED_WEBHOOK_EXCEPTION",
+        mensagem: err?.message || String(err || "Exceção não tratada no webhook WhatsApp"),
+        erro: err,
+        rotaUrl: "/functions/v1/whatsapp-webhook",
+      });
     });
 
     if (typeof EdgeRuntime !== "undefined" && EdgeRuntime?.waitUntil) {
@@ -2397,9 +2468,11 @@ async function processarEventoWhatsApp(payload: any) {
   } catch (errFluxo: any) {
     await registrarErroSistemaWebhook(supabaseAdmin, {
       lojaId: loja.id,
+      nivel: "FATAL",
       contexto: "processamento_resposta_ia",
       codigoErro: "UNHANDLED_EXCEPTION",
       mensagem: errFluxo?.message || String(errFluxo || "Erro inesperado ao processar resposta da IA"),
+      erro: errFluxo,
       telefone: fromCliente
     });
   }
@@ -2441,29 +2514,31 @@ function sanitizarTextoLogWebhook(texto: string, telefone?: string): string {
 }
 
 async function registrarErroSistemaWebhook(
-  supabaseAdmin: any | undefined,
+  supabaseAdmin: SupabaseClient<any> | any | undefined,
   params: {
     lojaId?: string | null;
-    nivel?: "ERROR" | "WARN";
+    nivel?: "ERROR" | "WARN" | "FATAL" | "INFO";
     contexto: string;
     codigoErro?: string | null;
     mensagem: string;
+    erro?: unknown;
+    stackTrace?: string | null;
     telefone?: string;
   }
 ): Promise<void> {
   if (!supabaseAdmin) return;
-  try {
-    await supabaseAdmin.from("sistema_logs").insert({
-      loja_id: params.lojaId || null,
-      nivel: params.nivel || "ERROR",
-      origem: "whatsapp-webhook",
-      contexto: params.contexto.slice(0, 120),
-      codigo_erro: params.codigoErro ? String(params.codigoErro).slice(0, 50) : null,
-      mensagem: sanitizarTextoLogWebhook(params.mensagem, params.telefone)
-    });
-  } catch {
-    // Nunca interrompe o webhook por erro de log
-  }
+  await registrarLogEdge(supabaseAdmin, {
+    lojaId: params.lojaId,
+    nivel: params.nivel || "ERROR",
+    origem: "whatsapp-webhook",
+    contexto: params.contexto,
+    codigoErro: params.codigoErro,
+    mensagem: params.mensagem,
+    erro: params.erro,
+    stackTrace: params.stackTrace,
+    rotaUrl: "/functions/v1/whatsapp-webhook",
+    redigirValores: params.telefone ? [params.telefone] : undefined,
+  });
 }
 
 /**
@@ -2528,6 +2603,7 @@ async function enviarMensagemMeta(
       contexto: logCtx?.contexto || "envio_meta_api",
       codigoErro: "META_NETWORK_ERROR",
       mensagem: err?.message || "Falha de rede ao enviar mensagem para Meta Graph API",
+      erro: err,
       telefone: destinatario
     });
     return false;
@@ -2630,6 +2706,7 @@ async function enviarMensagemInterativaBotaoMeta(
       contexto: logCtx?.contexto || "envio_meta_interactive",
       codigoErro: "META_INTERACTIVE_NETWORK_ERROR",
       mensagem: err?.message || "Erro de rede ao enviar mensagem interativa para Meta Graph API",
+      erro: err,
       telefone: destinatario
     });
     return permitirFallbackTexto
@@ -3183,19 +3260,20 @@ function gerarResumoFaladoCurtoTts(
     /\b(?:como\s+(?:voc[eê]\s+)?prefere\s+pagar|qual\s+(?:a\s+)?forma\s+de\s+pagamento|prefere\s+pagar|quer\s+pagar|cr[ée]dito\s+ou\s+d[ée]bito)\b/i.test(
       brutoSemUrls
     );
-  const ehAguardandoPagamentoPedido =
-    !ehRetiradaConfirmada &&
-    !ehEntregaConfirmada &&
-    !ehPerguntaEscolhaPagamento &&
-    /\b(?:aguardando\s+pagamento|pr[ée]-?pedido\s+recebido|clique\s+no\s+link(?:\s+abaixo)?\s+para\s+(?:efetuar|realizar|fazer)\s+o\s+pagamento|assim\s+que\s+o\s+pagamento\s+for\s+confirmado|envio\/?separa[çc][ãa]o\s+final\s+ocorrer[aá]\s+conforme\s+a\s+confirma[çc][ãa]o\s+do\s+pagamento)\b/i.test(
-      bruto
-    );
   const temLinkPagamentoOnline =
     /pagar_pedido=|clique\s+no\s+link(?:\s+abaixo)?\s+para\s+(?:efetuar|realizar|fazer)\s+o\s+pagamento|link\s+(?:abaixo|de\s+pagamento)\s+para\s+(?:efetuar|realizar|fazer)\s+o\s+pagamento/i.test(
       bruto
     ) ||
     (/https?:\/\/|www\.|\/catalogo\//i.test(bruto) &&
       /\b(?:pagar\s+online|pagamento\s+online|link\s+de\s+pagamento|efetuar\s+o\s+pagamento)\b/i.test(
+        bruto
+      ));
+  const ehAguardandoPagamentoPedido =
+    !ehRetiradaConfirmada &&
+    !ehEntregaConfirmada &&
+    !ehPerguntaEscolhaPagamento &&
+    (temLinkPagamentoOnline ||
+      /\b(?:aguardando\s+pagamento|pr[ée]-?pedido\s+recebido|clique\s+no\s+link(?:\s+abaixo)?\s+para\s+(?:efetuar|realizar|fazer)\s+o\s+pagamento|assim\s+que\s+o\s+pagamento\s+for\s+confirmado|envio\/?separa[çc][ãa]o\s+final\s+ocorrer[aá]\s+conforme\s+a\s+confirma[çc][ãa]o\s+do\s+pagamento)\b/i.test(
         bruto
       ));
 
@@ -3761,21 +3839,25 @@ function prepararPcm16ComFadeESilencio(
 }
 
 async function registrarErroTtsLog(
-  supabaseAdmin: any | undefined,
+  supabaseAdmin: SupabaseClient<any> | any | undefined,
   lojaId: string | undefined,
   etapa: string,
-  detalhe: string
+  detalhe: string,
+  erro?: unknown
 ): Promise<void> {
-  if (!supabaseAdmin || !lojaId) return;
-  try {
-    await supabaseAdmin.from("sistema_logs").insert({
-      loja_id: lojaId,
-      nivel: "ERROR",
-      origem: "whatsapp-webhook",
-      contexto: "tts_audio",
-      mensagem: `[${etapa}] ${String(detalhe || "Erro desconhecido")}`.slice(0, 500)
-    });
-  } catch (_) {}
+  if (!supabaseAdmin) return;
+  const etapaLimpa = String(etapa || "tts_audio").trim();
+  const codigoErro = `TTS_${etapaLimpa.toUpperCase().replace(/[^A-Z0-9_]/g, "_")}`.slice(0, 50);
+  await registrarLogEdge(supabaseAdmin, {
+    lojaId: lojaId || null,
+    nivel: "ERROR",
+    origem: "whatsapp-webhook",
+    contexto: "tts_audio",
+    codigoErro,
+    mensagem: `[${etapaLimpa}] ${String(detalhe || "Erro desconhecido")}`,
+    erro,
+    rotaUrl: "/functions/v1/whatsapp-webhook",
+  });
 }
 
 type TtsErroCallback = (etapa: string, detalhe: string) => Promise<void> | void;
@@ -4217,7 +4299,7 @@ async function enviarRespostaComTtsMeta(
   } catch (errTts: any) {
     const detalhe = errTts?.message || String(errTts);
     console.warn("[WhatsAppWebhook] Falha ao gerar/enviar áudio TTS (texto já entregue):", detalhe);
-    await registrarErroTtsLog(opcoes?.supabaseAdmin, opcoes?.lojaId, "tts_pipeline", detalhe);
+    await registrarErroTtsLog(opcoes?.supabaseAdmin, opcoes?.lojaId, "tts_pipeline", detalhe, errTts);
   }
 
   if (precisaBotaoSeparado && textoEnviado) {
@@ -4912,7 +4994,7 @@ async function salvarPedidoNoBanco(
     const produtoIds = args.itens.map((it: any) => it.produto_id).filter(Boolean);
     const { data: produtosBanco } = await supabaseAdmin
       .from("produtos")
-      .select("id, nome, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, ativo, destaque, exibir_catalogo, exclusivo_combo, tipo_item, requer_agendamento, categoria_id, subcategoria_id")
+      .select("id, nome, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, tipo_unidade, unidade_medida, ativo, destaque, exibir_catalogo, exclusivo_combo, tipo_item, requer_agendamento, categoria_id, subcategoria_id")
       .in("id", produtoIds)
       .eq("loja_id", loja.id);
 
@@ -4934,7 +5016,7 @@ async function salvarPedidoNoBanco(
       const [prodsVisRes, catsVisRes] = await Promise.all([
         supabaseAdmin
           .from("produtos")
-          .select("id, nome, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, ativo, destaque, exibir_catalogo, exclusivo_combo, tipo_item, requer_agendamento, categoria_id, subcategoria_id")
+          .select("id, nome, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, tipo_unidade, unidade_medida, ativo, destaque, exibir_catalogo, exclusivo_combo, tipo_item, requer_agendamento, categoria_id, subcategoria_id")
           .eq("loja_id", loja.id)
           .eq("ativo", true)
           .or("exclusivo_combo.is.null,exclusivo_combo.eq.false")
@@ -5022,7 +5104,7 @@ async function salvarPedidoNoBanco(
         if (!prodDb) {
           const { data: prodPorNome } = await supabaseAdmin
             .from("produtos")
-            .select("id, nome, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, ativo, destaque, exibir_catalogo, exclusivo_combo, tipo_item, requer_agendamento, categoria_id, subcategoria_id")
+            .select("id, nome, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, tipo_unidade, unidade_medida, ativo, destaque, exibir_catalogo, exclusivo_combo, tipo_item, requer_agendamento, categoria_id, subcategoria_id")
             .ilike("nome", `%${item.nome_produto.trim()}%`)
             .eq("loja_id", loja.id)
             .eq("ativo", true)
@@ -5096,6 +5178,33 @@ async function salvarPedidoNoBanco(
         qtdNaSessaoPorProduto.set(prodDb.id, jaNaSessao + qtd);
       }
 
+      // Preço de custo real (prioriza variação quando informada) e unidade do produto
+      let precoCustoUnit = Number(prodDb.preco_custo ?? 0);
+      const variacaoIdItem = item.variacao_id ? String(item.variacao_id).trim() : null;
+      if (variacaoIdItem) {
+        try {
+          const { data: varCustoDb } = await supabaseAdmin
+            .from("variacoes_produto")
+            .select("preco_custo")
+            .eq("id", variacaoIdItem)
+            .eq("loja_id", loja.id)
+            .maybeSingle();
+          if (varCustoDb && varCustoDb.preco_custo !== null && varCustoDb.preco_custo !== undefined) {
+            precoCustoUnit = Number(varCustoDb.preco_custo);
+          }
+        } catch (_) {}
+      }
+      const tipoUnidadeItem =
+        String(prodDb.tipo_unidade || prodDb.unidade_medida || "un")
+          .trim()
+          .toLowerCase()
+          .slice(0, 20) || "un";
+      const unidadeMedidaItem =
+        String(prodDb.unidade_medida || tipoUnidadeItem || "UN")
+          .trim()
+          .toUpperCase()
+          .slice(0, 10) || "UN";
+
       // Preço de venda real (respeita promoção se ativa)
       const precoPromo = Number(prodDb.preco_promocional || 0);
       const precoVenda = (prodDb.promocao_ativa && precoPromo > 0)
@@ -5108,11 +5217,16 @@ async function salvarPedidoNoBanco(
       itensValidados.push({
         loja_id: loja.id,
         produto_id: prodDb.id,
+        ...(variacaoIdItem ? { variacao_id: variacaoIdItem } : {}),
         nome_produto: prodDb.nome,
+        preco_custo_unitario: Number.isFinite(precoCustoUnit) ? precoCustoUnit : 0,
         preco_venda_unitario: precoVenda,
         quantidade: qtd,
+        quantidade_solicitada: qtd,
         subtotal: subItem,
         tipo_item: ehServico ? "servico" : "produto",
+        tipo_unidade: tipoUnidadeItem,
+        unidade_medida: unidadeMedidaItem,
         tabela_preco_utilizada: "varejo",
         observacoes: item.observacoes ? String(item.observacoes).slice(0, 200) : null
       });
@@ -5157,12 +5271,29 @@ async function salvarPedidoNoBanco(
 
     // 3. Formatar endereço de entrega
     let enderecoTexto = pedidoExistente?.endereco_entrega || "Retirada no balcão da loja";
+    const endEstruturado =
+      tipoEntregaEfetivo === "entrega" && args.endereco_entrega && typeof args.endereco_entrega === "object"
+        ? {
+            cep: args.endereco_entrega.cep ? String(args.endereco_entrega.cep).trim() : null,
+            logradouro: args.endereco_entrega.logradouro ? String(args.endereco_entrega.logradouro).trim() : null,
+            numero: args.endereco_entrega.numero ? String(args.endereco_entrega.numero).trim() : null,
+            complemento: args.endereco_entrega.complemento ? String(args.endereco_entrega.complemento).trim() : null,
+            bairro: args.endereco_entrega.bairro ? String(args.endereco_entrega.bairro).trim() : null,
+            cidade: args.endereco_entrega.cidade ? String(args.endereco_entrega.cidade).trim() : null,
+            uf: args.endereco_entrega.estado || args.endereco_entrega.uf
+              ? String(args.endereco_entrega.estado || args.endereco_entrega.uf).trim().toUpperCase().slice(0, 2)
+              : null,
+          }
+        : pedidoExistente?.metadados?.endereco_entrega_estruturado || null;
     if (tipoEntregaEfetivo === "entrega") {
       const end = args.endereco_entrega || {};
       const partes = [
         end.logradouro ? `${end.logradouro}, ${end.numero || "S/N"}` : null,
         end.bairro ? `Bairro: ${end.bairro}` : null,
         end.complemento ? `Compl: ${end.complemento}` : null,
+        end.cidade && (end.estado || end.uf)
+          ? `${end.cidade}/${String(end.estado || end.uf).toUpperCase()}`
+          : end.cidade || null,
         end.cep ? `CEP: ${end.cep}` : null,
         end.ponto_referencia ? `Ponto de Ref: ${end.ponto_referencia}` : null
       ].filter(Boolean);
@@ -5198,6 +5329,7 @@ async function salvarPedidoNoBanco(
             tipo_entrega: tipoEntregaEfetivo,
             entrega_confirmada: entregaConfirmada,
             pagamento_confirmado: pagamentoConfirmado,
+            ...(endEstruturado ? { endereco_entrega_estruturado: endEstruturado } : {}),
             sessao_id: sessaoId,
             gerado_por: "rubi_ia_function_calling"
           }
@@ -5228,7 +5360,7 @@ async function salvarPedidoNoBanco(
           loja_id: loja.id,
           cliente_id: clienteIdentificado?.id || null,
           cliente_nome_avulso: String(args.nome_cliente || clienteIdentificado?.nomeCompleto || "Cliente WhatsApp").slice(0, 150),
-          cliente_telefone_avulso: telefoneCliente ? String(telefoneCliente).replace(/[^\d+]/g, "").slice(0, 20) : null,
+          cliente_telefone_avulso: telefoneCliente ? normalizarTelefoneCelular13Digitos(String(telefoneCliente)).slice(0, 20) || null : null,
           whatsapp_sessao_id: sessaoId || null,
           expira_em: expiraEm5Min,
           origem: "catalogo_online",
@@ -5253,6 +5385,7 @@ async function salvarPedidoNoBanco(
             tipo_entrega: tipoEntregaEfetivo,
             entrega_confirmada: entregaConfirmada,
             pagamento_confirmado: pagamentoConfirmado,
+            ...(endEstruturado ? { endereco_entrega_estruturado: endEstruturado } : {}),
             sessao_id: sessaoId,
             gerado_por: "rubi_ia_function_calling",
             criado_em_fortaleza: agoraIso
@@ -6348,15 +6481,16 @@ async function criarAgendamentoServicoNoBanco(
     const code = errObj?.code ? String(errObj.code) : "";
     const resumo = `[${etapa}]${code ? ` code=${code}` : ""} msg=${msg}${details ? ` details=${details}` : ""}`.slice(0, 500);
     console.error("[WhatsAppWebhook] erro_pre_marcacao_agendamento:", resumo);
-    try {
-      await supabaseAdmin.from("sistema_logs").insert({
-        loja_id: loja.id,
-        nivel: "ERROR",
-        origem: "whatsapp-webhook",
-        contexto: "erro_pre_marcacao_agendamento",
-        mensagem: resumo
-      });
-    } catch (_) {}
+    await registrarLogEdge(supabaseAdmin, {
+      lojaId: loja?.id || null,
+      nivel: "ERROR",
+      origem: "whatsapp-webhook",
+      contexto: "erro_pre_marcacao_agendamento",
+      codigoErro: code || etapa,
+      mensagem: resumo,
+      erro: errObj,
+      rotaUrl: "/functions/v1/whatsapp-webhook",
+    });
   };
 
   try {
@@ -7227,7 +7361,7 @@ async function criarAgendamentoServicoNoBanco(
     if (sessaoId) {
       const { data: pedPre } = await supabaseAdmin
         .from("pedidos")
-        .select("id, numero_pedido, subtotal, valor_frete, valor_taxa_domicilio, valor_total")
+        .select("id, numero_pedido, subtotal, subtotal_produtos, valor_frete, valor_taxa_domicilio, valor_total")
         .eq("loja_id", loja.id)
         .eq("whatsapp_sessao_id", sessaoId)
         .eq("status", "pre_venda")
@@ -7247,7 +7381,7 @@ async function criarAgendamentoServicoNoBanco(
         .from("pedidos")
         .update({
           subtotal: novoSub,
-          subtotal_produtos: novoSub,
+          subtotal_produtos: Number(novoPedido.subtotal_produtos || 0),
           valor_taxa_domicilio: novaTaxaDom,
           valor_total: novoTotalPed,
           saldo_devedor: novoTotalPed,
@@ -7270,7 +7404,7 @@ async function criarAgendamentoServicoNoBanco(
           loja_id: loja.id,
           cliente_id: clienteId,
           cliente_nome_avulso: clienteId ? null : nomeFinal,
-          cliente_telefone_avulso: clienteId ? null : telefoneNormalizado,
+          cliente_telefone_avulso: clienteId ? null : (normalizarTelefoneCelular13Digitos(telefoneNormalizado).slice(0, 20) || null),
           whatsapp_sessao_id: sessaoId || null,
           expira_em: expiraEm5Min,
           origem: "catalogo_online",
@@ -7278,7 +7412,7 @@ async function criarAgendamentoServicoNoBanco(
           status: "pre_venda",
           status_pagamento: "aguardando_pagamento",
           subtotal: subtotalServicos,
-          subtotal_produtos: subtotalServicos,
+          subtotal_produtos: 0,
           valor_desconto: 0,
           valor_frete: 0,
           valor_taxa_domicilio: valorTaxaDomicilioTotal,
@@ -7342,6 +7476,7 @@ async function criarAgendamentoServicoNoBanco(
         preco_custo_unitario: Number(it.servico.preco_custo || 0),
         preco_venda_unitario: it.valorServico,
         quantidade: 1,
+        quantidade_solicitada: 1,
         subtotal: it.valorServico,
         tipo_item: "servico",
         tipo_unidade: "un",
@@ -8186,6 +8321,116 @@ async function confirmarFechamentoPreReservaNoBanco(
               ? "melhor_envio"
               : "frete_proprio";
 
+      const extrairCamposEnderecoEntrega = () => {
+        const estr = (pedidoPre.metadados?.endereco_entrega_estruturado || null) as Record<string, any> | null;
+        const cliEnd = clienteIdentificado?.enderecoCampos || null;
+        const usarCliEnd = Boolean(cliEnd && (!enderecoArg || enderecoArg === clienteIdentificado?.enderecoPrincipal));
+
+        let cep = String(cepArg || estr?.cep || (usarCliEnd ? cliEnd?.endereco_cep : "") || "").trim();
+        let logradouro = String(estr?.logradouro || (usarCliEnd ? cliEnd?.endereco_logradouro : "") || "").trim();
+        let numero = String(estr?.numero || (usarCliEnd ? cliEnd?.endereco_numero : "") || "").trim();
+        let complemento = String(estr?.complemento || (usarCliEnd ? cliEnd?.endereco_complemento : "") || "").trim();
+        let bairro = String(estr?.bairro || (usarCliEnd ? cliEnd?.endereco_bairro : "") || "").trim();
+        let cidade = String(estr?.cidade || (usarCliEnd ? cliEnd?.endereco_cidade : "") || "").trim();
+        let uf = String(estr?.uf || (usarCliEnd ? cliEnd?.endereco_estado : "") || "").trim().toUpperCase();
+
+        // Parser resiliente para endereços em texto livre (ex.: "Rua X, 123 - Bairro: Centro - Recife/PE - CEP: 50000-000")
+        const textoBase = String(enderecoFinalTexto || "").trim();
+        if (textoBase && (!logradouro || !bairro || !cidade || !uf || !numero || !cep)) {
+          let restante = textoBase;
+
+          const mCep = restante.match(/(?:CEP\s*[:\-]?\s*)?(\d{5}[-\s]?\d{3})/i);
+          if (mCep) {
+            if (!cep) {
+              const digs = mCep[1].replace(/\D/g, "");
+              cep = `${digs.slice(0, 5)}-${digs.slice(5, 8)}`;
+            }
+            restante = restante.replace(mCep[0], " ").trim();
+          }
+
+          const mRef = restante.match(/(?:\s*[-,]\s*)?Ponto de Ref\s*:\s*[^-,]+/i);
+          if (mRef) restante = restante.replace(mRef[0], " ").trim();
+
+          const mCompl = restante.match(/Compl(?:emento)?\s*[:\-]?\s*([^-–—,/]+)/i);
+          if (mCompl) {
+            if (!complemento) complemento = mCompl[1].trim();
+            restante = restante.replace(mCompl[0], " ").trim();
+          }
+
+          const mBairro = restante.match(/Bairro\s*[:\-]?\s*([^-–—,/]+)/i);
+          if (mBairro) {
+            if (!bairro) bairro = mBairro[1].trim();
+            restante = restante.replace(mBairro[0], " ").trim();
+          }
+
+          const mCidadeUf = restante.match(/([A-Za-zÀ-ÿ][A-Za-zÀ-ÿ\s'.]{1,60})\s*[\/\-]\s*([A-Z]{2})(?:\b|$)/);
+          if (mCidadeUf) {
+            if (!cidade) cidade = mCidadeUf[1].replace(/^[-–—,\s]+|[-–—,\s]+$/g, "").trim();
+            if (!uf) uf = mCidadeUf[2].toUpperCase();
+            restante = restante.replace(mCidadeUf[0], " ").trim();
+          }
+
+          const segmentos = restante
+            .split(/\s+[-–—]\s+/)
+            .map((s) => s.replace(/^[,;\s]+|[,;\s]+$/g, "").trim())
+            .filter(Boolean);
+
+          const segPrincipal = segmentos[0] || "";
+          if (segPrincipal) {
+            const mLogNum = segPrincipal.match(/^(.+?),\s*(?:n[º°o.]*\s*)?(\d+[A-Za-z0-9\-\/]*|S\/N)\b(?:\s*,\s*(.*))?$/i);
+            if (mLogNum) {
+              if (!logradouro) logradouro = mLogNum[1].trim();
+              if (!numero) numero = mLogNum[2].trim();
+              const sobra = (mLogNum[3] || "").trim();
+              if (sobra && !bairro) bairro = sobra;
+            } else {
+              const partesVirg = segPrincipal.split(",").map((s) => s.trim()).filter(Boolean);
+              if (!logradouro && partesVirg[0]) logradouro = partesVirg[0];
+              if (!numero && partesVirg[1] && /^(\d+|S\/N)$/i.test(partesVirg[1])) {
+                numero = partesVirg[1];
+                if (!bairro && partesVirg[2]) bairro = partesVirg[2];
+              } else if (!bairro && partesVirg[1]) {
+                bairro = partesVirg[1];
+              }
+            }
+          }
+
+          if (!bairro && segmentos.length >= 2) {
+            bairro = segmentos[1];
+          }
+          if (!cidade && segmentos.length >= 3) {
+            cidade = segmentos[2];
+          }
+        }
+
+        // Fallback final com cidade/UF do cadastro do cliente apenas se continuar vazio
+        if (!cidade && cliEnd?.endereco_cidade) cidade = String(cliEnd.endereco_cidade).trim();
+        if (!uf && cliEnd?.endereco_estado) uf = String(cliEnd.endereco_estado).trim().toUpperCase();
+
+        return {
+          destino_cep: cep ? cep.slice(0, 9) : null,
+          destino_logradouro: logradouro ? logradouro.slice(0, 255) : (textoBase ? textoBase.slice(0, 255) : null),
+          destino_numero: numero ? numero.slice(0, 20) : null,
+          destino_complemento: complemento ? complemento.slice(0, 100) : null,
+          destino_bairro: bairro ? bairro.slice(0, 100) : null,
+          destino_cidade: cidade ? cidade.slice(0, 100) : null,
+          destino_uf: /^[A-Z]{2}$/.test(uf) ? uf : null,
+        };
+      };
+
+      const camposDestinoEntrega =
+        tipoEntregaFinalResumo === "entrega"
+          ? extrairCamposEnderecoEntrega()
+          : {
+              destino_cep: null,
+              destino_logradouro: null,
+              destino_numero: null,
+              destino_complemento: null,
+              destino_bairro: null,
+              destino_cidade: null,
+              destino_uf: null,
+            };
+
       try {
         const { error: errPedEntrega } = await supabaseAdmin
           .from("pedido_entregas")
@@ -8193,8 +8438,7 @@ async function confirmarFechamentoPreReservaNoBanco(
             {
               pedido_id: pedidoPre.id,
               tipo_atendimento: tipoEntregaFinalResumo,
-              destino_cep: tipoEntregaFinalResumo === "entrega" ? (cepArg ? cepArg.slice(0, 9) : null) : null,
-              destino_logradouro: tipoEntregaFinalResumo === "entrega" ? enderecoFinalTexto.slice(0, 255) : null,
+              ...camposDestinoEntrega,
               provedor: provedorTabelaEntrega,
               transportadora_nome: opcaoEnvioFinal.nome.slice(0, 100),
               servico_codigo: opcaoEnvioFinal.codigo.slice(0, 100),
@@ -8522,50 +8766,175 @@ async function confirmarFechamentoPreReservaNoBanco(
     ]);
     const itensFisicos = itensList.filter((it: any) => it.tipo_item !== "servico" && it.produto_id);
     if (itensFisicos.length > 0 && !pedidoPre.estoque_baixado && STATUS_QUE_BAIXAM_ESTOQUE_PEDIDO.has(statusFinalPedido)) {
-      const prodIds = Array.from(new Set(itensFisicos.map((it: any) => it.produto_id)));
-      const { data: prodsEstoque } = await supabaseAdmin
-        .from("produtos")
-        .select("id, quantidade_estoque")
+      // Trava atômica (claim) para impedir baixa duplicada em chamadas concorrentes
+      const { data: claimEstoque, error: errClaimEstoque } = await supabaseAdmin
+        .from("pedidos")
+        .update({ estoque_baixado: true, atualizado_em: agoraIso })
+        .eq("id", pedidoPre.id)
         .eq("loja_id", loja.id)
-        .in("id", prodIds);
-      const mapaEst = new Map<string, number>(
-        (prodsEstoque || []).map((p: any) => [p.id, Number(p.quantidade_estoque ?? 0)])
-      );
+        .not("estoque_baixado", "is", true)
+        .select("id");
 
-      for (const it of itensFisicos) {
-        if (!mapaEst.has(it.produto_id)) continue;
-        const saldoAnt = mapaEst.get(it.produto_id) || 0;
-        const qtdBaixa = Number(it.quantidade || 1);
-        const saldoPost = Math.max(0, saldoAnt - qtdBaixa);
-        mapaEst.set(it.produto_id, saldoPost);
+      if (errClaimEstoque) {
+        await registrarLogEdge(supabaseAdmin, {
+          lojaId: loja.id,
+          nivel: "ERROR",
+          origem: "whatsapp-webhook",
+          contexto: "claim_baixa_estoque_pedido",
+          codigoErro: errClaimEstoque.code || "CLAIM_ESTOQUE_ERROR",
+          erro: errClaimEstoque,
+        });
+      } else if (claimEstoque && claimEstoque.length > 0) {
+        const prodIds = Array.from(new Set(itensFisicos.map((it: any) => it.produto_id)));
+        const varIds = Array.from(
+          new Set(itensFisicos.map((it: any) => it.variacao_id).filter(Boolean))
+        );
+        const [{ data: prodsEstoque }, { data: varsEstoque }, { data: movsExistentes }] =
+          await Promise.all([
+            supabaseAdmin
+              .from("produtos")
+              .select("id, quantidade_estoque")
+              .eq("loja_id", loja.id)
+              .in("id", prodIds),
+            varIds.length > 0
+              ? supabaseAdmin
+                  .from("variacoes_produto")
+                  .select("id, produto_id, quantidade_estoque")
+                  .eq("loja_id", loja.id)
+                  .in("id", varIds)
+              : Promise.resolve({ data: [] as any[] }),
+            supabaseAdmin
+              .from("movimentacoes_estoque")
+              .select("produto_id, variacao_id, tipo_movimentacao")
+              .eq("loja_id", loja.id)
+              .eq("pedido_id", pedidoPre.id)
+              .in("tipo_movimentacao", ["saida_venda", "entrada_estorno_cancelamento"]),
+          ]);
 
-        await supabaseAdmin
-          .from("produtos")
-          .update({ quantidade_estoque: saldoPost })
-          .eq("id", it.produto_id)
-          .eq("loja_id", loja.id);
+        const mapaEst = new Map<string, number>(
+          (prodsEstoque || []).map((p: any) => [p.id, Number(p.quantidade_estoque ?? 0)])
+        );
+        const mapaVar = new Map<string, number>(
+          (varsEstoque || []).map((v: any) => [v.id, Number(v.quantidade_estoque ?? 0)])
+        );
+        const balancoMov = new Map<string, { saidas: number; estornos: number }>();
+        for (const m of movsExistentes || []) {
+          const chave = `${m.produto_id}|${m.variacao_id || ""}`;
+          const atual = balancoMov.get(chave) || { saidas: 0, estornos: 0 };
+          if (m.tipo_movimentacao === "saida_venda") atual.saidas += 1;
+          if (m.tipo_movimentacao === "entrada_estorno_cancelamento") atual.estornos += 1;
+          balancoMov.set(chave, atual);
+        }
 
-        try {
-          await supabaseAdmin.from("movimentacoes_estoque").insert({
+        const logsMovWpp: Array<Record<string, any>> = [];
+        for (const it of itensFisicos) {
+          const qtdBaixa = Number(it.quantidade || 1);
+          if (qtdBaixa <= 0) continue;
+          const variacaoId = it.variacao_id || null;
+          let saldoAnt = 0;
+          let saldoPost = 0;
+          let atualizouSaldo = false;
+
+          if (variacaoId && mapaVar.has(variacaoId)) {
+            saldoAnt = mapaVar.get(variacaoId) || 0;
+            saldoPost = Math.max(0, saldoAnt - qtdBaixa);
+            mapaVar.set(variacaoId, saldoPost);
+
+            const { error: errUpdVar } = await supabaseAdmin
+              .from("variacoes_produto")
+              .update({ quantidade_estoque: saldoPost })
+              .eq("id", variacaoId)
+              .eq("loja_id", loja.id);
+
+            if (!errUpdVar) {
+              atualizouSaldo = true;
+              const { data: todasVars } = await supabaseAdmin
+                .from("variacoes_produto")
+                .select("quantidade_estoque")
+                .eq("produto_id", it.produto_id)
+                .eq("loja_id", loja.id);
+              const saldoConsolidado = (todasVars || []).reduce(
+                (acc: number, v: any) => acc + Number(v.quantidade_estoque || 0),
+                0
+              );
+              await supabaseAdmin
+                .from("produtos")
+                .update({ quantidade_estoque: saldoConsolidado, atualizado_em: agoraIso })
+                .eq("id", it.produto_id)
+                .eq("loja_id", loja.id);
+            } else {
+              await registrarLogEdge(supabaseAdmin, {
+                lojaId: loja.id,
+                nivel: "ERROR",
+                origem: "whatsapp-webhook",
+                contexto: "baixa_estoque_variacao",
+                codigoErro: errUpdVar.code || "VAR_UPDATE_ERROR",
+                erro: errUpdVar,
+              });
+            }
+          } else if (mapaEst.has(it.produto_id)) {
+            saldoAnt = mapaEst.get(it.produto_id) || 0;
+            saldoPost = Math.max(0, saldoAnt - qtdBaixa);
+            mapaEst.set(it.produto_id, saldoPost);
+
+            const { error: errUpdProd } = await supabaseAdmin
+              .from("produtos")
+              .update({ quantidade_estoque: saldoPost, atualizado_em: agoraIso })
+              .eq("id", it.produto_id)
+              .eq("loja_id", loja.id);
+
+            if (!errUpdProd) {
+              atualizouSaldo = true;
+            } else {
+              await registrarLogEdge(supabaseAdmin, {
+                lojaId: loja.id,
+                nivel: "ERROR",
+                origem: "whatsapp-webhook",
+                contexto: "baixa_estoque_produto",
+                codigoErro: errUpdProd.code || "PROD_UPDATE_ERROR",
+                erro: errUpdProd,
+              });
+            }
+          }
+
+          if (!atualizouSaldo) continue;
+
+          const chaveItem = `${it.produto_id}|${variacaoId || ""}`;
+          const regExistente = balancoMov.get(chaveItem);
+          if (regExistente && regExistente.saidas > regExistente.estornos) {
+            continue;
+          }
+
+          logsMovWpp.push({
             loja_id: loja.id,
             produto_id: it.produto_id,
+            variacao_id: variacaoId,
             pedido_id: pedidoPre.id,
             tipo_movimentacao: "saida_venda",
             quantidade: qtdBaixa,
             saldo_anterior: saldoAnt,
             saldo_posterior: saldoPost,
-            motivo: `Confirmação de pedido WhatsApp #${pedidoPre.numero_pedido}`
+            motivo: `Confirmação de pedido WhatsApp #${pedidoPre.numero_pedido}`,
+            criado_em: agoraIso,
           });
-        } catch (_) {
-          // Auditoria secundária não-bloqueante
+        }
+
+        if (logsMovWpp.length > 0) {
+          const { error: errMov } = await supabaseAdmin
+            .from("movimentacoes_estoque")
+            .insert(logsMovWpp);
+          if (errMov) {
+            await registrarLogEdge(supabaseAdmin, {
+              lojaId: loja.id,
+              nivel: "ERROR",
+              origem: "whatsapp-webhook",
+              contexto: "inserir_movimentacoes_estoque",
+              codigoErro: errMov.code || "MOV_INSERT_ERROR",
+              erro: errMov,
+            });
+          }
         }
       }
-
-      await supabaseAdmin
-        .from("pedidos")
-        .update({ estoque_baixado: true })
-        .eq("id", pedidoPre.id)
-        .eq("loja_id", loja.id);
     }
 
     // 4. Atualizar janela gratuita de 24h em public.clientes
@@ -8735,25 +9104,28 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
           const motivoLog = jsonDispatch?.detalheErro
             ? `${jsonDispatch?.motivo || "erro_meta_api"}: ${jsonDispatch.detalheErro}`
             : jsonDispatch?.motivo || `HTTP ${respDispatch.status}`;
-          await supabaseAdmin.from("sistema_logs").insert({
-            loja_id: loja.id,
+          await registrarLogEdge(supabaseAdmin, {
+            lojaId: loja?.id || null,
             nivel: "WARN",
             origem: "whatsapp-webhook",
             contexto: "disparo_comprovante_agendamento",
-            mensagem: `Disparo automático não concluído no bot (${String(motivoLog).slice(0, 300)}).`
+            codigoErro: jsonDispatch?.motivo || `HTTP_${respDispatch.status}`,
+            mensagem: `Disparo automático não concluído no bot (${String(motivoLog).slice(0, 300)}).`,
+            rotaUrl: "/functions/v1/whatsapp-webhook",
           });
         }
       } catch (errDisparoBot: any) {
         const msgSanitizada = String(errDisparoBot?.message || "Falha ao acionar whatsapp-outbound-dispatch").slice(0, 300);
-        try {
-          await supabaseAdmin.from("sistema_logs").insert({
-            loja_id: loja.id,
-            nivel: "ERROR",
-            origem: "whatsapp-webhook",
-            contexto: "disparo_comprovante_agendamento",
-            mensagem: msgSanitizada
-          });
-        } catch (_) {}
+        await registrarLogEdge(supabaseAdmin, {
+          lojaId: loja?.id || null,
+          nivel: "ERROR",
+          origem: "whatsapp-webhook",
+          contexto: "disparo_comprovante_agendamento",
+          codigoErro: "DISPATCH_CALL_ERROR",
+          mensagem: msgSanitizada,
+          erro: errDisparoBot,
+          rotaUrl: "/functions/v1/whatsapp-webhook",
+        });
       }
     } else if (!temAgendamentos && Boolean(loja?.whatsapp_auto_ativo) && loja?.wpp_auto_pedido_confirmado !== false && telefoneNormalizado && !ehTelefoneTecnicoAcompanhante(telefoneNormalizado) && supabaseUrlEnv && supabaseServiceKeyEnv) {
       try {

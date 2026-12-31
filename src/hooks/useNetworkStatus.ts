@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback } from 'react';
 import { SyncService } from '../services/syncService';
+import { logger } from '../services/loggerService';
 
 export const useNetworkStatus = (lojaId?: string) => {
   const [isOnline, setIsOnline] = useState<boolean>(navigator.onLine);
@@ -29,7 +30,7 @@ export const useNetworkStatus = (lojaId?: string) => {
         setTimeout(() => setUltimoSyncMsg(null), 4000);
       }
     } catch (err: any) {
-      console.error('Erro na sincronização manual:', err);
+      logger.error('useNetworkStatus', 'sincronizacao_manual_offline', err, { loja_id: lojaId });
     } finally {
       setSincronizando(false);
     }

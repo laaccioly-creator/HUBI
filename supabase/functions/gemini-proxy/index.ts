@@ -2,8 +2,9 @@
 // Deploy: npx supabase functions deploy gemini-proxy --no-verify-jwt
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
 import * as lamejs from "https://esm.sh/@breezystack/lamejs@1.2.7";
+import { registrarLogEdge } from "../_shared/sistemaLogs.ts";
 import {
   PerfilModeloGemini,
   obterModelosGeminiPorPerfil,
@@ -323,33 +324,40 @@ function traduzirErroGooglePtBr(status: number, detalhe: string): { statusHttp: 
   };
 }
 
+let supabaseAdminSingleton: SupabaseClient<any> | null = null;
+function obterSupabaseAdminProxy(): SupabaseClient<any> | null {
+  if (!supabaseAdminSingleton) {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
+    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
+    if (!supabaseUrl || !serviceKey) return null;
+    supabaseAdminSingleton = createClient<any>(supabaseUrl, serviceKey);
+  }
+  return supabaseAdminSingleton;
+}
+
 async function registrarErroSistemaLogProxy(params: {
   lojaId?: string | null;
+  nivel?: "ERROR" | "WARN" | "FATAL" | "INFO";
   contexto: string;
   mensagem: string;
   codigoErro?: string | null;
+  erro?: unknown;
+  stackTrace?: string | null;
 }): Promise<void> {
-  try {
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-    const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-    if (!supabaseUrl || !serviceKey) return;
-    const supabaseAdmin = createClient(supabaseUrl, serviceKey);
-    const mensagemLimpa = String(params.mensagem || "")
-      .replace(/(Bearer\s+)[a-zA-Z0-9\-._~+/]+=*/gi, "$1[TOKEN_REDACTED]")
-      .slice(0, 1000);
-    await supabaseAdmin.from("sistema_logs").insert({
-      loja_id: params.lojaId && params.lojaId.trim() ? params.lojaId.trim() : null,
-      nivel: "ERROR",
-      origem: "IA-Produto",
-      contexto: String(params.contexto || "gemini_proxy").slice(0, 120),
-      mensagem: mensagemLimpa,
-      codigo_erro: params.codigoErro ? String(params.codigoErro).slice(0, 50) : null,
-      rota_url: "/functions/v1/gemini-proxy",
-      dispositivo_info: "supabase-edge-deno",
-    });
-  } catch {
-    // Nunca interrompe a resposta principal por falha de auditoria
-  }
+  const supabaseAdmin = obterSupabaseAdminProxy();
+  if (!supabaseAdmin) return;
+  await registrarLogEdge(supabaseAdmin, {
+    lojaId: params.lojaId && params.lojaId.trim() ? params.lojaId.trim() : null,
+    nivel: params.nivel || "ERROR",
+    origem: "gemini-proxy",
+    contexto: params.contexto || "gemini_proxy",
+    mensagem: params.mensagem,
+    codigoErro: params.codigoErro,
+    erro: params.erro,
+    stackTrace: params.stackTrace,
+    rotaUrl: "/functions/v1/gemini-proxy",
+    dispositivoInfo: "supabase-edge-deno",
+  });
 }
 
 serve(async (req: Request) => {
@@ -543,10 +551,8 @@ serve(async (req: Request) => {
       }
       if (!cacheLojaHit && (chavesCandidatas.length === 0 || lojaIdResolvido)) {
         try {
-          const supabaseUrl = Deno.env.get("SUPABASE_URL") ?? "";
-          const serviceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "";
-          if (supabaseUrl && serviceKey) {
-            const supabaseAdmin = createClient(supabaseUrl, serviceKey);
+          const supabaseAdmin = obterSupabaseAdminProxy();
+          if (supabaseAdmin) {
             let lojaRegistro: {
               id?: string | null;
               ativo?: boolean | null;
@@ -847,9 +853,11 @@ serve(async (req: Request) => {
       console.error("[gemini-proxy] Erro ao processar requisição:", err);
       void registrarErroSistemaLogProxy({
         lojaId: lojaIdParaLog,
+        nivel: "FATAL",
         contexto: "visao_gemini",
         codigoErro: "EXCECAO_PROXY",
         mensagem: `[${Date.now() - tInicioProxy}ms] Exceção proxy Gemini (etapa=${etapaAtual}): ${detalhe.slice(0, 220)}`,
+        erro: err,
       });
       return jsonResponse(
         {
@@ -863,7 +871,7 @@ serve(async (req: Request) => {
     }
   };
 
-  let timerGlobalId: number | undefined;
+  let timerGlobalId: ReturnType<typeof setTimeout> | undefined;
   const timeoutGlobalPromise = new Promise<Response>((resolve) => {
     timerGlobalId = setTimeout(() => {
       void registrarErroSistemaLogProxy({

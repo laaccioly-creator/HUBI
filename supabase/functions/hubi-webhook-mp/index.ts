@@ -5,37 +5,13 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { obterConfigMpPlataforma } from "../_shared/mpPlataformaConfig.ts";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, GET, OPTIONS",
 };
-
-async function registrarLogWebhook(
-  supabaseAdmin: any,
-  dados: {
-    lojaId?: string | null;
-    nivel?: "error" | "warn" | "info";
-    contexto: string;
-    mensagem: string;
-    codigoErro?: string | null;
-  }
-) {
-  try {
-    await supabaseAdmin.from("sistema_logs").insert({
-      loja_id: dados.lojaId || null,
-      nivel: dados.nivel || "error",
-      origem: "edge_function",
-      contexto: dados.contexto,
-      mensagem: dados.mensagem.slice(0, 1000),
-      codigo_erro: dados.codigoErro ? String(dados.codigoErro).slice(0, 80) : null,
-      rota_url: "/functions/v1/hubi-webhook-mp",
-    });
-  } catch (logErr) {
-    console.warn("[hubi-webhook-mp] Falha ao gravar sistema_logs:", logErr);
-  }
-}
 
 serve(async (req: Request) => {
   if (req.method === "OPTIONS") {
@@ -52,7 +28,9 @@ serve(async (req: Request) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-  const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "hubi-webhook-mp", "/functions/v1/hubi-webhook-mp");
+  let lojaIdCapturado: string | null = null;
 
   try {
     const url = new URL(req.url);
@@ -88,9 +66,8 @@ serve(async (req: Request) => {
 
     if (!mpAccessToken) {
       console.error("[hubi-webhook-mp] Access Token do Mercado Pago da plataforma não configurado.");
-      await registrarLogWebhook(supabaseAdmin, {
-        nivel: "error",
-        contexto: "hubi-webhook-mp",
+      await log.error({
+        contexto: "token_mp_ausente",
         mensagem: `Token do Mercado Pago ausente para ambiente ${configMp.ambienteGlobal} ao processar pagamento ${paymentId}.`,
         codigoErro: "MP_TOKEN_AUSENTE",
       });
@@ -118,9 +95,8 @@ serve(async (req: Request) => {
     if (!mpPaymentRes.ok) {
       const erroDetalhe = await mpPaymentRes.text().catch(() => "");
       console.warn(`[hubi-webhook-mp] Falha ao consultar pagamento ${paymentId} no Mercado Pago:`, mpPaymentRes.status, erroDetalhe);
-      await registrarLogWebhook(supabaseAdmin, {
-        nivel: "warn",
-        contexto: "hubi-webhook-mp",
+      await log.warn({
+        contexto: "consulta_pagamento_mp",
         mensagem: `Falha ao consultar pagamento ${paymentId} no Mercado Pago (HTTP ${mpPaymentRes.status}, ambiente=${configMp.ambienteGlobal}).`,
         codigoErro: `MP_LOOKUP_${mpPaymentRes.status}`,
       });
@@ -170,9 +146,8 @@ serve(async (req: Request) => {
 
     if (!lojaId) {
       console.warn(`[hubi-webhook-mp] Pagamento ${paymentId} sem external_reference associado à loja.`);
-      await registrarLogWebhook(supabaseAdmin, {
-        nivel: "warn",
-        contexto: "hubi-webhook-mp",
+      await log.warn({
+        contexto: "loja_id_ausente",
         mensagem: `Pagamento ${paymentId} (${statusPagamento}) recebido sem external_reference ou loja_id associado.`,
         codigoErro: "LOJA_ID_MISSING",
       });
@@ -181,6 +156,7 @@ serve(async (req: Request) => {
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
+    lojaIdCapturado = String(lojaId);
     const externalRefStr = String(payment.external_reference || "");
 
     // 1.5. Fluxo de Recarga de Carteira Pré-Paga WhatsApp (external_reference JSON ou formato whatsapp_wallet:...)
@@ -233,11 +209,11 @@ serve(async (req: Request) => {
 
         if (erroRpc) {
           console.error("[hubi-webhook-mp] Erro ao creditar recarga WhatsApp:", erroRpc.message);
-          await registrarLogWebhook(supabaseAdmin, {
+          await log.error({
             lojaId: walletLojaId,
-            nivel: "error",
-            contexto: "hubi-webhook-mp:whatsapp_wallet",
+            contexto: "whatsapp_wallet_credito",
             mensagem: `Erro na RPC creditar_recarga_whatsapp_atomico para pagamento ${mpPaymentIdStr}: ${erroRpc.message}`,
+            erro: erroRpc,
             codigoErro: erroRpc.code || "RPC_WPP_CREDIT_ERROR",
           });
           return new Response(
@@ -330,11 +306,11 @@ serve(async (req: Request) => {
 
         if (erroRpc) {
           console.error("[hubi-webhook-mp] Erro ao creditar recarga fiscal:", erroRpc.message);
-          await registrarLogWebhook(supabaseAdmin, {
+          await log.error({
             lojaId: fiscalLojaId,
-            nivel: "error",
-            contexto: "hubi-webhook-mp:fiscal_wallet",
+            contexto: "fiscal_wallet_credito",
             mensagem: `Erro na RPC creditar_recarga_fiscal_atomico para pagamento ${mpPaymentIdStr}: ${erroRpc.message}`,
+            erro: erroRpc,
             codigoErro: erroRpc.code || "RPC_FISCAL_CREDIT_ERROR",
           });
           return new Response(
@@ -415,6 +391,13 @@ serve(async (req: Request) => {
 
       if (erroBuscaLoja || !lojaAtual) {
         console.error(`[hubi-webhook-mp] Loja ${lojaId} não localizada para pagamento ${mpPaymentIdStr}.`);
+        await log.warn({
+          lojaId: lojaIdCapturado,
+          contexto: "buscar_loja_assinatura",
+          mensagem: `Loja ${lojaId} não localizada para pagamento ${mpPaymentIdStr}.`,
+          erro: erroBuscaLoja,
+          codigoErro: erroBuscaLoja?.code || "LOJA_NOT_FOUND",
+        });
         return new Response(
           JSON.stringify({ received: true, warning: "loja_not_found" }),
           { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -496,6 +479,13 @@ serve(async (req: Request) => {
             `[hubi-webhook-mp] Erro ao confirmar pagamento ${mpPaymentIdStr} em hubi_assinaturas_pagamentos:`,
             erroUpdateFatura.message
           );
+          await log.error({
+            lojaId: lojaIdCapturado,
+            contexto: "atualizar_fatura_assinatura",
+            mensagem: `Erro ao confirmar pagamento ${mpPaymentIdStr} em hubi_assinaturas_pagamentos.`,
+            erro: erroUpdateFatura,
+            codigoErro: erroUpdateFatura.code || "FATURA_UPDATE_ERROR",
+          });
           return new Response(
             JSON.stringify({ error: "Falha ao registrar confirmação do pagamento da assinatura." }),
             { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -509,6 +499,12 @@ serve(async (req: Request) => {
           console.error(
             `[hubi-webhook-mp] Organização não encontrada para loja ${lojaId} no pagamento ${mpPaymentIdStr}.`
           );
+          await log.error({
+            lojaId: lojaIdCapturado,
+            contexto: "organizacao_ausente",
+            mensagem: `Organização não encontrada para loja ${lojaId} no pagamento ${mpPaymentIdStr}.`,
+            codigoErro: "ORG_ID_MISSING",
+          });
           return new Response(
             JSON.stringify({ error: "Organização da loja não identificada para registrar pagamento." }),
             { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -543,6 +539,13 @@ serve(async (req: Request) => {
             `[hubi-webhook-mp] Erro ao inserir pagamento ${mpPaymentIdStr} em hubi_assinaturas_pagamentos:`,
             erroInsertFatura.message
           );
+          await log.error({
+            lojaId: lojaIdCapturado,
+            contexto: "inserir_fatura_assinatura",
+            mensagem: `Erro ao inserir pagamento ${mpPaymentIdStr} em hubi_assinaturas_pagamentos.`,
+            erro: erroInsertFatura,
+            codigoErro: erroInsertFatura.code || "FATURA_INSERT_ERROR",
+          });
           return new Response(
             JSON.stringify({ error: "Falha ao gravar pagamento aprovado da assinatura." }),
             { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -574,6 +577,13 @@ serve(async (req: Request) => {
 
       if (erroLoja) {
         console.error(`[hubi-webhook-mp] Erro ao atualizar status da loja ${lojaId}:`, erroLoja.message);
+        await log.error({
+          lojaId: lojaIdCapturado,
+          contexto: "ativar_assinatura_loja",
+          mensagem: `Erro ao atualizar status_assinatura da loja ${lojaId} para pagamento ${mpPaymentIdStr}.`,
+          erro: erroLoja,
+          codigoErro: erroLoja.code || "LOJA_ASSINATURA_UPDATE_ERROR",
+        });
       } else {
         console.log(`[hubi-webhook-mp] Loja ${lojaId} ativada com sucesso até ${novaDataFim.toISOString()}`);
       }
@@ -593,12 +603,13 @@ serve(async (req: Request) => {
       JSON.stringify({ received: true, status: statusPagamento }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[hubi-webhook-mp] Exceção no webhook:", err);
-    await registrarLogWebhook(supabaseAdmin, {
-      nivel: "error",
-      contexto: "hubi-webhook-mp",
-      mensagem: `Exceção não tratada ao processar webhook Mercado Pago: ${err?.message || "Erro desconhecido"}`,
+    await log.fatal({
+      lojaId: lojaIdCapturado,
+      contexto: "excecao_webhook",
+      mensagem: "Exceção não tratada ao processar webhook Mercado Pago.",
+      erro: err,
       codigoErro: "WEBHOOK_UNHANDLED_EXCEPTION",
     });
     return new Response(

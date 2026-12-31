@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { logger } from '../../services/loggerService';
 import { Loja } from '../../types';
 import { useTheme } from '../../contexts/ThemeContext';
 import { fiscalWalletService } from '../../services/fiscal/fiscalWalletService';
@@ -157,6 +158,7 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
         setPopupBloqueado(true);
       }
     } catch (e) {
+      logger.error('ModalRecargaFiscal', 'gerar_recarga_fiscal', e, { loja_id: loja?.id });
       setErro(
         e instanceof Error
           ? e.message
@@ -183,6 +185,7 @@ export const ModalRecargaFiscal: React.FC<ModalRecargaFiscalProps> = ({
         setErro('Pagamento ainda aguardando confirmação do Mercado Pago.');
       }
     } catch (e) {
+      logger.error('ModalRecargaFiscal', 'gerar_recarga_fiscal', e, { loja_id: loja?.id });
       setErro(
         e instanceof Error
           ? e.message

@@ -1,6 +1,7 @@
 import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
+import { logger } from '../services/loggerService';
 import { Loja } from '../types';
 import { obterDataOperacao } from '../utils/dataOperacao';
 import { useSystemBillingConfig } from './useSystemBillingConfig';
@@ -475,7 +476,7 @@ export function useAssinaturaStatus(): UseAssinaturaStatusReturn {
           };
 
           console.group('[HUBI MP CHECKOUT DEBUG - ERRO]');
-          console.error('Erro retornado pela Edge Function:', registroErro);
+          logger.error('useAssinaturaStatus', 'checkout_edge_function_erro', new Error(detalheErro?.error || error.message || 'Erro ao gerar fatura MP'), { loja_id: idLoja, codigo_erro: detalheErro?.status_mp ? `HTTP_${detalheErro.status_mp}` : null });
           console.groupEnd();
 
           try {
@@ -532,7 +533,7 @@ export function useAssinaturaStatus(): UseAssinaturaStatusReturn {
           throw new Error('Link de pagamento não retornado pelo gateway.');
         }
       } catch (err: any) {
-        console.error('[useAssinaturaStatus] Erro ao iniciar checkout:', err);
+        logger.error('useAssinaturaStatus', 'iniciar_checkout_assinatura', err, { loja_id: idLoja });
         setErroCheckout(err.message || 'Não foi possível iniciar o checkout. Tente novamente.');
       } finally {
         setCarregandoCheckout(false);

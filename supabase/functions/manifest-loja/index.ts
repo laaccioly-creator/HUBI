@@ -4,6 +4,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -53,6 +54,11 @@ serve(async (req: Request) => {
     return new Response("ok", { status: 200, headers: corsHeaders });
   }
 
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "manifest-loja", "/functions/v1/manifest-loja");
+
   try {
     const url = new URL(req.url);
     const slug = (url.searchParams.get("slug") || "").trim();
@@ -66,10 +72,6 @@ serve(async (req: Request) => {
         }
       );
     }
-
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-    const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
     const [{ data: loja, error: erroLoja }, { data: configPlat }] = await Promise.all([
       supabaseAdmin
@@ -153,6 +155,12 @@ serve(async (req: Request) => {
     });
   } catch (err) {
     console.error("[manifest-loja] Erro ao gerar manifesto:", err);
+    await log.fatal({
+      contexto: "excecao_manifest_loja",
+      codigoErro: "MANIFEST_FATAL",
+      mensagem: "Exceção não tratada ao gerar manifesto PWA da loja.",
+      erro: err,
+    });
     return new Response(
       JSON.stringify({ erro: "Não foi possível gerar o manifesto da loja." }),
       {

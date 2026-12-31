@@ -8,6 +8,7 @@ import {
   ehUrlSupabaseStorageProjeto,
   espelharImagemExternaNoStorage,
 } from "../_shared/imagemStorageHelper.ts";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -22,6 +23,9 @@ serve(async (req: Request) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "espelhar-imagem-storage", "/functions/v1/espelhar-imagem-storage");
+  let lojaIdCapturado: string | null = null;
 
   try {
     const authHeader = req.headers.get("Authorization")?.trim() || "";
@@ -42,6 +46,7 @@ serve(async (req: Request) => {
           ? corpo.thumbnailUrl.trim()
           : "";
     const lojaId = typeof corpo?.loja_id === "string" ? corpo.loja_id.trim() : "";
+    if (lojaId) lojaIdCapturado = lojaId;
 
     if (!url || !lojaId) {
       return new Response(
@@ -49,8 +54,6 @@ serve(async (req: Request) => {
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
-
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
     let autorizadoParaLoja = false;
 
@@ -118,6 +121,12 @@ serve(async (req: Request) => {
     });
 
     if (!resultado.sucesso) {
+      await log.warn({
+        lojaId,
+        contexto: "espelhar_imagem_falha",
+        codigoErro: "IMAGE_MIRROR_WARN",
+        mensagem: resultado.erro || "Não foi possível espelhar imagem externa.",
+      });
       return new Response(
         JSON.stringify({
           sucesso: false,
@@ -139,6 +148,13 @@ serve(async (req: Request) => {
     );
   } catch (err) {
     console.warn("[espelhar-imagem-storage] Erro interno ao processar requisição:", err instanceof Error ? err.message : "Erro desconhecido");
+    await log.fatal({
+      lojaId: lojaIdCapturado,
+      contexto: "excecao_espelhar_imagem",
+      codigoErro: "IMAGE_MIRROR_FATAL",
+      mensagem: "Exceção não tratada ao espelhar imagem externa no Storage.",
+      erro: err,
+    });
     return new Response(
       JSON.stringify({
         sucesso: false,

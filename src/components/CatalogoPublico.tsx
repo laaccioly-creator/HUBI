@@ -1744,7 +1744,7 @@ export const CatalogoPublico: React.FC = () => {
         }
         const { data: lojas, error: erroLoja } = await query.limit(1);
         if (erroLoja) {
-          console.error('[CatalogoPublico] Erro ao buscar loja:', erroLoja);
+          logger.error('CatalogoPublico', 'buscar_loja', erroLoja);
         }
 
         if (lojas && lojas.length > 0) {
@@ -1754,6 +1754,7 @@ export const CatalogoPublico: React.FC = () => {
           l.retirada_loja_ativa = Boolean(l.retirada_loja_ativa);
           l.aceita_pagamento_na_entrega = l.aceita_pagamento_na_entrega === true;
           setLoja(l as unknown as Loja);
+          logger.definirContexto({ lojaId: l.id });
 
           try {
             const { data: resEstoque } = await supabase.rpc('obter_estoque_reservado_pre_venda', {
@@ -1908,7 +1909,7 @@ export const CatalogoPublico: React.FC = () => {
           }
         }
       } catch (err) {
-        console.error('Erro ao carregar catálogo:', err);
+        logger.error('CatalogoPublico', 'carregar_catalogo', err);
       } finally {
         setCarregando(false);
       }
@@ -2079,7 +2080,7 @@ export const CatalogoPublico: React.FC = () => {
       setModalPagamentoPedidoPesadoAberto(true);
       setPedidoIdPendentePagar(null);
     } catch (err) {
-      console.error('[CatalogoPublico] Erro ao carregar pedido para pagamento:', err);
+      logger.error('CatalogoPublico', 'carregar_pedido_para_pagamento', err, { loja_id: loja?.id });
     }
   }, [loja?.id, loja?.slug_catalogo, slug, clienteSelecionado?.id, nomeCliente, whatsappCliente, handleSelecionarCliente, limparParametroPagarPedido]);
 
@@ -2143,7 +2144,7 @@ export const CatalogoPublico: React.FC = () => {
               : `Pagamento do Pedido #${pedidoNumero} recebido! Atualizando status no sistema.`
           });
         } catch (err: any) {
-          console.error('Erro ao confirmar retorno do Mercado Pago:', err);
+          logger.error('CatalogoPublico', 'confirmar_retorno_mercado_pago', err, { loja_id: loja.id });
           setModalRetornoMP({
             aberto: true,
             pedidoNumero,
@@ -3351,7 +3352,7 @@ export const CatalogoPublico: React.FC = () => {
         fiado_quitado: (ehFiado || ehCaderneta) ? false : false,
         tabela_preco_aplicada: avaliacaoCarrinho.tabelaAtiva,
         subtotal,
-        subtotal_produtos: subtotal,
+        subtotal_produtos: Number(subtotalProdutosFisicosCatalogo.toFixed(2)),
         valor_frete: valorFreteEfetivo,
         valor_taxa_domicilio: valorTaxaDomicilioCatalogo,
         levar_produto_no_atendimento: isEntregaIntegradaNaVisita,
@@ -3370,10 +3371,14 @@ export const CatalogoPublico: React.FC = () => {
           : (pedidoEntrega?.transportadora_nome || (formaEntregaEscolhida?.nome || null)),
         servico_correios: ehSomenteServicoCheckout
           ? null
-          : (pedidoEntrega?.servico_correios || (
-              pedidoEntrega?.transportadora_nome?.toUpperCase().includes('SEDEX') ? 'SEDEX' :
-              pedidoEntrega?.transportadora_nome?.toUpperCase().includes('PAC') ? 'PAC' : null
-            )),
+          : (pedidoEntrega?.servico_correios || (() => {
+              const tNome = String(pedidoEntrega?.transportadora_nome || '').toUpperCase();
+              const ehPrivada = /\b(JADLOG|AZUL|LOGGI|LATAM|BUSLOG|JET|TOTAL\s*EXPRESS)\b/.test(tNome);
+              if (ehPrivada || tNome.includes('PACKAGE') || tNome.includes('.COM')) return null;
+              if (/\bSEDEX\b/.test(tNome)) return 'SEDEX';
+              if (/\bPAC\b/.test(tNome)) return 'PAC';
+              return null;
+            })()),
         tipo_operacao: ehSomenteServicoCheckout
           ? (temServicoDomicilioCatalogo ? 'entrega' : 'retirada') as any
           : (pedidoEntrega?.tipo_atendimento || (formaEntregaEscolhida?.tipo === 'entrega' ? 'entrega' : 'retirada')) as any,
@@ -3466,7 +3471,7 @@ export const CatalogoPublico: React.FC = () => {
             id: rpcRes.pedido_id,
             numero_pedido: rpcRes.numero_pedido,
             subtotal: Number(rpcRes.subtotal ?? payloadPedido.subtotal),
-            subtotal_produtos: Number(rpcRes.subtotal ?? payloadPedido.subtotal_produtos),
+            subtotal_produtos: Number(payloadPedido.subtotal_produtos),
             valor_desconto: Number(rpcRes.valor_desconto ?? payloadPedido.valor_desconto),
             valor_desconto_cupom: Number(rpcRes.valor_desconto ?? payloadPedido.valor_desconto_cupom),
             valor_frete: Number(rpcRes.valor_frete ?? payloadPedido.valor_frete),
@@ -3535,10 +3540,14 @@ export const CatalogoPublico: React.FC = () => {
         status_envio: 'pendente',
         valor_frete: ehRetiradaCatalogo ? 0 : (pedidoCriado.valor_frete ?? valorFreteEfetivo),
         forma_entrega_id: formaEntregaIdSanitizada,
-        servico_correios: pedidoEntrega.servico_correios || (
-          pedidoEntrega.transportadora_nome?.toUpperCase().includes('SEDEX') ? 'SEDEX' :
-          pedidoEntrega.transportadora_nome?.toUpperCase().includes('PAC') ? 'PAC' : null
-        ),
+        servico_correios: pedidoEntrega.servico_correios || (() => {
+          const tNome = String(pedidoEntrega.transportadora_nome || '').toUpperCase();
+          const ehPrivada = /\b(JADLOG|AZUL|LOGGI|LATAM|BUSLOG|JET|TOTAL\s*EXPRESS)\b/.test(tNome);
+          if (ehPrivada || tNome.includes('PACKAGE') || tNome.includes('.COM')) return null;
+          if (/\bSEDEX\b/.test(tNome)) return 'SEDEX';
+          if (/\bPAC\b/.test(tNome)) return 'PAC';
+          return null;
+        })(),
         is_frete_gratis: ehRetiradaCatalogo || ((pedidoCriado.valor_frete ?? valorFreteEfetivo) === 0 && (freteGratisCupom || elegivelFreteGratisLoja))
       } : {
         pedido_id: pedidoCriado.id,
@@ -3601,7 +3610,7 @@ export const CatalogoPublico: React.FC = () => {
           }
         }
       } catch (errAgendamentoDb) {
-        console.error('Exceção ao persistir agendamentos do catálogo:', errAgendamentoDb);
+        logger.error('CatalogoPublico', 'persistir_agendamentos_catalogo', errAgendamentoDb, { loja_id: loja.id });
       }
 
       // Registro não-bloqueante de auditoria em segundo plano (resiliente a RLS anon 401)
@@ -3960,7 +3969,6 @@ Fico no aguardo da confirmação! ✨`;
           }
         );
       }
-      console.error('Erro ao enviar pedido:', err);
       const msgErro = err?.message || '';
       let mensagemAmigavel = 'Não foi possível concluir seu pedido no momento. Por favor, tente novamente.';
       if (msgErro.includes('uuid') || msgErro.includes('22P02')) {

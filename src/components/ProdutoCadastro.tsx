@@ -2124,7 +2124,7 @@ export const ProdutoCadastro: React.FC = () => {
         });
       }
     } catch (err) {
-      console.error('Erro ao carregar dados auxiliares:', err);
+      logger.error('ProdutoCadastro', 'carregar_dados_auxiliares', err, { loja_id: loja?.id });
     }
   };
 
@@ -2456,7 +2456,7 @@ export const ProdutoCadastro: React.FC = () => {
           restaurarRascunhoComboSeExistir();
         }
       } catch (err) {
-        console.error('Erro ao carregar produto para alteração:', err);
+        logger.error('ProdutoCadastro', 'carregar_produto_alteracao', err, { loja_id: loja?.id });
         mostrarErro('Não foi possível carregar os dados deste produto para edição.');
       } finally {
         setCarregandoProduto(false);
@@ -2751,7 +2751,7 @@ export const ProdutoCadastro: React.FC = () => {
           nomeInputRef.current?.select();
         }, 80);
       } catch (err) {
-        console.error('Erro ao carregar item para clonagem:', err);
+        logger.error('ProdutoCadastro', 'carregar_item_clonagem', err, { loja_id: loja?.id });
         mostrarErro('Não foi possível carregar os dados do item selecionado para clonagem.');
       } finally {
         setCarregandoProduto(false);
@@ -2976,7 +2976,7 @@ export const ProdutoCadastro: React.FC = () => {
         }
       }
     } catch (err: any) {
-      console.error('Erro ao processar imagens:', err);
+      logger.error('ProdutoCadastro', 'processar_imagens', err, { loja_id: loja?.id });
       mostrarErro(err?.message || 'Falha ao processar e comprimir a imagem da câmera.');
     } finally {
       setFazendoUploadFoto(false);
@@ -3023,7 +3023,7 @@ export const ProdutoCadastro: React.FC = () => {
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Falha ao enviar a foto capturada.';
-      console.error('Erro ao capturar foto in-app:', err);
+      logger.error('ProdutoCadastro', 'capturar_foto_in_app', err, { loja_id: loja?.id });
       mostrarErro(msg);
     } finally {
       revogarPreviewUrl(resultado.previewUrl);
@@ -3299,7 +3299,7 @@ export const ProdutoCadastro: React.FC = () => {
       }
     } catch (err: unknown) {
       const msg = (err instanceof Error ? err.message : String(err || '')).trim() || 'Tente novamente';
-      console.error('Erro na rotina de IA por foto:', err);
+      logger.error('ProdutoCadastro', 'rotina_ia_por_foto', err, { loja_id: loja?.id });
       mostrarErro(`Não foi possível processar a foto com a IA: ${msg}`, 'Preenchimento com IA');
     } finally {
       setAnalisandoIA(false);
@@ -3469,7 +3469,7 @@ export const ProdutoCadastro: React.FC = () => {
         );
       }
     } catch (err: any) {
-      console.error('Erro na rotina de IA:', err);
+      logger.error('ProdutoCadastro', 'rotina_ia', err, { loja_id: loja?.id });
       mostrarErro(`Não foi possível processar com a IA: ${err.message || 'Tente novamente'}`);
     } finally {
       setAnalisandoIA(false);
@@ -3513,7 +3513,7 @@ export const ProdutoCadastro: React.FC = () => {
       }
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'Não foi possível gerar a descrição com IA.';
-      console.error('Erro ao aprimorar descrição com IA:', err);
+      logger.error('ProdutoCadastro', 'aprimorar_descricao_ia', err, { loja_id: loja?.id });
       mostrarErro(msg);
     } finally {
       setMelhorandoDescricaoIA(false);
@@ -6755,7 +6755,7 @@ export const ProdutoCadastro: React.FC = () => {
 
                       mostrarSucesso('Medidas e peso de envio preenchidos com sucesso pela IA!');
                     } catch (err: any) {
-                      console.error('Erro ao estimar medidas:', err);
+                      logger.error('ProdutoCadastro', 'estimar_medidas', err, { loja_id: loja?.id });
                       setPesoKg(prev => prev || '0.35');
                       setAlturaCm(prev => prev || '4');
                       setLarguraCm(prev => prev || '12');

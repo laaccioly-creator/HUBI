@@ -4,6 +4,7 @@
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -23,6 +24,12 @@ serve(async (req: Request) => {
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "uber-webhook", "/functions/v1/uber-webhook");
+  let lojaIdCapturado: string | null = null;
 
   try {
     const body = await req.json().catch(() => ({}));
@@ -53,10 +60,6 @@ serve(async (req: Request) => {
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
-
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-    const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
     // 1. Localizar registro em pedido_entregas pelo codigo_rastreio (delivery_id)
     let { data: entrega } = await supabaseAdmin
@@ -101,6 +104,7 @@ serve(async (req: Request) => {
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
+    lojaIdCapturado = pedido?.loja_id || null;
 
     const agoraIso = new Date().toISOString();
 
@@ -153,6 +157,13 @@ serve(async (req: Request) => {
 
       if (errEntrega) {
         console.error("ERRO AO ATUALIZAR ENTREGA:", errEntrega);
+        await log.error({
+          lojaId: lojaIdCapturado,
+          contexto: "atualizar_entrega_entregue",
+          codigoErro: errEntrega.code || "UBER_ENTREGA_ERROR",
+          mensagem: `Falha ao marcar pedido_entregas entregue (pedido ${pedidoId}).`,
+          erro: errEntrega,
+        });
       }
 
       // Atualiza pedidos para status 'entregue' (preservando pedidos concluídos ou cancelados)
@@ -171,6 +182,13 @@ serve(async (req: Request) => {
 
         if (errPedido) {
           console.error("ERRO AO ATUALIZAR PEDIDO:", errPedido);
+          await log.error({
+            lojaId: lojaIdCapturado,
+            contexto: "atualizar_pedido_entregue",
+            codigoErro: errPedido.code || "UBER_PEDIDO_ERROR",
+            mensagem: `Falha ao marcar pedido ${pedidoId} entregue via Uber.`,
+            erro: errPedido,
+          });
         }
       }
 
@@ -185,7 +203,7 @@ serve(async (req: Request) => {
             .limit(1);
 
           if (!histJaExiste || histJaExiste.length === 0) {
-            await supabaseAdmin.from("historico_pedidos").insert({
+            const { error: errHist } = await supabaseAdmin.from("historico_pedidos").insert({
               loja_id: pedido.loja_id,
               pedido_id: pedidoId,
               tipo_evento: "status_alterado",
@@ -194,36 +212,66 @@ serve(async (req: Request) => {
               descricao: `Entrega concluída pelo motorista Uber Direct (Notificação automática do Webhook)${courierName ? ` [Entregador: ${courierName}]` : ''}`,
               criado_em: agoraIso,
             });
+            if (errHist) {
+              await log.error({
+                lojaId: lojaIdCapturado,
+                contexto: "inserir_historico_entregue",
+                codigoErro: errHist.code || "UBER_HIST_ERROR",
+                erro: errHist,
+              });
+            }
           }
         } catch (eHist) {
           console.warn("[UberWebhook] Aviso ao registrar histórico:", eHist);
+          await log.error({
+            lojaId: lojaIdCapturado,
+            contexto: "inserir_historico_entregue",
+            codigoErro: "UBER_HIST_EXC",
+            erro: eHist,
+          });
         }
       }
     } else if (ehEntregaCancelada) {
       console.warn(`[UberWebhook] Corrida cancelada na Uber para pedido #${pedido?.numero_pedido || pedidoId}.`);
 
-      await supabaseAdmin
+      const { error: errEntregaCancel } = await supabaseAdmin
         .from("pedido_entregas")
         .update({
           status_envio: "cancelado",
           atualizado_em: agoraIso,
         })
         .eq("pedido_id", pedidoId);
+      if (errEntregaCancel) {
+        await log.error({
+          lojaId: lojaIdCapturado,
+          contexto: "atualizar_entrega_cancelada",
+          codigoErro: errEntregaCancel.code || "UBER_ENTREGA_CANCEL_ERROR",
+          erro: errEntregaCancel,
+        });
+      }
 
       const obsAtual = pedido?.observacoes ? `${pedido.observacoes}\n` : "";
       const novaObs = `${obsAtual}[Uber Direct] Corrida cancelada na Uber em ${new Date().toLocaleString("pt-BR")}.`;
 
-      await supabaseAdmin
+      const { error: errPedCancel } = await supabaseAdmin
         .from("pedidos")
         .update({
           observacoes: novaObs,
           atualizado_em: agoraIso,
         })
         .eq("id", pedidoId);
+      if (errPedCancel) {
+        await log.error({
+          lojaId: lojaIdCapturado,
+          contexto: "atualizar_pedido_cancelado",
+          codigoErro: errPedCancel.code || "UBER_PEDIDO_CANCEL_ERROR",
+          erro: errPedCancel,
+        });
+      }
 
       if (pedido?.loja_id) {
         try {
-          await supabaseAdmin.from("historico_pedidos").insert({
+          const { error: errHistCancel } = await supabaseAdmin.from("historico_pedidos").insert({
             loja_id: pedido.loja_id,
             pedido_id: pedidoId,
             tipo_evento: "status_alterado",
@@ -232,8 +280,22 @@ serve(async (req: Request) => {
             descricao: `Corrida Uber Direct cancelada pelo provedor externo.`,
             criado_em: agoraIso,
           });
+          if (errHistCancel) {
+            await log.error({
+              lojaId: lojaIdCapturado,
+              contexto: "inserir_historico_cancelado",
+              codigoErro: errHistCancel.code || "UBER_HIST_CANCEL_ERROR",
+              erro: errHistCancel,
+            });
+          }
         } catch (eHist) {
           console.warn("[UberWebhook] Aviso ao registrar histórico de cancelamento:", eHist);
+          await log.error({
+            lojaId: lojaIdCapturado,
+            contexto: "inserir_historico_cancelado",
+            codigoErro: "UBER_HIST_CANCEL_EXC",
+            erro: eHist,
+          });
         }
       }
     } else if (ehEmTransito) {
@@ -246,10 +308,18 @@ serve(async (req: Request) => {
       if (courierName) updateEntrega.entregador_nome = courierName;
       if (courierPhone) updateEntrega.contato_entregador = courierPhone;
 
-      await supabaseAdmin
+      const { error: errEntregaTr } = await supabaseAdmin
         .from("pedido_entregas")
         .update(updateEntrega)
         .eq("pedido_id", pedidoId);
+      if (errEntregaTr) {
+        await log.error({
+          lojaId: lojaIdCapturado,
+          contexto: "atualizar_entrega_transito",
+          codigoErro: errEntregaTr.code || "UBER_ENTREGA_TR_ERROR",
+          erro: errEntregaTr,
+        });
+      }
 
       const updatePedido: Record<string, any> = {
         status: "enviado",
@@ -257,10 +327,18 @@ serve(async (req: Request) => {
       };
       if (courierName) updatePedido.entregador_nome = courierName;
 
-      await supabaseAdmin
+      const { error: errPedTr } = await supabaseAdmin
         .from("pedidos")
         .update(updatePedido)
         .eq("id", pedidoId);
+      if (errPedTr) {
+        await log.error({
+          lojaId: lojaIdCapturado,
+          contexto: "atualizar_pedido_transito",
+          codigoErro: errPedTr.code || "UBER_PEDIDO_TR_ERROR",
+          erro: errPedTr,
+        });
+      }
     } else {
       console.log(`[UberWebhook] Evento recebido com status transitório: ${rawStatus} para pedido #${pedido?.numero_pedido || pedidoId}`);
     }
@@ -269,10 +347,18 @@ serve(async (req: Request) => {
       JSON.stringify({ success: true, received: true }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const msgErr = err instanceof Error ? err.message : String(err);
     console.error("[UberWebhook] Erro ao processar webhook:", err);
+    await log.fatal({
+      lojaId: lojaIdCapturado,
+      contexto: "excecao_webhook",
+      codigoErro: "UBER_WEBHOOK_FATAL",
+      mensagem: "Exceção não tratada ao processar webhook Uber Direct.",
+      erro: err,
+    });
     return new Response(
-      JSON.stringify({ received: true, error: err.message }),
+      JSON.stringify({ received: true, error: msgErr }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   }

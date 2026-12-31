@@ -9,6 +9,7 @@ import {
   obterConfigMpPlataforma,
 } from "../_shared/mpPlataformaConfig.ts";
 import { resolverCredenciaisPlataforma } from "../_shared/credenciaisPlataforma.ts";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -21,11 +22,14 @@ serve(async (req: Request) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "hubi-criar-assinatura-mp", "/functions/v1/hubi-criar-assinatura-mp");
+  let lojaIdCapturado: string | null = null;
+
   try {
     const body = await req.json().catch(() => ({}));
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-    const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
     // 0. Modo de validação de credencial MP do Super Admin
     if (body?.action === "testar_credencial") {
@@ -91,6 +95,7 @@ serve(async (req: Request) => {
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
+    lojaIdCapturado = String(loja_id);
 
     // 1. Consulta dados cadastrais da loja
     const { data: loja, error: erroLoja } = await supabaseAdmin
@@ -215,6 +220,12 @@ serve(async (req: Request) => {
 
     if (!mpAccessToken) {
       console.error("[hubi-criar-assinatura-mp] Access Token do Mercado Pago da plataforma não configurado.");
+      await log.error({
+        lojaId: loja.id,
+        contexto: "token_mp_ausente",
+        codigoErro: "MP_TOKEN_AUSENTE",
+        mensagem: "Access Token do Mercado Pago da plataforma não configurado.",
+      });
       return new Response(
         JSON.stringify({ error: "Gateway de pagamento da plataforma em manutenção ou credenciais não configuradas." }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -305,6 +316,12 @@ serve(async (req: Request) => {
 
     if (!mpResponse.ok || !prefData?.id) {
       console.error("[hubi-criar-assinatura-mp] Erro do Mercado Pago:", mpResponse.status, prefData);
+      await log.error({
+        lojaId: loja.id,
+        contexto: "criar_preferencia_mp",
+        codigoErro: `MP_HTTP_${mpResponse.status}`,
+        mensagem: `Erro ao criar preferência de assinatura no Mercado Pago: ${prefData?.message || "sem detalhes"}`,
+      });
       return new Response(
         JSON.stringify({
           error: prefData?.message || "Falha na comunicação com o Mercado Pago ao gerar fatura.",
@@ -338,6 +355,12 @@ serve(async (req: Request) => {
 
       if (erroAudit) {
         console.warn("[hubi-criar-assinatura-mp] Falha ao registrar log de auditoria pendente:", erroAudit.message);
+        await log.warn({
+          lojaId: loja.id,
+          contexto: "registrar_fatura_pendente",
+          codigoErro: erroAudit.code || "ASSINATURA_AUDIT_WARN",
+          erro: erroAudit,
+        });
       }
     }
 
@@ -361,8 +384,15 @@ serve(async (req: Request) => {
       }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
     console.error("[hubi-criar-assinatura-mp] Exceção:", err);
+    await log.fatal({
+      lojaId: lojaIdCapturado,
+      contexto: "excecao_criar_assinatura",
+      codigoErro: "MP_ASSINATURA_FATAL",
+      mensagem: "Exceção não tratada ao criar assinatura Mercado Pago.",
+      erro: err,
+    });
     return new Response(
       JSON.stringify({ error: "Ocorreu um erro interno ao processar a assinatura. Tente novamente." }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }

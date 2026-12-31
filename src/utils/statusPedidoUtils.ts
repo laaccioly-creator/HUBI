@@ -1030,3 +1030,74 @@ export function obterRotuloStatusPedidoExibicao(
   }
   return ROTULOS_STATUS_PEDIDO[status] || status.replace(/_/g, ' ');
 }
+
+/**
+ * Indica se a entrega vinculada ao pedido é local/imediata e pode ter
+ * `pedido_entregas.status_envio` promovido automaticamente de `despachado`
+ * para `entregue` ao concluir o pedido.
+ *
+ * Permitido apenas para:
+ * - `frota_propria` / `frete_proprio` / `proprio` / `motoboy` / `taxa_fixa`
+ * - Apps locais de entrega imediata (`uber`, `uber_flash`, `app_entrega`, `lalamove`, `99entrega`)
+ *
+ * Bloqueado para:
+ * - Melhor Envio, transportadoras e Correios (integrados via API ou manuais).
+ */
+export function ehEntregaLocalBaixaAutomatica(
+  pe?: Partial<PedidoEntrega> | null,
+  pedido?: Partial<Pedido> | null
+): boolean {
+  if (!pe) return false;
+  if (pe.tipo_atendimento === 'retirada') return false;
+
+  const provedor = String(pe.provedor || '').trim().toLowerCase();
+  const tipoOp = String(
+    pe.tipo_operacao || (pedido as { tipo_operacao?: string | null } | null)?.tipo_operacao || ''
+  ).trim().toLowerCase();
+  const tipoEntrega = String(
+    (pe as { tipo_entrega?: string | null }).tipo_entrega || ''
+  ).trim().toLowerCase();
+  const servicoCod = String(pe.servico_codigo || '').trim().toLowerCase();
+  const servicoCorreios = String(pe.servico_correios || pedido?.servico_correios || '').trim();
+  const transpNome = String(
+    pe.transportadora_nome || pe.nome_transportadora || pedido?.nome_transportadora || ''
+  ).trim().toLowerCase();
+  const rastreio = String(pe.codigo_rastreio || pedido?.codigo_rastreio || '').trim();
+
+  // Bloqueio explícito: Melhor Envio, Correios ou Transportadora (API ou manual)
+  if (
+    provedor === 'melhor_envio' ||
+    tipoOp === 'correios' ||
+    tipoOp === 'transportadora' ||
+    tipoEntrega === 'transportadora' ||
+    Boolean(servicoCorreios) ||
+    /^[A-Za-z]{2}\d{9}[A-Za-z]{2}$/.test(rastreio) ||
+    /\b(correios|sedex|pac|mini\s*envios?|melhor\s*envio|jadlog|azul|loggi|latam|buslog|jet|total\s*express|braspress|tnt)\b/i.test(
+      `${transpNome} ${servicoCod}`
+    ) ||
+    transpNome.includes('.package') ||
+    transpNome.includes('.com')
+  ) {
+    return false;
+  }
+
+  // Permitido apenas para entregas locais (frota própria / frete próprio / apps imediatos)
+  return (
+    provedor === 'uber' ||
+    provedor === 'frete_proprio' ||
+    tipoOp === 'frota_propria' ||
+    tipoOp === 'frete_proprio' ||
+    tipoOp === 'proprio' ||
+    tipoOp === 'motoboy' ||
+    tipoOp === 'taxa_fixa' ||
+    tipoOp === 'app_entrega' ||
+    tipoOp === 'uber_flash' ||
+    tipoEntrega === 'proprio' ||
+    servicoCod === 'uber_flash' ||
+    servicoCod === 'frete_proprio' ||
+    servicoCod === 'frota_propria' ||
+    /\b(uber|uber\s*flash|lalamove|99\s*entrega|motoboy|frota\s*pr[oó]pria|frete\s*pr[oó]prio|entrega\s*pr[oó]pria)\b/i.test(
+      `${transpNome} ${servicoCod}`
+    )
+  );
+}

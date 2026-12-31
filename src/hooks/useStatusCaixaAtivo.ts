@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback, useRef } from 'react';
 import { supabase } from '../lib/supabase';
 import { useAuth } from '../contexts/AuthContext';
 import { caixaService, EVENTO_CAIXA_STATUS_ALTERADO } from '../services/caixaService';
+import { logger } from '../services/loggerService';
 import { SessaoCaixa } from '../types';
 
 export interface StatusCaixaAtivoResult {
@@ -39,7 +40,7 @@ export function useStatusCaixaAtivo(): StatusCaixaAtivoResult {
       setSessaoAtiva(sessao && sessao.status === 'ABERTO' ? sessao : null);
       setAgoraMs(Date.now());
     } catch (err) {
-      console.error('Erro ao verificar status do caixa ativo:', err);
+      logger.warn('useStatusCaixaAtivo', 'verificar_status_caixa_ativo', err instanceof Error ? err.message : String(err), { loja_id: lojaId });
     } finally {
       setCarregando(false);
       carregandoInicialRef.current = false;

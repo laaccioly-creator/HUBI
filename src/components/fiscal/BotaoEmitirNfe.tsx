@@ -8,6 +8,7 @@ import {
   X,
 } from 'lucide-react';
 import { supabase } from '../../lib/supabase';
+import { logger } from '../../services/loggerService';
 import { Loja, Pedido } from '../../types';
 import { DocumentoFiscal } from '../../services/fiscal/fiscalTypes';
 import { danfeImpressaoService } from '../../services/fiscal/danfeImpressaoService';
@@ -248,6 +249,7 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
       setErroModalDest(null);
       setModalDestAberto(false);
     } catch (err) {
+      logger.error('BotaoEmitirNfe', 'emitir_nfe_excecao', err, { loja_id: loja?.id });
       const msg = formatarErroFiscalAmigavel({
         mensagem: err instanceof Error ? err.message : MENSAGEM_ERRO_FISCAL_GENERICA,
         tipoDocumento: 'NFE',
@@ -279,6 +281,7 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
         setEmitindo(false);
       }
     } catch (err) {
+      logger.error('BotaoEmitirNfe', 'verificar_status_ou_documento', err, { loja_id: loja?.id });
       reportarErro(
         formatarErroFiscalAmigavel({
           mensagem:
@@ -395,6 +398,7 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
         endereco_estado: formDest.endereco_estado.trim().toUpperCase(),
       });
     } catch (err) {
+      logger.error('BotaoEmitirNfe', 'salvar_destinatario_e_emitir', err, { loja_id: loja?.id });
       setErroModalDest(
         formatarErroFiscalAmigavel({
           mensagem:
@@ -450,6 +454,7 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
         loja,
       });
     } catch (err) {
+      logger.error('BotaoEmitirNfe', 'verificar_status_ou_documento', err, { loja_id: loja?.id });
       reportarErro(
         formatarErroFiscalAmigavel({
           mensagem:
@@ -472,6 +477,7 @@ export const BotaoEmitirNfe: React.FC<BotaoEmitirNfeProps> = ({
     try {
       await danfeImpressaoService.baixarXmlFiscal(documento);
     } catch (err) {
+      logger.error('BotaoEmitirNfe', 'verificar_status_ou_documento', err, { loja_id: loja?.id });
       reportarErro(
         formatarErroFiscalAmigavel({
           mensagem:

@@ -107,8 +107,9 @@ const ETAPAS_INICIAIS: EtapaProntidao[] = [
  * com foco no destravamento da Rubi IA e na jornada de onboarding guiado.
  */
 export const useLojaProntidao = (lojaOverride?: Loja | null): UseLojaProntidaoReturn => {
-  const { loja: lojaAuth, carregando: carregandoAuth } = useAuth();
+  const { loja: lojaAuth, session: sessaoAuth, carregando: carregandoAuth } = useAuth();
   const aguardandoAuth = lojaOverride === undefined && carregandoAuth;
+  const sessaoAccessToken = sessaoAuth?.access_token ?? null;
   const loja = lojaOverride !== undefined ? lojaOverride : lojaAuth;
   const lojaRef = useRef<Loja | null>(loja);
   lojaRef.current = loja;
@@ -127,6 +128,22 @@ export const useLojaProntidao = (lojaOverride?: Loja | null): UseLojaProntidaoRe
   const consultarDadosSupabase = useCallback(
     async (lojaId: string, currentRequestId: number): Promise<void> => {
       try {
+        let sessaoHidratada = Boolean(sessaoAccessToken);
+        if (!sessaoHidratada) {
+          try {
+            const { data: sessionData } = await supabase.auth.getSession();
+            sessaoHidratada = Boolean(sessionData?.session?.access_token);
+          } catch {
+            sessaoHidratada = false;
+          }
+        }
+
+        const promessaOnboarding = sessaoHidratada
+          ? avaliarProgressoCompletoOnboarding(lojaId, {
+              lojaFallback: lojaRef.current,
+            }).catch(() => null)
+          : Promise.resolve(null);
+
         const [resCat, resProd, resPag, resShip, resOnboarding] = await Promise.all([
           supabase
             .from('categorias')
@@ -148,9 +165,7 @@ export const useLojaProntidao = (lojaOverride?: Loja | null): UseLojaProntidaoRe
             )
             .eq('loja_id', lojaId)
             .maybeSingle(),
-          avaliarProgressoCompletoOnboarding(lojaId, {
-            lojaFallback: lojaRef.current,
-          }).catch(() => null),
+          promessaOnboarding,
         ]);
 
         // Descarta resultados obsoletos caso a loja tenha sido alternada ou nova requisição iniciada
@@ -209,7 +224,7 @@ export const useLojaProntidao = (lojaOverride?: Loja | null): UseLojaProntidaoRe
         }
       }
     },
-    [loja?.retirada_loja_ativa]
+    [loja?.retirada_loja_ativa, sessaoAccessToken]
   );
 
   const recarregar = useCallback(async (): Promise<void> => {

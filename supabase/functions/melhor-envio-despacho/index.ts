@@ -5,6 +5,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { resolverCredenciaisPlataforma } from "../_shared/credenciaisPlataforma.ts";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -105,10 +106,16 @@ serve(async (req: Request) => {
     return new Response(null, { status: 204, headers: corsHeaders });
   }
 
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "melhor-envio-despacho", "/functions/v1/melhor-envio-despacho");
+  let lojaId: string | undefined;
+
   try {
     const body = await req.json().catch(() => ({}));
     const pedidoId = body.pedidoId || body.pedido_id;
-    let lojaId = body.loja_id || body.lojaId;
+    lojaId = body.loja_id || body.lojaId;
     const usuarioId = body.usuarioId || body.usuario_id || null;
     const customPayload = body.payload;
 
@@ -121,10 +128,6 @@ serve(async (req: Request) => {
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
-
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-    const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
     let pedido: any = null;
     let loja: any = null;
@@ -525,6 +528,12 @@ serve(async (req: Request) => {
           console.log("[MelhorEnvio-Edge] Sucesso: Etiqueta e DACE mescladas em folha única!");
         } catch (eMerge) {
           console.warn("[MelhorEnvio-Edge] Aviso ao mesclar com pdf-lib, utilizando buffer da etiqueta:", eMerge);
+          await log.warn({
+            lojaId: lojaId || null,
+            contexto: "mesclar_pdf_etiqueta_dace",
+            codigoErro: "ME_PDF_MERGE_WARN",
+            erro: eMerge,
+          });
           finalPdfBytes = new Uint8Array(bufferEtiqueta);
         }
       } else if (bufferEtiqueta) {
@@ -635,14 +644,20 @@ serve(async (req: Request) => {
         Boolean(body.ordem_id || body.ordemId) ||
         ehOrdemInterna;
 
+      const transpNomeLower = transpNome.toLowerCase();
+      const ehTransportadoraPrivada =
+        /\b(jadlog|azul|loggi|latam|buslog|jet|total\s*express)\b/i.test(transpNomeLower) ||
+        transpNomeLower.includes("package") ||
+        transpNomeLower.includes(".com");
+
       const isCorreiosBalcao =
         !ehDoMelhorEnvio &&
         !ehOrdemInterna &&
-        (transpNome.toLowerCase().includes("correios") ||
+        !ehTransportadoraPrivada &&
+        (transpNomeLower.includes("correios") ||
         (entrega?.tipo_operacao === "correios") ||
         (entrega?.provedor === "correios") ||
         (entrega?.provedor === "frete_proprio" && Boolean(servicoCorreios)) ||
-        Boolean(servicoCorreios) ||
         /^[a-zA-Z]{2}\d{9}[a-zA-Z]{2}$/.test(codRastreioExistente));
 
       // Tratamento Dedicado para Envios Correios diretos de balcão (sem Melhor Envio)
@@ -746,7 +761,7 @@ serve(async (req: Request) => {
             metadados: {
               ...(pedido?.metadados || {}),
               provedor_frete: "correios",
-              servico_correios: servicoCorreios || "PAC",
+              servico_correios: servicoCorreios || (transpNomeLower.includes("correios") ? "PAC" : null),
               eventos_rastreio: eventosFinais,
               data_entrega: dataEntrega
             },
@@ -1239,6 +1254,12 @@ serve(async (req: Request) => {
           }
         } catch (eLoop) {
           console.warn(`[MelhorEnvio-Edge] Erro ao sincronizar pedido ${pedItem.id}:`, eLoop);
+          await log.warn({
+            lojaId: lojaId || null,
+            contexto: "sync_rastreio_loop",
+            codigoErro: "ME_SYNC_LOOP_WARN",
+            erro: eLoop,
+          });
         }
       }
 
@@ -1643,6 +1664,12 @@ serve(async (req: Request) => {
       }
 
       console.error("[MelhorEnvio-Edge] Erro no cart:", cartResponseText);
+      await log.error({
+        lojaId: lojaId || null,
+        contexto: "cart_melhor_envio",
+        codigoErro: `ME_CART_HTTP_${resCart.status}`,
+        mensagem: `Erro no carrinho Melhor Envio (HTTP ${resCart.status}, pedido=${pedidoId || "n/a"}): ${msgAmigavel}`,
+      });
       return new Response(
         JSON.stringify({
           sucesso: false,
@@ -1680,6 +1707,12 @@ serve(async (req: Request) => {
 
     if (!resCheckout.ok) {
       console.warn("[MelhorEnvio-Edge] Resposta do checkout:", checkoutResponseText);
+      await log.error({
+        lojaId: lojaId || null,
+        contexto: "checkout_melhor_envio",
+        codigoErro: `ME_CHECKOUT_HTTP_${resCheckout.status}`,
+        mensagem: `Erro no checkout Melhor Envio (HTTP ${resCheckout.status}, order=${orderId}): ${checkoutResponseText.slice(0, 400)}`,
+      });
 
       let msgCheckout = "Erro ao comprar a etiqueta no Melhor Envio.";
       if (checkoutResponseText.toLowerCase().includes("saldo") || checkoutResponseText.toLowerCase().includes("wallet")) {
@@ -1718,7 +1751,15 @@ serve(async (req: Request) => {
       body: JSON.stringify({ orders: [orderId] }),
     })
       .then((r) => console.log(`[ME-Despacho][Background-Generate] Ordem ${orderId} enfileirada. Status:`, r.status))
-      .catch((eGen) => console.warn("[ME-Despacho][Background-Generate] Aviso na geração assíncrona:", eGen));
+      .catch((eGen) => {
+        console.warn("[ME-Despacho][Background-Generate] Aviso na geração assíncrona:", eGen);
+        void log.warn({
+          lojaId: lojaId || null,
+          contexto: "background_generate_etiqueta",
+          codigoErro: "ME_BG_GENERATE_WARN",
+          erro: eGen,
+        });
+      });
 
     // Código e link de rastreio imediatos disponibilizados pelo Melhor Envio
     let codigoRastreio = cartData.tracking || cartData.authorization_code || cartData.self_tracking || "";
@@ -1797,13 +1838,21 @@ serve(async (req: Request) => {
       }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
-  } catch (err: any) {
+  } catch (err: unknown) {
+    const msgErr = err instanceof Error ? err.message : "Erro inesperado ao processar despacho no Melhor Envio.";
     console.error("[MelhorEnvio-Edge] Exceção capturada:", err);
+    await log.fatal({
+      lojaId: lojaId || null,
+      contexto: "excecao_despacho",
+      codigoErro: "ME_DESPACHO_FATAL",
+      mensagem: "Exceção não tratada no despacho Melhor Envio.",
+      erro: err,
+    });
     return new Response(
       JSON.stringify({
         sucesso: false,
-        error: err.message || "Erro inesperado ao processar despacho no Melhor Envio.",
-        erro: `Falha geral no despacho: ${err.message || "Erro inesperado"}`,
+        error: msgErr,
+        erro: `Falha geral no despacho: ${msgErr}`,
         code: "INTERNAL_ERROR_HANDLED",
       }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }

@@ -8,6 +8,7 @@ import {
   consultarPerfilColetorMp,
   obterConfigMpPlataforma,
 } from "../_shared/mpPlataformaConfig.ts";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -58,11 +59,20 @@ serve(async (req: Request) => {
     return new Response("ok", { headers: corsHeaders });
   }
 
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "hubi-criar-recarga-whatsapp-mp", "/functions/v1/hubi-criar-recarga-whatsapp-mp");
+  let lojaIdCapturado: string | null = null;
+  let usuarioIdCapturado: string | null = null;
+
   try {
     const body = (await req.json().catch(() => ({}))) as Partial<CriarRecargaPayload>;
     const lojaId = String(body.loja_id || "").trim();
     const valorRecarga = Number(body.valor_recarga || 0);
     const usuarioId = body.usuario_id || null;
+    lojaIdCapturado = lojaId || null;
+    usuarioIdCapturado = usuarioId;
 
     if (!lojaId || !Number.isFinite(valorRecarga) || valorRecarga <= 0) {
       return new Response(
@@ -70,11 +80,6 @@ serve(async (req: Request) => {
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
-
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-    const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
     // 1. Consulta parâmetros globais e credenciais MP exclusivas da plataforma
     const configMp = await obterConfigMpPlataforma(supabaseAdmin);
@@ -125,6 +130,13 @@ serve(async (req: Request) => {
 
     if (erroTransacao || !transacaoCriada) {
       console.error("[hubi-criar-recarga-whatsapp-mp] Falha ao criar registro no ledger:", erroTransacao?.message);
+      await log.error({
+        lojaId: loja.id,
+        usuarioId,
+        contexto: "inserir_ledger_whatsapp",
+        codigoErro: erroTransacao?.code || "WPP_LEDGER_ERROR",
+        erro: erroTransacao,
+      });
       return new Response(
         JSON.stringify({ error: "Não foi possível registrar a intenção de recarga na carteira." }),
         { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }
@@ -132,6 +144,13 @@ serve(async (req: Request) => {
     }
 
     if (!tokenFinal) {
+      await log.error({
+        lojaId: loja.id,
+        usuarioId,
+        contexto: "token_mp_ausente",
+        codigoErro: "MP_TOKEN_AUSENTE",
+        mensagem: "Gateway Mercado Pago da plataforma não configurado para recarga WhatsApp.",
+      });
       return new Response(
         JSON.stringify({
           error: "Gateway Mercado Pago da plataforma não configurado no painel Super Admin.",
@@ -239,6 +258,13 @@ serve(async (req: Request) => {
 
     if (!mpResponse.ok || !prefData.id) {
       console.error("[hubi-criar-recarga-whatsapp-mp] Erro do Mercado Pago:", mpResponse.status, prefData);
+      await log.error({
+        lojaId: loja.id,
+        usuarioId,
+        contexto: "criar_preferencia_recarga_wpp",
+        codigoErro: `MP_HTTP_${mpResponse.status}`,
+        mensagem: `Erro ao criar preferência de recarga WhatsApp no Mercado Pago: ${prefData?.message || "sem detalhes"}`,
+      });
       return new Response(
         JSON.stringify({
           error: prefData?.message || "Falha na comunicação com o Mercado Pago ao gerar fatura de recarga.",
@@ -279,6 +305,14 @@ serve(async (req: Request) => {
     );
   } catch (err) {
     console.error("[hubi-criar-recarga-whatsapp-mp] Erro interno:", err instanceof Error ? err.message : "Erro");
+    await log.fatal({
+      lojaId: lojaIdCapturado,
+      usuarioId: usuarioIdCapturado,
+      contexto: "excecao_recarga_wpp",
+      codigoErro: "MP_RECARGA_WPP_FATAL",
+      mensagem: "Exceção não tratada ao criar recarga WhatsApp via Mercado Pago.",
+      erro: err,
+    });
     return new Response(
       JSON.stringify({ error: "Ocorreu um erro inesperado ao iniciar a recarga via Mercado Pago." }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }

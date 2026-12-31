@@ -5,6 +5,7 @@
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 import { resolverCredenciaisMetaSaida } from "../_shared/whatsappMetaConfig.ts";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -153,8 +154,17 @@ serve(async (req: Request) => {
     return new Response("ok", { headers: corsHeaders, status: 200 });
   }
 
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceKey);
+  const log = criarLoggerEdge(
+    supabaseAdmin,
+    "whatsapp-lembretes-vencimento",
+    "/functions/v1/whatsapp-lembretes-vencimento"
+  );
+  let lojaIdFiltro: string | null = null;
+
   try {
-    let lojaIdFiltro: string | null = null;
     try {
       const body = await req.json();
       if (body && typeof body.loja_id === "string" && body.loja_id.trim()) {
@@ -163,10 +173,6 @@ serve(async (req: Request) => {
     } catch {
       // Body vazio (chamada via pg_cron) é válido
     }
-
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
 
     const hoje = obterDataAtualBrasilia();
 
@@ -191,6 +197,12 @@ serve(async (req: Request) => {
     ]);
 
     if (lojasRes.error) {
+      await log.error({
+        lojaId: lojaIdFiltro,
+        contexto: "consultar_lojas_elegiveis",
+        codigoErro: lojasRes.error.code || "LEMBRETES_LOJAS_ERROR",
+        erro: lojasRes.error,
+      });
       throw new Error(`Falha ao consultar lojas elegíveis: ${lojasRes.error.message}`);
     }
 
@@ -318,6 +330,12 @@ serve(async (req: Request) => {
           });
 
           if (!enviado) {
+            await log.error({
+              lojaId: loja.id,
+              contexto: "disparo_lembrete_caderneta",
+              codigoErro: "META_DISPATCH_FAILED",
+              mensagem: `Falha ao enviar lembrete de vencimento (Caderneta) via Meta Cloud API para cliente ${cli.id}.`,
+            });
             totalIgnorados++;
             continue;
           }
@@ -325,7 +343,7 @@ serve(async (req: Request) => {
           let modoEnvio = "auto_janela_24h";
           if (!janela24hAberta) {
             modoEnvio = "auto_tarifado";
-            const { data: rpcDeb } = await supabaseAdmin.rpc("debitar_saldo_whatsapp_atomico", {
+            const { data: rpcDeb, error: errDeb } = await supabaseAdmin.rpc("debitar_saldo_whatsapp_atomico", {
               p_loja_id: loja.id,
               p_valor_tarifa: tarifaDisparo,
               p_evento_gatilho: "lembrete_vencimento_caderneta",
@@ -334,11 +352,19 @@ serve(async (req: Request) => {
               p_cliente_id: cli.id,
               p_usuario_id: null,
             });
+            if (errDeb) {
+              await log.error({
+                lojaId: loja.id,
+                contexto: "debitar_saldo_caderneta",
+                codigoErro: errDeb.code || "RPC_DEBITO_WPP_ERROR",
+                erro: errDeb,
+              });
+            }
             const linhaDeb = Array.isArray(rpcDeb) ? rpcDeb[0] : rpcDeb;
             saldoAtual = Number(linhaDeb?.saldo_posterior ?? Math.max(0, saldoAtual - tarifaDisparo));
           }
 
-          await supabaseAdmin.from("crediario_lembretes_enviados").insert({
+          const { error: errInsCad } = await supabaseAdmin.from("crediario_lembretes_enviados").insert({
             loja_id: loja.id,
             cliente_id: cli.id,
             pedido_id: null,
@@ -347,6 +373,14 @@ serve(async (req: Request) => {
             valor_cobrado: valorSaldo,
             modo_envio: modoEnvio,
           });
+          if (errInsCad) {
+            await log.error({
+              lojaId: loja.id,
+              contexto: "registrar_envio_caderneta",
+              codigoErro: errInsCad.code || "LEMBRETE_INSERT_ERROR",
+              erro: errInsCad,
+            });
+          }
 
           clientesJaNotificados.add(`caderneta:${cli.id}`);
           totalEnviados++;
@@ -392,7 +426,7 @@ serve(async (req: Request) => {
             telefone: fone,
             ultimaInteracao: cliRaw.whatsapp_ultima_interacao_cliente_em || null,
             valorTotal: 0,
-            numerosPedidos: [],
+            numerosPedidos: [] as number[],
           };
 
           atual.valorTotal += Number(ped.saldo_devedor || 0);
@@ -436,6 +470,12 @@ serve(async (req: Request) => {
           });
 
           if (!enviado) {
+            await log.error({
+              lojaId: loja.id,
+              contexto: "disparo_lembrete_fiado",
+              codigoErro: "META_DISPATCH_FAILED",
+              mensagem: `Falha ao enviar lembrete de vencimento (Fiado) via Meta Cloud API para cliente ${grupo.clienteId}.`,
+            });
             totalIgnorados++;
             continue;
           }
@@ -443,7 +483,7 @@ serve(async (req: Request) => {
           let modoEnvio = "auto_janela_24h";
           if (!janela24hAberta) {
             modoEnvio = "auto_tarifado";
-            const { data: rpcDeb } = await supabaseAdmin.rpc("debitar_saldo_whatsapp_atomico", {
+            const { data: rpcDeb, error: errDeb } = await supabaseAdmin.rpc("debitar_saldo_whatsapp_atomico", {
               p_loja_id: loja.id,
               p_valor_tarifa: tarifaDisparo,
               p_evento_gatilho: "lembrete_vencimento_fiado",
@@ -452,11 +492,19 @@ serve(async (req: Request) => {
               p_cliente_id: grupo.clienteId,
               p_usuario_id: null,
             });
+            if (errDeb) {
+              await log.error({
+                lojaId: loja.id,
+                contexto: "debitar_saldo_fiado",
+                codigoErro: errDeb.code || "RPC_DEBITO_WPP_ERROR",
+                erro: errDeb,
+              });
+            }
             const linhaDeb = Array.isArray(rpcDeb) ? rpcDeb[0] : rpcDeb;
             saldoAtual = Number(linhaDeb?.saldo_posterior ?? Math.max(0, saldoAtual - tarifaDisparo));
           }
 
-          await supabaseAdmin.from("crediario_lembretes_enviados").insert({
+          const { error: errInsFiado } = await supabaseAdmin.from("crediario_lembretes_enviados").insert({
             loja_id: loja.id,
             cliente_id: grupo.clienteId,
             pedido_id: null,
@@ -465,6 +513,14 @@ serve(async (req: Request) => {
             valor_cobrado: Number(grupo.valorTotal.toFixed(2)),
             modo_envio: modoEnvio,
           });
+          if (errInsFiado) {
+            await log.error({
+              lojaId: loja.id,
+              contexto: "registrar_envio_fiado",
+              codigoErro: errInsFiado.code || "LEMBRETE_INSERT_ERROR",
+              erro: errInsFiado,
+            });
+          }
 
           clientesJaNotificados.add(`fiado:${grupo.clienteId}`);
           totalEnviados++;
@@ -484,6 +540,13 @@ serve(async (req: Request) => {
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Erro ao processar lembretes de vencimento.";
     console.error("[whatsapp-lembretes-vencimento] Erro:", msg);
+    await log.fatal({
+      lojaId: lojaIdFiltro,
+      contexto: "excecao_cron_lembretes",
+      codigoErro: "WPP_LEMBRETES_FATAL",
+      mensagem: "Exceção não tratada ao processar lembretes matinais de vencimento.",
+      erro: err,
+    });
     return new Response(
       JSON.stringify({ sucesso: false, erro: msg }),
       { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } }

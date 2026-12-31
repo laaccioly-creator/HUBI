@@ -4,6 +4,7 @@ import { Loja, UsuarioLoja, Organizacao } from '../types';
 import { authClientIsolado } from '../services/usuarioService';
 import { gerarEmailSintetico, normalizarTelefoneComDDI } from '../utils/formatters';
 import { hydratePublicAppUrl } from '../utils/appUrl';
+import { logger } from '../services/loggerService';
 
 interface AuthContextType {
   loja: Loja | null;
@@ -292,7 +293,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         try {
           await supabase.rpc('sincronizar_meu_usuario_auth');
         } catch (rpcErr) {
-          console.warn('Aviso ao sincronizar usuario_auth_id via RPC:', rpcErr);
+          logger.warn('AuthContext', 'sincronizar_usuario_auth_rpc', String(rpcErr));
         }
       }
 
@@ -302,7 +303,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         .order('criado_em', { ascending: false });
 
       if (erroLojas) {
-        console.warn('Aviso ao listar lojas:', erroLojas.message);
+        logger.warn('AuthContext', 'listar_lojas', erroLojas.message);
       }
 
       if (todasLojas && todasLojas.length > 0) {
@@ -392,7 +393,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 setOrganizacao(orgData as Organizacao);
               }
             } catch (orgErr) {
-              console.warn('Aviso ao carregar organização da loja:', orgErr);
+              logger.warn('AuthContext', 'carregar_organizacao_loja', String(orgErr));
             }
           }
 
@@ -482,7 +483,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         localStorage.removeItem(STORAGE_KEY_USUARIO_ID);
       }
     } catch (err) {
-      console.error('Erro de inicialização do PDV:', err);
+      logger.error('AuthContext', 'inicializar_pdv', err);
       if (!lojaRef.current) {
         setLoja(null);
       }
@@ -527,7 +528,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       localStorage.setItem(STORAGE_KEY_USUARIO_ID, userBuscado.id);
       return true;
     } catch (e) {
-      console.error('Erro ao trocar de operador:', e);
+      logger.error('AuthContext', 'trocar_operador', e);
       return false;
     }
   };
@@ -673,7 +674,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
             setOrganizacao(orgData as Organizacao);
           }
         } catch (orgErr) {
-          console.warn('Aviso ao carregar organização na seleção de loja:', orgErr);
+          logger.warn('AuthContext', 'carregar_organizacao_selecao_loja', String(orgErr));
         }
       }
 
@@ -691,7 +692,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
 
       return true;
     } catch (e) {
-      console.error('Erro ao selecionar loja:', e);
+      logger.error('AuthContext', 'selecionar_loja', e, { loja_id: lojaId });
       return false;
     } finally {
       setCarregando(false);
@@ -1119,7 +1120,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
           authUserId = signUpData.user.id;
         }
       } catch (authErr) {
-        console.warn('Aviso ao registrar usuário no Supabase Auth:', authErr);
+        logger.warn('AuthContext', 'registrar_usuario_supabase_auth', String(authErr));
       }
     }
 
@@ -1153,7 +1154,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
       try {
         await supabase.rpc('sincronizar_meu_usuario_auth');
       } catch (rpcErr) {
-        console.warn('Aviso ao sincronizar pós-criação da loja:', rpcErr);
+        logger.warn('AuthContext', 'sincronizar_pos_criacao_loja', String(rpcErr));
       }
     }
 
@@ -1177,7 +1178,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         { loja_id: lojaCriada.id, nome: 'Destaques', ordem_exibicao: 2, ativo: true }
       ]);
     } catch (seedErr) {
-      console.warn('Aviso ao inicializar tabelas padrão do PDV:', seedErr);
+      logger.warn('AuthContext', 'inicializar_tabelas_padrao_pdv', String(seedErr));
     }
 
     setLoja(lojaCriada);
@@ -1338,7 +1339,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         }]);
       } catch {}
     } catch (seedErr) {
-      console.warn('Aviso ao inicializar tabelas da filial:', seedErr);
+      logger.warn('AuthContext', 'inicializar_tabelas_filial', String(seedErr));
     }
 
     setLojasDisponiveis(prev => [novaLoja as Loja, ...prev]);
@@ -1409,7 +1410,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
         try {
           await supabase.rpc('sincronizar_meu_usuario_auth');
         } catch (rpcErr) {
-          console.warn('Aviso ao executar sincronizar_meu_usuario_auth no onAuthStateChange:', rpcErr);
+          logger.warn('AuthContext', 'sincronizar_auth_state_change_rpc', String(rpcErr));
         }
       }
 
@@ -1457,7 +1458,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
               .is('usuario_auth_id', null);
             await supabase.rpc('sincronizar_meu_usuario_auth');
           } catch (syncErr) {
-            console.warn('Aviso ao sincronizar usuarios_loja no onAuthStateChange:', syncErr);
+            logger.warn('AuthContext', 'sincronizar_usuarios_loja_state_change', String(syncErr));
           }
 
           // 1. Obter todos os usuários_loja associados a este usuário autenticado (sem .limit(1))
@@ -1548,7 +1549,7 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
                 email: emailAuth
               });
             } catch (e) {
-              console.error('Erro ao auto-criar conta pós-OAuth:', e);
+              logger.error('AuthContext', 'auto_criar_conta_pos_oauth', e);
             }
           }
         }

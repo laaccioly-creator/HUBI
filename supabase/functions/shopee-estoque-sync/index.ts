@@ -16,6 +16,7 @@ import {
   espelharImagemExternaNoStorage,
   normalizarUrlImagemExterna,
 } from "../_shared/imagemStorageHelper.ts";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -191,7 +192,7 @@ async function fazerUploadImagemMediaSpaceShopee(params: {
   );
 
   const formData = new FormData();
-  const blob = new Blob([bytes], { type: mime });
+  const blob = new Blob([bytes.slice()], { type: mime });
   formData.append("image", blob, `produto_${indice + 1}.${ext}`);
 
   const urlUpload = `${apiBase}${apiPath}?partner_id=${encodeURIComponent(partnerId)}&timestamp=${timestamp}&access_token=${encodeURIComponent(token)}&shop_id=${shopId}&sign=${sign}`;
@@ -221,10 +222,14 @@ serve(async (req: Request) => {
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
   const supabaseServiceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = createClient<any>(supabaseUrl, supabaseServiceRoleKey);
+  const log = criarLoggerEdge(supabaseAdmin, "shopee-estoque-sync", "/functions/v1/shopee-estoque-sync");
+  let lojaIdCapturado: string | null = null;
 
   try {
     const corpo = await req.json().catch(() => ({}));
     const { action, loja_id } = corpo;
+    lojaIdCapturado = loja_id ? String(loja_id) : null;
 
     if (!loja_id) {
       return new Response(
@@ -232,8 +237,6 @@ serve(async (req: Request) => {
         { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
-
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
     // =========================================================================
     // AÇÃO 0: CONSULTAR CATEGORIA RECOMENDADA, ATRIBUTOS E LOGÍSTICA
@@ -977,6 +980,13 @@ serve(async (req: Request) => {
     );
   } catch (err: any) {
     console.error("[shopee-estoque-sync] Erro:", err?.message);
+    await log.fatal({
+      lojaId: lojaIdCapturado,
+      contexto: "excecao_shopee_estoque_sync",
+      codigoErro: err?.statusCode ? `SHOPEE_HTTP_${err.statusCode}` : "SHOPEE_SYNC_FATAL",
+      mensagem: "Exceção não tratada na sincronização de estoque/anúncios Shopee.",
+      erro: err,
+    });
     return new Response(
       JSON.stringify({
         error: err?.userMessage || err?.message || "Erro interno na integração com a Shopee.",

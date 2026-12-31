@@ -6,6 +6,7 @@
 import { Loja, PagamentosDigitaisConfig, PrazosTaxasMaquininha } from '../types';
 import { supabase } from '../lib/supabase';
 import { caixaService } from './caixaService';
+import { logger } from './loggerService';
 import { obterDataLocalYYYYMMDD } from '../utils/dateTime';
 import { obterDataOperacaoISO } from '../utils/dataOperacao';
 
@@ -199,7 +200,7 @@ class PaymentGatewayService {
         mensagem: 'QR Code Pix gerado com sucesso!'
       };
     } catch (err: any) {
-      console.error('Erro Mercado Pago Pix:', err);
+      logger.error('PaymentGatewayService', 'gerar_pix_mercado_pago', err, { loja_id: loja.id });
       const isCors = err?.message?.includes('Failed to fetch') || err?.name === 'TypeError';
       return {
         sucesso: false,
@@ -318,7 +319,7 @@ class PaymentGatewayService {
         mensagem: 'Link de pagamento criado com sucesso!'
       };
     } catch (err: any) {
-      console.error('❌ [Mercado Pago Direct] Erro ao criar preference:', err);
+      logger.error('PaymentGatewayService', 'criar_preference_mercado_pago', err, { loja_id: loja.id });
       return {
         sucesso: false,
         mensagem: err.message || 'Falha ao criar link no Mercado Pago.'
@@ -359,7 +360,7 @@ class PaymentGatewayService {
         transaction_amount: data.transaction_amount ? Number(data.transaction_amount) : undefined
       };
     } catch (err) {
-      console.error('Erro ao consultar detalhes no Mercado Pago:', err);
+      logger.error('PaymentGatewayService', 'consultar_detalhes_mercado_pago', err);
       return { status: 'pendente' };
     }
   }
@@ -412,7 +413,7 @@ class PaymentGatewayService {
       });
 
       if (error) {
-        console.warn('Erro ao executar RPC confirmar_pagamento_mercado_pago:', error);
+        logger.error('PaymentGatewayService', 'rpc_confirmar_pagamento_mercado_pago', error, { loja_id: lojaId });
         return {
           sucesso: false,
           mensagem: error.message || 'Erro ao confirmar pagamento no banco.'
@@ -442,7 +443,7 @@ class PaymentGatewayService {
             });
           }
         } catch (errCaixa) {
-          console.warn('Aviso ao registrar venda do catálogo online no turno do caixa:', errCaixa);
+          logger.warn('PaymentGatewayService', 'registrar_venda_online_caixa', String(errCaixa), { loja_id: lojaId });
         }
       }
 
@@ -453,7 +454,7 @@ class PaymentGatewayService {
         mensagem: data?.mensagem
       };
     } catch (err: any) {
-      console.error('Falha ao confirmar pagamento Mercado Pago:', err);
+      logger.error('PaymentGatewayService', 'confirmar_pagamento_mercado_pago', err, { loja_id: params.lojaId });
       return {
         sucesso: false,
         mensagem: err?.message || 'Falha ao processar confirmação de pagamento.'

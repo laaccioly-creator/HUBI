@@ -62,6 +62,7 @@ import { ShippingOrchestrator } from '../services/shippingOrchestrator';
 import { UberDirectService } from '../services/uberDirectService';
 import { MelhorEnvioService } from '../services/melhorEnvioService';
 import { mercadoLivreService } from '../services/mercadoLivreService';
+import { logger } from '../services/loggerService';
 import { Pedido, StatusPedido, StatusPagamento, TabelaPreco, ItemPedido, Produto, Cliente, UsuarioLoja, EventoGatilhoWhatsapp } from '../types';
 import { PedidoEntrega, Transportadora } from '../types/shipping';
 import { AgendamentoServico } from '../types/agendamento';
@@ -117,7 +118,8 @@ import {
   validarTransicaoStatusPedido,
   podeEditarPedido,
   ehPedidoRetiradaOuSemEntregaExterna,
-  resolverStatusPosPagamentoRetirada
+  resolverStatusPosPagamentoRetirada,
+  ehEntregaLocalBaixaAutomatica
 } from '../utils/statusPedidoUtils';
 
 import { orderGuardJevService, RestricaoOperacionalPedido } from '../services/orderGuardJevService';
@@ -1232,7 +1234,7 @@ export const PedidosLista: React.FC = () => {
         prev.map((p) => (p.id === pedidoSelecionado.id ? { ...p, observacoes: novoTexto } : p))
       );
     } catch (err: any) {
-      console.error('Erro ao salvar observação do pedido:', err);
+      logger.error('PedidosLista', 'salvar_observacao_pedido', err, { loja_id: loja?.id });
     }
   };
 
@@ -1463,21 +1465,29 @@ export const PedidosLista: React.FC = () => {
           const pedidosSemBaixa = pedidosEntregaParaAguardando.filter((p: any) => p.estoque_baixado !== true);
           if (pedidosSemBaixa.length > 0) {
             void Promise.allSettled(
-              pedidosSemBaixa.map((p: any) =>
-                EstoquePedidoService.baixarEstoquePedido({
+              pedidosSemBaixa.map(async (p: any) => {
+                const resBaixa = await EstoquePedidoService.baixarEstoquePedido({
                   pedidoId: p.id,
                   lojaId: loja.id,
                   usuarioId: usuario?.id || null,
                   itens: p.itens || p.itens_pedido
-                })
-              )
+                });
+                if (resBaixa.estoqueBaixado) {
+                  setPedidos((prev) => {
+                    const atualizados = prev.map((item) =>
+                      item.id === p.id ? { ...item, estoque_baixado: true } : item
+                    );
+                    pedidosRef.current = atualizados;
+                    return atualizados;
+                  });
+                }
+              })
             );
           }
 
           pedidosNormalizados.forEach((p: any) => {
             if (idsEntrega.includes(p.id)) {
               p.status = 'aguardando_envio';
-              p.estoque_baixado = true;
             }
           });
         }
@@ -1511,7 +1521,7 @@ export const PedidosLista: React.FC = () => {
         }
       }
     } catch (err) {
-      console.error('Erro ao buscar pedidos:', err);
+      logger.error('PedidosLista', 'buscar_pedidos', err, { loja_id: loja?.id });
     } finally {
       primeiraCargaConcluidaRef.current = true;
       setCarregando(false);
@@ -1601,7 +1611,7 @@ export const PedidosLista: React.FC = () => {
         }
       }
     } catch (err) {
-      console.error('Erro ao buscar detalhes do produto:', err);
+      logger.error('PedidosLista', 'buscar_detalhes_produto', err, { loja_id: loja?.id });
     }
   };
 
@@ -1895,15 +1905,53 @@ export const PedidosLista: React.FC = () => {
           tarefasBackground.push(
             (async () => {
               try {
-                await supabase
-                  .from('pedido_entregas')
-                  .update({
-                    status_envio: 'entregue',
-                    entregue_em: dataIsoAlteracao,
-                    atualizado_em: dataIsoAlteracao
-                  })
-                  .eq('pedido_id', pedidoId)
-                  .eq('loja_id', lojaTenantId);
+                // Baixa manual explícita ('entregue') sempre promove; conclusão automática ('concluido')
+                // só promove despachado -> entregue em entregas locais (frota própria / apps imediatos).
+                if (novoStatus === 'entregue') {
+                  const { error: errEntrega } = await supabase
+                    .from('pedido_entregas')
+                    .update({
+                      status_envio: 'entregue',
+                      entregue_em: dataIsoAlteracao,
+                      atualizado_em: dataIsoAlteracao
+                    })
+                    .eq('pedido_id', pedidoId)
+                    .neq('status_envio', 'entregue');
+                  if (errEntrega) {
+                    console.warn('Aviso ao atualizar status_envio em pedido_entregas:', errEntrega.message || errEntrega.code);
+                  }
+                  return;
+                }
+
+                let peAtual: Partial<PedidoEntrega> | null = pedAlvo?.pedido_entrega || null;
+                if (!peAtual) {
+                  const { data: peDb } = await supabase
+                    .from('pedido_entregas')
+                    .select('id, pedido_id, tipo_atendimento, provedor, tipo_operacao, transportadora_nome, nome_transportadora, servico_codigo, servico_correios, codigo_rastreio, status_envio')
+                    .eq('pedido_id', pedidoId)
+                    .limit(1)
+                    .maybeSingle();
+                  peAtual = peDb || null;
+                }
+
+                if (
+                  peAtual &&
+                  String(peAtual.status_envio || '').toLowerCase() === 'despachado' &&
+                  ehEntregaLocalBaixaAutomatica(peAtual, pedAlvo)
+                ) {
+                  const { error: errEntrega } = await supabase
+                    .from('pedido_entregas')
+                    .update({
+                      status_envio: 'entregue',
+                      entregue_em: dataIsoAlteracao,
+                      atualizado_em: dataIsoAlteracao
+                    })
+                    .eq('pedido_id', pedidoId)
+                    .eq('status_envio', 'despachado');
+                  if (errEntrega) {
+                    console.warn('Aviso ao atualizar status_envio em pedido_entregas:', errEntrega.message || errEntrega.code);
+                  }
+                }
               } catch (errEntrega) {
                 console.warn('Aviso ao atualizar status_envio em pedido_entregas:', errEntrega);
               }
@@ -1923,9 +1971,24 @@ export const PedidosLista: React.FC = () => {
                   })
                   .eq('loja_id', String(loja.id))
                   .eq('pedido_id', pedidoId)
-                  .in('status_agendamento', ['agendado', 'confirmado', 'em_atendimento']);
+                  .in('status_agendamento', ['agendado', 'confirmado', 'em_atendimento', 'aguardando_alocacao_gerencia']);
+
+                const { data: agsVinculados } = await supabase
+                  .from('agendamentos_servicos')
+                  .select('id')
+                  .eq('loja_id', String(loja.id))
+                  .eq('pedido_id', pedidoId);
+                const agIds = (agsVinculados || []).map((a: { id: string }) => a.id).filter(Boolean);
+                if (agIds.length > 0) {
+                  await supabase
+                    .from('agendamento_alocacoes_equipe')
+                    .update({ status_alocacao: 'concluido' })
+                    .eq('loja_id', String(loja.id))
+                    .in('agendamento_id', agIds)
+                    .not('status_alocacao', 'in', '(concluido,cancelado)');
+                }
               } catch (errAg) {
-                console.warn('Aviso ao sincronizar agendamentos_servicos na conclusão do pedido:', errAg);
+                console.warn('Aviso ao sincronizar agendamentos_servicos/alocações na conclusão do pedido:', errAg);
               }
             })()
           );
@@ -2129,7 +2192,7 @@ export const PedidosLista: React.FC = () => {
         setPedidoSelecionado(pedidoSelecionadoSnapshot);
         setAgendamentosPedido(agendamentosSnapshot);
       }
-      console.error('Erro ao atualizar status do pedido:', err);
+      logger.error('PedidosLista', 'atualizar_status_pedido', err, { loja_id: loja?.id });
       mostrarErro('Não foi possível atualizar o status do pedido. Verifique sua conexão e tente novamente.');
     }
   };
@@ -2403,7 +2466,7 @@ export const PedidosLista: React.FC = () => {
         mostrarSucesso('Envio gerado com sucesso!', 'Pedido despachado via transportadora. Etiqueta e rastreamento disponíveis.');
       }
     } catch (err: any) {
-      console.error('Erro ao despachar pedido via API integrada:', err);
+      logger.error('PedidosLista', 'despachar_pedido_api', err, { loja_id: loja?.id });
       let mensagem = err?.message || 'Falha na comunicação com o provedor de frete.';
       const msgLower = mensagem.toLowerCase();
 
@@ -2546,7 +2609,7 @@ export const PedidosLista: React.FC = () => {
           .eq('loja_id', loja.id);
 
         if (errCli) {
-          console.error('Erro ao atualizar documento do cliente:', errCli);
+          logger.error('PedidosLista', 'atualizar_documento_cliente', errCli, { loja_id: loja?.id });
         }
       }
 
@@ -2634,7 +2697,7 @@ export const PedidosLista: React.FC = () => {
 
       mostrarSucesso('Envio gerado com sucesso!', 'Pedido despachado via transportadora. Etiqueta e rastreamento disponíveis.');
     } catch (err: any) {
-      console.error('Erro ao salvar CPF e despachar:', err);
+      logger.error('PedidosLista', 'salvar_cpf_e_despachar', err, { loja_id: loja?.id });
       let mensagem = err?.message || 'Falha na comunicação com o provedor de frete.';
       const msgLower = mensagem.toLowerCase();
       if (msgLower.includes('saldo') || msgLower.includes('wallet')) {
@@ -2737,7 +2800,7 @@ export const PedidosLista: React.FC = () => {
       setPinEntregaDespacho('');
       setNomeTransportadoraDespacho('');
     } catch (err: any) {
-      console.error('Erro ao despachar pedido:', err);
+      logger.error('PedidosLista', 'despachar_pedido', err, { loja_id: loja?.id });
       mostrarErro(`Erro ao despachar pedido: ${err.message || 'Tente novamente.'}`);
     } finally {
       setDespachando(false);
@@ -2780,7 +2843,7 @@ export const PedidosLista: React.FC = () => {
       mostrarSucesso('Despacho manual forçado com sucesso via contingência!');
       setModalContingenciaAberto(false);
     } catch (err: any) {
-      console.error('Erro ao forçar despacho manual:', err);
+      logger.error('PedidosLista', 'forcar_despacho_manual', err, { loja_id: loja?.id });
       mostrarErro(`Erro ao forçar despacho manual: ${err.message || 'Tente novamente.'}`);
     } finally {
       setExecutandoContingencia(false);
@@ -2823,7 +2886,7 @@ export const PedidosLista: React.FC = () => {
 
       mostrarSucesso('Cliente do pedido alterado com sucesso!');
     } catch (err: any) {
-      console.error('Erro ao alterar cliente do pedido:', err);
+      logger.error('PedidosLista', 'alterar_cliente_pedido', err, { loja_id: loja?.id });
       mostrarErro(`Erro ao atualizar cliente: ${err.message || 'Tente novamente.'}`);
     }
   };
@@ -2928,7 +2991,7 @@ export const PedidosLista: React.FC = () => {
       setGavetaConcluirVendaAberta(false);
       mostrarSucesso('Pedido salvo com sucesso');
     } catch (err: any) {
-      console.error('Erro ao salvar meio de pagamento:', err);
+      logger.error('PedidosLista', 'salvar_meio_pagamento', err, { loja_id: loja?.id });
       mostrarErro(`Erro ao salvar meio de pagamento: ${err.message || 'Tente novamente.'}`);
     } finally {
       setSalvandoConclusao(false);
@@ -3013,9 +3076,12 @@ export const PedidosLista: React.FC = () => {
       setPedidos((prev) => {
         const atualizados = prev.map((p) => {
           if (p.id !== pedidoIdConcluido) return p;
-          const peAtual = p.pedido_entrega
-            ? { ...p.pedido_entrega, status_envio: 'entregue' }
-            : p.pedido_entrega;
+          const peAtual =
+            p.pedido_entrega &&
+            String(p.pedido_entrega.status_envio || '').toLowerCase() === 'despachado' &&
+            ehEntregaLocalBaixaAutomatica(p.pedido_entrega, p)
+              ? { ...p.pedido_entrega, status_envio: 'entregue' }
+              : p.pedido_entrega;
           return {
             ...p,
             status: 'concluido' as StatusPedido,
@@ -3075,15 +3141,35 @@ export const PedidosLista: React.FC = () => {
         })(),
         (async () => {
           try {
-            await supabase
-              .from('pedido_entregas')
-              .update({
-                status_envio: 'entregue',
-                entregue_em: dataIsoConclusao,
-                atualizado_em: dataIsoConclusao
-              })
-              .eq('pedido_id', pedidoIdConcluido)
-              .eq('loja_id', lojaIdAtual);
+            let peAtual: Partial<PedidoEntrega> | null = pedidoSelecionado.pedido_entrega || null;
+            if (!peAtual) {
+              const { data: peDb } = await supabase
+                .from('pedido_entregas')
+                .select('id, pedido_id, tipo_atendimento, provedor, tipo_operacao, transportadora_nome, nome_transportadora, servico_codigo, servico_correios, codigo_rastreio, status_envio')
+                .eq('pedido_id', pedidoIdConcluido)
+                .limit(1)
+                .maybeSingle();
+              peAtual = peDb || null;
+            }
+
+            if (
+              peAtual &&
+              String(peAtual.status_envio || '').toLowerCase() === 'despachado' &&
+              ehEntregaLocalBaixaAutomatica(peAtual, pedidoSelecionado)
+            ) {
+              const { error: errEnt } = await supabase
+                .from('pedido_entregas')
+                .update({
+                  status_envio: 'entregue',
+                  entregue_em: dataIsoConclusao,
+                  atualizado_em: dataIsoConclusao
+                })
+                .eq('pedido_id', pedidoIdConcluido)
+                .eq('status_envio', 'despachado');
+              if (errEnt) {
+                console.warn('Aviso ao atualizar status_envio em pedido_entregas:', errEnt.message || errEnt.code);
+              }
+            }
           } catch (eEnt) {
             console.warn('Aviso ao atualizar status_envio em pedido_entregas:', eEnt);
           }
@@ -3122,14 +3208,29 @@ export const PedidosLista: React.FC = () => {
               })
               .eq('loja_id', String(lojaIdAtual))
               .eq('pedido_id', pedidoIdConcluido)
-              .in('status_agendamento', ['agendado', 'confirmado', 'em_atendimento']);
+              .in('status_agendamento', ['agendado', 'confirmado', 'em_atendimento', 'aguardando_alocacao_gerencia']);
+
+            const { data: agsVinculados } = await supabase
+              .from('agendamentos_servicos')
+              .select('id')
+              .eq('loja_id', String(lojaIdAtual))
+              .eq('pedido_id', pedidoIdConcluido);
+            const agIds = (agsVinculados || []).map((a: { id: string }) => a.id).filter(Boolean);
+            if (agIds.length > 0) {
+              await supabase
+                .from('agendamento_alocacoes_equipe')
+                .update({ status_alocacao: 'concluido' })
+                .eq('loja_id', String(lojaIdAtual))
+                .in('agendamento_id', agIds)
+                .not('status_alocacao', 'in', '(concluido,cancelado)');
+            }
           } catch (eAg) {
-            console.warn('Aviso ao sincronizar agendamentos_servicos ao concluir venda:', eAg);
+            console.warn('Aviso ao sincronizar agendamentos_servicos/alocações ao concluir venda:', eAg);
           }
         })()
       ]);
     } catch (err: unknown) {
-      console.error('Erro ao concluir venda:', err);
+      logger.error('PedidosLista', 'concluir_venda', err, { loja_id: loja?.id });
       mostrarErro('Não foi possível concluir a venda. Verifique sua conexão e tente novamente.', 'Erro ao concluir venda');
     } finally {
       setSalvandoConclusao(false);
@@ -3150,7 +3251,7 @@ export const PedidosLista: React.FC = () => {
       setMotivoCancelamentoPedido('');
       mostrarSucesso('Pedido cancelado com sucesso.');
     } catch (err: any) {
-      console.error('Erro ao cancelar pedido:', err);
+      logger.error('PedidosLista', 'cancelar_pedido', err, { loja_id: loja?.id });
       mostrarErro(err.message || 'Erro ao cancelar pedido.');
     } finally {
       setCancelandoPedido(false);
@@ -3182,7 +3283,7 @@ export const PedidosLista: React.FC = () => {
       setModalDescontoAberto(false);
       carregarPedidos();
     } catch (err) {
-      console.error('Erro ao salvar desconto:', err);
+      logger.error('PedidosLista', 'salvar_desconto', err, { loja_id: loja?.id });
     }
   };
 
@@ -3252,7 +3353,7 @@ export const PedidosLista: React.FC = () => {
         setPedidoSelecionado((prev: any) => prev ? { ...prev, link_rastreio: urlFinal, metadados: meta } : prev);
       }
     } catch (err: any) {
-      console.error('Erro ao salvar link de rastreio:', err);
+      logger.error('PedidosLista', 'salvar_link_rastreio', err, { loja_id: loja?.id });
       mostrarErro('Erro ao salvar link de rastreio.');
     } finally {
       setSalvandoLinkRastreio(false);

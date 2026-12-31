@@ -225,7 +225,19 @@ interface ResultadoSetupLoja {
 }
 
 const MARGEM_EXPIRACAO_SESSAO_SEGUNDOS = 60;
+const COOLDOWN_WARN_SEM_SESSAO_MS = 30 * 60 * 1000;
 let promessaVerificacaoSessaoAtiva: Promise<boolean> | null = null;
+const warnSemSessaoPorLoja = new Map<string, number>();
+
+const deveEmitirWarnSemSessao = (lojaId: string): boolean => {
+  const agora = Date.now();
+  const ultimoRegistro = warnSemSessaoPorLoja.get(lojaId);
+  if (ultimoRegistro !== undefined && agora - ultimoRegistro < COOLDOWN_WARN_SEM_SESSAO_MS) {
+    return false;
+  }
+  warnSemSessaoPorLoja.set(lojaId, agora);
+  return true;
+};
 
 const criarRegistroPadraoSetup = (lojaId: string): OnboardingSetupRecord => {
   const agora = new Date().toISOString();
@@ -554,12 +566,14 @@ async function consultarOuInicializarSetupLojaInterno(
 
     // 2. Somente cria o registro inicial se houver sessão authenticated válida
     if (!sessaoAtiva) {
-      logger.warn(
-        'onboardingSetupService',
-        'obterOuCriarSetupLoja:sem_sessao',
-        'Sessão Supabase authenticated indisponível para inicializar registro; seguindo com leitura não-bloqueante.',
-        { loja_id: lojaId }
-      );
+      if (deveEmitirWarnSemSessao(lojaId)) {
+        logger.warn(
+          'onboardingSetupService',
+          'obterOuCriarSetupLoja:sem_sessao',
+          'Sessão Supabase authenticated indisponível para inicializar registro; seguindo com leitura não-bloqueante.',
+          { loja_id: lojaId }
+        );
+      }
       return {
         setup: lerSetupFallbackLocal(lojaId),
         persistidoNoBanco: false,

@@ -3,6 +3,8 @@
 // Deploy: npx supabase functions deploy typesafe-eval --no-verify-jwt
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
+import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -38,10 +40,20 @@ serve(async (req: Request) => {
     );
   }
 
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdmin = supabaseUrl && supabaseServiceKey ? createClient<any>(supabaseUrl, supabaseServiceKey) : null;
+  const log = criarLoggerEdge(supabaseAdmin, "typesafe-eval", "/functions/v1/typesafe-eval");
+
   try {
     const apiKey = Deno.env.get("TYPESAFE_API_KEY");
 
     if (!apiKey) {
+      await log.error({
+        contexto: "typesafe_api_key_ausente",
+        codigoErro: "TYPESAFE_KEY_MISSING",
+        mensagem: "Chave TYPESAFE_API_KEY não configurada nos secrets do Supabase.",
+      });
       return new Response(
         JSON.stringify({
           erro: "Chave TYPESAFE_API_KEY não configurada nos secrets do Supabase.",
@@ -96,6 +108,11 @@ serve(async (req: Request) => {
       });
     } catch (fetchErr) {
       if (fetchErr instanceof Error && fetchErr.name === "AbortError") {
+        await log.warn({
+          contexto: "typesafe_timeout",
+          codigoErro: "TYPESAFE_TIMEOUT",
+          mensagem: "Tempo limite excedido (8s) ao consultar API TypeSafe Jev.",
+        });
         return new Response(
           JSON.stringify({ erro: "Tempo limite excedido ao consultar o motor de decisão Jev." }),
           {
@@ -111,6 +128,11 @@ serve(async (req: Request) => {
 
     if (!typesafeResponse.ok) {
       const status = typesafeResponse.status;
+      await log.error({
+        contexto: "typesafe_api_erro",
+        codigoErro: `TYPESAFE_HTTP_${status}`,
+        mensagem: `Falha na API TypeSafe Jev (HTTP ${status}, model=${model}).`,
+      });
       let mensagemAmigavel = "Falha na comunicação com a API do TypeSafe.";
 
       if (status === 401 || status === 403) {
@@ -144,8 +166,14 @@ serve(async (req: Request) => {
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       }
     );
-  } catch (_error) {
+  } catch (error) {
     // Sanitização estrita: jamais expor stack trace ao cliente final
+    await log.fatal({
+      contexto: "excecao_typesafe_eval",
+      codigoErro: "TYPESAFE_FATAL",
+      mensagem: "Exceção não tratada ao avaliar decisão via TypeSafe Jev.",
+      erro: error,
+    });
     return new Response(
       JSON.stringify({ erro: "Ocorreu um erro interno ao processar a avaliação no servidor." }),
       {

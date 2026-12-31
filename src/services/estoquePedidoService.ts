@@ -1,5 +1,6 @@
 import { supabase } from '../lib/supabase';
 import { ItemPedido, TipoMovimentacaoEstoque } from '../types';
+import { logger } from './loggerService';
 
 /**
  * Status operacionais e concluídos que demandam consumo/baixa de estoque físico
@@ -188,38 +189,149 @@ function sanitizarUuid(valor?: string | null): string | null {
   return REGEX_UUID.test(limpo) ? limpo : null;
 }
 
+function chaveItemMovimentacao(produtoId: string, variacaoId?: string | null): string {
+  return `${produtoId}|${variacaoId || ''}`;
+}
+
+/**
+ * Filtra registros que já possuem movimentação equivalente ativa no banco para o mesmo pedido,
+ * evitando duplicidade caso a baixa ou estorno seja chamado mais de uma vez.
+ * - `saida_venda`: ignora apenas se o banco já tiver `saidas > estornos` para `(produto_id, variacao_id)`.
+ * - `entrada_estorno_cancelamento`: ignora apenas se `saidas > 0 && estornos >= saidas` no banco
+ *   (preserva estornos de pedidos legados sem registro prévio de saída).
+ */
+async function filtrarMovimentacoesNaoDuplicadas(
+  lojaId: string,
+  pedidoId: string,
+  logs: RegistroMovimentacaoEstoqueInsert[]
+): Promise<RegistroMovimentacaoEstoqueInsert[]> {
+  if (!logs || logs.length === 0) return [];
+
+  try {
+    const { data: existentes, error } = await supabase
+      .from('movimentacoes_estoque')
+      .select('produto_id, variacao_id, tipo_movimentacao')
+      .eq('loja_id', lojaId)
+      .eq('pedido_id', pedidoId)
+      .in('tipo_movimentacao', ['saida_venda', 'entrada_estorno_cancelamento']);
+
+    if (error || !Array.isArray(existentes) || existentes.length === 0) {
+      if (error) {
+        logger.warn(
+          'EstoquePedidoService',
+          'deduplicar_movimentacoes_select',
+          `Aviso ao consultar movimentacoes_estoque existentes do pedido ${pedidoId}: ${error.message || error.code}`,
+          { loja_id: lojaId, codigo_erro: error.code ?? null }
+        );
+      }
+      return logs;
+    }
+
+    const balanco = new Map<string, { saidas: number; estornos: number }>();
+    for (const row of existentes as Array<{
+      produto_id: string;
+      variacao_id?: string | null;
+      tipo_movimentacao: string;
+    }>) {
+      const chave = chaveItemMovimentacao(row.produto_id, row.variacao_id);
+      const atual = balanco.get(chave) || { saidas: 0, estornos: 0 };
+      if (row.tipo_movimentacao === 'saida_venda') atual.saidas += 1;
+      if (row.tipo_movimentacao === 'entrada_estorno_cancelamento') atual.estornos += 1;
+      balanco.set(chave, atual);
+    }
+
+    return logs.filter((log) => {
+      const chave = chaveItemMovimentacao(log.produto_id, log.variacao_id);
+      const reg = balanco.get(chave);
+      if (!reg) return true;
+      if (log.tipo_movimentacao === 'saida_venda') {
+        return reg.saidas <= reg.estornos;
+      }
+      if (log.tipo_movimentacao === 'entrada_estorno_cancelamento') {
+        if (reg.saidas === 0) return true;
+        return reg.estornos < reg.saidas;
+      }
+      return true;
+    });
+  } catch (errDedup) {
+    logger.warn(
+      'EstoquePedidoService',
+      'deduplicar_movimentacoes_excecao',
+      `Exceção ao deduplicar movimentações do pedido ${pedidoId}.`,
+      { loja_id: lojaId }
+    );
+    return logs;
+  }
+}
+
 /**
  * Persiste registros de auditoria na tabela `public.movimentacoes_estoque`,
- * verificando explicitamente o retorno de erro do PostgREST e tratando FK opcional de usuario_id.
+ * com deduplicação idempotente, fallback granular para FK (`23503`) e log real em `sistema_logs`.
  */
 async function inserirMovimentacoesAuditoria(
+  lojaId: string,
+  pedidoId: string,
   logs: RegistroMovimentacaoEstoqueInsert[]
 ): Promise<boolean> {
   if (!logs || logs.length === 0) return true;
   try {
-    const { error } = await supabase.from('movimentacoes_estoque').insert(logs);
+    const logsFiltrados = await filtrarMovimentacoesNaoDuplicadas(lojaId, pedidoId, logs);
+    if (logsFiltrados.length === 0) return true;
+
+    const { error } = await supabase.from('movimentacoes_estoque').insert(logsFiltrados);
     if (!error) return true;
 
+    // Fallback 1: retry em lote sem usuario_id (caso usuario_id não exista em usuarios_loja)
     if (error.code === '23503') {
-      const logsSemUsuario = logs.map((l) => ({ ...l, usuario_id: null }));
+      const logsSemUsuario = logsFiltrados.map((l) => ({ ...l, usuario_id: null }));
       const { error: errRetry } = await supabase
         .from('movimentacoes_estoque')
         .insert(logsSemUsuario);
       if (!errRetry) return true;
-      console.warn(
-        '[EstoquePedidoService] Aviso ao registrar movimentacoes_estoque (fallback):',
-        errRetry.message || errRetry.code
-      );
-      return false;
+
+      // Fallback 2: inserção unitária para não perder itens íntegros por causa de 1 variação/FK inválida
+      let houveFalhaIndividual = false;
+      for (const itemLog of logsSemUsuario) {
+        const { error: errItem } = await supabase
+          .from('movimentacoes_estoque')
+          .insert(itemLog);
+        if (!errItem) continue;
+
+        if (errItem.code === '23503' && itemLog.variacao_id) {
+          const { error: errSemVar } = await supabase
+            .from('movimentacoes_estoque')
+            .insert({ ...itemLog, variacao_id: null });
+          if (!errSemVar) continue;
+          houveFalhaIndividual = true;
+          logger.error('EstoquePedidoService', 'inserir_movimentacoes_estoque_item', errSemVar, {
+            loja_id: lojaId,
+            codigo_erro: errSemVar.code ?? '23503',
+          });
+        } else {
+          houveFalhaIndividual = true;
+          logger.error('EstoquePedidoService', 'inserir_movimentacoes_estoque_item', errItem, {
+            loja_id: lojaId,
+            codigo_erro: errItem.code ?? null,
+          });
+        }
+      }
+      return !houveFalhaIndividual;
     }
 
     console.warn(
       '[EstoquePedidoService] Aviso ao registrar movimentacoes_estoque:',
       error.message || error.code
     );
+    logger.error('EstoquePedidoService', 'inserir_movimentacoes_estoque', error, {
+      loja_id: lojaId,
+      codigo_erro: error.code ?? null,
+    });
     return false;
   } catch (errLog) {
     console.warn('[EstoquePedidoService] Exceção ao registrar movimentacoes_estoque:', errLog);
+    logger.error('EstoquePedidoService', 'inserir_movimentacoes_estoque_excecao', errLog, {
+      loja_id: lojaId,
+    });
     return false;
   }
 }
@@ -435,7 +547,7 @@ export class EstoquePedidoService {
 
     // 5. Inserir logs obrigatórios de auditoria em public.movimentacoes_estoque
     if (logsMovimentacao.length > 0) {
-      await inserirMovimentacoesAuditoria(logsMovimentacao);
+      await inserirMovimentacoesAuditoria(lojaId, pedidoId, logsMovimentacao);
     }
 
     return {
@@ -638,7 +750,7 @@ export class EstoquePedidoService {
 
     // 5. Inserir logs analíticos obrigatórios
     if (logsMovimentacao.length > 0) {
-      await inserirMovimentacoesAuditoria(logsMovimentacao);
+      await inserirMovimentacoesAuditoria(lojaId, pedidoId, logsMovimentacao);
     }
 
     return {

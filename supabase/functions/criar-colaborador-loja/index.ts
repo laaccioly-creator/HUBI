@@ -3,7 +3,8 @@
 // Arquitetura 100% Relacional (zero JSONB) e blindagem contra FK usuarios_loja_usuario_auth_id_fkey.
 
 import { serve } from "https://deno.land/std@0.168.0/http/server.ts";
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient, type SupabaseClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { criarLoggerEdge } from "../_shared/sistemaLogs.ts";
 
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
@@ -48,7 +49,7 @@ function jsonResponse(body: Record<string, unknown>, status = 200): Response {
 }
 
 async function localizarAuthUserPorEmail(
-  supabaseAdmin: ReturnType<typeof createClient>,
+  supabaseAdmin: SupabaseClient<any>,
   emailAlvo: string
 ): Promise<string | null> {
   const emailNorm = emailAlvo.trim().toLowerCase();
@@ -80,9 +81,13 @@ serve(async (req: Request) => {
     return new Response("ok", { status: 200, headers: corsHeaders });
   }
 
+  const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
+  const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
+  const supabaseAdminLog = supabaseUrl && supabaseServiceKey ? createClient<any>(supabaseUrl, supabaseServiceKey) : null;
+  const log = criarLoggerEdge(supabaseAdminLog, "criar-colaborador-loja", "/functions/v1/criar-colaborador-loja");
+  let lojaIdCapturado: string | null = null;
+
   try {
-    const supabaseUrl = Deno.env.get("SUPABASE_URL") || "";
-    const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") || "";
     if (!supabaseUrl || !supabaseServiceKey) {
       return jsonResponse(
         { sucesso: false, error: "Configuração do servidor incompleta para gerenciar colaboradores." },
@@ -90,7 +95,7 @@ serve(async (req: Request) => {
       );
     }
 
-    const supabaseAdmin = createClient(supabaseUrl, supabaseServiceKey);
+    const supabaseAdmin = supabaseAdminLog || createClient<any>(supabaseUrl, supabaseServiceKey);
 
     // 1. Validar JWT do solicitante
     const authHeader = req.headers.get("Authorization") || "";
@@ -114,6 +119,7 @@ serve(async (req: Request) => {
     // 2. Ler e validar payload básico
     const body = (await req.json().catch(() => ({}))) as Partial<ColaboradorPayload>;
     const lojaId = String(body.loja_id || "").trim();
+    if (lojaId) lojaIdCapturado = lojaId;
     const nomeLimpo = String(body.nome_completo || "").trim();
     const emailLimpo = String(body.email || "").trim().toLowerCase();
     const senhaLimpa = String(body.senha || "").trim();
@@ -336,6 +342,12 @@ serve(async (req: Request) => {
         .single();
 
       if (updErr) {
+        await log.error({
+          lojaId,
+          contexto: "atualizar_colaborador",
+          codigoErro: updErr.code || "COLAB_UPDATE_ERROR",
+          erro: updErr,
+        });
         return jsonResponse(
           { sucesso: false, error: "Não foi possível atualizar os dados do colaborador. Verifique as informações e tente novamente." },
           400
@@ -350,6 +362,12 @@ serve(async (req: Request) => {
         .single();
 
       if (insErr) {
+        await log.error({
+          lojaId,
+          contexto: "inserir_colaborador",
+          codigoErro: insErr.code || "COLAB_INSERT_ERROR",
+          erro: insErr,
+        });
         const msgTraduzida = insErr.code === "23505"
           ? "Já existe um colaborador cadastrado com este e-mail ou celular nesta loja."
           : "Não foi possível concluir o cadastro do colaborador no banco de dados.";
@@ -362,6 +380,13 @@ serve(async (req: Request) => {
   } catch (err: unknown) {
     const msg = err instanceof Error ? err.message : "Erro interno ao gerenciar colaborador.";
     console.error("[criar-colaborador-loja] Exceção:", msg);
+    await log.fatal({
+      lojaId: lojaIdCapturado,
+      contexto: "excecao_criar_colaborador",
+      codigoErro: "COLAB_FATAL",
+      mensagem: "Exceção não tratada ao criar/atualizar colaborador.",
+      erro: err,
+    });
     return jsonResponse(
       { sucesso: false, error: "Ocorreu um erro inesperado ao salvar o colaborador. Tente novamente." },
       500
