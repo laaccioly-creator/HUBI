@@ -53,6 +53,8 @@ interface MensagemChat {
   data: Date;
   produtosSugeridos?: Produto[];
   acaoCta?: AcaoCtaRubiCatalogo;
+  // [STT-MULTI-CATALOGO] Suporte a múltiplos botões de filtro (um por termo buscado)
+  acoesCta?: AcaoCtaRubiCatalogo[];
   adicionadoPorVoz?: boolean;
   audioUrl?: string;
   carregandoAudio?: boolean;
@@ -1234,6 +1236,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
         texto: respostaRubi.texto,
         produtosSugeridos: respostaRubi.produtosSugeridos,
         acaoCta: respostaRubi.acaoCta,
+        acoesCta: respostaRubi.acoesCta,
         carregandoAudio: false,
         data: new Date()
       };
@@ -1726,23 +1729,36 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                           );
                         })}
                       </div>
-                      {msg.remetente === 'rubi' && msg.acaoCta?.posicionarAbaixoCards && (
-                        <div className="pt-0.5 flex justify-start">
-                          <button
-                            type="button"
-                            onClick={() => executarAcaoCta(msg.acaoCta!)}
-                            className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition cursor-pointer ${
-                              isDark
-                                ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200'
-                                : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800'
-                            }`}
-                          >
-                            <Search className="w-3 h-3 shrink-0" />
-                            <span>{msg.acaoCta.label}</span>
-                            <ChevronRight className="w-3 h-3 shrink-0" />
-                          </button>
-                        </div>
-                      )}
+                      {msg.remetente === 'rubi' && (() => {
+                        // [STT-MULTI-CATALOGO] Exibe um botão de filtro por termo quando houver múltiplos termos
+                        const ctasAbaixoCards =
+                          msg.acoesCta && msg.acoesCta.length > 0
+                            ? msg.acoesCta.filter((c) => c.posicionarAbaixoCards)
+                            : msg.acaoCta?.posicionarAbaixoCards
+                              ? [msg.acaoCta]
+                              : [];
+                        if (ctasAbaixoCards.length === 0) return null;
+                        return (
+                          <div className="pt-0.5 flex flex-wrap justify-start gap-1.5">
+                            {ctasAbaixoCards.map((cta, idxCta) => (
+                              <button
+                                key={`${cta.tipo}-${cta.termoBusca || idxCta}`}
+                                type="button"
+                                onClick={() => executarAcaoCta(cta)}
+                                className={`inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg border transition cursor-pointer ${
+                                  isDark
+                                    ? 'border-emerald-500/30 bg-emerald-500/10 text-emerald-300 hover:bg-emerald-500/20 hover:text-emerald-200'
+                                    : 'border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 hover:text-emerald-800'
+                                }`}
+                              >
+                                <Search className="w-3 h-3 shrink-0" />
+                                <span>{cta.label}</span>
+                                <ChevronRight className="w-3 h-3 shrink-0" />
+                              </button>
+                            ))}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
 

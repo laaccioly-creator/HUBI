@@ -111,6 +111,8 @@ export interface RespostaRubiCatalogo {
   texto: string;
   produtosSugeridos?: Produto[];
   acaoCta?: AcaoCtaRubiCatalogo;
+  // [STT-MULTI-CATALOGO] Múltiplos botões de filtro por termo (ex.: shampoo + condicionador)
+  acoesCta?: AcaoCtaRubiCatalogo[];
   comandoSacola?: {
     produto: Produto;
     quantidade: number;
@@ -208,7 +210,58 @@ export const corrigirTranscricaoVoz = (str: string): string => {
   corrigido = corrigido.replace(/\bbolo\s+a[ií]\s+te\b/gi, 'bullet');
   // Chibata transcrita como chumbada
   corrigido = corrigido.replace(/\bchumbada\b/gi, 'chibata');
+  // [STT-MULTI-CATALOGO] Junções comuns de voz em português ("e um X" -> "inX" / "unX" / "eumX" / "eX")
+  corrigido = corrigido.replace(
+    /\b(?:eu\s*um|eum|ein|in|im|un|um)(condicionador(?:es)?|shampoos?|xampus?|m[aá]scaras?|cremes?|[oó]leos?|finalizador(?:es)?|reparador(?:es)?|ativador(?:es)?|hidratantes?|perfumes?|sabonetes?|desodorantes?|esmaltes?|pomadas?|s[eé]rums?|sprays?|t[oô]nicos?)\b/gi,
+    'e um $1'
+  );
+  corrigido = corrigido.replace(
+    /\be(condicionador(?:es)?|shampoos?|xampus?|m[aá]scaras?|cremes?|[oó]leos?|finalizador(?:es)?|reparador(?:es)?|ativador(?:es)?|hidratantes?|perfumes?|sabonetes?|desodorantes?|esmaltes?|pomadas?)\b/gi,
+    'e $1'
+  );
   return corrigido;
+};
+
+// [STT-MULTI-CATALOGO] Helper puro dinâmico: separa tokens aglutinados pela transcrição de voz
+// (ex.: "incondicionador", "uncondicionador", "eumcondicionador", "econdicionador") usando os termos reais do catálogo.
+const normalizarConsultaVozComCatalogo = (
+  texto: string,
+  produtos: Produto[] = []
+): string => {
+  const base = corrigirTranscricaoVoz(texto || '');
+  if (!base || !Array.isArray(produtos) || produtos.length === 0) return base;
+
+  const termosCatalogo = new Set<string>();
+  for (const p of produtos) {
+    if (p.ativo === false || p.exibir_catalogo === false || p.exclusivo_combo === true) continue;
+    if (String(p.tipo_item || 'produto').toLowerCase() === 'servico') continue;
+    const fonte = normalizarTexto(`${p.nome || ''} ${p.categoria?.nome || ''}`);
+    for (const tok of fonte.split(/[\s,.;:!?\-+()\/]+/)) {
+      if (tok.length >= 5) {
+        termosCatalogo.add(tok);
+        termosCatalogo.add(singularizarPalavra(tok));
+      }
+    }
+  }
+  if (termosCatalogo.size === 0) return base;
+
+  const prefixosJuncoes = ['euum', 'eum', 'ein', 'in', 'im', 'un', 'um', 'e'];
+  return base.replace(/[A-Za-zÀ-ÿ]+/g, (palavra) => {
+    const pNorm = normalizarTexto(palavra);
+    if (pNorm.length < 7 || termosCatalogo.has(pNorm) || termosCatalogo.has(singularizarPalavra(pNorm))) {
+      return palavra;
+    }
+    for (const pref of prefixosJuncoes) {
+      if (!pNorm.startsWith(pref)) continue;
+      const resto = pNorm.slice(pref.length);
+      if (resto.length < 5) continue;
+      if (termosCatalogo.has(resto) || termosCatalogo.has(singularizarPalavra(resto))) {
+        const restoOriginal = palavra.slice(pref.length);
+        return pref === 'e' ? `e ${restoOriginal}` : `e um ${restoOriginal}`;
+      }
+    }
+    return palavra;
+  });
 };
 
 /**
@@ -738,9 +791,19 @@ const montarRespostaMultiTermoProdutos = (
     ? `Encontrei ${resumoContagem}! Separei opções de cada nos cards abaixo. Toque em **+ Adicionar** no que preferir ou me diga uma marca ou tratamento específico.`
     : `Encontrei ${resumoContagem}! Separei destaques de cada nos cards abaixo (${listaNomesPorGrupo}). Toque em **+ Adicionar** nos itens desejados ou me diga se procura alguma marca ou tratamento específico.`;
 
+  // [STT-MULTI-CATALOGO] Botão/link de filtro separado para cada termo encontrado
+  const acoesCta: AcaoCtaRubiCatalogo[] = multi.grupos.map((g) => ({
+    tipo: 'ver_opcoes_busca',
+    label: `Ver todas as opções de ${g.rotuloPlural} no catálogo`,
+    termoBusca: g.chaveSingular,
+    posicionarAbaixoCards: true
+  }));
+
   return {
     texto: removerReferenciaCatalogoAcima(texto),
-    produtosSugeridos: multi.itensBalanceados
+    produtosSugeridos: multi.itensBalanceados,
+    acaoCta: acoesCta[0],
+    acoesCta
   };
 };
 
@@ -4007,7 +4070,8 @@ export const responderPerguntaClienteCatalogo = async (
       (!p.loja_id || p.loja_id === loja.id)
   );
 
-  const perguntaCorrigida = corrigirTranscricaoVoz(pergunta);
+  // [STT-MULTI-CATALOGO] Normaliza erros fonéticos/aglutinações de voz usando também os termos reais do catálogo
+  const perguntaCorrigida = normalizarConsultaVozComCatalogo(pergunta, produtos);
   const pNorm = normalizarTexto(perguntaCorrigida);
   const nomeLoja = loja.nome_fantasia || 'nossa loja';
   const rubiJaSeApresentou = historicoMensagens.some(
