@@ -1,16 +1,18 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Calendar,
   CheckCircle2,
   Clock,
   Info,
   Loader2,
   Search,
+  User,
   X
 } from 'lucide-react';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useFeedbackModal } from '../../contexts/FeedbackContext';
 import { useRegisterOverlay } from '../../hooks/useRegisterOverlay';
-import { agendamentoService } from '../../services/agendamentoService';
+import { agendamentoService, formatarDataPtBr } from '../../services/agendamentoService';
 import { logger } from '../../services/loggerService';
 import type { AgendamentoServico, SlotHorarioDisponivel } from '../../types/agendamento';
 import type { UsuarioLoja } from '../../types';
@@ -166,17 +168,72 @@ export const ModalRemarcarAgendamento: React.FC<ModalRemarcarAgendamentoProps> =
         </div>
 
         <div className="p-4 sm:p-5 space-y-4 overflow-y-auto">
-          <div className="text-xs text-slate-400">
-            Cliente:{' '}
-            <strong className={isDark ? 'text-white' : 'text-slate-900'}>
-              {agendamento.cliente_nome}
-            </strong>
-            <br />
-            Serviço:{' '}
-            <strong className={isDark ? 'text-white' : 'text-slate-900'}>
-              {agendamento.produto?.nome || 'Serviço'}
-            </strong>
-          </div>
+          {/* [RESUMO-AGENDAMENTO-ATUAL] Card compacto com resumo completo do atendimento atual */}
+          {(() => {
+            const nomeProfissionalAtual =
+              agendamento.profissional?.nome_completo ||
+              profissionais.find((p) => p.id === agendamento.profissional_id)?.nome_completo ||
+              'Não definido';
+            const dataAtualFmt = agendamento.data_agendamento
+              ? formatarDataPtBr(agendamento.data_agendamento)
+              : 'Data não definida';
+            const horaIniFmt = agendamento.hora_inicio
+              ? String(agendamento.hora_inicio).slice(0, 5)
+              : '';
+            const horaFimFmt = agendamento.hora_fim
+              ? String(agendamento.hora_fim).slice(0, 5)
+              : '';
+            const dataHorarioAtualFmt = horaIniFmt
+              ? horaFimFmt
+                ? `${dataAtualFmt} • ${horaIniFmt} às ${horaFimFmt}`
+                : `${dataAtualFmt} às ${horaIniFmt}`
+              : dataAtualFmt;
+
+            return (
+              <div
+                className={`rounded-2xl border p-3 sm:p-3.5 space-y-1.5 text-xs ${
+                  isDark
+                    ? 'bg-slate-900/80 border-slate-700/80 text-slate-300'
+                    : 'bg-slate-50 border-slate-200 text-slate-700'
+                }`}
+              >
+                <div
+                  className={`text-[10px] font-black uppercase tracking-wider flex items-center gap-1.5 mb-1 ${
+                    isDark ? 'text-emerald-400' : 'text-emerald-700'
+                  }`}
+                >
+                  <Calendar className="w-3.5 h-3.5 shrink-0" />
+                  <span>Agendamento Atual</span>
+                </div>
+                <div className="flex items-start gap-1.5">
+                  <span className="shrink-0">Cliente:</span>
+                  <strong className={isDark ? 'text-white' : 'text-slate-900'}>
+                    {agendamento.cliente_nome || 'Cliente'}
+                  </strong>
+                </div>
+                <div className="flex items-start gap-1.5">
+                  <span className="shrink-0">Serviço:</span>
+                  <strong className={isDark ? 'text-white' : 'text-slate-900'}>
+                    {agendamento.produto?.nome || 'Serviço'}
+                  </strong>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <User className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-slate-400' : 'text-slate-500'}`} />
+                  <span className="shrink-0">Profissional atual:</span>
+                  <strong className={`truncate ${isDark ? 'text-white' : 'text-slate-900'}`}>
+                    {nomeProfissionalAtual}
+                  </strong>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <Clock className={`w-3.5 h-3.5 shrink-0 ${isDark ? 'text-slate-400' : 'text-slate-500'}`} />
+                  <span className="shrink-0">Data e horário atual:</span>
+                  <strong className={isDark ? 'text-emerald-300' : 'text-emerald-800'}>
+                    {dataHorarioAtualFmt}
+                  </strong>
+                </div>
+              </div>
+            );
+          })()}
 
           <div>
             <div className="flex items-center justify-between gap-2 mb-2">
