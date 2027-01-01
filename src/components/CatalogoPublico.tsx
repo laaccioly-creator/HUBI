@@ -1195,7 +1195,7 @@ export const CatalogoPublico: React.FC = () => {
     }
   };
 
-  const handleLogoutCliente = async () => {
+  const limparSessaoLocalCliente = useCallback(async (abrirOnboarding: boolean) => {
     carrinhoRemotoCarregadoRef.current = false;
     logoutManualRef.current = true;
     try {
@@ -1227,6 +1227,7 @@ export const CatalogoPublico: React.FC = () => {
 
     const cliIdAnterior = clienteSelecionado?.id;
     setClienteSelecionado(null);
+    setDadosContato({ nome: '', telefone: '', telefoneIsWhatsapp: true });
     setNomeCliente('');
     setWhatsappCliente('');
     setFavoritosIds(new Set());
@@ -1259,8 +1260,14 @@ export const CatalogoPublico: React.FC = () => {
     }
 
     // Item 1: Abrir imediatamente a Área do Cliente (Boas-vindas / Login) para feedback claro de saída
-    setModalOnboardingMotivo('geral');
-    setModalOnboardingAberto(true);
+    if (abrirOnboarding) {
+      setModalOnboardingMotivo('geral');
+      setModalOnboardingAberto(true);
+    }
+  }, [clienteSelecionado?.id, slugKey, cartContext]);
+
+  const handleLogoutCliente = async () => {
+    await limparSessaoLocalCliente(true);
   };
 
   const handleToggleFavorito = async (produtoId: string) => {
@@ -2005,10 +2012,51 @@ export const CatalogoPublico: React.FC = () => {
         ped.pedido_entrega = Array.isArray(ped.pedido_entregas) ? ped.pedido_entregas[0] : ped.pedido_entregas;
       }
 
-      // 4. Hidratar cliente no estado e dispensar tela de login inicial
-      if (ped.cliente && !clienteSelecionado?.id) {
-        handleSelecionarCliente(ped.cliente as Cliente);
-      } else if (ped.cliente_id && !clienteSelecionado?.id) {
+      // 4. Blindagem contra sessão cruzada (?pagar_pedido=):
+      // compara cliente_id (e telefone normalizado como fallback) da sessão local com o pedido
+      let cliSessaoSalvo: any = null;
+      try {
+        const rawCli =
+          sessionStorage.getItem(`hubi_cliente_catalogo_${slugKey}`) ||
+          localStorage.getItem(`hubi_cliente_catalogo_${slugKey}`);
+        if (rawCli) cliSessaoSalvo = JSON.parse(rawCli);
+      } catch {
+        cliSessaoSalvo = null;
+      }
+
+      const clienteIdSessao = clienteSelecionado?.id || cliSessaoSalvo?.id || null;
+      const telSessaoNorm = normalizarTelefoneComDDI(
+        clienteSelecionado?.whatsapp ||
+          clienteSelecionado?.telefone ||
+          cliSessaoSalvo?.whatsapp ||
+          cliSessaoSalvo?.telefone ||
+          whatsappCliente ||
+          ''
+      );
+      const clienteIdPedido = ped.cliente_id || ped.cliente?.id || null;
+      const telPedidoNorm = normalizarTelefoneComDDI(
+        ped.cliente?.whatsapp ||
+          ped.cliente?.telefone ||
+          ped.cliente_telefone_avulso ||
+          ''
+      );
+
+      const temSessaoLocal = Boolean(clienteIdSessao || telSessaoNorm);
+      const sessaoOutroCliente =
+        temSessaoLocal &&
+        (clienteIdSessao && clienteIdPedido
+          ? clienteIdSessao !== clienteIdPedido
+          : telSessaoNorm && telPedidoNorm
+            ? telSessaoNorm !== telPedidoNorm
+            : Boolean(clienteIdSessao));
+
+      if (sessaoOutroCliente) {
+        await limparSessaoLocalCliente(false);
+      }
+
+      // Mantém dados do cliente apenas no objeto do pedido para o modal de pagamento,
+      // sem autenticar automaticamente via URL (evita login sem senha).
+      if (!ped.cliente && ped.cliente_id) {
         const { data: cliData } = await supabase
           .from('clientes')
           .select(SELECT_CLIENTE_PUBLICO)
@@ -2016,14 +2064,13 @@ export const CatalogoPublico: React.FC = () => {
           .maybeSingle();
         if (cliData) {
           ped.cliente = cliData;
-          handleSelecionarCliente(cliData as Cliente);
         }
       }
 
-      if (ped.cliente_nome_avulso && !nomeCliente) {
+      if (!sessaoOutroCliente && ped.cliente_nome_avulso && !nomeCliente) {
         setNomeCliente(ped.cliente_nome_avulso);
       }
-      if (ped.cliente_telefone_avulso && !whatsappCliente) {
+      if (!sessaoOutroCliente && ped.cliente_telefone_avulso && !whatsappCliente) {
         setWhatsappCliente(ped.cliente_telefone_avulso);
       }
 
@@ -2082,7 +2129,7 @@ export const CatalogoPublico: React.FC = () => {
     } catch (err) {
       logger.error('CatalogoPublico', 'carregar_pedido_para_pagamento', err, { loja_id: loja?.id });
     }
-  }, [loja?.id, loja?.slug_catalogo, slug, clienteSelecionado?.id, nomeCliente, whatsappCliente, handleSelecionarCliente, limparParametroPagarPedido]);
+  }, [loja?.id, loja?.slug_catalogo, slug, slugKey, clienteSelecionado, nomeCliente, whatsappCliente, limparSessaoLocalCliente, limparParametroPagarPedido]);
 
   // Tratamento de Deep Link para Pagamento de Pedido Pesado (?pagar_pedido={pedido_id})
   useEffect(() => {
@@ -5240,12 +5287,11 @@ Fico no aguardo da confirmação! ✨`;
                                 <div className="flex items-center gap-3 min-w-0">
                                   <div
                                     onClick={() => abrirDetalhesProduto(produto, corInicialCard)}
-                                    className="relative w-14 aspect-[3/4] rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-900/60 shrink-0 cursor-pointer hover:opacity-90 transition group/photo"
+                                    className="relative w-14 aspect-square rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-900/60 shrink-0 cursor-pointer hover:opacity-90 transition group/photo"
                                     title="Clique para ver fotos e detalhes"
                                   >
-                                    {/* 🔴 [ALTERAÇÃO] Exibe foto inteira sem corte (object-contain) no modo Lista */}
                                     {fotoUrl ? (
-                                      <img src={fotoUrl} alt={corNome ? `${produto.nome} - ${corNome}` : produto.nome} className="w-full h-full object-contain p-1 group-hover/photo:scale-105 transition duration-200" />
+                                      <img src={fotoUrl} alt={corNome ? `${produto.nome} - ${corNome}` : produto.nome} className="w-full h-full object-cover object-center group-hover/photo:scale-105 transition duration-200" />
                                     ) : (
                                       <div className="w-full h-full flex items-center justify-center p-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 select-none">
                                         <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
@@ -5383,12 +5429,11 @@ Fico no aguardo da confirmação! ✨`;
                               >
                                 <div
                                   onClick={() => abrirDetalhesProduto(produto, corInicialCard)}
-                                  className="relative aspect-[3/4] w-full bg-slate-100 dark:bg-slate-900/60 cursor-pointer hover:opacity-95 transition group/photo"
+                                  className="relative aspect-square w-full overflow-hidden bg-slate-100 dark:bg-slate-900/60 cursor-pointer hover:opacity-95 transition group/photo"
                                   title="Clique para ver fotos e detalhes"
                                 >
-                                  {/* 🔴 [ALTERAÇÃO] Exibe foto inteira sem corte (object-contain) no modo Grade */}
                                   {fotoUrl ? (
-                                    <img src={fotoUrl} alt={corNome ? `${produto.nome} - ${corNome}` : produto.nome} className="w-full h-full object-contain p-2 group-hover/photo:scale-102 transition duration-300" />
+                                    <img src={fotoUrl} alt={corNome ? `${produto.nome} - ${corNome}` : produto.nome} className="w-full h-full object-cover object-center group-hover/photo:scale-102 transition duration-300" />
                                   ) : (
                                     <div className="w-full h-full flex items-center justify-center p-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 select-none">
                                       <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
@@ -5532,15 +5577,14 @@ Fico no aguardo da confirmação! ✨`;
                                 <div>
                                   <div
                                     onClick={() => abrirDetalhesProduto(produto, corInicialCard)}
-                                    className="relative aspect-[3/4] rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-900/60 mb-2.5 cursor-pointer hover:opacity-95 transition group/photo"
+                                    className="relative aspect-square w-full rounded-xl overflow-hidden bg-slate-100 dark:bg-slate-900/60 mb-2.5 cursor-pointer hover:opacity-95 transition group/photo"
                                     title="Clique para ver fotos e detalhes"
                                   >
-                                    {/* 🔴 [ALTERAÇÃO] Exibe foto inteira sem corte (object-contain) no modo Destaque/Cartão */}
                                     {fotoUrl ? (
                                       <img
                                         src={fotoUrl}
                                         alt={corNome ? `${produto.nome} - ${corNome}` : produto.nome}
-                                        className="w-full h-full object-contain p-2 group-hover/photo:scale-105 transition duration-300"
+                                        className="w-full h-full object-cover object-center group-hover/photo:scale-105 transition duration-300"
                                       />
                                     ) : (
                                       <div className="w-full h-full flex items-center justify-center p-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 select-none">

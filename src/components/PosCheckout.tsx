@@ -3058,9 +3058,9 @@ export const PosCheckout: React.FC = () => {
                                 }`}
                               >
                                 <div>
-                                  <div className={`relative aspect-square rounded-lg overflow-hidden flex items-center justify-center ${isDark ? 'bg-slate-900/50' : 'bg-slate-50'} mb-1.5`}>
+                                  <div className={`relative aspect-square w-full rounded-lg overflow-hidden flex items-center justify-center ${isDark ? 'bg-slate-900/50' : 'bg-slate-50'} mb-1.5`}>
                                     {fotoUrl ? (
-                                      <img src={fotoUrl} alt={produto.nome} className="w-full h-full object-contain p-1.5 group-hover:scale-105 transition duration-300" />
+                                      <img src={fotoUrl} alt={produto.nome} className="w-full h-full object-cover object-center group-hover:scale-105 transition duration-300" />
                                     ) : (
                                       <div className={`w-full h-full flex items-center justify-center p-1 border select-none ${
                                         isDark ? 'bg-slate-800 border-slate-700 text-slate-500' : 'bg-slate-100 border-slate-200 text-slate-400'

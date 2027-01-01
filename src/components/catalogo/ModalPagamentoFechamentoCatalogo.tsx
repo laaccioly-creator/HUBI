@@ -2034,13 +2034,13 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
             </div>
 
             {/* Botões de Rodapé: [ Cancelar ], [ Salvar ] e [ Confirmar Pagamento ] */}
-            <div className="flex items-center gap-2 pt-1">
+            <div className="flex items-center gap-2 pt-1 w-full min-w-0">
               <button
                 type="button"
                 onClick={handleFecharTudo}
-                className={`py-3 px-3 rounded-2xl font-bold text-xs border transition cursor-pointer shadow-xs ${
+                className={`min-w-0 shrink-0 px-3 py-2.5 sm:px-4 sm:py-3 rounded-2xl text-xs sm:text-sm border transition cursor-pointer shadow-xs ${
                   isDark
-                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 border-slate-700'
+                    ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 font-bold border-slate-700'
                     : 'bg-slate-100 hover:bg-slate-200 text-black font-semibold border-slate-300'
                 }`}
               >
@@ -2051,34 +2051,39 @@ export const ModalPagamentoFechamentoCatalogo: React.FC<ModalPagamentoFechamento
                 type="button"
                 disabled={salvando || processando || totalLinhasPagamento <= 0}
                 onClick={handleSalvar}
-                className={`flex-1 py-3 px-3 rounded-2xl text-xs border shadow-xs flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
+                className={`flex-1 min-w-0 px-3 py-2.5 sm:px-4 sm:py-3 rounded-2xl text-xs sm:text-sm border shadow-xs flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50 ${
                   isDark
                     ? 'font-bold bg-slate-900 hover:bg-slate-800 text-emerald-400 border-emerald-500/40'
                     : 'font-semibold bg-slate-100 hover:bg-slate-200 text-black border-slate-300'
                 }`}
               >
                 {salvando ? (
-                  <Loader2 className={`w-4 h-4 animate-spin ${isDark ? 'text-emerald-500' : 'text-black'}`} />
+                  <Loader2 className={`w-4 h-4 shrink-0 animate-spin ${isDark ? 'text-emerald-500' : 'text-black'}`} />
                 ) : (
-                  <Save className={`w-4 h-4 ${isDark ? 'text-emerald-500' : 'text-black'}`} />
+                  <Save className={`w-4 h-4 shrink-0 ${isDark ? 'text-emerald-500' : 'text-black'}`} />
                 )}
-                <span>Salvar</span>
+                <span className="truncate">Salvar</span>
               </button>
 
               <button
                 type="submit"
                 disabled={processando || salvando || freteADefinir || totalLinhasPagamento <= 0 || Math.abs(diferencaPagamento) > 0.01 || linhasPagamento.some(l => Number(l.valor) <= 0 || !l.forma_tipo)}
-                className="hubi-btn-cta flex-[2] py-3 px-3 rounded-2xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-1.5 transition disabled:opacity-50 cursor-pointer active:scale-98"
+                className={`hubi-btn-cta flex-[1.6] sm:flex-[2] min-w-0 px-3 py-2.5 sm:px-4 sm:py-3 rounded-2xl text-xs sm:text-sm shadow-lg shadow-emerald-600/25 flex items-center justify-center gap-1.5 transition disabled:opacity-50 cursor-pointer active:scale-98 ${
+                  isDark
+                    ? 'bg-emerald-600 hover:bg-emerald-500 text-white font-black'
+                    : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold'
+                }`}
               >
                 {processando ? (
                   <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Processando...</span>
+                    <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
+                    <span className="truncate">Processando...</span>
                   </>
                 ) : (
                   <>
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span className="truncate">Confirmar Pagamento</span>
+                    <CheckCircle2 className="w-4 h-4 shrink-0" />
+                    <span className="sm:hidden truncate">Confirmar</span>
+                    <span className="hidden sm:inline truncate">Confirmar Pagamento</span>
                   </>
                 )}
               </button>
