@@ -3339,12 +3339,14 @@ function gerarResumoFaladoCurtoTts(
     return combinado.length <= 280 ? combinado : base;
   };
 
-  // Ramo 0: Finalização aguardando pagamento / pré-pedido recebido (nunca anunciar como já pago/em separação)
+  // [PEIXINHO 2] Ramo 0: Finalização aguardando pagamento / pré-pedido recebido (nunca anunciar como já pago/em separação)
   if (ehAguardandoPagamentoPedido) {
-    if (/\bcomprovante completo\b/i.test(bruto)) {
-      return prepararTextoLeituraCurta(bruto, 240);
-    }
     const totalConfFalado = extrairTotalFaladoPedido();
+    if (/\bcomprovante completo\b/i.test(bruto) || /confirmar-agendamento/i.test(bruto)) {
+      return totalConfFalado
+        ? `Prontinho! Seu agendamento e seu pedido, no total de ${totalConfFalado}, estão encaminhados. Deixei logo aqui em cima o link para pagamento e confirmação.`
+        : "Prontinho! Seu agendamento e seu pedido estão encaminhados. Deixei logo aqui em cima o link para pagamento e confirmação.";
+    }
     const introRegistro = totalConfFalado
       ? `Prontinho! Registramos seu pedido no total de ${totalConfFalado}.`
       : "Prontinho! Registramos seu pedido.";
@@ -5556,8 +5558,28 @@ async function salvarPedidoNoBanco(
     const temServicoPedido = todosItensCombinados.some((it: any) => it.tipo_item === "servico");
     const ehPedidoHibrido = temProdutoPedido && temServicoPedido;
 
+    // [PEIXINHO 1] Base de cálculo de Frete Grátis em pedidos híbridos:
+    // soma apenas produtos + serviços em domicílio (modalidade_local === 'externo'), ignorando serviços na loja.
+    let agsPedidoPre: any[] = [];
+    if (pedidoExistente?.id && temServicoPedido) {
+      const { data: agsDb } = await supabaseAdmin
+        .from("agendamentos_servicos")
+        .select("id, item_pedido_id, produto_id, modalidade_local")
+        .eq("loja_id", loja.id)
+        .eq("pedido_id", pedidoExistente.id)
+        .neq("status_agendamento", "cancelado");
+      agsPedidoPre = agsDb || [];
+    }
+    const baseFreteGratis = calcularSubtotalElegivelFreteGratis(todosItensCombinados, agsPedidoPre);
+
     // 2. Calcular taxa de entrega / frete usando somente opções ativas da loja
-    const opcoesEnvioLoja = await listarOpcoesEnvioLojaWebhook(supabaseAdmin, loja, null, null, subtotalProdutos);
+    const opcoesEnvioLoja = await listarOpcoesEnvioLojaWebhook(
+      supabaseAdmin,
+      loja,
+      null,
+      null,
+      baseFreteGratis.subtotalElegivel
+    );
     const tipoEntregaEfetivo = args.tipo_entrega || pedidoExistente?.metadados?.tipo_entrega || "retirada";
     const modalidadeEnvioArg = String(args.modalidade_envio || pedidoExistente?.metadados?.modalidade_envio || "").trim();
     const opcaoEnvioSelecionada = selecionarOpcaoEnvioWebhook(opcoesEnvioLoja.opcoes, tipoEntregaEfetivo, modalidadeEnvioArg);
@@ -7992,16 +8014,85 @@ interface OpcaoEnvioWebhook {
   requer_endereco_cep: boolean;
 }
 
+// [PEIXINHO 1] Helper puro para base elegível de Frete Grátis em pedidos híbridos:
+// soma produtos (tipo_item !== 'servico') + serviços em domicílio (modalidade_local === 'externo').
+// Serviços prestados na loja (modalidade_local === 'loja' ou padrão presencial) são ignorados.
+function calcularSubtotalElegivelFreteGratis(
+  itens: any[] = [],
+  agendamentos: any[] = []
+): {
+  subtotalProdutos: number;
+  subtotalServicosDomicilio: number;
+  subtotalServicosLoja: number;
+  subtotalElegivel: number;
+} {
+  const agPorItemId = new Map<string, any>();
+  const agsExternosPorProdutoId = new Map<string, number>();
+  for (const ag of agendamentos || []) {
+    if (ag?.item_pedido_id) {
+      agPorItemId.set(String(ag.item_pedido_id), ag);
+    }
+    if (ag?.modalidade_local === "externo" && ag?.produto_id) {
+      const chaveProd = String(ag.produto_id);
+      agsExternosPorProdutoId.set(chaveProd, (agsExternosPorProdutoId.get(chaveProd) || 0) + 1);
+    }
+  }
+
+  let subtotalProdutos = 0;
+  let subtotalServicosDomicilio = 0;
+  let subtotalServicosLoja = 0;
+  const externosConsumidosPorProd = new Map<string, number>();
+
+  for (const it of itens || []) {
+    const val = Number(it?.subtotal || 0);
+    if (!Number.isFinite(val) || val <= 0) continue;
+    if (it?.tipo_item !== "servico") {
+      subtotalProdutos += val;
+      continue;
+    }
+    const agVinc = it?.id ? agPorItemId.get(String(it.id)) : null;
+    let ehExterno = false;
+    if (agVinc) {
+      ehExterno = agVinc.modalidade_local === "externo";
+    } else if (it?.produto_id) {
+      const chaveProd = String(it.produto_id);
+      const totalExt = agsExternosPorProdutoId.get(chaveProd) || 0;
+      const jaUsados = externosConsumidosPorProd.get(chaveProd) || 0;
+      if (jaUsados < totalExt) {
+        ehExterno = true;
+        externosConsumidosPorProd.set(chaveProd, jaUsados + 1);
+      }
+    }
+    if (ehExterno) {
+      subtotalServicosDomicilio += val;
+    } else {
+      subtotalServicosLoja += val;
+    }
+  }
+
+  const prodRound = Number(subtotalProdutos.toFixed(2));
+  const domRound = Number(subtotalServicosDomicilio.toFixed(2));
+  const lojaRound = Number(subtotalServicosLoja.toFixed(2));
+  return {
+    subtotalProdutos: prodRound,
+    subtotalServicosDomicilio: domRound,
+    subtotalServicosLoja: lojaRound,
+    subtotalElegivel: Number((prodRound + domRound).toFixed(2))
+  };
+}
+
 async function listarOpcoesEnvioLojaWebhook(
   supabaseAdmin: any,
   loja: any,
   shippingCfgParam?: any | null,
   formasEntregaParam?: any[] | null,
-  subtotalProdutos = 0
+  subtotalElegivelFrete = 0
 ): Promise<{
   opcoes: OpcaoEnvioWebhook[];
   freteGratisAtivo: boolean;
   freteGratisMinimo: number;
+  subtotalElegivelFrete: number;
+  faltaParaFreteGratis: number;
   elegivelFreteGratis: boolean;
   aceitaPagamentoNaEntrega: boolean;
   resumoListaTexto: string;
@@ -8031,9 +8122,14 @@ async function listarOpcoesEnvioLojaWebhook(
   const entregaRetirada = configExtras.entrega_retirada || {};
   const freteGratisAtivo = Boolean(shipping?.frete_gratis_ativo || loja?.frete_gratis_ativo);
   const freteGratisMinimo = Number(shipping?.frete_gratis_valor_minimo || loja?.frete_gratis_valor_minimo || 0);
+  const subtotalElegivelNum = Number(Math.max(0, Number(subtotalElegivelFrete || 0)).toFixed(2));
   const elegivelFreteGratis = Boolean(
-    freteGratisAtivo && freteGratisMinimo > 0 && Number(subtotalProdutos || 0) >= freteGratisMinimo
+    freteGratisAtivo && freteGratisMinimo > 0 && subtotalElegivelNum >= freteGratisMinimo
   );
+  const faltaParaFreteGratis =
+    freteGratisAtivo && freteGratisMinimo > 0 && !elegivelFreteGratis
+      ? Number((freteGratisMinimo - subtotalElegivelNum).toFixed(2))
+      : 0;
   const aceitaPagamentoNaEntrega = loja?.aceita_pagamento_na_entrega === true;
 
   const opcoes: OpcaoEnvioWebhook[] = [];
@@ -8186,6 +8282,8 @@ async function listarOpcoesEnvioLojaWebhook(
     opcoes,
     freteGratisAtivo,
     freteGratisMinimo,
+    subtotalElegivelFrete: subtotalElegivelNum,
+    faltaParaFreteGratis,
     elegivelFreteGratis,
     aceitaPagamentoNaEntrega,
     resumoListaTexto
@@ -8264,7 +8362,7 @@ function extrairPreferenciasFechamentoTexto(texto?: string | null): {
   } else if (/\b(frete proprio|entrega propria|motoboy)\b/i.test(norm)) {
     tipoEntrega = "entrega";
     modalidadeEnvio = "frete_proprio";
-  } else if (/\b(entrega|entregar|delivery|em casa|mandar entregar|receber)\b/i.test(norm)) {
+  } else if (/\b(entrega|entregar|delivery|em casa|mandar entregar|receber|endereco cadastrado|meu endereco|no meu endereco)\b/i.test(norm)) {
     tipoEntrega = "entrega";
   }
 
@@ -8484,12 +8582,22 @@ async function confirmarFechamentoPreReservaNoBanco(
     let fluxoPagamentoInstrucao = "";
 
     if (temProdutosFisicos) {
-      const subtotalProdutosCheck = Number(
-        itensFisicosCheck
-          .reduce((acc: number, it: any) => acc + Number(it.subtotal || 0), 0)
-          .toFixed(2)
+      // [PEIXINHO 1] Em pedidos híbridos, soma apenas produtos + serviços em domicílio (modalidade_local === 'externo'),
+      // ignorando serviços prestados na loja (modalidade_local === 'loja' ou padrão presencial).
+      const baseFreteGratis = calcularSubtotalElegivelFreteGratis(itensList, agsList);
+      const opcoesInfo = await listarOpcoesEnvioLojaWebhook(
+        supabaseAdmin,
+        loja,
+        null,
+        null,
+        baseFreteGratis.subtotalElegivel
       );
-      const opcoesInfo = await listarOpcoesEnvioLojaWebhook(supabaseAdmin, loja, null, null, subtotalProdutosCheck);
+      const avisoFreteGratisBase =
+        opcoesInfo.elegivelFreteGratis
+          ? `\nDestaque claramente que o subtotal elegível (R$ ${formatarMoedaBr(baseFreteGratis.subtotalElegivel)}${baseFreteGratis.subtotalServicosLoja > 0 ? ", sem contar serviços na loja" : ""}) atingiu o mínimo de R$ ${formatarMoedaBr(opcoesInfo.freteGratisMinimo)} e tem **Frete Grátis** nas opções locais elegíveis!`
+          : opcoesInfo.freteGratisAtivo && opcoesInfo.freteGratisMinimo > 0
+            ? `\n**NÃO ofereça Frete Grátis** (o subtotal elegível é R$ ${formatarMoedaBr(baseFreteGratis.subtotalElegivel)}${baseFreteGratis.subtotalServicosLoja > 0 ? " — serviços prestados na loja NÃO entram no cálculo de frete grátis" : ""}). Informe que faltam **R$ ${formatarMoedaBr(opcoesInfo.faltaParaFreteGratis)}** em produtos${baseFreteGratis.subtotalServicosDomicilio > 0 ? " ou serviços em domicílio" : ""} para atingir o Frete Grátis (mínimo R$ ${formatarMoedaBr(opcoesInfo.freteGratisMinimo)}), ou ofereça o frete normal / retirada na loja.`
+            : "";
       const prefsTexto = extrairPreferenciasFechamentoTexto(opcoes?.textoMensagemAtual);
 
       const tipoEntregaArg = opcoes?.args?.tipo_entrega as ("entrega" | "retirada" | undefined);
@@ -8523,9 +8631,13 @@ async function confirmarFechamentoPreReservaNoBanco(
           opcoes_envio: opcoesInfo.opcoes,
           frete_gratis_ativo: opcoesInfo.freteGratisAtivo,
           frete_gratis_valor_minimo: opcoesInfo.freteGratisMinimo,
+          subtotal_elegivel_frete_gratis: baseFreteGratis.subtotalElegivel,
+          falta_para_frete_gratis: opcoesInfo.faltaParaFreteGratis,
           elegivel_frete_gratis: opcoesInfo.elegivelFreteGratis,
           instrucao_resposta:
-            `Etapa 1 — Pergunte primeiro como o cliente prefere receber o pedido:\n${resumoTipos}\nNÃO pergunte forma de pagamento ainda e NÃO assuma Uber Direct.`
+            `Etapa 1 — Pergunte primeiro como o cliente prefere receber o pedido:\n${resumoTipos}\n` +
+            avisoFreteGratisBase +
+            `\nNÃO pergunte forma de pagamento ainda e NÃO assuma Uber Direct.`
         };
       }
 
@@ -8576,14 +8688,12 @@ async function confirmarFechamentoPreReservaNoBanco(
           opcoes_envio: opcoesSomenteEntrega.length > 0 ? opcoesSomenteEntrega : opcoesInfo.opcoes,
           frete_gratis_ativo: opcoesInfo.freteGratisAtivo,
           frete_gratis_valor_minimo: opcoesInfo.freteGratisMinimo,
+          subtotal_elegivel_frete_gratis: baseFreteGratis.subtotalElegivel,
+          falta_para_frete_gratis: opcoesInfo.faltaParaFreteGratis,
           elegivel_frete_gratis: opcoesInfo.elegivelFreteGratis,
           instrucao_resposta:
             `Apresente APENAS as opções de entrega ativas nesta loja e peça para o cliente escolher uma:\n${listaEntregaAtiva}` +
-            (opcoesInfo.elegivelFreteGratis
-              ? `\nDestaque claramente que o pedido atingiu o mínimo de R$ ${formatarMoedaBr(opcoesInfo.freteGratisMinimo)} e tem **Frete Grátis** nas opções locais elegíveis!`
-              : opcoesInfo.freteGratisAtivo && opcoesInfo.freteGratisMinimo > 0
-                ? `\nMencione: Frete Grátis disponível a partir de R$ ${formatarMoedaBr(opcoesInfo.freteGratisMinimo)}.`
-                : "") +
+            avisoFreteGratisBase +
             "\nNÃO assuma nenhuma modalidade antes da escolha do cliente e NÃO pergunte forma de pagamento ainda."
         };
       }
@@ -8870,6 +8980,40 @@ async function confirmarFechamentoPreReservaNoBanco(
         };
       }
 
+      // [PEIXINHO 2] Em pedidos híbridos, não fecha/confirma antes de o cliente definir o pagamento
+      const ehPedidoHibridoPre = temAgendamentos && temProdutosFisicos;
+      if (ehPedidoHibridoPre && ehEntregaSomenteOnline && !formaPgtoInformada) {
+        await supabaseAdmin
+          .from("pedidos")
+          .update({ ...basePatchEntrega, expira_em: calcularExpiraEm5MinIso() })
+          .eq("id", pedidoPre.id)
+          .eq("loja_id", loja.id);
+
+        const opcoesHibridoOnline: string[] = [
+          `*Pagamento Online* (Mercado Pago / Pix) — pelo link: ${linkPagamentoDireto}`
+        ];
+        if (opcoesInfo.opcoes.some((o) => o.tipo === "retirada")) {
+          opcoesHibridoOnline.push("*Retirar e acertar na loja* (se preferir trocar de entrega para retirada)");
+        }
+        const listaHibridoOnline = opcoesHibridoOnline.map((t, i) => `${i + 1}. ${t}`).join("\n");
+
+        return {
+          success: true,
+          confirmado: false,
+          precisa_decisao_pagamento: true,
+          etapa: "direcionamento_pagamento",
+          aceita_pagamento_na_entrega: false,
+          modalidade_envio: modalidadeEnvioResumo,
+          valor_frete: valorFreteNovo,
+          valor_total: totalRecalc,
+          link_pagamento: linkPagamentoDireto,
+          instrucao_resposta:
+            `Modalidade salva: *${modalidadeEnvioResumo}* (${freteLabel}). **NÃO confirme nem finalize o pedido ainda!** ` +
+            `Informe que o pagamento na entrega não está habilitado para esta modalidade e pergunte como o cliente prefere pagar:\n${listaHibridoOnline}\n` +
+            `NÃO processe Mercado Pago nem Pix dentro da conversa.`
+        };
+      }
+
       if (tipoEntregaFinalResumo === "retirada" && !formaPgtoInformada) {
         await supabaseAdmin
           .from("pedidos")
@@ -8877,19 +9021,31 @@ async function confirmarFechamentoPreReservaNoBanco(
           .eq("id", pedidoPre.id)
           .eq("loja_id", loja.id);
 
+        const opcoesPgtoRetirada: string[] = [
+          `*Pagar agora online* (Mercado Pago / Pix) — pelo link: ${linkPagamentoDireto}`
+        ];
+        if (cadernetaElegivel) opcoesPgtoRetirada.push("*Caderneta*");
+        if (fiadoElegivel) opcoesPgtoRetirada.push("*Fiado*");
+        opcoesPgtoRetirada.push(
+          "*Acertar na loja* (informe se será *Cartão de Crédito*, *Cartão de Débito*, *Dinheiro* ou *Pix* — sempre diferenciando crédito e débito)"
+        );
+        const listaPgtoRetirada = opcoesPgtoRetirada.map((t, i) => `${i + 1}. ${t}`).join("\n");
+
         return {
           success: true,
           confirmado: false,
           precisa_decisao_pagamento: true,
           etapa: "direcionamento_pagamento",
+          caderneta_elegivel: cadernetaElegivel,
+          fiado_elegivel: fiadoElegivel,
           modalidade_envio: modalidadeEnvioResumo,
           valor_frete: 0,
           valor_total: totalRecalc,
           link_pagamento: linkPagamentoDireto,
           instrucao_resposta:
-            `Modalidade salva: *${modalidadeEnvioResumo}* (${freteLabel}). Agora pergunte se o cliente prefere:\n` +
-            `1. *Pagar agora pelo link* (${linkPagamentoDireto})\n` +
-            `2. *Acertar na loja*\nNÃO tente processar Pix nem cartão dentro da conversa.`
+            `Modalidade salva: *${modalidadeEnvioResumo}* (${freteLabel}). **NÃO confirme nem finalize o pedido ainda!** ` +
+            `Agora pergunte de forma clara a forma de pagamento desejada:\n${listaPgtoRetirada}\n` +
+            `Se o cliente responder apenas "cartão", pergunte se é crédito ou débito. NÃO tente processar Pix nem cartão dentro da conversa.`
         };
       }
 
@@ -9571,24 +9727,29 @@ Agradecemos a sua preferência! Caso precise de qualquer ajuste, estamos à disp
       valorTotal: Number(pedidoPre.valor_total || 0)
     });
 
+    const statusPagamentoRetorno =
+      metadadosPedidoAtual?.decisao_pagamento === "pagar_na_entrega"
+        ? "pagamento_na_entrega"
+        : metadadosPedidoAtual?.decisao_pagamento === "acertar_na_loja"
+          ? "pagamento_na_retirada"
+          : "aguardando_pagamento";
     const primeiro = resumoAgendamentos[0] || null;
+    const precisaEnviarLinkPagamentoHibrido =
+      ehPedidoHibridoConfirmacao && statusPagamentoRetorno === "aguardando_pagamento";
     return {
       success: true,
       confirmado: true,
       comprovante_automatico_enviado: comprovanteAutomaticoEnviado,
       instrucao_resposta: comprovanteAutomaticoEnviado
-        ? "O comprovante completo com o link já foi enviado acima automaticamente. Responda em apenas 1 ou 2 frases curtas confirmando sem citar número interno de pedido e sem repetir a lista de serviços nem o link."
+        ? (precisaEnviarLinkPagamentoHibrido
+            ? `O comprovante do agendamento já foi enviado acima automaticamente. Como este é um pedido híbrido aguardando pagamento, informe o resumo financeiro e envie OBRIGATORIAMENTE o link de pagamento separado e rotulado (${linkPagamentoDireto}), sem citar número interno do pedido.`
+            : "O comprovante completo com o link já foi enviado acima automaticamente. Responda em apenas 1 ou 2 frases curtas confirmando sem citar número interno de pedido e sem repetir a lista de serviços nem o link.")
         : fluxoPagamentoInstrucao
-          ? `${fluxoPagamentoInstrucao} Use exatamente resumo_totais_formatado (sem citar número interno de pedido).${temAgendamentos ? " Inclua também o link único de confirmação do agendamento." : ""}`
+          ? `${fluxoPagamentoInstrucao} Use exatamente resumo_totais_formatado (sem citar número interno de pedido).${temAgendamentos ? " Inclua também o link de gerenciamento do agendamento separado e rotulado." : ""}`
           : "Confirme imediatamente usando exatamente resumo_totais_formatado (sem citar número interno de pedido e sem perguntar forma de pagamento), agrupando a data uma única vez se todos os serviços forem no mesmo dia e incluindo o link único se houver agendamento.",
       pedido_id: pedidoPre.id,
       status_pedido: statusFinalPedido,
-      status_pagamento:
-        metadadosPedidoAtual?.decisao_pagamento === "pagar_na_entrega"
-          ? "pagamento_na_entrega"
-          : metadadosPedidoAtual?.decisao_pagamento === "acertar_na_loja"
-            ? "pagamento_na_retirada"
-            : "aguardando_pagamento",
+      status_pagamento: statusPagamentoRetorno,
       modalidade_envio: modalidadeEnvioResumo || null,
       valor_frete: Number(pedidoPre.valor_frete || 0),
       link_pagamento: temProdutosFisicos ? linkPagamentoDireto : null,
@@ -9728,11 +9889,24 @@ function formatarRespostaFallbackConfirmacao(resConf: Record<string, any>): stri
   const blocoTotaisConf =
     resConf.resumo_totais_formatado || `• *Total Geral:* *R$ ${formatarMoedaBr(resConf.valor_total)}*`;
 
+  // [PEIXINHO 2] Garante link de pagamento (?pagar_pedido=) e link de agendamento separados e rotulados em pedidos híbridos
   if (listaAgs.length > 0) {
+    const linkPgtoFallback =
+      itensProdutosLista.length > 0 &&
+      resConf.status_pagamento === "aguardando_pagamento" &&
+      resConf.link_pagamento
+        ? String(resConf.link_pagamento)
+        : null;
+    const blocoLinkPgto = linkPgtoFallback
+      ? `\n\n💳 *Pagar pedido online:*\n${linkPgtoFallback}`
+      : "";
+
     if (resConf.comprovante_automatico_enviado) {
       const plural = listaAgs.length > 1;
       const sufixoPedido = itensProdutosTxt
-        ? `\n\nTambém confirmamos o seu pedido de produtos (Total: *R$ ${formatarMoedaBr(resConf.valor_total)}*).`
+        ? linkPgtoFallback
+          ? `\n\n🛒 *Pedido de produtos aguardando pagamento* (Total: *R$ ${formatarMoedaBr(resConf.valor_total)}*).${blocoLinkPgto}`
+          : `\n\nTambém confirmamos o seu pedido de produtos (Total: *R$ ${formatarMoedaBr(resConf.valor_total)}*).`
         : "";
       return (plural
         ? "Prontinho! Seus agendamentos já estão confirmados e acabei de enviar o comprovante completo com o link de acompanhamento aqui acima. Qualquer dúvida ou ajuste, é só me chamar!"
@@ -9757,7 +9931,7 @@ function formatarRespostaFallbackConfirmacao(resConf: Record<string, any>): stri
     });
 
     const linkUnico = resConf.link_confirmacao || listaAgs[0]?.link_confirmacao || null;
-    const blocoLink = linkUnico ? `\n\n🔗 Consultar, remarcar ou cancelar:\n${linkUnico}` : "";
+    const blocoLink = linkUnico ? `\n\n🔗 *Gerenciar agendamento (consultar, remarcar ou cancelar):*\n${linkUnico}` : "";
     const blocoProdutos = itensProdutosTxt ? `\n\n🛒 *Produtos incluídos:*\n${itensProdutosTxt}` : "";
     const cabecalho = mesmaData
       ? (listaAgs.length > 1
@@ -9766,7 +9940,7 @@ function formatarRespostaFallbackConfirmacao(resConf: Record<string, any>): stri
       : (listaAgs.length > 1
           ? "✅ Tudo certo! Seus agendamentos foram confirmados:"
           : "✅ Tudo certo! Agendamento confirmado:");
-    return `${cabecalho}\n\n${linhas.join("\n")}${blocoProdutos}\n\n${blocoTotaisConf}${blocoLink}\n\nQualquer dúvida ou ajuste, é só chamar por aqui!`;
+    return `${cabecalho}\n\n${linhas.join("\n")}${blocoProdutos}\n\n${blocoTotaisConf}${blocoLinkPgto}${blocoLink}\n\nQualquer dúvida ou ajuste, é só chamar por aqui!`;
   }
   const blocoItens = itensProdutosTxt ? `${itensProdutosTxt}\n\n` : "";
   return `🎉 *Prontinho! Seu pedido já está confirmado!*\n\n${blocoItens}${blocoTotaisConf}\n\nNossa equipe já recebeu seu pedido e está separando tudo com muito carinho!`;
@@ -10711,12 +10885,22 @@ async function gerarRespostaGemini(
             const textoFinal = extrairTextoPartesGemini(data2?.candidates?.[0]?.content?.parts || []);
             if (textoFinal) {
               let respostaFinal = sanitizarVocabularioCliente(normalizarDatasIsoNoTexto(textoFinal));
+              // [PEIXINHO 2] Garantir ambos os links separados e rotulados em pedidos híbridos aguardando pagamento
               const linksConfirmacao: string[] = [];
+              const linksPagamento: string[] = [];
 
               for (let i = 0; i < calls.length; i++) {
                 if (calls[i].name !== "confirmar_fechamento_whatsapp") continue;
                 const resConf = resultadosPorIndice[i];
-                if (!resConf?.success || !resConf?.confirmado || resConf?.comprovante_automatico_enviado) continue;
+                if (!resConf?.success || !resConf?.confirmado) continue;
+                if (
+                  resConf.status_pagamento === "aguardando_pagamento" &&
+                  resConf.link_pagamento &&
+                  !linksPagamento.includes(String(resConf.link_pagamento))
+                ) {
+                  linksPagamento.push(String(resConf.link_pagamento));
+                }
+                if (resConf?.comprovante_automatico_enviado) continue;
                 const linkUnico =
                   resConf.link_confirmacao ||
                   (Array.isArray(resConf.agendamentos) ? resConf.agendamentos[0]?.link_confirmacao : null);
@@ -10725,9 +10909,14 @@ async function gerarRespostaGemini(
                 }
               }
 
+              const linkPgtoFaltante = linksPagamento.find((l) => !respostaFinal.includes(l));
+              if (linkPgtoFaltante) {
+                respostaFinal += `\n\n💳 *Pagar pedido online:*\n${linkPgtoFaltante}`;
+              }
+
               const linkFinalFaltante = linksConfirmacao.find((l) => !respostaFinal.includes(l));
               if (linkFinalFaltante) {
-                respostaFinal += `\n\n🔗 Consultar, remarcar ou cancelar:\n${linkFinalFaltante}`;
+                respostaFinal += `\n\n🔗 *Gerenciar agendamento (consultar, remarcar ou cancelar):*\n${linkFinalFaltante}`;
               }
 
               return respostaFinal;
@@ -11821,6 +12010,10 @@ Ouça o áudio com atenção aos detalhes, compreenda cada dúvida, tom e inten�
         const subProdPre = (preReservaAtiva.itens || [])
           .filter((it: any) => it.tipo_item !== "servico")
           .reduce((acc: number, it: any) => acc + Number(it.subtotal || 0), 0);
+        const baseFretePre = calcularSubtotalElegivelFreteGratis(
+          preReservaAtiva.itens || [],
+          preReservaAtiva.agendamentos || []
+        );
         const totaisPreTxt = formatarBlocoTotaisPreReserva({
           subtotalServicos: subServPre,
           subtotalProdutos: subProdPre,
@@ -11828,10 +12021,14 @@ Ouça o áudio com atenção aos detalhes, compreenda cada dúvida, tom e inten�
           valorTaxaDomicilio: Number(preReservaAtiva.pedido.valor_taxa_domicilio || 0),
           valorTotal: Number(preReservaAtiva.pedido.valor_total || 0)
         });
+        const linhaBaseFretePre =
+          baseFretePre.subtotalServicosLoja > 0
+            ? `\n- Base elegível para Frete Grátis (somente produtos + serviços em domicílio; IGNORA R$ ${formatarMoedaBr(baseFretePre.subtotalServicosLoja)} de serviços na loja): R$ ${formatarMoedaBr(baseFretePre.subtotalElegivel)}`
+            : "";
         return `
 ⏳ PRÉ-RESERVA ATIVA NA SESSÃO (VÁLIDA POR 5 MINUTOS — RENOVADA A CADA MENSAGEM):
 - Resumo financeiro atual da pré-reserva (NUNCA cite número interno # do pedido):
-${totaisPreTxt}
+${totaisPreTxt}${linhaBaseFretePre}
 ${preReservaAtiva.agendamentos.length > 0 ? `- Procedimentos pré-agendados:\n${preReservaAtiva.agendamentos.map((ag: any) => {
   const nomeAg = String(ag.cliente_nome || "").trim();
   const ehAcomp = nomeAg && clienteIdentificado?.nomeCompleto && normalizarTextoSimples(nomeAg) !== normalizarTextoSimples(clienteIdentificado.nomeCompleto);
@@ -11919,7 +12116,7 @@ DADOS DA LOJA & PARÂMETROS OPERACIONAIS:
 - Endereço / Localização: ${dadosOperacionais.origemEndereco}
 - Retirada no Balcão: ${dadosOperacionais.retiradaTexto}
 - Modalidades de Entrega Ativas (NUNCA presuma Uber Direct se houver outras opções): ${dadosOperacionais.deliveryTexto}
-- Política de Frete Grátis: ${dadosOperacionais.freteGratisTexto}
+- Política de Frete Grátis: ${dadosOperacionais.freteGratisTexto} (REGRA OBRIGATÓRIA EM PEDIDOS HÍBRIDOS: soma apenas **produtos** + **serviços em domicílio**; serviços prestados na loja NÃO entram no mínimo de frete grátis!)
 - Pagamento na Entrega: ${loja?.aceita_pagamento_na_entrega === true ? "ATIVADO (entregas locais aceitam Crédito, Débito ou Dinheiro com troco)" : "DESATIVADO (entregas exigem pagamento online antes do envio)"}
 - Formas de Pagamento Aceitas:
   • Pix: ${dadosOperacionais.pixTexto}
