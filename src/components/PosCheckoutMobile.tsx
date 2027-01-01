@@ -2436,7 +2436,7 @@ export const PosCheckoutMobile: React.FC<PosCheckoutMobileProps> = ({
                                     <img
                                       src={produto.fotos_urls[0]}
                                       alt={produto.nome}
-                                      className="w-full h-full object-cover object-center pointer-events-none select-none"
+                                      className="w-full h-full object-cover object-top pointer-events-none select-none"
                                       loading="lazy"
                                       decoding="async"
                                     />
@@ -2567,7 +2567,7 @@ export const PosCheckoutMobile: React.FC<PosCheckoutMobileProps> = ({
                                       <img
                                         src={produto.fotos_urls[0]}
                                         alt={produto.nome}
-                                        className="w-full h-full object-cover object-center"
+                                        className="w-full h-full object-cover object-top"
                                         loading="lazy"
                                         decoding="async"
                                       />

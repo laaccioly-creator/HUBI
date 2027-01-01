@@ -642,14 +642,14 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
               {/* Foto Principal 3:4 */}
               <div
                 className={`relative flex-1 aspect-[3/4] max-h-[380px] sm:max-h-[420px] lg:max-h-[440px] w-full rounded-2xl overflow-hidden border select-none shadow-xs flex items-center justify-center ${
-                  isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-100 border-slate-200'
+                  isDark ? 'bg-slate-900/70 border-slate-800' : 'bg-slate-50 border-slate-200'
                 }`}
               >
                 {fotoAtiva ? (
                   <img
                     src={fotoAtiva}
                     alt={`${produto.nome} - Foto ${fotoIdxSeguro + 1}`}
-                    className="w-full h-full object-contain p-2 transition duration-300"
+                    className="w-full h-full object-contain transition duration-300"
                   />
                 ) : (
                   <div className="w-full h-full flex flex-col items-center justify-center gap-2 p-4 text-slate-400 dark:text-slate-500">
@@ -995,7 +995,8 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                 </div>
               )}
 
-              {/* CARD DE DISPONIBILIDADE EM ESTOQUE (no lugar dos botões de compra) */}
+              {/* CARD DE DISPONIBILIDADE EM ESTOQUE (oculto para serviços) */}
+              {String(produto.tipo_item || '').toLowerCase() !== 'servico' && (
               <div
                 className={`p-3 rounded-2xl border-2 space-y-1.5 ${
                   estoqueZeradoAtual
@@ -1096,6 +1097,7 @@ export const ModalDetalhesProduto: React.FC<ModalDetalhesProdutoProps> = ({
                   </div>
                 )}
               </div>
+              )}
 
               {/* DESCRIÇÃO DO PRODUTO (Resumo compacto + submodal dedicado) */}
               <div className={`space-y-1.5 pt-2.5 border-t ${isDark ? 'border-slate-800' : 'border-slate-200'}`}>

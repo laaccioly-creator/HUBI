@@ -5291,7 +5291,7 @@ Fico no aguardo da confirmação! ✨`;
                                     title="Clique para ver fotos e detalhes"
                                   >
                                     {fotoUrl ? (
-                                      <img src={fotoUrl} alt={corNome ? `${produto.nome} - ${corNome}` : produto.nome} className="w-full h-full object-cover object-center group-hover/photo:scale-105 transition duration-200" />
+                                      <img src={fotoUrl} alt={corNome ? `${produto.nome} - ${corNome}` : produto.nome} className="w-full h-full object-cover object-top group-hover/photo:scale-105 transition duration-200" />
                                     ) : (
                                       <div className="w-full h-full flex items-center justify-center p-1 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 select-none">
                                         <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
@@ -5433,7 +5433,7 @@ Fico no aguardo da confirmação! ✨`;
                                   title="Clique para ver fotos e detalhes"
                                 >
                                   {fotoUrl ? (
-                                    <img src={fotoUrl} alt={corNome ? `${produto.nome} - ${corNome}` : produto.nome} className="w-full h-full object-cover object-center group-hover/photo:scale-102 transition duration-300" />
+                                    <img src={fotoUrl} alt={corNome ? `${produto.nome} - ${corNome}` : produto.nome} className="w-full h-full object-cover object-top group-hover/photo:scale-102 transition duration-300" />
                                   ) : (
                                     <div className="w-full h-full flex items-center justify-center p-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 select-none">
                                       <span className="text-[10px] sm:text-xs font-medium text-center leading-tight select-none">Sem foto</span>
@@ -5584,7 +5584,7 @@ Fico no aguardo da confirmação! ✨`;
                                       <img
                                         src={fotoUrl}
                                         alt={corNome ? `${produto.nome} - ${corNome}` : produto.nome}
-                                        className="w-full h-full object-cover object-center group-hover/photo:scale-105 transition duration-300"
+                                        className="w-full h-full object-cover object-top group-hover/photo:scale-105 transition duration-300"
                                       />
                                     ) : (
                                       <div className="w-full h-full flex items-center justify-center p-2 bg-slate-100 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 text-slate-400 dark:text-slate-500 select-none">
