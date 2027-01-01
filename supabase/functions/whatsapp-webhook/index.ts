@@ -5545,20 +5545,21 @@ function obterAppBaseUrl(urlPublicaSistema?: string | null): string {
   const candidatos = [
     urlPublicaSistema,
     Deno.env.get("APP_URL"),
+    Deno.env.get("FRONTEND_URL"),
     Deno.env.get("VITE_APP_URL"),
-    "https://rubi.ia.br",
   ];
   for (const cand of candidatos) {
     const limpo = String(cand || "").trim().replace(/\/+$/, "");
-    if (limpo && !/hubi-studio\.ai\.studio/i.test(limpo)) {
+    if (limpo && /^https?:\/\//i.test(limpo)) {
       return limpo;
     }
   }
-  return "https://rubi.ia.br";
+  return "";
 }
 
 function obterLinkCatalogoLoja(loja: any, urlPublicaSistema?: string | null): string {
   const appBaseUrl = obterAppBaseUrl(urlPublicaSistema);
+  if (!appBaseUrl) return "";
   return loja?.slug_catalogo ? `${appBaseUrl}/catalog/${loja.slug_catalogo}` : `${appBaseUrl}/catalog`;
 }
 

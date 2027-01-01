@@ -100,7 +100,8 @@ serve(async (req: Request) => {
     const baseUrl =
       normalizarBaseUrl(configPlat?.url_publica_sistema) ||
       normalizarBaseUrl(req.headers.get("origin")) ||
-      "https://rubi.ia.br";
+      normalizarBaseUrl(Deno.env.get("APP_URL") || Deno.env.get("VITE_APP_URL")) ||
+      "";
 
     const slugCatalogo = String(loja.slug_catalogo || slug).trim();
     const nomeFantasia = String(loja.nome_fantasia || "Catálogo Online").trim();

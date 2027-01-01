@@ -236,8 +236,16 @@ serve(async (req: Request) => {
     const perfilColetor = await consultarPerfilColetorMp(mpAccessToken);
     const isCollectorTestUser = perfilColetor.isCollectorTestUser;
     const isSandboxMode = configMp.mpAmbiente === "sandbox";
-    const appUrlPadrao = configMp.urlPublicaSistema || "https://rubi.ia.br";
-    const backUrlBase = String(body?.back_url || `${appUrlPadrao}/dashboard`).trim().replace(/\/+$/, "");
+    const appUrlPadrao =
+      String(
+        configMp.urlPublicaSistema ||
+        Deno.env.get("APP_URL") ||
+        Deno.env.get("VITE_APP_URL") ||
+        ""
+      )
+        .trim()
+        .replace(/\/+$/, "");
+    const backUrlBase = String(body?.back_url || (appUrlPadrao ? `${appUrlPadrao}/dashboard` : "")).trim().replace(/\/+$/, "");
 
     // 2.2 Payload Canônico da Preferência Checkout Pro (preço e meios restritos calculados no servidor)
     const preferencePayload: Record<string, any> = {

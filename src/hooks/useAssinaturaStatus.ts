@@ -2,6 +2,7 @@ import { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useAuth } from '../contexts/AuthContext';
 import { supabase } from '../lib/supabase';
 import { logger } from '../services/loggerService';
+import { getPublicAppUrl } from '../utils/appUrl';
 import { Loja } from '../types';
 import { obterDataOperacao } from '../utils/dataOperacao';
 import { useSystemBillingConfig } from './useSystemBillingConfig';
@@ -442,7 +443,7 @@ export function useAssinaturaStatus(): UseAssinaturaStatusReturn {
         setCarregandoCheckout(true);
         setErroCheckout(null);
 
-        const baseAppUrl = (import.meta.env?.VITE_APP_URL || 'https://rubi.ia.br').replace(/\/+$/, '');
+        const baseAppUrl = getPublicAppUrl().replace(/\/+$/, '');
         const backUrl =
           typeof window !== 'undefined'
             ? `${window.location.origin}/dashboard`

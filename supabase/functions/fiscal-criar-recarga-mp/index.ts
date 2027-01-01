@@ -49,7 +49,14 @@ function resolverBackUrlBaseSegura(
     return `${publicaPlataforma}${caminhoPadrao}`;
   }
 
-  return `https://rubi.ia.br${caminhoPadrao}`;
+  const envUrl = String(Deno.env.get("APP_URL") || Deno.env.get("VITE_APP_URL") || "")
+    .trim()
+    .replace(/\/+$/, "");
+  if (isUrlPublicaHttps(envUrl)) {
+    return `${envUrl}${caminhoPadrao}`;
+  }
+
+  return "";
 }
 
 serve(async (req: Request) => {
