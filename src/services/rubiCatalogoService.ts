@@ -322,7 +322,10 @@ const STOPWORDS_BUSCA_PRODUTOS = new Set([
   'itens', 'servico', 'servicos', 'algum', 'alguma', 'alguns', 'algumas', 'vende', 'vendem',
   'trabalha', 'trabalham', 'preco', 'valor', 'quanto', 'custa', 'custam', 'marca', 'marcas',
   'tipo', 'tipos', 'modelo', 'modelos', 'todos', 'todas', 'aqui', 'ai', 'ne',
-  'incluir', 'inclui', 'inclua', 'levar', 'coloco', 'acrescentar', 'junto', 'tambem', 'antes', 'depois'
+  'incluir', 'inclui', 'inclua', 'levar', 'coloco', 'acrescentar', 'junto', 'tambem', 'antes', 'depois',
+  // [BUSCA-MULTI-CATALOGO] Verbos de compra e conectores para não poluir busca de produtos
+  'comprar', 'compro', 'comprou', 'comprando', 'preciso', 'precisando', 'procuro', 'procurando',
+  'busco', 'buscando', 'pegar', 'pega', 'manda', 'mandar', 'separa', 'separar', 'gosto', 'adquirir', 'encomendar'
 ]);
 
 const ehBuscaGenericaDestaqueTexto = (pNorm: string): boolean =>
@@ -339,7 +342,8 @@ const buscarTodosProdutosPorIntencao = (
   produtos: Produto[],
   excluirIds: string[] = [],
   segmento: string = 'geral',
-  apenasVisiveisCatalogo: boolean = false
+  apenasVisiveisCatalogo: boolean = false,
+  apenasProdutosFisicos: boolean = false
 ): ResultadoBuscaIntencao => {
   if (!produtos || produtos.length === 0) {
     return { itens: [], ehBuscaGenerica: false, palavrasTermo: [] };
@@ -347,11 +351,12 @@ const buscarTodosProdutosPorIntencao = (
   const pNorm = normalizarTexto(termo);
   const ehBuscaGenericaDestaque = ehBuscaGenericaDestaqueTexto(pNorm);
 
-  // Filtrar apenas produtos ativos e disponíveis
+  // Filtrar apenas produtos ativos e disponíveis (e apenas físicos quando solicitado)
   let produtosDisponiveis = produtos.filter(
     p =>
       p.ativo !== false &&
-      (!apenasVisiveisCatalogo || (p.exibir_catalogo !== false && p.exclusivo_combo !== true))
+      (!apenasVisiveisCatalogo || (p.exibir_catalogo !== false && p.exclusivo_combo !== true)) &&
+      (!apenasProdutosFisicos || String(p.tipo_item || 'produto').toLowerCase() !== 'servico')
   );
   if (excluirIds && excluirIds.length > 0) {
     const semExcluidos = produtosDisponiveis.filter(p => !excluirIds.includes(p.id));
@@ -474,9 +479,269 @@ export const buscarProdutosPorIntencao = (
   produtos: Produto[],
   limite: number = 4,
   excluirIds: string[] = [],
-  segmento: string = 'geral'
+  segmento: string = 'geral',
+  apenasProdutosFisicos: boolean = false
 ): Produto[] => {
-  return buscarTodosProdutosPorIntencao(termo, produtos, excluirIds, segmento).itens.slice(0, limite);
+  return buscarTodosProdutosPorIntencao(termo, produtos, excluirIds, segmento, false, apenasProdutosFisicos).itens.slice(0, limite);
+};
+
+// [BUSCA-MULTI-CATALOGO] Helpers espelhados da whatsapp-webhook para busca multi-termos equilibrada de produtos físicos
+interface GrupoBuscaMultiProdutoCatalogo {
+  termoExibicao: string;
+  chaveSingular: string;
+  rotuloPlural: string;
+  totalEncontrados: number;
+  todosItens: Produto[];
+  destaques: Produto[];
+}
+
+interface ResultadoBuscaMultiTermoCatalogo {
+  grupos: GrupoBuscaMultiProdutoCatalogo[];
+  itensBalanceados: Produto[];
+  totalGeral: number;
+}
+
+const pluralizarRotuloCatalogo = (termo: string): string => {
+  const limpo = String(termo || '').trim();
+  if (!limpo) return 'produtos';
+  const partes = limpo.split(/\s+/);
+  const ultimo = partes[partes.length - 1];
+  const ultNorm = normalizarTexto(ultimo);
+  let plural = ultimo;
+  if (ultNorm.length >= 3 && !ultNorm.endsWith('s')) {
+    if (ultNorm.endsWith('r') || ultNorm.endsWith('z')) {
+      plural = `${ultimo}es`;
+    } else if (ultNorm.endsWith('m')) {
+      plural = `${ultimo.slice(0, -1)}ns`;
+    } else if (ultNorm.endsWith('ao')) {
+      plural = `${ultimo.slice(0, -2)}ões`;
+    } else if (ultNorm.endsWith('al')) {
+      plural = `${ultimo.slice(0, -2)}ais`;
+    } else {
+      plural = `${ultimo}s`;
+    }
+  }
+  partes[partes.length - 1] = plural;
+  return partes.join(' ');
+};
+
+const distribuirVagasMultiTermoCatalogo = (
+  grupos: Array<{ todosItens: Produto[] }>,
+  modoVozAtivo: boolean
+): number[] => {
+  const qtdGrupos = grupos.length;
+  if (qtdGrupos === 0) return [];
+  if (qtdGrupos === 1) {
+    const total = grupos[0].todosItens.length;
+    return [Math.min(modoVozAtivo ? 4 : 6, total)];
+  }
+
+  // 2 termos: 2 opções de cada = 4 cards; 3+ termos: ao menos 1 de cada até teto equilibrado
+  const tetoTotal = qtdGrupos === 2 ? 4 : Math.max(qtdGrupos, modoVozAtivo ? 4 : 6);
+  const cotas: number[] = grupos.map((g) => (g.todosItens.length > 0 ? 1 : 0));
+  let usado = cotas.reduce((acc, c) => acc + c, 0);
+
+  let progrediu = true;
+  while (usado < tetoTotal && progrediu) {
+    progrediu = false;
+    for (let i = 0; i < qtdGrupos && usado < tetoTotal; i++) {
+      if (
+        cotas[i] < grupos[i].todosItens.length &&
+        (qtdGrupos > 2 ||
+          cotas[i] < 2 ||
+          grupos.every((g, idx) => idx === i || cotas[idx] >= g.todosItens.length))
+      ) {
+        cotas[i]++;
+        usado++;
+        progrediu = true;
+      }
+    }
+  }
+  return cotas;
+};
+
+const detectarIntencaoCompraProdutoFisico = (pNorm: string, ehAgendamentoServico: boolean): boolean => {
+  if (ehAgendamentoServico) return false;
+  return /\b(comprar|compro|comprou|comprando|adquirir|encomendar|levar|quero\s+um|queria\s+um|quero\s+uma|queria\s+uma|preciso\s+de|procuro|procurando|busco|produto|produtos)\b/i.test(
+    pNorm
+  );
+};
+
+const buscarProdutosMultiTermoEquilibrado = (
+  texto: string,
+  produtos: Produto[],
+  segmento: string = 'geral',
+  modoVozAtivo: boolean = false
+): ResultadoBuscaMultiTermoCatalogo => {
+  const norm = normalizarTexto(texto || '').trim();
+  if (!norm) return { grupos: [], itensBalanceados: [], totalGeral: 0 };
+
+  const produtosFisicosVisiveis = (produtos || []).filter(
+    (p) =>
+      p.ativo !== false &&
+      p.exibir_catalogo !== false &&
+      p.exclusivo_combo !== true &&
+      String(p.tipo_item || 'produto').toLowerCase() !== 'servico'
+  );
+  if (produtosFisicosVisiveis.length === 0) {
+    return { grupos: [], itensBalanceados: [], totalGeral: 0 };
+  }
+
+  const buscarPorTermoFisico = (toks: string[]): { itens: Produto[]; chave: string } => {
+    const sing = Array.from(new Set(toks.map(singularizarPalavra)));
+    const exatoNomeSub = produtosFisicosVisiveis
+      .filter((p) => {
+        const alvo = normalizarTexto(`${p.nome || ''} ${p.categoria?.nome || ''}`);
+        return sing.every((t) => alvo.includes(t));
+      })
+      .sort((a, b) => {
+        const dA = a.destaque ? 0 : 1;
+        const dB = b.destaque ? 0 : 1;
+        if (dA !== dB) return dA - dB;
+        const nA = normalizarTexto(a.nome || '');
+        const nB = normalizarTexto(b.nome || '');
+        const pA = sing.every((t) => nA.includes(t)) ? 0 : 1;
+        const pB = sing.every((t) => nB.includes(t)) ? 0 : 1;
+        if (pA !== pB) return pA - pB;
+        return String(a.nome || '').localeCompare(String(b.nome || ''), 'pt-BR');
+      });
+
+    if (exatoNomeSub.length > 0) {
+      return { itens: exatoNomeSub, chave: sing.join(' ') };
+    }
+
+    const res = buscarTodosProdutosPorIntencao(
+      toks.join(' '),
+      produtosFisicosVisiveis,
+      [],
+      segmento,
+      true,
+      true
+    );
+    return { itens: res.ehBuscaGenerica ? [] : res.itens, chave: sing.join(' ') };
+  };
+
+  // Segmenta por conectores comuns ("e", ",", "+", ";", "também", "além de")
+  const segmentos = norm
+    .split(/\s*(?:,|;|\+|\be\b|\btambem\b|\balem\s+de\b)\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const candidatos: Array<{ termoExibicao: string; chaveSingular: string; todosItens: Produto[] }> = [];
+  const chavesVistas = new Set<string>();
+
+  if (segmentos.length >= 2) {
+    for (const seg of segmentos) {
+      const toks = seg
+        .split(/[\s,.;:!?\-+()\/]+/)
+        .filter((w) => w.length >= 3 && !STOPWORDS_BUSCA_PRODUTOS.has(w) && !/^\d+$/.test(w));
+      if (toks.length === 0 || toks.length > 4) continue;
+      const { itens, chave } = buscarPorTermoFisico(toks);
+      if (itens.length === 0 || !chave || chavesVistas.has(chave)) continue;
+      chavesVistas.add(chave);
+      candidatos.push({
+        termoExibicao: toks.join(' '),
+        chaveSingular: chave,
+        todosItens: itens
+      });
+    }
+  }
+
+  // Fallback para múltiplos termos distintos sem conector explícito (ex.: "shampoo condicionador")
+  if (candidatos.length < 2) {
+    const toksGerais = norm
+      .split(/[\s,.;:!?\-+()\/]+/)
+      .filter((w) => w.length >= 3 && !STOPWORDS_BUSCA_PRODUTOS.has(w) && !/^\d+$/.test(w));
+    if (toksGerais.length >= 2 && toksGerais.length <= 4) {
+      const combinado = buscarPorTermoFisico(toksGerais);
+      if (combinado.itens.length === 0) {
+        const porToken: Array<{ termoExibicao: string; chaveSingular: string; todosItens: Produto[] }> = [];
+        const chavesTok = new Set<string>();
+        for (const tok of toksGerais) {
+          const sing = singularizarPalavra(tok);
+          if (chavesTok.has(sing)) continue;
+          const { itens } = buscarPorTermoFisico([tok]);
+          if (itens.length > 0) {
+            chavesTok.add(sing);
+            porToken.push({ termoExibicao: tok, chaveSingular: sing, todosItens: itens });
+          }
+        }
+        if (porToken.length >= 2) {
+          candidatos.splice(0, candidatos.length, ...porToken);
+        }
+      }
+    }
+  }
+
+  if (candidatos.length < 2) {
+    return { grupos: [], itensBalanceados: [], totalGeral: 0 };
+  }
+
+  const cotas = distribuirVagasMultiTermoCatalogo(candidatos, modoVozAtivo);
+  const itensBalanceados: Produto[] = [];
+  const idsUsados = new Set<string>();
+
+  const grupos: GrupoBuscaMultiProdutoCatalogo[] = candidatos.map((c, idx) => {
+    const escolhidos: Produto[] = [];
+    for (const p of c.todosItens) {
+      if (escolhidos.length >= cotas[idx]) break;
+      if (idsUsados.has(p.id)) continue;
+      escolhidos.push(p);
+      idsUsados.add(p.id);
+      itensBalanceados.push(p);
+    }
+    // Se todos os top itens já foram usados por outro grupo, garante ao menos 1 do grupo se existir
+    if (escolhidos.length === 0 && c.todosItens.length > 0) {
+      escolhidos.push(c.todosItens[0]);
+      if (!idsUsados.has(c.todosItens[0].id)) {
+        idsUsados.add(c.todosItens[0].id);
+        itensBalanceados.push(c.todosItens[0]);
+      }
+    }
+    return {
+      termoExibicao: c.termoExibicao,
+      chaveSingular: c.chaveSingular,
+      rotuloPlural: pluralizarRotuloCatalogo(c.termoExibicao),
+      totalEncontrados: c.todosItens.length,
+      todosItens: c.todosItens,
+      destaques: escolhidos
+    };
+  });
+
+  return {
+    grupos,
+    itensBalanceados,
+    totalGeral: grupos.reduce((acc, g) => acc + g.totalEncontrados, 0)
+  };
+};
+
+const montarRespostaMultiTermoProdutos = (
+  multi: ResultadoBuscaMultiTermoCatalogo,
+  modoVozAtivo: boolean
+): RespostaRubiCatalogo => {
+  const contagens = multi.grupos.map(
+    (g) => `**${g.totalEncontrados}** ${g.totalEncontrados === 1 ? 'opção' : 'opções'} de **${g.rotuloPlural}**`
+  );
+  const resumoContagem =
+    contagens.length === 2
+      ? `${contagens[0]} e ${contagens[1]}`
+      : `${contagens.slice(0, -1).join(', ')} e ${contagens[contagens.length - 1]}`;
+
+  const listaNomesPorGrupo = multi.grupos
+    .map((g) => {
+      const nomes = formatarListaEmProsaNatural(g.destaques.map((p) => p.nome));
+      return `${g.rotuloPlural.charAt(0).toUpperCase()}${g.rotuloPlural.slice(1)}: ${nomes}`;
+    })
+    .join('. ');
+
+  const texto = modoVozAtivo
+    ? `Encontrei ${resumoContagem}! Separei opções de cada nos cards abaixo. Toque em **+ Adicionar** no que preferir ou me diga uma marca ou tratamento específico.`
+    : `Encontrei ${resumoContagem}! Separei destaques de cada nos cards abaixo (${listaNomesPorGrupo}). Toque em **+ Adicionar** nos itens desejados ou me diga se procura alguma marca ou tratamento específico.`;
+
+  return {
+    texto: removerReferenciaCatalogoAcima(texto),
+    produtosSugeridos: multi.itensBalanceados
+  };
 };
 
 interface MetadadosFiltroVerTodas {
@@ -4071,6 +4336,14 @@ export const responderPerguntaClienteCatalogo = async (
   }
 
   // F.2 Perguntas amplas de portfólio ("Quais serviços vocês oferecem?", "Quais produtos vocês têm?")
+  // [BUSCA-MULTI-CATALOGO] Se o cliente pediu compra de 2+ produtos específicos, responde com contagem real e cards balanceados (sem citar total geral do catálogo)
+  const buscaMultiPrecoce = !ehIntencaoAgendamentoServico
+    ? buscarProdutosMultiTermoEquilibrado(perguntaCorrigida, produtos, segmento, modoVozAtivo)
+    : { grupos: [], itensBalanceados: [], totalGeral: 0 };
+  if (buscaMultiPrecoce.grupos.length >= 2) {
+    return montarRespostaMultiTermoProdutos(buscaMultiPrecoce, modoVozAtivo);
+  }
+
   if (!produtoAlvo) {
     const portfolioCheck = detectarPerguntaPortfolioAmpla(pNorm);
     if (portfolioCheck.ehAmpla) {
@@ -4654,8 +4927,29 @@ export const responderPerguntaClienteCatalogo = async (
   }
 
   if (triagemJev.intencao === 'listagem_catalogo') {
+    // [BUSCA-MULTI-CATALOGO] Nunca responder com total geral (ex.: 82 opções) se o cliente pediu compra de produtos específicos
+    const ehCompraEspecifica = detectarIntencaoCompraProdutoFisico(pNorm, ehIntencaoAgendamentoServico);
+    if (buscaMultiPrecoce.grupos.length >= 2) {
+      logSaidaJevDireta('listagem_catalogo_multi_termo');
+      return montarRespostaMultiTermoProdutos(buscaMultiPrecoce, modoVozAtivo);
+    }
+    const buscaSingleProduto = ehCompraEspecifica
+      ? buscarTodosProdutosPorIntencao(perguntaCorrigida, produtos, [], segmento, true, true)
+      : { itens: [], ehBuscaGenerica: true, palavrasTermo: [] };
+    if (ehCompraEspecifica && !buscaSingleProduto.ehBuscaGenerica && buscaSingleProduto.itens.length > 0) {
+      const exibidosSingle = buscaSingleProduto.itens.slice(0, limiteLista);
+      const termoLbl = pluralizarRotuloCatalogo(buscaSingleProduto.palavrasTermo.join(' '));
+      logSaidaJevDireta('listagem_catalogo_produto_filtrado');
+      return {
+        texto: `Encontrei **${buscaSingleProduto.itens.length}** ${buscaSingleProduto.itens.length === 1 ? 'opção' : 'opções'} de **${termoLbl}**! Separei os destaques nos cards abaixo. Toque em **+ Adicionar** ou me diga se procura alguma marca específica.`,
+        produtosSugeridos: exibidosSingle
+      };
+    }
     logSaidaJevDireta('listagem_catalogo');
-    return montarRespostaPortfolioReal({ ...contexto, produtos }, 'geral');
+    return montarRespostaPortfolioReal(
+      { ...contexto, produtos },
+      ehCompraEspecifica ? 'produtos' : 'geral'
+    );
   }
 
   if (triagemJev.intencao === 'dados_contato') {
@@ -4874,9 +5168,18 @@ export const responderPerguntaClienteCatalogo = async (
   const servicosCompativeis =
     servicosCompativeisRaw.length > 0 ? servicosCompativeisRaw : servicosDoHistorico;
 
+  // [BUSCA-MULTI-CATALOGO] Filtra apenas produtos físicos quando há intenção de compra (nunca mistura serviços agendáveis)
+  const ehIntencaoCompraFisica = detectarIntencaoCompraProdutoFisico(pNorm, ehIntencaoAgendamentoServico);
   const resultadoBuscaProdutosTotal =
     !ehContinuacaoSemNovoServico && servicosCompativeis.length === 0
-      ? buscarTodosProdutosPorIntencao(perguntaCorrigida, produtos, [], segmento, true)
+      ? buscarTodosProdutosPorIntencao(
+          perguntaCorrigida,
+          produtos,
+          [],
+          segmento,
+          true,
+          ehIntencaoCompraFisica
+        )
       : { itens: [], ehBuscaGenerica: false, palavrasTermo: [] };
 
   const produtosSugeridosPre =
@@ -4884,7 +5187,14 @@ export const responderPerguntaClienteCatalogo = async (
       ? servicosCompativeis
       : ehContinuacaoSemNovoServico
         ? []
-        : buscarProdutosPorIntencao(perguntaCorrigida, produtos, Math.min(3, limiteLista), produtosJaSugeridosIds, segmento);
+        : buscarProdutosPorIntencao(
+            perguntaCorrigida,
+            produtos,
+            Math.min(3, limiteLista),
+            produtosJaSugeridosIds,
+            segmento,
+            ehIntencaoCompraFisica
+          );
 
   // 8. CONSULTA À IA GENERATIVA GEMINI (100% UNIFICADA VIA EDGE FUNCTION gemini-proxy + _shared/geminiModelSelector)
   if (loja?.id) {
@@ -4916,7 +5226,14 @@ export const responderPerguntaClienteCatalogo = async (
         }
       } else if (!ehContinuacaoSemNovoServico) {
         const limiteRelevantes = triagemJev.intencao === 'duvida_produto' ? 8 : 12;
-        prodsRelevantes = buscarProdutosPorIntencao(perguntaCorrigida, produtos, limiteRelevantes, [], segmento);
+        prodsRelevantes = buscarProdutosPorIntencao(
+          perguntaCorrigida,
+          produtos,
+          limiteRelevantes,
+          [],
+          segmento,
+          ehIntencaoCompraFisica
+        );
         if (prodsRelevantes.length > 0) {
           for (const p of prodsRelevantes.slice(0, limiteRelevantes)) {
             if (!catalogoMap.has(p.id)) {
@@ -5320,17 +5637,24 @@ Cliente: "${perguntaCorrigida}"`;
 
         const sugeridosBase = ocultarCards
           ? []
-          : prodsSincronizados.length > 0
-            ? prodsSincronizados.slice(0, limiteLista)
-            : produtosMencionadosNoTexto.length > 0
-              ? produtosMencionadosNoTexto.slice(0, limiteLista)
-              : servicosCompativeis.length > 0
-                ? servicosCompativeis.slice(0, limiteLista)
-                : temBuscaExplicitaProdutos
-                  ? resultadoBuscaProdutosTotal.itens.slice(0, limiteLista)
-                  : produtoAlvo
-                    ? [produtoAlvo]
-                    : [];
+          : (() => {
+              const listaBruta =
+                prodsSincronizados.length > 0
+                  ? prodsSincronizados.slice(0, limiteLista)
+                  : produtosMencionadosNoTexto.length > 0
+                    ? produtosMencionadosNoTexto.slice(0, limiteLista)
+                    : servicosCompativeis.length > 0
+                      ? servicosCompativeis.slice(0, limiteLista)
+                      : temBuscaExplicitaProdutos
+                        ? resultadoBuscaProdutosTotal.itens.slice(0, limiteLista)
+                        : produtoAlvo
+                          ? [produtoAlvo]
+                          : [];
+              // [BUSCA-MULTI-CATALOGO] Garante que intenção de compra de produto nunca misture serviços
+              return ehIntencaoCompraFisica
+                ? listaBruta.filter((p) => String(p.tipo_item || 'produto').toLowerCase() !== 'servico')
+                : listaBruta;
+            })();
 
         // Sempre que a resposta mandar tocar em "Agendar", garante o card do serviço ativo logo abaixo
         const servicosAtivosParaAgendar = (() => {
