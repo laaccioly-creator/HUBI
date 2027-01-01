@@ -1,7 +1,7 @@
 # 🗺️ MAPA DE COMPONENTES E ARQUITETURA FRONTEND (HUBI)
 
-> **Versão do Documento:** 2.0.0  
-> **Data de Atualização:** 21/12/2026  
+> **Versão do Documento:** 2.1.0  
+> **Data de Atualização:** 01/01/2027  
 > **Classificação:** Guia de Referência Rápida de Componentes, Hooks, Serviços e Utilitários  
 > **Objetivo:** Localização cirúrgica de arquivos em `src/`, agilizando a navegação de desenvolvedores e agentes de IA com máxima economia de contexto.
 
@@ -113,6 +113,8 @@
 | **Área do Cliente: Caderneta e Extrato** | `src/components/ModalCadernetaClienteCatalogo.tsx` | Visualização transparente de compras na caderneta, débitos do ciclo mensal, limite disponível e contato com a loja. |
 | **Fechamento e Liquidação do Catálogo v2.0** | `src/components/catalogo/ModalPagamentoFechamentoCatalogo.tsx` | Modal mestre de pagamento do catálogo: Pix MP com Realtime, Pix Direto EMV, Caderneta de Mercadinho, Cartão/Dinheiro na entrega e quitação pós-pesagem. |
 | **Escolha de Meio de Pagamento Online** | `src/components/catalogo/ModalEscolhaPagamento.tsx` | Seletor e roteador de modalidades de pagamento exclusivo do Catálogo Online. |
+| **Decisão de Pagamento (Loja / Entrega)** | `src/components/catalogo/ModalDecisaoPagamentoCatalogo.tsx` | Modal do Catálogo Online para o cliente escolher entre acertar na loja, pagar na entrega (cartão/dinheiro com troco) ou seguir para pagamento online. |
+| **Regras de Decisão de Pagamento** | `src/components/catalogo/regrasDecisaoPagamentoCatalogo.ts` | Motor puro que define elegibilidade de pagamento na retirada/entrega (bloqueando transportadoras/Correios e respeitando `aceita_pagamento_na_entrega`). |
 | **Meus Dados e Endereços (Catálogo)** | `src/components/catalogo/ModalMeusDadosCliente.tsx` | Painel de autoatendimento para edição de dados pessoais e gestão de múltiplos endereços pelo cliente final. |
 | **Busca Inteligente no Catálogo** | `src/components/ModalBuscaClienteCatalogo.tsx` | Modal de busca instantânea com filtros e sugestões semânticas. |
 | **Detalhes do Produto no Catálogo** | `src/components/ModalDetalhesProdutoCatalogo.tsx` | Visão dedicada estilo e-commerce (Salvatore) com galeria vertical + principal `aspect-[3/4]`, variações separadas por eixo (botões de tamanho + miniaturas visuais de cor por `imagem_url`), preview compacto de descrição (6 linhas) com modal completo via `useRegisterOverlay` e compra direta. |
@@ -149,6 +151,7 @@
 | Nome Visual / Elemento | Caminho do Arquivo | Resumo da Responsabilidade |
 | :--- | :--- | :--- |
 | **Gestão de Clientes e Fiado Desktop** | `src/components/ClientesFiado.tsx` | Painel geral de clientes, limite de crédito, saldo devedor fiado, bloqueio e extrato. |
+| **Detalhes do Cliente Desktop** | `src/components/ModalDetalhesClienteDesktop.tsx` | Modal desktop completo com ficha cadastral, histórico pesquisável de pedidos ativos/vendas concluídas e atalho direto para WhatsApp. |
 | **Perfil Financeiro do Cliente Mobile** | `src/components/ClientePerfilMobile.tsx` | Visão mobile do cliente com compras a prazo pendentes e histórico de pagamentos. |
 | **Cadastro Rápido de Novo Cliente** | `src/components/ModalNovoCliente.tsx` | Cadastro ágil de cliente com busca de CEP via ViaCEP e limite de crédito inicial. |
 | **Histórico de Compras Fiado** | `src/components/ModalHistoricoFiadoCliente.tsx` | Modal detalhado de pedidos comprados no fiado com status aberto, parcial e quitado. |
@@ -212,6 +215,7 @@
 | **Configuração de Recibo** | `src/components/ModalConfigurarRecibo.tsx` | Personalização do cabeçalho, rodapé e logotipo dos cupons impressos. |
 | **Confirmação de Exclusão** | `src/components/ModalConfirmacaoExclusao.tsx` | Modal com trava de segurança para deleções irreversíveis de registros. |
 | **Diálogo de Alerta / Feedback** | `src/components/ModalAlertaFeedback.tsx` | Modal acessível de feedback para mensagens de sucesso, alerta ou erro operacional. |
+| **Central de Feedbacks com IA** | `src/components/feedback/ModalFeedbackIA.tsx` | Modal autenticado para relato de erro, sugestão ou elogio com classificação calibrada via Jev (`AppLayout.tsx`, `AssistenteRubi.tsx` e `ChatAjudaIA.tsx`). |
 | **Tutorial Chave Gemini AI** | `src/components/configuracoes/ModalComoObterGeminiApiKey.tsx` | Modal educativo ilustrado em 4 passos com links diretos e botão de colar para obtenção de API Key gratuita no Google AI Studio. |
 | **Modal Nova Filial (Conglomerado)** | `src/components/lojas/ModalAdicionarLoja.tsx` | Cadastro de nova unidade/filial com degustação gratuita, formulário de endereço completo (CEP, logradouro, número, complemento, bairro, cidade, UF), autopreenchimento assíncrono via ViaCEP e foco automático. |
 | **Parâmetros Globais HUBI (Admin)** | `src/components/configuracoes/CardParametrosHubiAdmin.tsx` | Painel exclusivo do Super Admin (`5585997374372@hubi.app`) para controle de dias de trial, valores base, credenciais MP e modo manutenção. |
@@ -293,7 +297,9 @@
 | **paymentGatewayService**| `src/services/paymentGatewayService.ts`| Emissão de cobranças e QR Code PIX dinâmico (Mercado Pago / Asaas). |
 | **usuarioService** | `src/services/usuarioService.ts` | CRUD e controle de operadores da loja com preferências de tela inicial. |
 | **serpApiService** | `src/services/serpApiService.ts` | Integração com Edge Function para busca de imagens de produtos no Google Imagens. |
-| **loggerService** | `src/services/loggerService.ts` | Singleton de observabilidade com fila assíncrona não-bloqueante e sanitizador de PII (LGPD). |
+| **loggerService** | `src/services/loggerService.ts` | Singleton de observabilidade com fila assíncrona não-bloqueante, sanitizador de PII (LGPD) e cobertura expandida em **49 / 301** arquivos de `src/`. |
+| **feedbackSistemaService** | `src/services/feedbackSistemaService.ts` | Detecção local, classificação de intenção via Jev e CRUD administrativo da Central de Feedbacks (`public.feedbacks_sistema`). |
+| **identidadeLojaIaService** | `src/services/identidadeLojaIaService.ts` | Construtor unificado de bloco de identidade da loja (segmento, tom de voz e tipo de oferta) anexado às chamadas de IA. |
 | **gdmCatalogService** | `src/services/gdmCatalogService.ts` | Governança GDM: exportação canônica e clonagem de catálogos mestre entre filiais de uma organização. |
 | **mercadoLivreService** | `src/services/mercadoLivreService.ts` | Conexão OAuth com refresh preventivo de sessão, gestão de anúncios, vínculo de grades e download de etiquetas. |
 | **mercadoLivrePublicacaoMassaService** | `src/services/mercadoLivrePublicacaoMassaService.ts` | Orquestração em lote de publicações no Mercado Livre com persistência relacional de progresso e erros. |
@@ -361,6 +367,7 @@
 | **reciboServicoHelper.ts** | `src/utils/reciboServicoHelper.ts` | Formatação e segmentação de recibos para pedidos híbridos contendo produtos e serviços agendados. |
 | **produtoDuplicado.ts** | `src/utils/produtoDuplicado.ts` | Heurística de detecção preventiva de produtos duplicados por EAN ou similaridade nominal. |
 | **dateTime.ts** | `src/utils/dateTime.ts` | Utilitários de manipulação, conversão e formatação segura de datas e horários locais/UTC. |
+| **unidadesAferiveis.ts** | `src/utils/unidadesAferiveis.ts` | Regras, metadados, rótulos por grandeza (`peso`, `volume`, `comprimento`, `unidade`) e resolução segura das unidades aferíveis (`KG`, `G`, `L`, `ML`, `M`, `CM`). |
 | **publicSelects.ts** | `src/lib/publicSelects.ts` | Projeções explícitas e estritas de colunas públicas para consultas do Catálogo Online (Zero-Trust). |
 | **billingConfigSchema.ts** | `src/lib/validations/billingConfigSchema.ts` | Schema Zod para validação de credenciais do Mercado Pago e parâmetros comerciais globais da plataforma. |
 | **pesagemSchema.ts** | `src/lib/validations/pesagemSchema.ts` | Validação Zod de quantidades fracionadas (até 3 decimais) e decodificação de código de barras EAN-13 de balança comercial iniciado com 2. |
@@ -395,6 +402,9 @@
 | **hubi-criar-recarga-whatsapp-mp**| `supabase/functions/hubi-criar-recarga-whatsapp-mp/`| Geração de Pix dinâmico no Mercado Pago para recarga pré-paga da carteira WhatsApp. |
 | **fiscal-criar-recarga-mp** | `supabase/functions/fiscal-criar-recarga-mp/` | Geração de Pix dinâmico (com fallback Checkout Pro) no Mercado Pago para recarga pré-paga da Carteira Fiscal (`fiscal_wallet:`). |
 | **fiscal-emitir-nfce** | `supabase/functions/fiscal-emitir-nfce/` | Adaptador **iNotaFiscal** (`POST /v1/nfce`) com Bearer Token, `Idempotency-Key`, `Prefer: wait=20`, tratamento `200`/`201`/`202` e débito atômico em produção. |
+| **fiscal-emitir-nfe** | `supabase/functions/fiscal-emitir-nfe/` | Emissão desacoplada de NF-e (modelo 55) via adaptador **iNotaFiscal**, com `Idempotency-Key`, `Prefer: wait=20` e débito atômico somente se autorizada em produção. |
+| **fiscal-baixar-documento** | `supabase/functions/fiscal-baixar-documento/` | Proxy autenticado para download seguro de DANFE (PDF) e XML da iNotaFiscal sem expor chaves no navegador. |
+| **fiscal-salvar-senha-certificado** | `supabase/functions/fiscal-salvar-senha-certificado/` | Endpoint autenticado (`verify_jwt: true`) para salvar/migrar `lojas.certificado_senha_criptografada` em AES-256-GCM (`FISCAL_CERT_CRYPTO_KEY`). |
 | **hubi-criar-assinatura-mp** | `supabase/functions/hubi-criar-assinatura-mp/` | Emissão de preferência Checkout Pro Mercado Pago para anuidade de 12 meses (R$ 598,80) por filial. |
 | **hubi-webhook-mp** | `supabase/functions/hubi-webhook-mp/` | Receptor webhook unificado para liquidações de assinaturas anuais, recargas Pix de WhatsApp e recargas da Carteira Fiscal (`fiscal_wallet:`). |
 | **ml-oauth** | `supabase/functions/ml-oauth/` | Fluxo OAuth 2.0 com Mercado Livre com assinatura anti-CSRF HMAC e callback transacional seguro. |
@@ -413,7 +423,7 @@
 | **buscar-fotos-serpapi** | `supabase/functions/buscar-fotos-serpapi/` | Enriquecimento de catálogo com busca de fotos de produtos via Google Imagens (BYOK e fallback de plataforma). |
 | **uber-dispatch** & **webhook** | `supabase/functions/uber-dispatch/` | Cotação e despacho sob demanda ponto a ponto via Uber Direct v1 com acompanhamento de rotas. |
 | **melhor-envio-despacho** & **webhook** | `supabase/functions/melhor-envio-despacho/` | Cotação multi-sedex, emissão de etiquetas e rastreamento GraphQL (`melhor-envio-webhook`). |
-| **Módulos Compartilhados (`_shared`)** | `supabase/functions/_shared/` | Helpers server-side: `mpPlataformaConfig.ts`, `whatsappMetaConfig.ts`, `fiscalProviderConfig.ts`, `credenciaisPlataforma.ts`, `shopeeClient.ts` e `imagemStorageHelper.ts`. |
+| **Módulos Compartilhados (`_shared` — 12)** | `supabase/functions/_shared/` | Helpers server-side: `sistemaLogs.ts` (adotado em **29/29** Edge Functions), `identidadeLojaIa.ts`, `fiscalCertCrypto.ts`, `fiscalErrorFormatter.ts`, `fiscalProviderConfig.ts`, `geminiModelSelector.ts`, `mpPlataformaConfig.ts`, `whatsappMetaConfig.ts`, `credenciaisPlataforma.ts`, `mlClient.ts`, `shopeeClient.ts` e `imagemStorageHelper.ts`. |
 
 ---
 
@@ -422,6 +432,7 @@
 | Componente | Arquivo | Rota / Localização | Resumo da Responsabilidade |
 | :--- | :--- | :--- | :--- |
 | **AgendaServicosLoja** | `src/components/agendamento/AgendaServicosLoja.tsx` | `/agenda` | Painel visual de controle da agenda: seletor de período completo (`Hoje para frente`, `Hoje`, `Esta semana`, `Semana passada`, `Este mês`, `Mês passado` e `Período personalizado`), filtros por profissional e status/atrasados, fila prioritária de atendimentos atrasados em aberto, KPIs sincronizados com o intervalo e ações operacionais (concluir retroativo, iniciar somente no prazo, cancelar, não compareceu e remarcar). |
+| **ModalDetalheAgendamentoMobile** | `src/components/agendamento/ModalDetalheAgendamentoMobile.tsx` | Agenda (`AgendaServicosLoja.tsx`) | Visão mobile em tela cheia com detalhes completos do agendamento e ações operacionais rápidas (iniciar, concluir, remarcar, WhatsApp, cancelar / não compareceu). |
 | **ModalSelecionarAgendamentoPdv** | `src/components/agendamento/ModalSelecionarAgendamentoPdv.tsx` | PDV (`PosCheckout.tsx` e `PosCheckoutMobile.tsx`) | Modal obrigatório ao adicionar itens do tipo serviço agendável no caixa físico. Permite selecionar local (loja/externo), profissional, data e slot livre em tempo real. |
 | **ModalExpedienteProfissional** | `src/components/agendamento/ModalExpedienteProfissional.tsx` | Usuários (`UsuariosGestao.tsx`) | Configuração semanal de grade de horários de expediente de cada funcionário (7 dias da semana, horários de entrada/saída e intervalo de almoço). |
 | **ModalAgendaColaborador** | `src/components/agendamento/ModalAgendaColaborador.tsx` | Usuários (`UsuariosGestao.tsx`) | Modal de consulta rápida da agenda do profissional por data (atalhos Hoje/Amanhã/setas/calendário, expediente/bloqueios, compromissos preenchidos e horários livres reais com link para `/agenda?profissional=...`). |
@@ -460,6 +471,7 @@
 | **ModalAtivarAssinaturaManual** | `src/components/areaHubi/ModalAtivarAssinaturaManual.tsx` | `/area-hubi` | Ativação manual de licença anual de uma loja com registro de observações administrativas. |
 | **ModalConfigurarMetasHubi** | `src/components/areaHubi/ModalConfigurarMetasHubi.tsx` | `/area-hubi` | Parametrização das metas executivas globais da plataforma HUBI (`meta_hubi_*`). |
 | **ModalEditarLojaSuperAdmin** | `src/components/areaHubi/ModalEditarLojaSuperAdmin.tsx` | `/area-hubi` | Edição administrativa de dados cadastrais e status operacional de qualquer loja da plataforma. |
+| **CardFeedbacksAreaHubi** | `src/components/areaHubi/CardFeedbacksAreaHubi.tsx` | `/area-hubi` | Central administrativa de feedbacks com IA (`public.feedbacks_sistema`): filtros por prioridade/tipo/origem/status e atualização do fluxo de atendimento. |
 | **ModalQuestionarioOnboarding** | `src/components/onboarding/ModalQuestionarioOnboarding.tsx` | Onboarding Inicial | Diagnóstico inicial guiado (operação individual vs. equipe e seleção de módulos de interesse). |
 | **ModalPorQueUsarModulo** | `src/components/onboarding/ModalPorQueUsarModulo.tsx` | Onboarding / Configurações | Explicação contextual dos benefícios operacionais de cada módulo antes da ativação. |
 | **ModalChecklistConfiguracao** | `src/components/configuracoes/ModalChecklistConfiguracao.tsx` | Header / Configurações | Checklist dinâmico de prontidão da loja conectado ao `useLojaProntidao`. |
@@ -478,6 +490,8 @@
 | **SecaoFiscalProduto** | `src/components/fiscal/SecaoFiscalProduto.tsx` | `ProdutoCadastro.tsx` e `ProdutosMobile.tsx` | Acordeão **"Dados Fiscais (NFC-e / NF-e)"** com preenchimento automático por IA (debounce 700ms apenas quando `ncm` está vazio) preservando edições manuais. |
 | **SecaoFiscalCliente** | `src/components/fiscal/SecaoFiscalCliente.tsx` | `ModalNovoCliente.tsx` | Bloco recolhível **"Dados Fiscais (NF-e)"** (`inscricao_estadual` e `indicador_ie`) com sugestão automática via ViaCEP/`gemini-proxy` (debounce 600ms quando IE está vazio e intocado). |
 | **BotaoEmitirNfce** | `src/components/fiscal/BotaoEmitirNfce.tsx` | `ReciboPedidoModal.tsx` (PDV/Pedidos) | Acionamento de emissão de NFC-e e impressão do DANFE; renderizado **somente** quando `loja.modulo_fiscal_ativo === true`. |
+| **BotaoEmitirNfe** | `src/components/fiscal/BotaoEmitirNfe.tsx` | `ReciboPedidoModal.tsx` (PDV/Pedidos) | Acionamento de emissão de NF-e (modelo 55), validação de destinatário e impressão do DANFE. |
+| **ModalConfiguracaoFiscalPendente** | `src/components/fiscal/ModalConfiguracaoFiscalPendente.tsx` | `BotaoEmitirNfce.tsx`, `BotaoEmitirNfe.tsx`, `ReciboPedidoModal.tsx` | Modal orientativo exibido quando faltam configurações fiscais obrigatórias antes da emissão da nota. |
 | **CardConfigFiscalSuperAdmin** | `src/components/fiscal/CardConfigFiscalSuperAdmin.tsx` | `CardParametrosHubiAdmin.tsx` (`/config`) | Configuração exclusiva de Super Admin dos parâmetros globais (`configuracoes_plataforma`) e credenciais privadas iNotaFiscal (`plataforma_credenciais_privadas`), com controle `isDirty` e recarga via `onAuthStateChange`. |
 | **CardMonitorFiscalAreaHubi** | `src/components/fiscal/CardMonitorFiscalAreaHubi.tsx` | `AreaHubiCockpit.tsx` (`/area-hubi`) | Monitor mensal de notas autorizadas frente à `franquia_notas_mensal` (barra verde/amarela/vermelha) e receita consolidada de recargas fiscais. |
 
@@ -489,10 +503,14 @@
 | **Serviço de Carteira** | `src/services/fiscal/fiscalWalletService.ts` | Leitura de saldo, cálculo de notas estimadas, extrato paginado e abertura de recarga Pix via `fiscal-criar-recarga-mp`. |
 | **Serviço de IA Fiscal** | `src/services/fiscal/fiscalAiService.ts` | `sugerirDadosFiscaisProduto` e `sugerirDadosFiscaisCliente` via `gemini-proxy` (Zero-Trust) e ViaCEP. |
 | **Impressão DANFE** | `src/services/fiscal/danfeImpressaoService.ts` | Impressão/visualização de PDF oficial ou HTML de DANFE NFC-e simplificado (58mm / 80mm). |
+| **Parser de Erros Fiscais** | `src/services/fiscal/fiscalErrorParser.ts` | Extração sanitizada de erros de Edge Functions fiscais e validadores (`validarCpfCnpj`, `validarDestinatarioNfe`). |
 | **Monitor Área HUBI** | `src/services/areaHubiService.ts` | Função `obterMonitorFiscalMensal` consumindo a RPC `obter_monitor_fiscal_area_hubi`. |
-| **Edge Function (Emissão)** | `supabase/functions/fiscal-emitir-nfce/index.ts` | Adaptador iNotaFiscal (`POST /v1/nfce`) com `Idempotency-Key`, `Prefer: wait=20`, tratamento `200`/`201`/`202` e débito atômico somente em `autorizada` + `producao`. |
+| **Edge Function (Emissão NFC-e)** | `supabase/functions/fiscal-emitir-nfce/index.ts` | Adaptador iNotaFiscal (`POST /v1/nfce`) com `Idempotency-Key`, `Prefer: wait=20`, tratamento `200`/`201`/`202` e débito atômico somente em `autorizada` + `producao`. |
+| **Edge Function (Emissão NF-e)** | `supabase/functions/fiscal-emitir-nfe/index.ts` | Emissão desacoplada de NF-e (modelo 55) via adaptador iNotaFiscal com débito atômico somente se autorizada em produção. |
+| **Edge Function (Download Seguro)** | `supabase/functions/fiscal-baixar-documento/index.ts` | Proxy autenticado para download de DANFE (PDF) e XML sem expor a chave da API no navegador. |
+| **Edge Function (Senha Cert. A1)** | `supabase/functions/fiscal-salvar-senha-certificado/index.ts` | Salva/migra `lojas.certificado_senha_criptografada` em AES-256-GCM (`verify_jwt: true`). |
 | **Edge Function (Recarga)** | `supabase/functions/fiscal-criar-recarga-mp/index.ts` | Criação de Pix dinâmico no Mercado Pago (com fallback Checkout Pro) para crédito na Carteira Fiscal. |
-| **Config Compartilhada** | `supabase/functions/_shared/fiscalProviderConfig.ts` | Resolução de URL base (`https://api.inotafiscal.com.br/v1`), ambiente e Bearer Token privado a partir de `plataforma_credenciais_privadas`. |
+| **Config / Crypto / Erros (`_shared`)** | `supabase/functions/_shared/fiscalProviderConfig.ts`, `fiscalCertCrypto.ts`, `fiscalErrorFormatter.ts` | Resolução de provedor/token iNotaFiscal, criptografia AES-256-GCM da senha do certificado A1 e sanitização/tradução de erros fiscais para `pt-BR`. |
 | **Webhook Compartilhado** | `supabase/functions/hubi-webhook-mp/index.ts` | Tratamento do prefixo `fiscal_wallet:` acionando `creditar_recarga_fiscal_atomico`. |
 
 

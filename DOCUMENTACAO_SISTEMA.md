@@ -1,7 +1,7 @@
 # 📘 DOCUMENTAÇÃO TÉCNICA E ARQUITETURAL DO SISTEMA HUBI
 
-> **Versão do Documento:** 2.0.0  
-> **Data de Atualização:** 21/12/2026  
+> **Versão do Documento:** 2.1.0  
+> **Data de Atualização:** 01/01/2027  
 > **Classificação:** Documento Técnico de Arquitetura, Engenharia e Operações  
 > **Público-alvo:** Desenvolvedores, Engenheiros de Software, Arquitetos e Agentes de IA
 
@@ -48,6 +48,10 @@
    - [4.21 Onboarding Inteligente, Checklist de Prontidão e Governança de Módulos](#421-onboarding-inteligente-checklist-de-prontidão-e-governança-de-módulos)
    - [4.22 Regime de Caixa (`data_pagamento`), Comprovante no Catálogo e Recuperação de Senha via WhatsApp](#422-regime-de-caixa-data_pagamento-comprovante-no-catálogo-e-recuperação-de-senha-via-whatsapp)
    - [4.23 Módulo Fiscal Inteligente (iNotaFiscal — NFC-e / NF-e) e Carteira Fiscal Pré-Paga](#423-módulo-fiscal-inteligente-inotafiscal--nfc-e--nf-e-e-carteira-fiscal-pré-paga)
+   - [4.24 Central de Feedbacks com IA (Erro, Sugestão e Elogio)](#424-central-de-feedbacks-com-ia-erro-sugestão-e-elogio)
+   - [4.25 Pré-Reserva Atômica de 5 Minutos, Busca Aproximada de Terceiros e Fuso Unificado (Catálogo & Rubi IA)](#425-pré-reserva-atômica-de-5-minutos-busca-aproximada-de-terceiros-e-fuso-unificado-catálogo--rubi-ia)
+   - [4.26 Unidades Aferíveis (KG, G, L, ML, M, CM) e Regras de Decisão de Pagamento no Catálogo](#426-unidades-aferíveis-kg-g-l-ml-m-cm-e-regras-de-decisão-de-pagamento-no-catálogo)
+   - [4.27 Observabilidade Unificada (`sistema_logs` em 100% das Edge Functions e Retenção `pg_cron`)](#427-observabilidade-unificada-sistema_logs-em-100-das-edge-functions-e-retenção-pg_cron)
 5. [Serviços e Utilitários Globais](#5-serviços-e-utilitários-globais)
    - [5.1 Supabase Client e Camada de Acesso a Dados](#51-supabase-client-e-camada-de-acesso-a-dados)
    - [5.2 Orquestrador e Serviços de Logística (Uber Direct, Melhor Envio e Despachos Manuais)](#52-orquestrador-e-serviços-de-logística-uber-direct-melhor-envio-e-despachos-manuais)
@@ -77,6 +81,7 @@
    - [5.26 Serviços de Marketplaces Unificados (Shopee, Publicação em Massa e Espelhamento de Imagens)](#526-serviços-de-marketplaces-unificados-shopee-publicação-em-massa-e-espelhamento-de-imagens)
    - [5.27 Serviços de Onboarding, Área HUBI, Comprovantes, Recuperação de Senha e Utilitários Recentes](#527-serviços-de-onboarding-área-hubi-comprovantes-recuperação-de-senha-e-utilitários-recentes)
    - [5.28 Serviços e Utilitários do Módulo Fiscal (`src/services/fiscal/`)](#528-serviços-e-utilitários-do-módulo-fiscal-srcservicesfiscal)
+   - [5.29 Serviços e Helpers Recentes (Identidade IA, Feedbacks, Erros/Criptografia Fiscal, Unidades Aferíveis e Logs Edge)](#529-serviços-e-helpers-recentes-identidade-ia-feedbacks-erroscriptografia-fiscal-unidades-aferíveis-e-logs-edge)
 
 ---
 
@@ -139,6 +144,9 @@ O **HUBI** é uma solução completa de Enterprise Resource Planning (ERP), Pont
   - `hubi-criar-recarga-whatsapp-mp`: Emissão de cobrança Pix dinâmica para recargas da carteira WhatsApp.
   - `fiscal-criar-recarga-mp`: Emissão de cobrança Pix dinâmica no Mercado Pago (com fallback Checkout Pro) para recargas da Carteira Fiscal pré-paga (`external_reference = "fiscal_wallet:<loja_id>:<transacao_id>"`).
   - `fiscal-emitir-nfce`: Emissão de NFC-e (modelo 65) via adaptador desacoplado **iNotaFiscal** (`POST /v1/nfce`), com `Idempotency-Key`, `Prefer: wait=20`, tratamento síncrono/assíncrono (`200`/`201`/`202`) e débito atômico na carteira fiscal apenas quando `status === 'autorizada'` em ambiente `producao`.
+  - `fiscal-emitir-nfe`: Emissão desacoplada de NF-e (modelo 55) via adaptador **iNotaFiscal**, com validação de destinatário, `Idempotency-Key`, `Prefer: wait=20` e débito atômico apenas quando autorizada em produção.
+  - `fiscal-baixar-documento`: Proxy autenticado para download seguro de DANFE (PDF) e XML da iNotaFiscal sem expor a chave da API no navegador.
+  - `fiscal-salvar-senha-certificado`: Endpoint autenticado (`verify_jwt: true`) para salvar ou migrar `lojas.certificado_senha_criptografada` usando AES-256-GCM (`FISCAL_CERT_CRYPTO_KEY`).
   - `hubi-criar-assinatura-mp` & `hubi-webhook-mp`: Gestão de anuidade do software, checkout Mercado Pago e confirmação em tempo real (incluindo recargas `fiscal_wallet:` via `creditar_recarga_fiscal_atomico`).
   - `ml-oauth`, `ml-estoque-sync`, `ml-webhook`, `ml-etiquetas`: Conexão OAuth 2.0 com Mercado Livre, push de estoque, ingestão de pedidos e download de etiquetas.
   - `shopee-oauth`, `shopee-estoque-sync`, `shopee-webhook`: Conexão OAuth 2.0 com a Shopee (`_shared/shopeeClient.ts`), sincronização de estoque e ingestão idempotente de pedidos.
@@ -151,7 +159,7 @@ O **HUBI** é uma solução completa de Enterprise Resource Planning (ERP), Pont
   - `melhor-envio-despacho` & `melhor-envio-webhook`: Cotação, emissão de etiquetas e sincronização SRO / webhooks de rastreamento.
   - `whatsapp-webhook`: Receptor de eventos inbound da Meta Cloud API para ativação da janela gratuita de 24h e atendimento receptivo.
   - `typesafe-eval`: Proxy blindado para avaliações e julgamentos com o modelo **Jev (TypeSafe AI / System One)**.
-  - Módulos compartilhados (`supabase/functions/_shared/`): `mpPlataformaConfig.ts` (credenciais Mercado Pago), `whatsappMetaConfig.ts` (Meta Cloud API), `fiscalProviderConfig.ts` (provedor/credenciais fiscais iNotaFiscal), `credenciaisPlataforma.ts` (resolução centralizada de ambiente global e credenciais privadas), `shopeeClient.ts` e `imagemStorageHelper.ts`.
+  - Módulos compartilhados (`supabase/functions/_shared/` — 12 helpers): `mpPlataformaConfig.ts` (credenciais Mercado Pago), `whatsappMetaConfig.ts` (Meta Cloud API), `fiscalProviderConfig.ts` (provedor/credenciais fiscais iNotaFiscal), `fiscalCertCrypto.ts` (criptografia AES-256-GCM para senha de Certificado A1), `fiscalErrorFormatter.ts` (sanitização e mensagens amigáveis de erro fiscal), `credenciaisPlataforma.ts` (resolução centralizada de ambiente global e credenciais privadas), `identidadeLojaIa.ts` (bloco unificado de identidade/segmento/tom da loja nos prompts Gemini), `geminiModelSelector.ts`, `sistemaLogs.ts` (helper compartilhado de observabilidade em `public.sistema_logs`, adotado em **29/29 Edge Functions**), `mlClient.ts`, `shopeeClient.ts` e `imagemStorageHelper.ts`.
 - **APIs e Gateways Externos:**
   - *iNotaFiscal API v1*: Emissão de documentos fiscais eletrônicos (`POST /v1/nfce`) com autenticação Bearer Token, `Idempotency-Key` e `Prefer: wait=20`.
   - *Uber Direct REST API v1*: Cotação de entrega expressa ponto a ponto e despacho de entregadores.
@@ -1196,7 +1204,9 @@ Espelha a estrutura de `loja_whatsapp_transacoes`, sem colunas `JSONB`, com RLS 
 *Colunas fiscais e operacionais recentes adicionadas a tabelas existentes:*
 - **`public.lojas`:** `aceita_pagamento_na_entrega` (`BOOLEAN NOT NULL DEFAULT false`, alterado para `false` em novas lojas preservando registros existentes — `20261221104000_set_default_false_aceita_pagamento_na_entrega_lojas.sql`), `modulo_fiscal_ativo` (`BOOLEAN DEFAULT false`), `fiscal_saldo` (`NUMERIC(12,2) DEFAULT 0.00`), `fiscal_alerta_saldo_baixo` (`NUMERIC(10,2) DEFAULT 2.00`), `inscricao_estadual`, `regime_tributario` (`DEFAULT 'simples_nacional'`), `certificado_digital_storage_path`, `certificado_senha_criptografada`, `certificado_validade`, `csc_token_id`, `csc_codigo`, `serie_nfce` / `ultimo_numero_nfce`, `serie_nfe` / `ultimo_numero_nfe` e `aliquota_simples_padrao`.
 - **`public.produtos`:** `ncm`, `cest`, `origem_mercadoria` (`INT2 DEFAULT 0`), `cfop_padrao` (`DEFAULT '5102'`), `csosn_padrao` (`DEFAULT '102'`) e `unidade_tributavel` (`DEFAULT 'UN'`).
-- **`public.clientes`:** `inscricao_estadual` e `indicador_ie` (`INT2 DEFAULT 9`, `CHECK` em `1`, `2`, `9`).
+- **`public.clientes`:** `inscricao_estadual`, `indicador_ie` (`INT2 DEFAULT 9`, `CHECK` em `1`, `2`, `9`) e `atualizado_em` (`TIMESTAMPTZ DEFAULT NOW()`, adicionado para consistência com `salvar_cliente_catalogo` — `20261229183000`).
+- **`public.agendamentos_servicos` & `public.pedidos`:** coluna `catalogo_sessao_id` (`UUID NULL`, indexada) para suporte a pré-reservas temporárias de 5 minutos por sessão do Catálogo Online / Rubi IA (`20261223150000`).
+- **`public.feedbacks_sistema`** (*Nova — `20261224200500_feedbacks_sistema.sql`*): modelagem relacional pura (sem JSONB) para a Central de Feedbacks com IA exclusiva para usuários autenticados. Colunas: `id`, `loja_id`, `usuario_id`, `origem` (`'sistema_desktop' | 'sistema_mobile' | 'chat_rubi' | 'chat_ajuda'`), `tipo` (`'erro' | 'sugestao' | 'elogio'`), `prioridade` (`'critica' | 'alta' | 'media' | 'baixa'`), `status` (`'novo' | 'em_analise' | 'resolvido' | 'arquivado'`), `titulo_resumo`, `mensagem_usuario`, `resposta_ia`, `rota_url`, `dispositivo_info`, `observacoes_admin`, `resolvido_em`, `criado_em`, `atualizado_em`. RLS: `anon` revogado; `INSERT` por `usuario_pertence_loja(loja_id)`; `SELECT` por `usuario_pertence_loja(loja_id) OR eh_super_admin_plataforma()`; `UPDATE`/`DELETE` restritos a `eh_super_admin_plataforma()`.
 - **Storage Privado:** Bucket `certificados-fiscais` (`public = false`, limite de 5 MB, arquivos `.pfx`/`.p12`), com política `certificados_fiscais_insert_loja` permitindo `INSERT` autenticado apenas na pasta `<loja_id>/` da própria loja e leitura (`SELECT`) restrita a `service_role`.
 
 ### 3.3 Triggers, Automações e Segurança no Banco (RLS)
@@ -1234,6 +1244,14 @@ Espelha a estrutura de `loja_whatsapp_transacoes`, sem colunas `JSONB`, com RLS 
    - `public.debitar_saldo_fiscal_atomico(p_loja_id, p_valor_tarifa, p_tipo, p_descricao, p_documento_fiscal_id, p_usuario_id)`: RPC exclusiva de `service_role` com bloqueio pessimista (`SELECT ... FOR UPDATE`) para debitar a carteira fiscal apenas após autorização efetiva em produção.
    - `public.creditar_recarga_fiscal_atomico(p_loja_id, p_valor_recarga, p_mp_payment_id, p_transacao_id)`: RPC exclusiva de `service_role`, idempotente por `mp_payment_id`, invocada pelo webhook `hubi-webhook-mp` para creditar recargas Pix fiscais.
    - `public.obter_monitor_fiscal_area_hubi(p_mes_inicio, p_mes_fim)`: RPC protegida por `eh_super_admin_plataforma()` que retorna o consolidado mensal de notas autorizadas e receita de recargas fiscais para o Cockpit Área HUBI.
+   - `public.normalizar_celular_brasil_13(tel TEXT)` e `public.telefone_corresponde_celular_13(tel_armazenado TEXT, tel_13 TEXT)` (`20261222181000`): validação estrita de celular brasileiro no formato canônico de 13 dígitos (`55 + DDD + 9 + 8 dígitos`), corrigindo o loop de DDI duplicado (preservando DDD 55) e mantendo compatibilidade somente de leitura para cadastros legados de 12 dígitos.
+   - `public.criar_link_mercado_pago(...)` (`20261222185000`): preenche `back_urls` sempre e envia `auto_return = 'approved'` **somente** quando `back_urls.success` usa HTTPS, prevenindo erro HTTP 400 (`invalid_auto_return`).
+   - `public.obter_horarios_ocupados_profissional(...)` (`20261223120000`): alinhada ao fuso `'America/Fortaleza'`, unificando checagem de agendamentos ativos, pré-reservas não expiradas (`status_agendamento = 'pre_agendado' AND expira_em > NOW()`), alocações de equipe e bloqueios ativos.
+   - `public.fn_normalizar_nome_busca`, `public.fn_chave_fonetica_nome`, `public.fn_similaridade_bigrama_nome`, `public.fn_endereco_cliente_corresponde`, `public.rpc_buscar_clientes_por_nome_agendamento` e `public.rpc_criar_pre_cadastro_acompanhante` (`20261223130000` & `20261223170000`): índice não-único case-insensitive `idx_clientes_loja_nome_lower` e busca fonética/aproximada de clientes e acompanhantes (terceiros) para Rubi IA e WhatsApp.
+   - `public.rpc_pre_reservar_horario_catalogo`, `public.rpc_renovar_pre_reserva_catalogo`, `public.rpc_pre_reservar_produto_catalogo`, `public.rpc_confirmar_pre_reserva_agendamento_catalogo` e `public.rpc_obter_pre_reserva_ativa_catalogo` (`20261223150000` & `20261229203000`): pré-reserva atômica com TTL de 5 minutos por sessão do Catálogo Online / Rubi IA (`origem = 'catalogo_online'`, compatível com `pedidos_origem_check`).
+   - `public.rpc_criar_pedido_catalogo_seguro(...)` (`20261226220000` & `20261231181500`): suporte a unidades aferíveis (`KG`, `G`, `L`, `ML`, `M`, `CM`) e correção de `pedidos.subtotal_produtos` em pedidos híbridos (somando apenas `tipo_item <> 'servico'`).
+   - `public.fn_atualizar_timestamp_feedbacks_sistema()` & `trg_atualizar_feedbacks_sistema_timestamp` (`20261224200500`): mantém `feedbacks_sistema.atualizado_em` atualizado automaticamente.
+   - `public.expurgar_sistema_logs_antigos()` (`20261231170600`): política diferenciada de retenção (`INFO`/`WARN`: 30 dias; `ERROR`/`FATAL`: 60 dias) agendada diariamente via `pg_cron` às 06:00 UTC (03:00 BRT), com execução restrita a `service_role`.
 
 ---
 
@@ -1694,6 +1712,31 @@ Módulo construído sob arquitetura estritamente isolada (`src/components/fiscal
    - No recibo/pós-venda (`ReciboPedidoModal.tsx`), o botão **`BotaoEmitirNfce.tsx`** é exibido **somente quando `loja.modulo_fiscal_ativo === true`**.
    - No painel de **Super Admin** (`CardConfigFiscalSuperAdmin.tsx`, acoplado em `CardParametrosHubiAdmin.tsx`), o administrador configura parâmetros globais (`configuracoes_plataforma`) e credenciais privadas (`plataforma_credenciais_privadas`), com controle de alterações (`isDirty`), carregamento protegido por `eh_super_admin_plataforma()` e recarga via `onAuthStateChange`.
    - No **Cockpit Área HUBI** (`CardMonitorFiscalAreaHubi.tsx`), exibe o consumo mensal de notas autorizadas frente à `franquia_notas_mensal` (barra verde/amarela/vermelha) e a receita consolidada de recargas fiscais.
+5. **Expansão NF-e (modelo 55), Download Seguro, Criptografia A1 e Erros Amigáveis:**
+   - **NF-e (modelo 55):** Edge Function `fiscal-emitir-nfe` e componente `BotaoEmitirNfe.tsx` acoplado em `ReciboPedidoModal.tsx`, com validação estruturada de destinatário (`validarCpfCnpj` e `validarDestinatarioNfe` em `fiscalErrorParser.ts`) e mesma trava de cobrança atômica somente se `autorizada` em `producao`.
+   - **Download Seguro:** `fiscal-baixar-documento` atua como proxy autenticado para DANFE (PDF) e XML da iNotaFiscal sem expor chaves no navegador.
+   - **Criptografia de Certificado A1:** `fiscal-salvar-senha-certificado` (`verify_jwt: true`) + `_shared/fiscalCertCrypto.ts` gravam `lojas.certificado_senha_criptografada` em AES-256-GCM (`enc:v1:...` via `FISCAL_CERT_CRYPTO_KEY`).
+   - **Tratamento Amigável de Erros e Pendências:** `_shared/fiscalErrorFormatter.ts` (backend) e `fiscalErrorParser.ts` (frontend) sanitizam payloads fiscais e traduzem rejeições SEFAZ para `pt-BR`. `ModalConfiguracaoFiscalPendente.tsx` orienta o lojista quando faltam dados fiscais obrigatórios antes da emissão.
+
+### 4.24 Central de Feedbacks com IA (Erro, Sugestão e Elogio)
+- Fluxo exclusivo para usuários autenticados (lojistas e equipe), acessível a partir do layout principal (`AppLayout.tsx`), da `AssistenteRubi.tsx` e do `ChatAjudaIA.tsx` via **`ModalFeedbackIA.tsx`**.
+- Utiliza `feedbackSistemaService.ts` com detecção local + classificação calibrada de intenção via Jev (`classificarIntencaoFeedbackComJev`) e gravação em `public.feedbacks_sistema` (com `origem`, `tipo`, `prioridade`, `titulo_resumo`, `rota_url` e `dispositivo_info`).
+- Na **Área HUBI** (`AreaHubiCockpit.tsx`), o painel **`CardFeedbacksAreaHubi.tsx`** permite ao Super Admin filtrar por prioridade/tipo/origem/status, visualizar métricas e atualizar o fluxo (`novo` → `em_analise` → `resolvido` / `arquivado`) com observações administrativas.
+
+### 4.25 Pré-Reserva Atômica de 5 Minutos, Busca Aproximada de Terceiros e Fuso Unificado (Catálogo & Rubi IA)
+- **Pré-Reserva Temporária (5 min):** Ao selecionar horário ou produto pela Rubi IA / Catálogo Online, as RPCs `rpc_pre_reservar_horario_catalogo` e `rpc_pre_reservar_produto_catalogo` bloqueiam a disponibilidade por 5 minutos vinculada a `catalogo_sessao_id`, com renovação (`rpc_renovar_pre_reserva_catalogo`), consulta ativa (`rpc_obter_pre_reserva_ativa_catalogo`) e confirmação (`rpc_confirmar_pre_reserva_agendamento_catalogo`). O `origem` de pedidos de pré-reserva foi alinhado a `'catalogo_online'`.
+- **Agendamento para Terceiros / Acompanhantes:** `rpc_buscar_clientes_por_nome_agendamento` (com normalização, chave fonética e similaridade por bigrama) e `rpc_criar_pre_cadastro_acompanhante` permitem localizar clientes homônimos ou pré-cadastrar acompanhantes durante o atendimento na Rubi IA e WhatsApp.
+- **Consistência de Fuso e Telefone:** `obter_horarios_ocupados_profissional` alinhada a `'America/Fortaleza'`; validação estrita de celular brasileiro de 13 dígitos (`55 + DDD + 9 + 8 dígitos`) aplicada no cadastro, edição e login do catálogo.
+
+### 4.26 Unidades Aferíveis (KG, G, L, ML, M, CM) e Regras de Decisão de Pagamento no Catálogo
+- **`src/utils/unidadesAferiveis.ts`:** Centraliza a tipagem e rótulos das 6 unidades aferíveis (`KG`, `G`, `L`, `ML`, `M`, `CM`), agrupando por grandeza (`peso`, `volume`, `comprimento`, `unidade`), formatação padronizada e resolução segura para IA e RPCs do catálogo (`20261226220000_unidades_aferiveis_rpcs.sql`).
+- **Decisão de Pagamento no Catálogo (`ModalDecisaoPagamentoCatalogo.tsx` & `regrasDecisaoPagamentoCatalogo.ts`):** Regras puras determinam dinamicamente se o cliente pode escolher **"Acertar na Loja"**, **"Pagar na Entrega"** (`cartao_credito`, `cartao_debito`, `dinheiro` com cálculo de troco) ou pagamento online antecipado — bloqueando pagamento na entrega em envios exclusivos via transportadora/Correios ou quando `aceita_pagamento_na_entrega = false`.
+- **Gestão Detalhada de Clientes Desktop (`ModalDetalhesClienteDesktop.tsx`) e Mobile Agenda (`ModalDetalheAgendamentoMobile.tsx`):** Novo modal desktop completo de ficha/pedidos/vendas do cliente em `ClientesFiado.tsx` e novo modal mobile de detalhes e ações rápidas em `AgendaServicosLoja.tsx`.
+
+### 4.27 Observabilidade Unificada (`sistema_logs` em 100% das Edge Functions e Retenção `pg_cron`)
+- **Backend (29/29 Edge Functions):** Todas as 29 Edge Functions passaram a importar `supabase/functions/_shared/sistemaLogs.ts` (`registrarLogEdge` / `criarLoggerEdge`), garantindo execução não-bloqueante, `nivel` em caixa alta (`ERROR`/`WARN`/`FATAL`/`INFO`), `codigo_erro` limitado a 50 chars, `stack_trace` e sanitização LGPD/segredos antes de gravar em `public.sistema_logs`.
+- **Frontend:** Cobertura expandida de `src/services/loggerService.ts` para **49 / 301** arquivos em `src/` (incluindo fluxos críticos de PDV, pedidos, pagamentos, catálogo, agenda e fiscal).
+- **Retenção Automática:** `public.expurgar_sistema_logs_antigos()` atualizada (`20261231170600`) para retenção diferenciada (**30 dias** para `INFO`/`WARN` e **60 dias** para `ERROR`/`FATAL`) e agendada diariamente via `pg_cron` às 06:00 UTC (03:00 BRT).
 
 ---
 
@@ -2189,6 +2232,16 @@ O `agendamentoService.ts` opera como motor unificado e centralizado de inteligê
 - **`fiscalWalletService.ts`:** Consulta de saldo (`fiscal_saldo`), estimativa de notas disponíveis, extrato paginado em `loja_fiscal_transacoes` e criação de recarga Pix via Edge Function `fiscal-criar-recarga-mp`.
 - **`fiscalAiService.ts`:** Sugestão automática de enquadramento fiscal para produtos (`sugerirDadosFiscaisProduto`) e clientes (`sugerirDadosFiscaisCliente`) usando exclusivamente `gemini-proxy` (Zero-Trust) e consulta auxiliar ao ViaCEP.
 - **`danfeImpressaoService.ts`:** Emissão/abertura de PDF oficial ou geração de HTML de DANFE NFC-e simplificado para bobinas térmicas de 58mm e 80mm.
+- **`fiscalErrorParser.ts`:** Sanitização/extração amigável de erros de Edge Functions fiscais (`extrairErroEdgeFunctionFiscal`), além de `somenteDigitosFiscais`, `validarCpfCnpj` e `validarDestinatarioNfe`.
+
+### 5.29 Serviços e Helpers Recentes (Identidade IA, Feedbacks, Erros/Criptografia Fiscal, Unidades Aferíveis e Logs Edge)
+- **`src/services/identidadeLojaIaService.ts` & `supabase/functions/_shared/identidadeLojaIa.ts`:** Montam e anexam o bloco canônico de identidade da loja (segmento, tom de voz e tipo de oferta: `produtos` | `servicos` | `misto`) em todas as chamadas de IA (`gemini-proxy`, `whatsapp-webhook`, `rubiCatalogoService.ts`, etc.).
+- **`src/services/feedbackSistemaService.ts`:** Detecção local (`detectarIntencaoFeedback`), classificação calibrada via Jev (`classificarIntencaoFeedbackComJev`), persistência (`classificarERegistrarFeedback`) e gestão administrativa (`listarFeedbacksAreaHubi`, `atualizarStatusFeedback`) sobre `public.feedbacks_sistema`.
+- **`supabase/functions/_shared/fiscalCertCrypto.ts`:** Criptografia/descriptografia AES-256-GCM (`enc:v1:`) da senha do Certificado Digital A1 usando `FISCAL_CERT_CRYPTO_KEY`.
+- **`supabase/functions/_shared/fiscalErrorFormatter.ts`:** Sanitização de objetos fiscais para log e conversão de rejeições técnicas SEFAZ/iNotaFiscal em mensagens amigáveis em `pt-BR`.
+- **`supabase/functions/_shared/sistemaLogs.ts`:** Logger compartilhado não-bloqueante para `public.sistema_logs` (`registrarLogEdge`, `criarLoggerEdge`, `sanitizarTextoLogEdge`), padronizado em **29/29** Edge Functions.
+- **`src/utils/unidadesAferiveis.ts`:** Regras e metadados das unidades aferíveis (`KG`, `G`, `L`, `ML`, `M`, `CM`), conversão de massa para persistência, rótulos dinâmicos de status (`Aguardando aferição`) e resolução segura para IA.
+- **`src/components/catalogo/regrasDecisaoPagamentoCatalogo.ts`:** Motor puro de elegibilidade para "Acertar na Loja" vs. "Pagar na Entrega" vs. pagamento online no Catálogo Online.
 
 ---
 

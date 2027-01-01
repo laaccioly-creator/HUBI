@@ -2271,10 +2271,12 @@ async function processarEventoWhatsApp(payload: any) {
       textoMensagemEfetivo
     );
 
+    const urlCatalogoBase = obterLinkCatalogoLoja(loja, configPlat?.url_publica_sistema);
     const vitrineDetectada = analisarConsultaCatalogoVitrine(
       textoMensagemEfetivo,
       catalogoInfo.itensIndexados,
-      modoVozAtivoAtual
+      modoVozAtivoAtual,
+      urlCatalogoBase
     );
 
     const systemInstructionText = montarPromptAtendimento(
@@ -2316,8 +2318,21 @@ async function processarEventoWhatsApp(payload: any) {
     );
     const geminiMs = Date.now() - tAntesGemini;
 
-    const urlCatalogoBase = obterLinkCatalogoLoja(loja, configPlat?.url_publica_sistema);
     const termoBuscaUrl = vitrineDetectada?.termoBuscaUrl || vitrineDetectada?.termoBusca || "";
+    const gruposVitrineMulti =
+      vitrineDetectada?.grupos && vitrineDetectada.grupos.length >= 2
+        ? vitrineDetectada.grupos
+        : null;
+    const linksPorTermoVitrine = gruposVitrineMulti
+      ? gruposVitrineMulti.map((g) => ({
+          rotulo: g.rotuloPlural,
+          url: g.urlFiltrada || montarLinkCatalogoComBusca(urlCatalogoBase, g.termoBuscaUrl)
+        }))
+      : undefined;
+    const ehMultiBuscaVitrine = Boolean(gruposVitrineMulti && gruposVitrineMulti.length >= 2);
+    const termosMultiBuscaVitrine = gruposVitrineMulti
+      ? gruposVitrineMulti.map((g) => g.rotuloPlural)
+      : undefined;
     const urlCatalogoLoja = termoBuscaUrl
       ? montarLinkCatalogoComBusca(urlCatalogoBase, termoBuscaUrl)
       : urlCatalogoBase;
@@ -2329,8 +2344,9 @@ async function processarEventoWhatsApp(payload: any) {
             vitrineDetectada
           ),
           urlCatalogoLoja,
-          ehVitrineAmplaDetectada,
-          urlCatalogoBase
+          ehVitrineAmplaDetectada || ehMultiBuscaVitrine,
+          urlCatalogoBase,
+          linksPorTermoVitrine
         )
       : null;
 
@@ -2421,7 +2437,9 @@ async function processarEventoWhatsApp(payload: any) {
           chavesCandidatas: chavesGeminiCandidatas,
           onTextoEnviado: persistirHistoricoRespostaIa,
           ehVitrineAmpla: ehVitrineAmplaDetectada,
-          totalVitrineAmpla: ehVitrineAmplaDetectada ? vitrineDetectada!.totalEncontrados : null
+          totalVitrineAmpla: ehVitrineAmplaDetectada ? vitrineDetectada!.totalEncontrados : null,
+          ehMultiBuscaVitrine,
+          termosMultiBusca: termosMultiBuscaVitrine
         }
       );
     } else if (isNovaSessao) {
@@ -2889,11 +2907,30 @@ function garantirLinkCatalogoNaResposta(
   texto: string,
   urlCatalogoLoja: string,
   forcarLinkVitrine = false,
-  urlCatalogoBase?: string
+  urlCatalogoBase?: string,
+  linksPorTermo?: Array<{ rotulo: string; url: string }>
 ): string {
   const bruto = (texto || "").trim();
   const url = (urlCatalogoLoja || "").trim();
-  if (!bruto || !url) return bruto;
+  if (!bruto || (!url && (!linksPorTermo || linksPorTermo.length === 0))) return bruto;
+
+  // Caso multi-termos (2+ categorias/produtos): garante um link separado e rotulado para cada termo
+  const linksValidosMulti = (linksPorTermo || []).filter((l) => Boolean(l?.url && l.url.trim()));
+  if (linksValidosMulti.length >= 2) {
+    const faltantes = linksValidosMulti.filter((l) => {
+      const mBusca = l.url.match(/[?&]busca=([^&\s]+)/i);
+      if (mBusca?.[1]) {
+        const buscaNorm = mBusca[1].toLowerCase();
+        return !new RegExp(`[?&]busca=${buscaNorm.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?:&|$|\\s)`, "i").test(bruto);
+      }
+      return !bruto.includes(l.url);
+    });
+    if (faltantes.length === 0) return bruto;
+    const blocoLinks = faltantes
+      .map((l) => `🔗 Ver ${l.rotulo}: ${l.url}`)
+      .join("\n");
+    return `${bruto}\n\n${blocoLinks}`;
+  }
 
   const baseLimpa = (urlCatalogoBase || "").trim();
   let textoProcessado = bruto;
@@ -3237,7 +3274,12 @@ function formatarNumerosOpcoesFalados(qtd: number): string {
 function gerarResumoFaladoCurtoTts(
   textoOriginal: string,
   maxChars = 220,
-  opcoes?: { ehVitrineAmpla?: boolean; totalVitrineAmpla?: number | null }
+  opcoes?: {
+    ehVitrineAmpla?: boolean;
+    totalVitrineAmpla?: number | null;
+    ehMultiBuscaVitrine?: boolean;
+    termosMultiBusca?: string[];
+  }
 ): string {
   const bruto = sanitizarVocabularioCliente((textoOriginal || "").trim());
   if (!bruto) return "";
@@ -3582,10 +3624,37 @@ function gerarResumoFaladoCurtoTts(
           bruto
         )));
 
-  // Ramo 3: Vitrine reduzida / categoria ampla com link do catálogo
-  if (ehVitrineDestaquesOuCatalogo) {
+  // Ramo 3: Vitrine reduzida / categoria ampla / busca multi-itens com link(s) do catálogo
+  const matchesBuscaUrl = Array.from(bruto.matchAll(/[?&]busca=([^&\s]+)/gi))
+    .map((m) => {
+      try {
+        return decodeURIComponent(m[1]).replace(/\+/g, " ").trim().toLowerCase();
+      } catch {
+        return String(m[1] || "").trim().toLowerCase();
+      }
+    })
+    .filter(Boolean);
+  const termosBuscaUnicosUrl = Array.from(new Set(matchesBuscaUrl));
+  const ehMultiBuscaDetectadaTts =
+    Boolean(opcoes?.ehMultiBuscaVitrine) || termosBuscaUnicosUrl.length >= 2;
+
+  if (ehVitrineDestaquesOuCatalogo || ehMultiBuscaDetectadaTts) {
     if (ehFluxoAgendamento) {
       return "Temos várias opções disponíveis! Deixei os destaques numerados e o link completo logo aqui em cima. Se quiser algum deles, é só me dizer o número e o dia que você prefere.";
+    }
+    if (ehMultiBuscaDetectadaTts) {
+      const termosLista =
+        opcoes?.termosMultiBusca && opcoes.termosMultiBusca.length >= 2
+          ? opcoes.termosMultiBusca
+          : termosBuscaUnicosUrl;
+      const juntarTermosNatural = (arr: string[]): string => {
+        if (arr.length <= 1) return arr[0] || "produtos";
+        if (arr.length === 2) return `${arr[0]} e ${arr[1]}`;
+        return `${arr.slice(0, -1).join(", ")} e ${arr[arr.length - 1]}`;
+      };
+      const resumoTermos =
+        termosLista.length >= 2 ? juntarTermosNatural(termosLista.slice(0, 4)) : "ambos";
+      return `Encontrei opções de ${resumoTermos} disponíveis! Deixei os destaques numerados e os links logo acima. Você prefere alguma marca ou tratamento específico?`;
     }
     const matchTotalTexto = bruto.match(/\b(?:temos|encontrei)\s+\*?(\d+)\*?\s+(?:op[çc][õo]es|produtos?)/i);
     const totalInformado =
@@ -4168,6 +4237,8 @@ async function enviarApenasAudioTtsMeta(
     maxCharsAudio?: number;
     ehVitrineAmpla?: boolean;
     totalVitrineAmpla?: number | null;
+    ehMultiBuscaVitrine?: boolean;
+    termosMultiBusca?: string[];
   }
 ): Promise<boolean> {
   const onErro: TtsErroCallback = (etapa, detalhe) =>
@@ -4178,7 +4249,9 @@ async function enviarApenasAudioTtsMeta(
       ? (textoParaLer || "").trim()
       : gerarResumoFaladoCurtoTts(textoParaLer, opcoes?.maxCharsAudio ?? 220, {
           ehVitrineAmpla: Boolean(opcoes?.ehVitrineAmpla),
-          totalVitrineAmpla: opcoes?.totalVitrineAmpla ?? null
+          totalVitrineAmpla: opcoes?.totalVitrineAmpla ?? null,
+          ehMultiBuscaVitrine: Boolean(opcoes?.ehMultiBuscaVitrine),
+          termosMultiBusca: opcoes?.termosMultiBusca
         });
     const temChaves = Boolean(geminiApiKey || (opcoes?.chavesCandidatas && opcoes.chavesCandidatas.length > 0));
     if (!textoCurto || !temChaves) return false;
@@ -4235,6 +4308,8 @@ async function enviarRespostaComTtsMeta(
     onTextoEnviado?: () => Promise<void> | void;
     ehVitrineAmpla?: boolean;
     totalVitrineAmpla?: number | null;
+    ehMultiBuscaVitrine?: boolean;
+    termosMultiBusca?: string[];
   }
 ): Promise<boolean> {
   let textoEnviado = false;
@@ -4292,7 +4367,9 @@ async function enviarRespostaComTtsMeta(
           chavesCandidatas: opcoes?.chavesCandidatas,
           maxCharsAudio: 220,
           ehVitrineAmpla: opcoes?.ehVitrineAmpla,
-          totalVitrineAmpla: opcoes?.totalVitrineAmpla ?? null
+          totalVitrineAmpla: opcoes?.totalVitrineAmpla ?? null,
+          ehMultiBuscaVitrine: opcoes?.ehMultiBuscaVitrine,
+          termosMultiBusca: opcoes?.termosMultiBusca
         }
       );
     }
@@ -4847,6 +4924,208 @@ function extrairTokensBuscaProdutoTexto(texto?: string | null): string[] {
     .filter((t) => t.length >= 3 && !/^\d+$/.test(t) && !STOPWORDS_BUSCA_PRODUTO_WPP.has(t));
 }
 
+function pluralizarTermoBuscaRotulo(termo: string): string {
+  const limpo = String(termo || "").trim();
+  if (!limpo) return "produtos";
+  const partes = limpo.split(/\s+/);
+  const ultimo = partes[partes.length - 1];
+  const ultNorm = ultimo
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  let plural = ultimo;
+  if (ultNorm.length >= 3 && !ultNorm.endsWith("s")) {
+    if (ultNorm.endsWith("r") || ultNorm.endsWith("z")) {
+      plural = `${ultimo}es`;
+    } else if (ultNorm.endsWith("m")) {
+      plural = `${ultimo.slice(0, -1)}ns`;
+    } else if (ultNorm.endsWith("ao")) {
+      plural = `${ultimo.slice(0, -2)}ões`;
+    } else if (ultNorm.endsWith("al")) {
+      plural = `${ultimo.slice(0, -2)}ais`;
+    } else {
+      plural = `${ultimo}s`;
+    }
+  }
+  partes[partes.length - 1] = plural;
+  return partes.join(" ");
+}
+
+function distribuirVagasPorGrupos<T>(
+  grupos: Array<{ itens: T[] }>,
+  modoVozAtivo: boolean
+): number[] {
+  const qtdGrupos = grupos.length;
+  if (qtdGrupos === 0) return [];
+  if (qtdGrupos === 1) {
+    const total = grupos[0].itens.length;
+    return [modoVozAtivo ? Math.min(3, total) : (total > 6 ? 3 : total)];
+  }
+
+  // Para 2 termos: 2 opções de cada = 4 itens numerados (1 a 4)
+  // Para 3+ termos: ao menos 1 de cada, distribuindo sobras até o teto equilibrado
+  const tetoTotal = qtdGrupos === 2 ? 4 : Math.max(qtdGrupos, modoVozAtivo ? 4 : 6);
+  const cotas: number[] = grupos.map((g) => (g.itens.length > 0 ? 1 : 0));
+  let usado = cotas.reduce((acc, c) => acc + c, 0);
+
+  let progrediu = true;
+  while (usado < tetoTotal && progrediu) {
+    progrediu = false;
+    for (let i = 0; i < qtdGrupos && usado < tetoTotal; i++) {
+      if (cotas[i] < grupos[i].itens.length && (qtdGrupos > 2 || cotas[i] < 2 || grupos.every((g, idx) => idx === i || cotas[idx] >= g.itens.length))) {
+        cotas[i]++;
+        usado++;
+        progrediu = true;
+      }
+    }
+  }
+
+  return cotas;
+}
+
+interface GrupoAmbiguidadeProdutoInput {
+  termoExibicao: string;
+  termoBuscaUrl: string;
+  correspondentes: any[];
+}
+
+function formatarRespostaAmbiguidadeMultiProduto(params: {
+  loja: any;
+  urlPublicaSistema?: string | null;
+  grupos: GrupoAmbiguidadeProdutoInput[];
+  modoVozAtivo?: boolean;
+}): {
+  success: false;
+  ambiguidade_produto: true;
+  termo_busca: string;
+  termo_busca_url: string;
+  total_encontrados: number;
+  link_catalogo_filtrado: string;
+  links_catalogo_filtrados: Array<{ rotulo: string; url: string }>;
+  grupos_ambiguos: GrupoAmbiguidadeProdutoInput[];
+  erro: string;
+} {
+  const { loja, urlPublicaSistema, modoVozAtivo } = params;
+  // Deduplica por termoBuscaUrl preservando ordem e unindo produtos
+  const mapaUnicos = new Map<string, GrupoAmbiguidadeProdutoInput>();
+  for (const g of params.grupos) {
+    if (!g || !Array.isArray(g.correspondentes) || g.correspondentes.length === 0) continue;
+    const chave = String(g.termoBuscaUrl || g.termoExibicao || "").trim().toLowerCase();
+    if (!chave) continue;
+    const existente = mapaUnicos.get(chave);
+    if (!existente) {
+      mapaUnicos.set(chave, {
+        termoExibicao: g.termoExibicao,
+        termoBuscaUrl: g.termoBuscaUrl,
+        correspondentes: [...g.correspondentes]
+      });
+    } else {
+      const ids = new Set(existente.correspondentes.map((p: any) => p.id));
+      for (const p of g.correspondentes) {
+        if (!ids.has(p.id)) {
+          existente.correspondentes.push(p);
+          ids.add(p.id);
+        }
+      }
+    }
+  }
+
+  const gruposOrdenados = Array.from(mapaUnicos.values()).map((g) => ({
+    ...g,
+    itens: [...g.correspondentes].sort((a, b) => {
+      const dA = a.destaque ? 0 : 1;
+      const dB = b.destaque ? 0 : 1;
+      if (dA !== dB) return dA - dB;
+      return String(a.nome || "").localeCompare(String(b.nome || ""), "pt-BR");
+    })
+  }));
+
+  if (gruposOrdenados.length <= 1) {
+    const unico = gruposOrdenados[0] || params.grupos[0];
+    const respUnica = formatarRespostaAmbiguidadeProduto({
+      loja,
+      urlPublicaSistema,
+      termoExibicao: unico.termoExibicao,
+      termoBuscaUrl: unico.termoBuscaUrl,
+      correspondentes: unico.correspondentes,
+      modoVozAtivo
+    });
+    return {
+      ...respUnica,
+      links_catalogo_filtrados: [
+        {
+          rotulo: pluralizarTermoBuscaRotulo(unico.termoExibicao),
+          url: respUnica.link_catalogo_filtrado
+        }
+      ],
+      grupos_ambiguos: [unico]
+    };
+  }
+
+  const cotas = distribuirVagasPorGrupos(gruposOrdenados, Boolean(modoVozAtivo));
+  const urlBase = obterLinkCatalogoLoja(loja, urlPublicaSistema);
+  let numeroAtual = 1;
+  const secoes: string[] = [];
+  const resumosContagem: string[] = [];
+  const linksFiltrados: Array<{ rotulo: string; url: string }> = [];
+
+  for (let i = 0; i < gruposOrdenados.length; i++) {
+    const g = gruposOrdenados[i];
+    const rotuloPlural = pluralizarTermoBuscaRotulo(g.termoExibicao);
+    const exibidos = g.itens.slice(0, cotas[i]);
+    const urlFiltrada = g.termoBuscaUrl
+      ? montarLinkCatalogoComBusca(urlBase, g.termoBuscaUrl)
+      : urlBase;
+    linksFiltrados.push({ rotulo: rotuloPlural, url: urlFiltrada });
+    resumosContagem.push(`${g.itens.length} ${g.itens.length === 1 ? "opção" : "opções"} de ${rotuloPlural}`);
+
+    const linhasGrupo = exibidos.map((p: any) => {
+      const precoPromo = Number(p.preco_promocional || 0);
+      const precoEfetivo = p.promocao_ativa && precoPromo > 0 ? precoPromo : Number(p.preco_venda_varejo || 0);
+      return `${numeroAtual++}. *${p.nome}* — R$ ${formatarMoedaBr(precoEfetivo)}`;
+    });
+
+    secoes.push(`*${rotuloPlural.charAt(0).toUpperCase()}${rotuloPlural.slice(1)}:*\n${linhasGrupo.join("\n")}`);
+  }
+
+  const cabecalhoContagem =
+    resumosContagem.length === 2
+      ? `${resumosContagem[0]} e ${resumosContagem[1]}`
+      : `${resumosContagem.slice(0, -1).join(", ")} e ${resumosContagem[resumosContagem.length - 1]}`;
+  const totalGeral = gruposOrdenados.reduce((acc, g) => acc + g.itens.length, 0);
+  const exemploEscolha =
+    numeroAtual - 1 >= 3 ? `ex.: 1 e ${Math.min(3, numeroAtual - 1)}` : "ex.: 1 e 2";
+  const blocoLinks = linksFiltrados
+    .map((l) => `🔗 Ver ${l.rotulo}: ${l.url}`)
+    .join("\n");
+
+  const erro = [
+    `Encontrei ${cabecalhoContagem} disponíveis na loja! Separei destaques de cada para você escolher:`,
+    "",
+    secoes.join("\n\n"),
+    "",
+    `Responda com os números desejados (${exemploEscolha}) para eu adicionar ao seu pedido, ou me diga a marca ou tratamento que você procura.`,
+    "",
+    blocoLinks
+  ].join("\n");
+
+  return {
+    success: false,
+    ambiguidade_produto: true,
+    termo_busca: gruposOrdenados.map((g) => g.termoExibicao).join(", "),
+    termo_busca_url: gruposOrdenados[0].termoBuscaUrl,
+    total_encontrados: totalGeral,
+    link_catalogo_filtrado: linksFiltrados[0]?.url || urlBase,
+    links_catalogo_filtrados: linksFiltrados,
+    grupos_ambiguos: gruposOrdenados.map(({ termoExibicao, termoBuscaUrl, correspondentes }) => ({
+      termoExibicao,
+      termoBuscaUrl,
+      correspondentes
+    })),
+    erro
+  };
+}
+
 function formatarRespostaAmbiguidadeProduto(params: {
   loja: any;
   urlPublicaSistema?: string | null;
@@ -4861,6 +5140,8 @@ function formatarRespostaAmbiguidadeProduto(params: {
   termo_busca_url: string;
   total_encontrados: number;
   link_catalogo_filtrado: string;
+  grupos_ambiguos?: GrupoAmbiguidadeProdutoInput[];
+  links_catalogo_filtrados?: Array<{ rotulo: string; url: string }>;
   erro: string;
 } {
   const { loja, urlPublicaSistema, termoExibicao, termoBuscaUrl, correspondentes, modoVozAtivo } = params;
@@ -4910,7 +5191,9 @@ function formatarRespostaAmbiguidadeProduto(params: {
     termo_busca_url: termoBuscaUrl,
     total_encontrados: total,
     link_catalogo_filtrado: urlFiltrada,
-    erro
+    erro,
+    grupos_ambiguos: [{ termoExibicao, termoBuscaUrl, correspondentes }],
+    links_catalogo_filtrados: [{ rotulo: pluralizarTermoBuscaRotulo(termoExibicao), url: urlFiltrada }]
   };
 }
 
@@ -4934,6 +5217,8 @@ async function salvarPedidoNoBanco(
   termo_busca_url?: string;
   total_encontrados?: number;
   link_catalogo_filtrado?: string;
+  links_catalogo_filtrados?: Array<{ rotulo: string; url: string }>;
+  grupos_ambiguos?: GrupoAmbiguidadeProdutoInput[];
   erro?: string;
   modo?: string;
   pedido_id?: string;
@@ -5077,9 +5362,11 @@ async function salvarPedidoNoBanco(
 
     let subtotalNovos = 0;
     const itensValidados: any[] = [];
+    const gruposAmbiguos: GrupoAmbiguidadeProdutoInput[] = [];
 
     for (const item of args.itens) {
       let prodDb = mapaProdutos.get(item.produto_id);
+      let itemAmbiguoNoLaco = false;
 
       // Fallback: se não achar por id exato, busca entre todos os ativos/visíveis (nunca assume o 1º em busca ambígua)
       if (!prodDb && item.nome_produto) {
@@ -5088,20 +5375,17 @@ async function salvarPedidoNoBanco(
         if (tokensNomeItem.length > 0) {
           const { encontrados, termoBuscaUrl } = buscarCompativeisCatalogo(listaCat, tokensNomeItem);
           if (encontrados.length > 1) {
-            return formatarRespostaAmbiguidadeProduto({
-              loja,
-              urlPublicaSistema: opcoes?.urlPublicaSistema,
+            gruposAmbiguos.push({
               termoExibicao: tokensNomeItem.join(" "),
               termoBuscaUrl,
-              correspondentes: encontrados,
-              modoVozAtivo: opcoes?.modoVozAtivo
+              correspondentes: encontrados
             });
-          }
-          if (encontrados.length === 1) {
+            itemAmbiguoNoLaco = true;
+          } else if (encontrados.length === 1) {
             prodDb = encontrados[0];
           }
         }
-        if (!prodDb) {
+        if (!prodDb && !itemAmbiguoNoLaco) {
           const { data: prodPorNome } = await supabaseAdmin
             .from("produtos")
             .select("id, nome, preco_custo, preco_venda_varejo, preco_promocional, promocao_ativa, quantidade_estoque, tipo_unidade, unidade_medida, ativo, destaque, exibir_catalogo, exclusivo_combo, tipo_item, requer_agendamento, categoria_id, subcategoria_id")
@@ -5114,6 +5398,10 @@ async function salvarPedidoNoBanco(
             prodDb = prodPorNome[0];
           }
         }
+      }
+
+      if (itemAmbiguoNoLaco) {
+        continue;
       }
 
       if (!prodDb || prodDb.ativo === false) {
@@ -5144,14 +5432,12 @@ async function salvarPedidoNoBanco(
             tokensDoItemNaMensagem
           );
           if (encontrados.length > 1) {
-            return formatarRespostaAmbiguidadeProduto({
-              loja,
-              urlPublicaSistema: opcoes?.urlPublicaSistema,
+            gruposAmbiguos.push({
               termoExibicao: tokensDoItemNaMensagem.join(" "),
               termoBuscaUrl,
-              correspondentes: encontrados,
-              modoVozAtivo: opcoes?.modoVozAtivo
+              correspondentes: encontrados
             });
+            continue;
           }
         }
       }
@@ -5229,6 +5515,26 @@ async function salvarPedidoNoBanco(
         unidade_medida: unidadeMedidaItem,
         tabela_preco_utilizada: "varejo",
         observacoes: item.observacoes ? String(item.observacoes).slice(0, 200) : null
+      });
+    }
+
+    if (gruposAmbiguos.length > 0) {
+      if (gruposAmbiguos.length >= 2) {
+        return formatarRespostaAmbiguidadeMultiProduto({
+          loja,
+          urlPublicaSistema: opcoes?.urlPublicaSistema,
+          grupos: gruposAmbiguos,
+          modoVozAtivo: opcoes?.modoVozAtivo
+        });
+      }
+      const unicoAmb = gruposAmbiguos[0];
+      return formatarRespostaAmbiguidadeProduto({
+        loja,
+        urlPublicaSistema: opcoes?.urlPublicaSistema,
+        termoExibicao: unicoAmb.termoExibicao,
+        termoBuscaUrl: unicoAmb.termoBuscaUrl,
+        correspondentes: unicoAmb.correspondentes,
+        modoVozAtivo: opcoes?.modoVozAtivo
       });
     }
 
@@ -10326,15 +10632,33 @@ async function gerarRespostaGemini(
           return formatarRespostaFallbackConfirmacao(resultadosPorIndice[idxConfAutoEnviado]);
         }
 
-        const idxAmbiguidadeProduto = calls.findIndex(
-          (c: any, idx: number) =>
-            c.name === "registrar_pedido" &&
-            resultadosPorIndice[idx]?.success === false &&
-            resultadosPorIndice[idx]?.ambiguidade_produto === true &&
-            Boolean(resultadosPorIndice[idx]?.erro)
-        );
-        if (idxAmbiguidadeProduto >= 0) {
-          return String(resultadosPorIndice[idxAmbiguidadeProduto].erro);
+        const ambiguidadesProduto = calls
+          .map((c: any, idx: number) => ({ call: c, res: resultadosPorIndice[idx] }))
+          .filter(
+            ({ call, res }: { call: any; res: any }) =>
+              call.name === "registrar_pedido" &&
+              res?.success === false &&
+              res?.ambiguidade_produto === true &&
+              Boolean(res?.erro)
+          );
+        if (ambiguidadesProduto.length >= 2) {
+          const todosGrupos: GrupoAmbiguidadeProdutoInput[] = [];
+          for (const { res } of ambiguidadesProduto) {
+            if (Array.isArray(res?.grupos_ambiguos) && res.grupos_ambiguos.length > 0) {
+              todosGrupos.push(...res.grupos_ambiguos);
+            }
+          }
+          if (todosGrupos.length >= 2) {
+            return formatarRespostaAmbiguidadeMultiProduto({
+              loja: contextoTool.loja,
+              urlPublicaSistema: contextoTool.urlPublicaSistema,
+              grupos: todosGrupos,
+              modoVozAtivo: contextoTool.modoVozAtivo
+            }).erro;
+          }
+        }
+        if (ambiguidadesProduto.length === 1) {
+          return String(ambiguidadesProduto[0].res.erro);
         }
 
         const idxDuplicidadeOuConflito = calls.findIndex(
@@ -10646,6 +10970,16 @@ interface CatalogoItemIndexado {
   disponivel: boolean;
   ehServico: boolean;
   destaque: boolean;
+  preco: number;
+}
+
+interface GrupoVitrineBusca {
+  termoBusca: string;
+  termoBuscaUrl: string;
+  rotuloPlural: string;
+  totalEncontrados: number;
+  urlFiltrada: string;
+  destaques: Array<{ numero: number; nome: string; preco: number; destaque: boolean }>;
 }
 
 interface VitrineConsultaInfo {
@@ -10654,6 +10988,7 @@ interface VitrineConsultaInfo {
   totalEncontrados: number;
   limiteModo: number;
   ultrapassouLimite: boolean;
+  grupos?: GrupoVitrineBusca[];
 }
 
 interface CatalogoCacheItem {
@@ -10834,7 +11169,8 @@ async function getCatalogoLoja(
           subcategoria: subcatNome,
           disponivel: disponivelItem,
           ehServico,
-          destaque: Boolean(p.destaque)
+          destaque: Boolean(p.destaque),
+          preco: precoEfetivo
         });
 
         let statusDisp = "";
@@ -11210,7 +11546,8 @@ function singularizarTermoBuscaSimples(palavra: string): string {
 function analisarConsultaCatalogoVitrine(
   textoMensagem: string,
   itensIndexados: CatalogoItemIndexado[],
-  modoVozAtivo: boolean
+  modoVozAtivo: boolean,
+  urlCatalogoBase?: string
 ): VitrineConsultaInfo | null {
   if (!textoMensagem || !Array.isArray(itensIndexados) || itensIndexados.length === 0) return null;
 
@@ -11232,6 +11569,111 @@ function analisarConsultaCatalogoVitrine(
       .replace(/[\u0300-\u036f]/g, "")
       .toLowerCase();
 
+  const buscarCorrespondentes = (tokensLista: string[]): { itens: CatalogoItemIndexado[]; tokensSing: string[] } => {
+    const tokensSing = Array.from(new Set(tokensLista.map(singularizarTermoBuscaSimples)));
+    // Prioriza correspondência em nome e subcategoria (evita inflar contagem com categoria pai ampla)
+    const porNomeSubcat = itensIndexados.filter((it) => {
+      if (!it.disponivel) return false;
+      const alvoNorm = normalizarCampo(`${it.nome} ${it.subcategoria}`);
+      return tokensSing.every((tok) => alvoNorm.includes(tok));
+    });
+    const itens =
+      porNomeSubcat.length > 0
+        ? porNomeSubcat
+        : itensIndexados.filter((it) => {
+            if (!it.disponivel) return false;
+            const alvoNorm = normalizarCampo(`${it.nome} ${it.subcategoria} ${it.categoria}`);
+            return tokensSing.every((tok) => alvoNorm.includes(tok));
+          });
+    return { itens, tokensSing };
+  };
+
+  // Detecta múltiplos termos/categorias na mesma mensagem (ex.: "shampoo e condicionador")
+  const segmentos = norm
+    .split(/\s*(?:,|;|\+|\be\b|\btambem\b|\balem\s+de\b)\s*/i)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  const candidatosMulti: Array<{ termoBusca: string; termoBuscaUrl: string; itens: CatalogoItemIndexado[] }> = [];
+  const chavesVistas = new Set<string>();
+  if (segmentos.length >= 2) {
+    for (const seg of segmentos) {
+      const toksSeg = extrairTokensBuscaProdutoTexto(seg);
+      if (toksSeg.length === 0 || toksSeg.length > 4) continue;
+      const { itens, tokensSing } = buscarCorrespondentes(toksSeg);
+      if (itens.length === 0) continue;
+      const chave = tokensSing.join(" ");
+      if (!chave || chavesVistas.has(chave)) continue;
+      chavesVistas.add(chave);
+      candidatosMulti.push({
+        termoBusca: toksSeg.join(" "),
+        termoBuscaUrl: chave,
+        itens
+      });
+    }
+  }
+
+  // Fallback para múltiplos termos distintos sem conector explícito (ex.: "shampoo condicionador")
+  if (candidatosMulti.length < 2 && tokensBrutos.length >= 2 && tokensBrutos.length <= 4) {
+    const combinacaoDireta = buscarCorrespondentes(tokensBrutos);
+    if (combinacaoDireta.itens.length === 0) {
+      const porToken: Array<{ termoBusca: string; termoBuscaUrl: string; itens: CatalogoItemIndexado[] }> = [];
+      const chavesTok = new Set<string>();
+      for (const tok of tokensBrutos) {
+        const sing = singularizarTermoBuscaSimples(tok);
+        if (chavesTok.has(sing)) continue;
+        const { itens } = buscarCorrespondentes([tok]);
+        if (itens.length > 0) {
+          chavesTok.add(sing);
+          porToken.push({ termoBusca: tok, termoBuscaUrl: sing, itens });
+        }
+      }
+      if (porToken.length >= 2) {
+        candidatosMulti.splice(0, candidatosMulti.length, ...porToken);
+      }
+    }
+  }
+
+  if (candidatosMulti.length >= 2) {
+    const gruposOrdenados = candidatosMulti.map((g) => ({
+      ...g,
+      itens: [...g.itens].sort((a, b) => {
+        const dA = a.destaque ? 0 : 1;
+        const dB = b.destaque ? 0 : 1;
+        if (dA !== dB) return dA - dB;
+        return String(a.nome || "").localeCompare(String(b.nome || ""), "pt-BR");
+      })
+    }));
+    const cotas = distribuirVagasPorGrupos(gruposOrdenados, modoVozAtivo);
+    let numSeq = 1;
+    const baseLimpa = (urlCatalogoBase || "").trim();
+    const grupos: GrupoVitrineBusca[] = gruposOrdenados.map((g, idx) => ({
+      termoBusca: g.termoBusca,
+      termoBuscaUrl: g.termoBuscaUrl,
+      rotuloPlural: pluralizarTermoBuscaRotulo(g.termoBusca),
+      totalEncontrados: g.itens.length,
+      urlFiltrada: baseLimpa
+        ? montarLinkCatalogoComBusca(baseLimpa, g.termoBuscaUrl)
+        : "",
+      destaques: g.itens.slice(0, cotas[idx]).map((p) => ({
+        numero: numSeq++,
+        nome: p.nome,
+        preco: p.preco,
+        destaque: p.destaque
+      }))
+    }));
+    const totalGeral = grupos.reduce((acc, g) => acc + g.totalEncontrados, 0);
+    const limiteModo = modoVozAtivo ? 4 : 6;
+    return {
+      termoBusca: grupos.map((g) => g.termoBusca).join(", "),
+      termoBuscaUrl: grupos[0].termoBuscaUrl,
+      totalEncontrados: totalGeral,
+      limiteModo,
+      ultrapassouLimite: grupos.some((g, i) => g.totalEncontrados > cotas[i]),
+      grupos
+    };
+  }
+
   let tokensBuscaBrutos = tokensBrutos;
   if (tokensBrutos.length > 4) {
     const subcatsProdutos = new Set(
@@ -11252,23 +11694,7 @@ function analisarConsultaCatalogoVitrine(
     tokensBuscaBrutos = [matchSubcat];
   }
 
-  const tokensBusca = Array.from(new Set(tokensBuscaBrutos.map(singularizarTermoBuscaSimples)));
-
-  // Prioriza correspondência em nome e subcategoria (evita inflar contagem com categoria pai ampla)
-  const correspondentesNomeSubcat = itensIndexados.filter((it) => {
-    if (!it.disponivel) return false;
-    const alvoNorm = normalizarCampo(`${it.nome} ${it.subcategoria}`);
-    return tokensBusca.every((tok) => alvoNorm.includes(tok));
-  });
-
-  const correspondentes =
-    correspondentesNomeSubcat.length > 0
-      ? correspondentesNomeSubcat
-      : itensIndexados.filter((it) => {
-          if (!it.disponivel) return false;
-          const alvoNorm = normalizarCampo(`${it.nome} ${it.subcategoria} ${it.categoria}`);
-          return tokensBusca.every((tok) => alvoNorm.includes(tok));
-        });
+  const { itens: correspondentes, tokensSing: tokensBusca } = buscarCorrespondentes(tokensBuscaBrutos);
 
   if (correspondentes.length === 0) return null;
 
@@ -11286,7 +11712,13 @@ function garantirContagemExataVitrine(
   texto: string,
   vitrine: VitrineConsultaInfo | null
 ): string {
-  if (!texto || !vitrine || !vitrine.ultrapassouLimite || vitrine.totalEncontrados <= 0) {
+  if (
+    !texto ||
+    !vitrine ||
+    (vitrine.grupos && vitrine.grupos.length >= 2) ||
+    !vitrine.ultrapassouLimite ||
+    vitrine.totalEncontrados <= 0
+  ) {
     return texto;
   }
   const esperado = vitrine.totalEncontrados;
@@ -11411,9 +11843,46 @@ ${preReservaAtiva.itens.filter((it: any) => it.tipo_item !== "servico").length >
       })()
     : "";
 
-  const alertaVitrineAmpla = vitrineDetectada?.ultrapassouLimite
-    ? `\n- **CONTAGEM EXATA OBRIGATÓRIA (VITRINE AMPLA):** Para "${vitrineDetectada.termoBusca}", constam exatamente **${vitrineDetectada.totalEncontrados} opções disponíveis** no catálogo (NUNCA use o total geral da loja!). Comece citando exatamente **${vitrineDetectada.totalEncontrados} opções** (ex.: *"Temos ${vitrineDetectada.totalEncontrados} opções de ${vitrineDetectada.termoBusca} disponíveis! Separei 3 dos nossos destaques..."*), apresente **até 3 destaques** numerados (\`1.\`, \`2.\`, \`3.\`), faça a pergunta de filtro separando escolha por número da opção e busca por marca/tratamento, e encerre com o link filtrado direto da vitrine: ${catalogoLinkVitrine}`
+  const gruposMultiPrompt =
+    vitrineDetectada?.grupos && vitrineDetectada.grupos.length >= 2
+      ? vitrineDetectada.grupos
+      : null;
+
+  const alertaMultiBuscaVitrine = gruposMultiPrompt
+    ? (() => {
+        const contagensTxt = gruposMultiPrompt
+          .map((g) => `${g.totalEncontrados} ${g.totalEncontrados === 1 ? "opção" : "opções"} de ${g.rotuloPlural}`)
+          .join(", ");
+        const listaPreMontada = gruposMultiPrompt
+          .map(
+            (g) =>
+              `*${g.rotuloPlural.charAt(0).toUpperCase()}${g.rotuloPlural.slice(1)}:*\n` +
+              g.destaques
+                .map((d) => `${d.numero}. *${d.nome}* — R$ ${formatarMoedaBr(d.preco)}`)
+                .join("\n")
+          )
+          .join("\n\n");
+        const linksRotulados = gruposMultiPrompt
+          .map((g) => {
+            const urlG = g.urlFiltrada || montarLinkCatalogoComBusca(catalogoLink, g.termoBuscaUrl);
+            return `🔗 Ver ${g.rotuloPlural}: ${urlG}`;
+          })
+          .join("\n");
+        return `\n- **BUSCA MULTI-ITENS OBRIGATÓRIA (PRIORIDADE MÁXIMA):** O cliente pediu **${gruposMultiPrompt.length} categorias/produtos na mesma mensagem** (${contagensTxt}).
+  1) **NUNCA** liste opções apenas do primeiro termo e **NUNCA** deixe um termo encontrado apenas como texto de contagem sem mostrar pelo menos 1 opção real com nome e preço!
+  2) Apresente **exatamente** esta seleção equilibrada com numeração sequencial única (\`1\`, \`2\`, \`3\`, \`4\`...):
+${listaPreMontada}
+  3) Convide o cliente a responder com os números desejados (ex.: *"1 e 3"*) ou informar a marca/tratamento específico.
+  4) **LINKS SEPARADOS E ROTULADOS (OBRIGATÓRIO):** Ao final da mensagem, inclua **um link separado para cada termo** (NUNCA envie apenas um único link filtrado pelo primeiro termo):
+${linksRotulados}`;
+      })()
     : "";
+
+  const alertaVitrineAmpla = alertaMultiBuscaVitrine
+    ? alertaMultiBuscaVitrine
+    : vitrineDetectada?.ultrapassouLimite
+      ? `\n- **CONTAGEM EXATA OBRIGATÓRIA (VITRINE AMPLA):** Para "${vitrineDetectada.termoBusca}", constam exatamente **${vitrineDetectada.totalEncontrados} opções disponíveis** no catálogo (NUNCA use o total geral da loja!). Comece citando exatamente **${vitrineDetectada.totalEncontrados} opções** (ex.: *"Temos ${vitrineDetectada.totalEncontrados} opções de ${vitrineDetectada.termoBusca} disponíveis! Separei 3 dos nossos destaques..."*), apresente **até 3 destaques** numerados (\`1.\`, \`2.\`, \`3.\`), faça a pergunta de filtro separando escolha por número da opção e busca por marca/tratamento, e encerre com o link filtrado direto da vitrine: ${catalogoLinkVitrine}`
+      : "";
 
   const blocoModoVitrineInteligente = modoVozAtivo
     ? `
@@ -11484,7 +11953,7 @@ ${catalogoFormatado}
    - **LISTAGEM COMPLETA DE SERVIÇOS (TRIAGEM LIMPA) & VITRINE INTELIGENTE DE PRODUTOS:**
      * Para **serviços** genéricos na primeira triagem (ex.: *"quais cortes vocês têm?"*, *"quero marcar um corte de cabelo"*), **NÃO** cite duração (\`45 minutos\`, \`60 minutos\`) nem despeje preços logo na abertura (a menos que o cliente pergunte o valor): liste de forma limpa e natural apenas as modalidades disponíveis (ex.: *"Temos corte masculino, feminino e infantil. Qual deles você gostaria de marcar?"*). Se o cliente já especificou o serviço e a data (ex.: *"corte masculino para amanhã"*), avance direto para \`consultar_horarios_servico\` sem repetir a lista de modalidades.
      * Para **produtos**, aplique **OBRIGATORIAMENTE a regra de Vitrine Inteligente definida em MODO DE ATENDIMENTO ATUAL** (teto de **6 itens** no Modo Texto e **4 itens** no Modo Voz; acima do limite, informe sempre o total real encontrado — ex.: *"Temos 11 opções de shampoos disponíveis! Separei 3 dos nossos destaques..."* — mais chamada clara para escolher por número ou informar marca/tratamento e o link obrigatório do catálogo com busca direta na vitrine: ${catalogoLinkVitrine}).
-     * **LINK COM BUSCA DIRETA NA VITRINE:** Sempre que enviar o link do catálogo após uma busca específica (ex.: *"shampoo"*, *"corte"*, *"hidratacao"*), gere obrigatoriamente o link com os parâmetros de busca direta na vitrine: \`${catalogoLink}?busca=<termo>&ver=vitrine\` (ex.: \`${catalogoLink}?busca=shampoo&ver=vitrine\`).
+     * **LINK COM BUSCA DIRETA NA VITRINE:** Sempre que enviar o link do catálogo após uma busca específica (ex.: *"shampoo"*, *"corte"*, *"hidratacao"*), gere obrigatoriamente o link com os parâmetros de busca direta na vitrine: \`${catalogoLink}?busca=<termo>&ver=vitrine\` (ex.: \`${catalogoLink}?busca=shampoo&ver=vitrine\`). Se o cliente pedir **2+ termos na mesma mensagem**, envie **um link separado e rotulado para cada termo** (ex.: \`Ver shampoos: ${catalogoLink}?busca=shampoo&ver=vitrine\` e \`Ver condicionadores: ${catalogoLink}?busca=condicionador&ver=vitrine\`).
      * **LINK DO CATÁLOGO / APP DA LOJA:** Sempre que o cliente pedir o link, catálogo, site ou app (ou como baixar/instalar o app), informe o link oficial \`${catalogoLink}\` e avise brevemente que, ao abrir pelo celular, ele pode adicionar à tela inicial para instalar como app com o ícone da loja **${nomeLoja}**.
    - **LISTAGEM NUMERADA OBRIGATÓRIA PARA OPÇÕES DE PRODUTOS E SERVIÇOS:** Sempre que listar produtos ou serviços numerados (\`1.\`, \`2.\`, \`3.\`...), inclua chamada explícita para ação tanto no **TEXTO** quanto no **ÁUDIO (TTS)**:
      * **No TEXTO:** avise explicitamente que o cliente pode responder com o número da opção (ex.: *"Responda com o número 1, 2 ou 3 se quiser escolher alguma delas, ou me diga a marca ou tratamento que você procura."* — ajustando os números às opções listadas).
