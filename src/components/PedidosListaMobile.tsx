@@ -163,6 +163,7 @@ interface PedidosListaMobileProps {
   agendamentosComboPorPedido?: Record<string, AgendamentoServico>;
   podeGerenciarAgendaCombo?: boolean;
   onAbrirGerenciarAgendaCombo?: (agendamento: AgendamentoServico) => void;
+  onAbrirRemarcarAgendaPedido?: (pedido: Pedido) => void;
 }
 
 export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
@@ -184,7 +185,8 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
   onAbrirNovoCliente,
   agendamentosComboPorPedido,
   podeGerenciarAgendaCombo,
-  onAbrirGerenciarAgendaCombo
+  onAbrirGerenciarAgendaCombo,
+  onAbrirRemarcarAgendaPedido
 }) => {
   const navigate = useNavigate();
   const { loja, usuario } = useAuth();
@@ -2402,8 +2404,11 @@ export const PedidosListaMobile: React.FC<PedidosListaMobileProps> = ({
                 <button
                   type="button"
                   onClick={() => {
+                    // [AGENDA-PEDIDOS] Abre o modal de remarcação direto em Pedidos sem navegar para /agenda
                     if (agDetalhe && onAbrirGerenciarAgendaCombo) {
                       onAbrirGerenciarAgendaCombo(agDetalhe);
+                    } else if (onAbrirRemarcarAgendaPedido) {
+                      onAbrirRemarcarAgendaPedido(pedidoSelecionado);
                     } else {
                       navigate(agDetalhe?.data_agendamento ? `/agenda?data=${agDetalhe.data_agendamento}` : '/agenda');
                     }

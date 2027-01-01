@@ -106,6 +106,7 @@ import { ShippingFulfillmentSelector } from './shipping/ShippingFulfillmentSelec
 import { ShippingSelectionResult } from '../types/shipping';
 import { PedidosListaMobile } from './PedidosListaMobile';
 import { ModalGerenciarAgendaCombo } from './agendamento/ModalGerenciarAgendaCombo';
+import { ModalRemarcarAgendamento } from './agendamento/ModalRemarcarAgendamento';
 import { getPublicAppUrl } from '../utils/appUrl';
 import {
   ROTULOS_STATUS_PEDIDO,
@@ -677,6 +678,9 @@ export const PedidosLista: React.FC = () => {
   >({});
   const [agendamentoParaGerenciarCombo, setAgendamentoParaGerenciarCombo] =
     useState<AgendamentoServico | null>(null);
+  // [AGENDA-PEDIDOS] Abre o modal de remarcação diretamente sobre a tela de Pedidos
+  const [agendamentoParaRemarcar, setAgendamentoParaRemarcar] =
+    useState<AgendamentoServico | null>(null);
 
   const colaboradoresPrestadores = useMemo(
     () =>
@@ -718,13 +722,59 @@ export const PedidosLista: React.FC = () => {
     );
   };
 
-  const handleAbrirAgendaDoPedido = (ped: Pedido) => {
-    const ag = agendamentosComboPorPedido[ped.id];
-    if (ag && podeGerenciarAgendaCombo && ehAgendamentoComboOuGerencia(ag)) {
-      setAgendamentoParaGerenciarCombo(ag);
+  // [AGENDA-PEDIDOS] Busca o agendamento vinculado (loja_id + pedido_id) e abre o modal direto em Pedidos
+  const handleAbrirAgendaDoPedido = async (ped: Pedido) => {
+    const agCache = agendamentosComboPorPedido[ped.id];
+    if (agCache) {
+      if (podeGerenciarAgendaCombo && ehAgendamentoComboOuGerencia(agCache)) {
+        setAgendamentoParaGerenciarCombo(agCache);
+      } else {
+        setAgendamentoParaRemarcar(agCache);
+      }
       return;
     }
-    navigate(ag?.data_agendamento ? `/agenda?data=${ag.data_agendamento}` : '/agenda');
+
+    if (!loja?.id) return;
+    try {
+      const { data, error } = await supabase
+        .from('agendamentos_servicos')
+        .select('*')
+        .eq('loja_id', loja.id)
+        .eq('pedido_id', ped.id)
+        .not('status_agendamento', 'in', '("cancelado","concluido","nao_compareceu")')
+        .order('data_agendamento', { ascending: true })
+        .order('hora_inicio', { ascending: true });
+
+      if (error) {
+        logger.error('PedidosLista', 'buscar_agendamento_para_remarcar', error, { loja_id: loja.id });
+        mostrarErro('Não foi possível consultar o agendamento deste pedido.');
+        return;
+      }
+
+      if (!Array.isArray(data) || data.length === 0) {
+        mostrarAviso('Nenhum agendamento em aberto encontrado para este pedido.');
+        return;
+      }
+
+      const hidratados = await agendamentoService.hidratarAgendamentosEmMemoria(
+        data as Array<Record<string, unknown>>,
+        loja.id
+      );
+      const agAlvo =
+        hidratados.find((a) => ehAgendamentoComboOuGerencia(a)) || hidratados[0];
+
+      if (agAlvo) {
+        setAgendamentosComboPorPedido((prev) => ({ ...prev, [ped.id]: agAlvo }));
+        if (podeGerenciarAgendaCombo && ehAgendamentoComboOuGerencia(agAlvo)) {
+          setAgendamentoParaGerenciarCombo(agAlvo);
+        } else {
+          setAgendamentoParaRemarcar(agAlvo);
+        }
+      }
+    } catch (err) {
+      logger.error('PedidosLista', 'abrir_agenda_do_pedido', err, { loja_id: loja?.id });
+      mostrarErro('Erro ao abrir o agendamento deste pedido.');
+    }
   };
 
   const carregarAgendamentosComboPendentes = useCallback(
@@ -3746,12 +3796,13 @@ export const PedidosLista: React.FC = () => {
           agendamentosComboPorPedido={agendamentosComboPorPedido}
           podeGerenciarAgendaCombo={podeGerenciarAgendaCombo}
           onAbrirGerenciarAgendaCombo={(ag) => {
-          if (podeGerenciarAgendaCombo && ehAgendamentoComboOuGerencia(ag)) {
-            setAgendamentoParaGerenciarCombo(ag);
-          } else {
-            navigate(ag?.data_agendamento ? `/agenda?data=${ag.data_agendamento}` : '/agenda');
-          }
-        }}
+            if (podeGerenciarAgendaCombo && ehAgendamentoComboOuGerencia(ag)) {
+              setAgendamentoParaGerenciarCombo(ag);
+            } else {
+              setAgendamentoParaRemarcar(ag);
+            }
+          }}
+          onAbrirRemarcarAgendaPedido={handleAbrirAgendaDoPedido}
         />
       </div>
 
@@ -6313,6 +6364,33 @@ export const PedidosLista: React.FC = () => {
               carregarAgendamentosComboPendentes(pedidoIdsAtivosChave.split(','));
             }
             carregarPedidos(false, true);
+          }}
+        />
+      )}
+
+      {/* [AGENDA-PEDIDOS] MODAL REMARCAR HORÁRIO DO ATENDIMENTO DIRETO EM PEDIDOS */}
+      {agendamentoParaRemarcar && loja && (
+        <ModalRemarcarAgendamento
+          isOpen={Boolean(agendamentoParaRemarcar)}
+          onClose={() => setAgendamentoParaRemarcar(null)}
+          agendamento={agendamentoParaRemarcar}
+          duracaoMinutos={
+            agendamentoParaRemarcar.produto?.duracao_estimada_minutos ||
+            agendamentoParaRemarcar.duracao_minutos ||
+            30
+          }
+          profissionais={
+            colaboradoresPrestadores.length > 0
+              ? colaboradoresPrestadores
+              : usuarios.filter((u) => u.ativo !== false)
+          }
+          onRemarcado={() => {
+            setAgendamentoParaRemarcar(null);
+            mostrarSucesso('Agendamento remarcado com sucesso!');
+            if (pedidoIdsAtivosChave) {
+              carregarAgendamentosComboPendentes(pedidoIdsAtivosChave.split(','));
+            }
+            void carregarPedidos(false, true);
           }}
         />
       )}
