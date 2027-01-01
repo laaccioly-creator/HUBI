@@ -2,6 +2,8 @@ import { executarRequisicaoGemini } from './geminiService';
 import { logger } from './loggerService';
 import { buscarEspecificacoesProdutoSerper } from './serpApiService';
 import {
+  ehMensagemConfirmacaoFechamentoSacola,
+  ehPedidoExplicitoRastreio,
   ehSaudacaoCurtaCatalogo,
   obterSaudacaoPorHorario,
   rubiCatalogoJevService
@@ -787,9 +789,10 @@ const montarRespostaMultiTermoProdutos = (
     })
     .join('. ');
 
+  // [PEIXINHO 2] Orienta seleção múltipla com checkbox + "Adicionar selecionados"
   const texto = modoVozAtivo
-    ? `Encontrei ${resumoContagem}! Separei opções de cada nos cards abaixo. Toque em **+ Adicionar** no que preferir ou me diga uma marca ou tratamento específico.`
-    : `Encontrei ${resumoContagem}! Separei destaques de cada nos cards abaixo (${listaNomesPorGrupo}). Toque em **+ Adicionar** nos itens desejados ou me diga se procura alguma marca ou tratamento específico.`;
+    ? `Encontrei ${resumoContagem}! Separei opções de cada nos cards abaixo. Marque os itens que você deseja e clique em **Adicionar selecionados** — ou me diga uma marca ou tratamento específico.`
+    : `Encontrei ${resumoContagem}! Separei destaques de cada nos cards abaixo (${listaNomesPorGrupo}). Marque os itens que você deseja e clique em **Adicionar selecionados** — ou me diga uma marca ou tratamento específico.`;
 
   // [STT-MULTI-CATALOGO] Botão/link de filtro separado para cada termo encontrado
   const acoesCta: AcaoCtaRubiCatalogo[] = multi.grupos.map((g) => ({
@@ -4952,7 +4955,39 @@ export const responderPerguntaClienteCatalogo = async (
     });
   };
 
-  if (triagemJev.intencao === 'rastreio_pedido') {
+  // [PEIXINHO 1] Confirmação/fechamento da sacola atual nunca deve cair em rastreio de pedido antigo (#144)
+  const ehRastreioExplicito = ehPedidoExplicitoRastreio(perguntaCorrigida, historicoMensagens);
+  const ehConfirmacaoSacolaAtual = ehMensagemConfirmacaoFechamentoSacola(perguntaCorrigida, contexto);
+
+  if (ehConfirmacaoSacolaAtual && !ehRastreioExplicito) {
+    const itensSacola = contexto.resumoCarrinho?.itens || [];
+    const totalSacola = Number(contexto.resumoCarrinho?.total || 0);
+    const resumoItensSacola = itensSacola
+      .slice(0, 6)
+      .map((it) => `• ${Number(it.quantidade || 1)}x **${it.nome}**`)
+      .join('\n');
+    const temMaisItens = itensSacola.length > 6 ? `\n• ...e mais ${itensSacola.length - 6} item(ns)` : '';
+    const linhaTotal =
+      totalSacola > 0 ? `\n\nSubtotal na sacola: **R$ ${totalSacola.toFixed(2).replace('.', ',')}**.` : '';
+    const temPreReservaServ = Boolean(contexto.preReservaAtiva?.servicoNome);
+    const blocoPreReservaTxt = temPreReservaServ
+      ? `\n\nSeu agendamento pré-reservado de **${contexto.preReservaAtiva!.servicoNome}** também segue incluído.`
+      : '';
+
+    logSaidaJevDireta('confirmar_sacola_atual');
+    return {
+      texto:
+        itensSacola.length > 0
+          ? `Perfeito! Vamos confirmar a sua sacola atual:\n\n${resumoItensSacola}${temMaisItens}${linhaTotal}${blocoPreReservaTxt}\n\nToque no botão abaixo para escolher a entrega/retirada e a forma de pagamento!`
+          : `Perfeito! Toque no botão abaixo para revisar a sua sacola, escolher a entrega/retirada e confirmar a forma de pagamento!`,
+      acaoCta: {
+        tipo: 'ver_carrinho',
+        label: 'Confirmar e finalizar no carrinho'
+      }
+    };
+  }
+
+  if (triagemJev.intencao === 'rastreio_pedido' && ehRastreioExplicito) {
     const res = await rubiCatalogoJevService.rastrearPedidoCliente(pergunta, contexto);
     logSaidaJevDireta('rastreio_pedido');
     return res;
@@ -5081,13 +5116,18 @@ export const responderPerguntaClienteCatalogo = async (
   const termosIntencaoPedido = [
     'fazer o pedido', 'fazer pedido', 'fechar pedido', 'fechar o pedido',
     'finalizar pedido', 'finalizar compra', 'concluir pedido', 'concluir compra',
+    'confirmar pedido', 'confirmar o pedido', 'pode confirmar', 'pode finalizar',
     'quero pedir', 'como peco', 'como peço', 'onde peco', 'onde peço',
     'como faco o pedido', 'como faco pra pedir', 'quero comprar', 'como comprar',
     'fechar a sacola', 'vou querer esses', 'quero fechar', 'pode fechar', 'quero finalizar'
   ];
   if (termosIntencaoPedido.some(t => pNorm.includes(t))) {
     return {
-      texto: `Para finalizar seu pedido, toque no botão **Carrinho** no topo da vitrine, confira seus itens e confirme a forma de entrega e pagamento!`
+      texto: `Para finalizar seu pedido, toque no botão abaixo para abrir o **Carrinho**, conferir seus itens e confirmar a forma de entrega e pagamento!`,
+      acaoCta: {
+        tipo: 'ver_carrinho',
+        label: 'Ir para o carrinho'
+      }
     };
   }
 

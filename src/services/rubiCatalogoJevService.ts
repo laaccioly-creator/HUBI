@@ -196,6 +196,104 @@ export const obterSaudacaoPorHorario = (data: Date = new Date()): 'Bom dia' | 'B
   return 'Boa noite';
 };
 
+// [PEIXINHO 1] Guardas puras compartilhadas para impedir que "pode confirmar o pedido"
+// caia em rastreamento/consulta de pedido antigo finalizado (ex.: #144).
+export const ehPedidoExplicitoRastreio = (
+  mensagem: string,
+  historico: Array<{ autor: 'rubi' | 'cliente'; texto: string }> = []
+): boolean => {
+  const textoLimpo = (mensagem || '').trim();
+  if (!textoLimpo) return false;
+  const tLower = textoLimpo.toLowerCase();
+  const tSemAcento = tLower.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+
+  const termosExplicitosRastreio = [
+    /\bonde\s+est[aá]\s+(?:o\s+)?(?:meu\s+)?pedido\b/i,
+    /\bonde\s+t[aá]\s+(?:o\s+)?(?:meu\s+)?pedido\b/i,
+    /\bcad[eê]\s+(?:o\s+)?(?:meu\s+)?pedido\b/i,
+    /\brastre(?:ar|io)\b/i,
+    /\bstatus\s+(?:do\s+pedido|da\s+entrega|do\s+envio)\b/i,
+    /\bacompanhar\s+(?:o\s+)?(?:meu\s+)?pedido\b/i,
+    /\bandamento\s+(?:do\s+)?(?:meu\s+)?pedido\b/i,
+    /\b(?:enviaram|despacharam)\s+(?:o\s+)?(?:meu\s+)?pedido\b/i,
+    /\bj[aá]\s+(?:enviou|foi\s+despachado|saiu\s+para\s+entrega)\b/i,
+    /\bc[oó]digo\s+de\s+rastreio\b/i,
+    /\blink\s+de\s+rastreio\b/i,
+    /\bpedido\s*#?\s*\d{1,8}\b/i,
+    /^#\s*\d{1,8}\b/
+  ];
+  if (termosExplicitosRastreio.some((rx) => rx.test(tLower))) {
+    return true;
+  }
+
+  // Número isolado somente quando a conversa recente já estava em contexto de rastreio
+  if (/^\d{1,8}$/.test(textoLimpo)) {
+    const ultimas = historico.slice(-6);
+    const estavaEmRastreio = ultimas.some((m) => {
+      const n = (m.texto || '').toLowerCase();
+      return (
+        n.includes('número do pedido') ||
+        n.includes('numero do pedido') ||
+        n.includes('rastre') ||
+        n.includes('código') ||
+        n.includes('localizei o seu pedido')
+      );
+    });
+    return estavaEmRastreio;
+  }
+
+  if (/\b(status|acompanhamento)\b/i.test(tSemAcento) && /\bpedido\b/i.test(tSemAcento)) {
+    return true;
+  }
+  return false;
+};
+
+export const ehMensagemConfirmacaoFechamentoSacola = (
+  mensagem: string,
+  contexto: ContextoLojaCatalogo
+): boolean => {
+  const textoLimpo = (mensagem || '').trim();
+  if (!textoLimpo) return false;
+  const historico = contexto.historicoMensagens || [];
+  if (ehPedidoExplicitoRastreio(textoLimpo, historico)) return false;
+
+  const tSemAcento = textoLimpo
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[.,!?]+$/g, '')
+    .trim();
+
+  const temItensSacola = Boolean(
+    contexto.resumoCarrinho?.itens && contexto.resumoCarrinho.itens.length > 0
+  );
+  const ultimaMsgRubi = [...historico]
+    .reverse()
+    .find((m) => m.autor === 'rubi')?.texto || '';
+  const ultimaNorm = ultimaMsgRubi
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+  const turnoAnteriorPerguntouConfirmacao =
+    /\b(?:posso\s+confirmar|posso\s+fechar|posso\s+finalizar|deseja\s+(?:incluir|acrescentar)\s+mais|mais\s+alguma\s+coisa\s+ou\s+(?:ja\s+)?posso\s+confirmar)\b/i.test(
+      ultimaNorm
+    );
+
+  if (!temItensSacola && !turnoAnteriorPerguntouConfirmacao) {
+    return false;
+  }
+
+  const rxConfirmacaoExplicita =
+    /\b(?:pode\s+confirmar|confirmar\s+(?:o\s+)?pedido|confirma\s+(?:o\s+)?pedido|fechar\s+(?:o\s+)?pedido|finalizar\s+(?:o\s+)?pedido|concluir\s+(?:o\s+)?pedido|pode\s+fechar|pode\s+finalizar|fechar\s+(?:a\s+)?sacola|fechar\s+(?:a\s+)?compra|finalizar\s+(?:a\s+)?compra)\b/i;
+  const rxConfirmacaoCurta =
+    /^(?:sim|sim\s+pode|sim\s+por\s+favor|claro|pode|pode\s+sim|confirma|confirmo|confirmado|fechado|so\s+isso|e\s+so\s+isso|apenas\s+isso|nada\s+mais|nao\s+obrigad[oa]|nao\s+so\s+isso|nao\s+pode\s+confirmar|nao\s+pode\s+fechar)$/i;
+
+  return (
+    rxConfirmacaoExplicita.test(tSemAcento) ||
+    (turnoAnteriorPerguntouConfirmacao && rxConfirmacaoCurta.test(tSemAcento))
+  );
+};
+
 export const rubiCatalogoJevService = {
   /**
    * Classifica a intenção operacional do cliente no catálogo via Jev (System One) com consciência de contexto.
@@ -320,25 +418,14 @@ export const rubiCatalogoJevService = {
       return finalizar('orcamento_atacado', 0.95, 'local');
     }
 
-    // 5. RASTREIO EVIDENTE
-    // ATENÇÃO: Expressões com real intenção de rastreio (NUNCA 'meu pedido' isolado)
-    const temNumeroPedido = Boolean(extrairNumeroPedido(textoLimpo));
-    const termosRastreio = [
-      'onde est[aá] meu pedido', 'onde est[aá] o meu pedido', 'onde t[aá] meu pedido',
-      'cad[eê] meu pedido', 'cad[eê] o meu pedido', 'cad[eê] o pedido',
-      'rastrear pedido', 'rastrear meu pedido', 'rastreio do pedido', 'rastreio',
-      'status do pedido', 'status da entrega', 'status do envio', 'enviaram meu pedido',
-      'j[aá] enviou meu pedido', 'j[aá] foi despachado', 'c[oó]digo de rastreio',
-      'link de rastreio', 'rastrear outro pedido', 'rastrear outro'
-    ];
-    const temTermoRastreio = termosRastreio.some(tr => new RegExp(tr, 'i').test(tLower));
-
-    if (temTermoRastreio || (temNumeroPedido && (tLower.includes('pedido') || textoLimpo.startsWith('#')))) {
-      return finalizar('rastreio_pedido', 0.98, 'local');
+    // [PEIXINHO 1] Confirmação/fechamento da sacola atual nunca deve ser classificada como rastreio de pedido antigo
+    if (ehMensagemConfirmacaoFechamentoSacola(textoLimpo, contexto)) {
+      return finalizar('conversa_geral', 0.99, 'local');
     }
 
-    // Se o cliente enviou apenas um número isolado e estava em contexto de rastreio
-    if (/^\d{1,8}$/.test(textoLimpo) && estavaEmContextoRastreio) {
+    // 5. RASTREIO EVIDENTE
+    // ATENÇÃO: Expressões com real intenção de rastreio (NUNCA 'meu pedido' isolado)
+    if (ehPedidoExplicitoRastreio(textoLimpo, historico)) {
       return finalizar('rastreio_pedido', 0.98, 'local');
     }
 

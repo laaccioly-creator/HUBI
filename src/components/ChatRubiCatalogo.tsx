@@ -323,6 +323,10 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   const [ultimoProdutoSugerido, setUltimoProdutoSugerido] = useState<Produto | null>(null);
   const [produtoEmFoco, setProdutoEmFoco] = useState<Produto | null>(null);
   const [produtoModalDetalhe, setProdutoModalDetalhe] = useState<Produto | null>(null);
+  // [PEIXINHO 2] Estado de seleção múltipla por mensagem e proteção contra clique duplo
+  const [selecaoProdutosPorMsg, setSelecaoProdutosPorMsg] = useState<Record<string, string[]>>({});
+  const [adicionadosPorMsg, setAdicionadosPorMsg] = useState<Record<string, string[]>>({});
+  const [processandoLoteMsgId, setProcessandoLoteMsgId] = useState<string | null>(null);
   const estadoAgendamentoTerceiroRef = useRef<EstadoAgendamentoTerceiro | null>(null);
   const preReservaAtivaRef = useRef<PreReservaAgendamentoAtiva | null>(null);
   const ultimoClickAddProdutoRef = useRef<{ prodId: string; ts: number }>({ prodId: '', ts: 0 });
@@ -1311,6 +1315,125 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     setProdutoModalDetalhe(produto);
   };
 
+  // [PEIXINHO 2] Alterna checkbox e adiciona todos os produtos selecionados de uma vez (1 mensagem + 1 áudio)
+  const toggleSelecaoProdutoMsg = (msgId: string, produtoId: string) => {
+    setSelecaoProdutosPorMsg((prev) => {
+      const atuais = prev[msgId] || [];
+      const jaMarcado = atuais.includes(produtoId);
+      const proximos = jaMarcado
+        ? atuais.filter((id) => id !== produtoId)
+        : [...atuais, produtoId];
+      return { ...prev, [msgId]: proximos };
+    });
+  };
+
+  const handleAdicionarSelecionadosMsg = (msgId: string, produtosDaMsg: Produto[]) => {
+    if (processandoLoteMsgId === msgId) return;
+    const idsMarcados = selecaoProdutosPorMsg[msgId] || [];
+    if (idsMarcados.length === 0) return;
+
+    const selecionados = produtosDaMsg.filter(
+      (p) =>
+        idsMarcados.includes(p.id) &&
+        String(p.tipo_item || 'produto').toLowerCase() !== 'servico'
+    );
+    if (selecionados.length === 0) return;
+
+    setProcessandoLoteMsgId(msgId);
+    try {
+      const produtosSimples = selecionados.filter(
+        (p) => !(p.tem_variacoes && p.variacoes && p.variacoes.length > 0)
+      );
+      const primeiroComVariacao = selecionados.find(
+        (p) => p.tem_variacoes && p.variacoes && p.variacoes.length > 0
+      );
+
+      if (onAdicionarAoCarrinho && produtosSimples.length > 0) {
+        for (const prod of produtosSimples) {
+          onAdicionarAoCarrinho(prod, null, 1);
+          if (contexto?.loja?.id && catalogoSessaoIdRef.current) {
+            void agendamentoService
+              .preReservarProdutoCatalogo({
+                lojaId: contexto.loja.id,
+                catalogoSessaoId: catalogoSessaoIdRef.current,
+                produtoId: prod.id,
+                quantidade: 1,
+                clienteId: contexto.clienteAtual?.id || null,
+                clienteNome: nomeCliente || contexto.clienteAtual?.nome || 'Cliente',
+                clienteWhatsapp:
+                  contexto.clienteAtual?.whatsapp || contexto.clienteAtual?.telefone || ''
+              })
+              .then((resPre) => {
+                if (resPre?.sucesso && resPre.expiraEm && preReservaAtivaRef.current) {
+                  preReservaAtivaRef.current = {
+                    ...preReservaAtivaRef.current,
+                    expiraEmIso: resPre.expiraEm
+                  };
+                }
+              })
+              .catch(() => {});
+          }
+        }
+
+        const preReservaExistente = preReservaAtivaRef.current;
+        const temPreReservaVigente = Boolean(
+          preReservaExistente && new Date(preReservaExistente.expiraEmIso).getTime() > Date.now()
+        );
+        const nomes = produtosSimples.map((p) => p.nome);
+        const listaNomesFmt =
+          nomes.length === 1
+            ? nomes[0]
+            : nomes.length === 2
+              ? `${nomes[0]} e ${nomes[1]}`
+              : `${nomes.slice(0, -1).join(', ')} e ${nomes[nomes.length - 1]}`;
+
+        mostrarToastFeedback(
+          produtosSimples.length === 1
+            ? `"${nomes[0]}" adicionado à sacola! 🛍️`
+            : `${produtosSimples.length} produtos adicionados à sacola! 🛍️`
+        );
+
+        const textoConfirmacao = temPreReservaVigente
+          ? `Pronto! Adicionei: ${listaNomesFmt} à sua sacola e renovei seu horário pré-reservado por mais 5 minutos. Deseja incluir mais alguma coisa ou já posso confirmar o pedido?`
+          : `Pronto! Adicionei: ${listaNomesFmt} à sua sacola. Deseja incluir mais alguma coisa ou já posso confirmar o pedido?`;
+        const confirmId = `rubi-add-lote-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`;
+        const deveSintetizarVoz = audioAtivoRef.current;
+
+        setMensagens((prev) => [
+          ...prev,
+          {
+            id: confirmId,
+            remetente: 'rubi',
+            texto: textoConfirmacao,
+            carregandoAudio: false,
+            data: new Date()
+          }
+        ]);
+
+        if (deveSintetizarVoz) {
+          void falarMensagemGemini(confirmId, textoConfirmacao);
+        }
+
+        setAdicionadosPorMsg((prev) => ({
+          ...prev,
+          [msgId]: Array.from(new Set([...(prev[msgId] || []), ...produtosSimples.map((p) => p.id)]))
+        }));
+      }
+
+      // Limpa a seleção daquele bloco para evitar clique duplo
+      setSelecaoProdutosPorMsg((prev) => ({ ...prev, [msgId]: [] }));
+
+      if (primeiroComVariacao && onAbrirModalVariacao) {
+        handleCloseModal();
+        onAbrirModalVariacao(primeiroComVariacao);
+      }
+    } finally {
+      setTimeout(() => {
+        setProcessandoLoteMsgId((atual) => (atual === msgId ? null : atual));
+      }, 300);
+    }
+  };
+
   const handleAdicionarProdutoClick = (produto: Produto) => {
     const agoraMs = Date.now();
     if (
@@ -1614,8 +1737,19 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                     )}
                   </div>
 
-                  {/* CARDS INTERATIVOS DE PRODUTOS / SERVIÇOS SUGERIDOS */}
-                  {msg.produtosSugeridos && msg.produtosSugeridos.length > 0 && (
+                  {/* [PEIXINHO 2] CARDS INTERATIVOS DE PRODUTOS / SERVIÇOS SUGERIDOS (checkbox multi-seleção quando >= 2 produtos físicos) */}
+                  {msg.produtosSugeridos && msg.produtosSugeridos.length > 0 && (() => {
+                    const produtosFisicosMsg = msg.produtosSugeridos.filter(
+                      (item) => String(item.tipo_item || 'produto').toLowerCase() !== 'servico'
+                    );
+                    const usarMultiSelecao = produtosFisicosMsg.length >= 2;
+                    const idsMarcadosMsg = selecaoProdutosPorMsg[msg.id] || [];
+                    const idsAdicionadosMsg = adicionadosPorMsg[msg.id] || [];
+                    const qtdMarcadosMsg = idsMarcadosMsg.filter((id) =>
+                      produtosFisicosMsg.some((p) => p.id === id)
+                    ).length;
+
+                    return (
                     <div className="pl-9 pr-1 space-y-1.5 animate-in fade-in">
                       <span className={`text-[10px] font-bold uppercase tracking-wider block ${
                         isDark ? 'text-slate-400' : 'text-slate-600'
@@ -1632,6 +1766,9 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                       </span>
                       <div className={`grid ${telaCheia ? 'grid-cols-1 sm:grid-cols-2 md:grid-cols-3' : 'grid-cols-1'} gap-1.5`}>
                         {msg.produtosSugeridos.map(prod => {
+                          const ehServicoCard = String(prod.tipo_item || '').toLowerCase() === 'servico';
+                          const selecionadoCard = usarMultiSelecao && !ehServicoCard && idsMarcadosMsg.includes(prod.id);
+                          const jaAdicionadoCard = usarMultiSelecao && !ehServicoCard && idsAdicionadosMsg.includes(prod.id);
                           const precoEfetivo = Number(
                             prod.promocao_ativa && prod.preco_promocional && Number(prod.preco_promocional) > 0
                               ? prod.preco_promocional
@@ -1642,22 +1779,45 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                           return (
                             <div
                               key={prod.id}
+                              onClick={() => {
+                                if (usarMultiSelecao && !ehServicoCard) {
+                                  toggleSelecaoProdutoMsg(msg.id, prod.id);
+                                }
+                              }}
                               className={`rounded-xl p-2 flex items-center justify-between gap-2 shadow-xs group transition border ${
-                                isDark
-                                  ? 'bg-slate-950/90 border-slate-800 hover:border-emerald-500/50'
-                                  : 'bg-white border-slate-200 hover:border-emerald-500/50 shadow-2xs'
+                                usarMultiSelecao && !ehServicoCard ? 'cursor-pointer' : ''
+                              } ${
+                                selecionadoCard
+                                  ? isDark
+                                    ? 'bg-emerald-950/40 border-emerald-500 ring-1 ring-emerald-500/40'
+                                    : 'bg-emerald-50 border-emerald-500 ring-1 ring-emerald-400/50'
+                                  : isDark
+                                    ? 'bg-slate-950/90 border-slate-800 hover:border-emerald-500/50'
+                                    : 'bg-white border-slate-200 hover:border-emerald-500/50 shadow-2xs'
                               }`}
                             >
                               <div
-                                onClick={() => handleAbrirDetalhesProduto(prod)}
+                                onClick={(e) => {
+                                  if (usarMultiSelecao && !ehServicoCard) return;
+                                  e.stopPropagation();
+                                  handleAbrirDetalhesProduto(prod);
+                                }}
                                 className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer"
-                                title={String(prod.tipo_item || '').toLowerCase() === 'servico' ? 'Toque para ver detalhes deste serviço' : 'Toque para ver fotos e detalhes deste produto'}
+                                title={
+                                  usarMultiSelecao && !ehServicoCard
+                                    ? selecionadoCard
+                                      ? 'Desmarcar produto'
+                                      : 'Marcar produto para adicionar'
+                                    : ehServicoCard
+                                      ? 'Toque para ver detalhes deste serviço'
+                                      : 'Toque para ver fotos e detalhes deste produto'
+                                }
                               >
                                 {fotoUrl ? (
                                   <img
                                     src={fotoUrl}
                                     alt={prod.nome}
-                                    className={`w-10 h-10 object-cover rounded-lg shrink-0 border transition ${
+                                    className={`w-10 h-10 object-cover object-top rounded-lg shrink-0 border transition ${
                                       isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-50 border-slate-200'
                                     }`}
                                   />
@@ -1687,48 +1847,116 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                                         Atacado R$ {Number(prod.preco_venda_atacado).toFixed(2)}
                                       </span>
                                     )}
+                                    {jaAdicionadoCard && !selecionadoCard && (
+                                      <span className={`text-[9px] font-bold px-1.5 py-0.5 rounded border whitespace-nowrap ${
+                                        isDark
+                                          ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30'
+                                          : 'bg-emerald-100 text-emerald-900 border-emerald-300'
+                                      }`}>
+                                        Na sacola
+                                      </span>
+                                    )}
                                   </div>
                                 </div>
                               </div>
 
-                              {/* BOTÕES COMPACTOS (APENAS ÍCONES: OLHO E MAIS) */}
+                              {/* BOTÕES COMPACTOS: OLHO (detalhe sem marcar) + CHECKBOX (>=2 produtos) ou + ADICIONAR / AGENDAR */}
                               <div className="flex items-center gap-1.5 shrink-0">
                                 <button
                                   type="button"
-                                  onClick={() => handleAbrirDetalhesProduto(prod)}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    handleAbrirDetalhesProduto(prod);
+                                  }}
                                   className={`w-8 h-8 rounded-xl flex items-center justify-center transition cursor-pointer border shadow-xs ${
                                     isDark
                                       ? 'bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white border-slate-700/80'
                                       : 'bg-slate-100 hover:bg-slate-200 text-slate-700 hover:text-slate-950 border-slate-300'
                                   }`}
-                                  title={String(prod.tipo_item || '').toLowerCase() === 'servico' ? 'Ver detalhes do serviço' : 'Ver detalhes do produto'}
+                                  title={ehServicoCard ? 'Ver detalhes do serviço' : 'Ver detalhes do produto'}
                                 >
                                   <Eye className="w-4 h-4 text-slate-500 dark:text-slate-300" />
                                 </button>
 
-                                <button
-                                  type="button"
-                                  onClick={() => handleAdicionarProdutoClick(prod)}
-                                  className="px-2.5 h-8 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center justify-center gap-1 transition shrink-0 cursor-pointer shadow-xs hover:scale-105"
-                                  title={String(prod.tipo_item || '').toLowerCase() === 'servico' ? 'Agendar este serviço' : 'Adicionar este produto à sacola'}
-                                >
-                                  {String(prod.tipo_item || '').toLowerCase() === 'servico' ? (
-                                    <>
-                                      <Calendar className="w-3.5 h-3.5" />
-                                      <span>Agendar</span>
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Plus className="w-3.5 h-3.5" />
-                                      <span>Adicionar</span>
-                                    </>
-                                  )}
-                                </button>
+                                {ehServicoCard ? (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleAdicionarProdutoClick(prod);
+                                    }}
+                                    className="px-2.5 h-8 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center justify-center gap-1 transition shrink-0 cursor-pointer shadow-xs hover:scale-105"
+                                    title="Agendar este serviço"
+                                  >
+                                    <Calendar className="w-3.5 h-3.5" />
+                                    <span>Agendar</span>
+                                  </button>
+                                ) : usarMultiSelecao ? (
+                                  <button
+                                    type="button"
+                                    role="checkbox"
+                                    aria-checked={selecionadoCard}
+                                    aria-label={selecionadoCard ? `Desmarcar ${prod.nome}` : `Selecionar ${prod.nome}`}
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      toggleSelecaoProdutoMsg(msg.id, prod.id);
+                                    }}
+                                    className={`w-8 h-8 rounded-xl border-2 flex items-center justify-center transition shrink-0 cursor-pointer ${
+                                      selecionadoCard
+                                        ? isDark
+                                          ? 'bg-emerald-500 border-emerald-400 text-slate-950'
+                                          : 'bg-emerald-300 border-emerald-500 text-black'
+                                        : isDark
+                                          ? 'bg-slate-900 border-slate-600 hover:border-emerald-400 text-transparent'
+                                          : 'bg-white border-slate-300 hover:border-emerald-500 text-transparent'
+                                    }`}
+                                    title={selecionadoCard ? 'Desmarcar item' : 'Marcar item'}
+                                  >
+                                    <Check className="w-4 h-4 stroke-[3]" />
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleAdicionarProdutoClick(prod);
+                                    }}
+                                    className="px-2.5 h-8 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-bold flex items-center justify-center gap-1 transition shrink-0 cursor-pointer shadow-xs hover:scale-105"
+                                    title="Adicionar este produto à sacola"
+                                  >
+                                    <Plus className="w-3.5 h-3.5" />
+                                    <span>Adicionar</span>
+                                  </button>
+                                )}
                               </div>
                             </div>
                           );
                         })}
                       </div>
+
+                      {/* [PEIXINHO 2] Botão único para adicionar todos os produtos marcados */}
+                      {usarMultiSelecao && (
+                        <div className="pt-0.5">
+                          <button
+                            type="button"
+                            disabled={qtdMarcadosMsg === 0 || processandoLoteMsgId === msg.id}
+                            onClick={() => handleAdicionarSelecionadosMsg(msg.id, msg.produtosSugeridos || [])}
+                            className={`w-full sm:w-auto px-4 py-2 rounded-xl text-xs flex items-center justify-center gap-1.5 transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${
+                              isDark
+                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white border border-emerald-500 font-bold'
+                                : 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 font-bold'
+                            }`}
+                          >
+                            {processandoLoteMsgId === msg.id ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                            ) : (
+                              <ShoppingBag className="w-3.5 h-3.5 shrink-0" />
+                            )}
+                            <span>Adicionar selecionados ({qtdMarcadosMsg})</span>
+                          </button>
+                        </div>
+                      )}
+
                       {msg.remetente === 'rubi' && (() => {
                         // [STT-MULTI-CATALOGO] Exibe um botão de filtro por termo quando houver múltiplos termos
                         const ctasAbaixoCards =
@@ -1760,7 +1988,8 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                         );
                       })()}
                     </div>
-                  )}
+                    );
+                  })()}
 
                   {/* Controle de voz e player TTS sempre após os cards recomendados (evita layout shift) */}
                   {msg.remetente === 'rubi' && (
