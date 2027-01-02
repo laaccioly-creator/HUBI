@@ -37,7 +37,10 @@ import {
   responderPerguntaClienteCatalogo,
   AcaoCtaRubiCatalogo,
   ContextoLojaCatalogo,
+  DecisaoPagamentoHibrido,
   EstadoAgendamentoTerceiro,
+  ModalidadeRecebimentoHibrido,
+  OpcaoRapidaRubiCatalogo,
   PreReservaAgendamentoAtiva,
   PERSONAS_SEGMENTO
 } from '../services/rubiCatalogoService';
@@ -55,6 +58,8 @@ interface MensagemChat {
   acaoCta?: AcaoCtaRubiCatalogo;
   // [STT-MULTI-CATALOGO] Suporte a múltiplos botões de filtro (um por termo buscado)
   acoesCta?: AcaoCtaRubiCatalogo[];
+  // [PEIXINHO 1] Botões rápidos para escolha retirada vs. entrega em pedidos híbridos
+  opcoesRapidas?: OpcaoRapidaRubiCatalogo[];
   adicionadoPorVoz?: boolean;
   audioUrl?: string;
   carregandoAudio?: boolean;
@@ -272,6 +277,7 @@ const renderizarConteudoMensagem = (texto: string) => {
           const textoDepois = linha.slice((matchLink.index || 0) + matchLink[0].length);
 
           const ehRastreio = linkUrl.includes('/order-tracking/');
+          const ehPagarPedido = linkUrl.includes('pagar_pedido=');
           const ehWhatsApp = linkUrl.includes('wa.me');
 
           return (
@@ -279,12 +285,14 @@ const renderizarConteudoMensagem = (texto: string) => {
               {textoAntes && <p>{formatarNegrito(textoAntes)}</p>}
               <a
                 href={linkUrl}
-                target={ehRastreio ? '_self' : '_blank'}
+                target={ehRastreio || ehPagarPedido ? '_self' : '_blank'}
                 rel="noopener noreferrer"
                 className={`inline-flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition shadow-sm cursor-pointer ${
                   ehRastreio
                     ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-300'
-                    : 'bg-emerald-600 hover:bg-emerald-500 text-white'
+                    : ehPagarPedido
+                      ? 'bg-emerald-300 hover:bg-emerald-400 text-black border border-emerald-400 dark:bg-emerald-600 dark:hover:bg-emerald-500 dark:text-white dark:border-emerald-500'
+                      : 'bg-emerald-600 hover:bg-emerald-500 text-white'
                 }`}
               >
                 {ehRastreio ? <Package className="w-3.5 h-3.5" /> : <ExternalLink className="w-3.5 h-3.5" />}
@@ -329,6 +337,10 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   const [processandoLoteMsgId, setProcessandoLoteMsgId] = useState<string | null>(null);
   const estadoAgendamentoTerceiroRef = useRef<EstadoAgendamentoTerceiro | null>(null);
   const preReservaAtivaRef = useRef<PreReservaAgendamentoAtiva | null>(null);
+  // [PEIXINHO 1] Guarda a escolha de recebimento ('retirada' | 'entrega') dos produtos em pedidos híbridos
+  const modalidadeRecebimentoHibridoRef = useRef<ModalidadeRecebimentoHibrido | null>(null);
+  // [PEIXINHO 2] Guarda a decisão de pagamento em pedidos híbridos
+  const decisaoPagamentoHibridoRef = useRef<DecisaoPagamentoHibrido | null>(null);
   const ultimoClickAddProdutoRef = useRef<{ prodId: string; ts: number }>({ prodId: '', ts: 0 });
   const catalogoSessaoIdRef = useRef<string>(
     typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -1186,6 +1198,8 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
         estadoAgendamentoTerceiro: estadoAgendamentoTerceiroRef.current || undefined,
         catalogoSessaoId: catalogoSessaoIdRef.current,
         preReservaAtiva: preReservaAtivaRef.current,
+        modalidadeRecebimentoHibrido: modalidadeRecebimentoHibridoRef.current,
+        decisaoPagamentoHibrido: decisaoPagamentoHibridoRef.current,
         historicoMensagens: mensagens.slice(-8).map(m => ({
           autor: m.remetente === 'user' ? 'cliente' : 'rubi',
           texto: m.texto
@@ -1209,6 +1223,19 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
       // Atualiza estado local da pré-reserva de 5 minutos
       if (respostaRubi.preReservaAtiva !== undefined) {
         preReservaAtivaRef.current = respostaRubi.preReservaAtiva;
+      }
+
+      // [PEIXINHO 1] Atualiza/limpa escolha de recebimento em pedidos híbridos
+      if (respostaRubi.modalidadeRecebimentoHibrido !== undefined) {
+        modalidadeRecebimentoHibridoRef.current = respostaRubi.modalidadeRecebimentoHibrido;
+      }
+      // [PEIXINHO 2] Atualiza/limpa decisão de pagamento em pedidos híbridos
+      if (respostaRubi.decisaoPagamentoHibrido !== undefined) {
+        decisaoPagamentoHibridoRef.current = respostaRubi.decisaoPagamentoHibrido;
+      }
+      if (respostaRubi.pedidoConfirmado) {
+        modalidadeRecebimentoHibridoRef.current = null;
+        decisaoPagamentoHibridoRef.current = null;
       }
 
       // Limpa totalmente o carrinho (state + storage + Supabase) após confirmação do pedido no chat
@@ -1241,6 +1268,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
         produtosSugeridos: respostaRubi.produtosSugeridos,
         acaoCta: respostaRubi.acaoCta,
         acoesCta: respostaRubi.acoesCta,
+        opcoesRapidas: respostaRubi.opcoesRapidas,
         carregandoAudio: false,
         data: new Date()
       };
@@ -1248,7 +1276,7 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
       setMensagens(prev => [...prev, msgRubi]);
 
       if (deveSintetizarVoz) {
-        void falarMensagemGemini(msgRubiId, respostaRubi.texto);
+        void falarMensagemGemini(msgRubiId, respostaRubi.textoAudioCurto || respostaRubi.texto);
       }
     } catch (e) {
       logger.error('ChatRubiCatalogo', 'enviar_mensagem_rubi', e);
@@ -1736,6 +1764,27 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
                       </div>
                     )}
                   </div>
+
+                  {/* [PEIXINHO 1] Botões rápidos de escolha (ex.: retirada junto com serviço vs. entrega) */}
+                  {msg.remetente === 'rubi' && msg.opcoesRapidas && msg.opcoesRapidas.length > 0 && (
+                    <div className="pl-9 pr-1 flex flex-wrap gap-1.5 animate-in fade-in">
+                      {msg.opcoesRapidas.map((opcao, idxOp) => (
+                        <button
+                          key={`${msg.id}-op-${idxOp}`}
+                          type="button"
+                          disabled={pensando}
+                          onClick={() => void enviarMensagem(opcao.mensagem)}
+                          className={`px-3 py-2 rounded-xl text-xs font-bold border transition cursor-pointer disabled:opacity-50 ${
+                            isDark
+                              ? 'bg-emerald-600/20 hover:bg-emerald-600/35 text-emerald-200 border-emerald-500/40'
+                              : 'bg-emerald-300 hover:bg-emerald-400 text-black border-emerald-400'
+                          }`}
+                        >
+                          {opcao.label}
+                        </button>
+                      ))}
+                    </div>
+                  )}
 
                   {/* [PEIXINHO 2] CARDS INTERATIVOS DE PRODUTOS / SERVIÇOS SUGERIDOS (checkbox multi-seleção quando >= 2 produtos físicos) */}
                   {msg.produtosSugeridos && msg.produtosSugeridos.length > 0 && (() => {

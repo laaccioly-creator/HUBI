@@ -83,6 +83,25 @@ export interface PreReservaAgendamentoAtiva {
   expiraEmIso: string;
 }
 
+// [PEIXINHO 1] Modalidade de entrega/retirada dos produtos em pedidos híbridos
+export type ModalidadeRecebimentoHibrido = 'retirada' | 'entrega';
+
+// [PEIXINHO 2] Decisão de pagamento em pedidos híbridos (sem Pix separado — Pix fica dentro do Mercado Pago)
+export type DecisaoPagamentoHibrido =
+  | 'mercado_pago'
+  | 'pagar_na_loja'
+  | 'pagar_na_entrega'
+  | 'cartao_credito'
+  | 'cartao_debito'
+  | 'dinheiro'
+  | 'fiado'
+  | 'caderneta';
+
+export interface OpcaoRapidaRubiCatalogo {
+  label: string;
+  mensagem: string;
+}
+
 export interface ContextoLojaCatalogo {
   loja: Loja;
   categorias: Categoria[];
@@ -103,6 +122,10 @@ export interface ContextoLojaCatalogo {
   estadoAgendamentoTerceiro?: EstadoAgendamentoTerceiro | null;
   catalogoSessaoId?: string;
   preReservaAtiva?: PreReservaAgendamentoAtiva | null;
+  // [PEIXINHO 1] Escolha guardada na conversa ('retirada' | 'entrega') para pedidos híbridos
+  modalidadeRecebimentoHibrido?: ModalidadeRecebimentoHibrido | null;
+  // [PEIXINHO 2] Decisão de pagamento guardada na conversa para pedidos híbridos
+  decisaoPagamentoHibrido?: DecisaoPagamentoHibrido | null;
   resumoCarrinho?: {
     itens: Array<{ produtoId?: string; variacaoId?: string | null; nome: string; quantidade: number }>;
     total: number;
@@ -132,6 +155,12 @@ export interface RespostaRubiCatalogo {
   };
   estadoAgendamentoTerceiro?: EstadoAgendamentoTerceiro | null;
   preReservaAtiva?: PreReservaAgendamentoAtiva | null;
+  // [PEIXINHO 1] Estado retornado para persistência na conversa + botões rápidos
+  modalidadeRecebimentoHibrido?: ModalidadeRecebimentoHibrido | null;
+  // [PEIXINHO 2] Decisão de pagamento + áudio curto para confirmação híbrida
+  decisaoPagamentoHibrido?: DecisaoPagamentoHibrido | null;
+  textoAudioCurto?: string;
+  opcoesRapidas?: OpcaoRapidaRubiCatalogo[];
   pedidoConfirmado?: boolean;
 }
 
@@ -2743,6 +2772,160 @@ const extrairNomePessoaResposta = (texto: string): string => {
   return limpo;
 };
 
+// [PEIXINHO 1] Helpers puros de escopo de módulo para pedidos híbridos (retirada vs. entrega + Frete Grátis)
+const calcularBaseFreteGratisHibridoCatalogo = (params: {
+  servico: Produto;
+  valorServico: number;
+  valorProdutosFisicos: number;
+  loja: Loja;
+  configShippingLoja?: LojaShippingConfig | null;
+}): {
+  freteGratisAtivo: boolean;
+  freteGratisMinimo: number;
+  subtotalElegivel: number;
+  subtotalServicoLojaIgnorado: number;
+  elegivelFreteGratis: boolean;
+  faltaParaFreteGratis: number;
+} => {
+  const { servico, valorServico, valorProdutosFisicos, loja, configShippingLoja } = params;
+  const ehServicoExterno = servico.local_prestacao_servico === 'externo';
+  const subtotalElegivel = Number(
+    (valorProdutosFisicos + (ehServicoExterno ? valorServico : 0)).toFixed(2)
+  );
+  const subtotalServicoLojaIgnorado = ehServicoExterno ? 0 : Number(valorServico.toFixed(2));
+  const freteGratisAtivo = Boolean(
+    configShippingLoja?.frete_gratis_ativo || loja.frete_gratis_ativo
+  );
+  const freteGratisMinimo = Number(
+    configShippingLoja?.frete_gratis_valor_minimo || loja.frete_gratis_valor_minimo || 0
+  );
+  const elegivelFreteGratis = Boolean(
+    freteGratisAtivo && freteGratisMinimo > 0 && subtotalElegivel >= freteGratisMinimo
+  );
+  const faltaParaFreteGratis =
+    freteGratisAtivo && freteGratisMinimo > 0 && !elegivelFreteGratis
+      ? Number((freteGratisMinimo - subtotalElegivel).toFixed(2))
+      : 0;
+  return {
+    freteGratisAtivo,
+    freteGratisMinimo,
+    subtotalElegivel,
+    subtotalServicoLojaIgnorado,
+    elegivelFreteGratis,
+    faltaParaFreteGratis
+  };
+};
+
+const detectarModalidadeRecebimentoHibridoNoTexto = (
+  texto: string
+): ModalidadeRecebimentoHibrido | null => {
+  const n = normalizarTexto(texto || '');
+  if (!n) return null;
+  if (/\b(retirar|retirada|junto\s+com\s+o\s+servico|pegar\s+na\s+loja|buscar\s+na\s+loja|no\s+balcao)\b/.test(n)) {
+    return 'retirada';
+  }
+  if (/\b(quero\s+entrega|por\s+entrega|entregar|entrega|delivery|receber\s+em\s+casa)\b/.test(n)) {
+    return 'entrega';
+  }
+  return null;
+};
+
+// [PEIXINHO 2] Helpers puros para pagamento em pedidos híbridos:
+// - Nunca oferece Pix separado (Pix é pago dentro do Mercado Pago).
+// - Fiado e Caderneta são mutuamente exclusivos (nunca os dois juntos).
+// - Entrega sem aceita_pagamento_na_entrega não oferece pagamento na entrega.
+const detectarDecisaoPagamentoHibridoNoTexto = (
+  texto: string
+): { decisao: DecisaoPagamentoHibrido | null; cartaoSemEspecificar: boolean } => {
+  const n = normalizarTexto(texto || '');
+  if (!n) return { decisao: null, cartaoSemEspecificar: false };
+
+  if (/\b(mercado\s+pago|pagar\s+online|pagamento\s+online|online|pelo\s+link)\b/.test(n)) {
+    return { decisao: 'mercado_pago', cartaoSemEspecificar: false };
+  }
+  if (/\bcaderneta\b/.test(n)) {
+    return { decisao: 'caderneta', cartaoSemEspecificar: false };
+  }
+  if (/\bfiado\b/.test(n)) {
+    return { decisao: 'fiado', cartaoSemEspecificar: false };
+  }
+  const temDebito = /\bdebito\b/.test(n);
+  const temCredito = /\bcredito\b/.test(n);
+  if (temDebito && !temCredito) {
+    return { decisao: 'cartao_debito', cartaoSemEspecificar: false };
+  }
+  if (temCredito && !temDebito) {
+    return { decisao: 'cartao_credito', cartaoSemEspecificar: false };
+  }
+  if (/\b(dinheiro|especie)\b/.test(n)) {
+    return { decisao: 'dinheiro', cartaoSemEspecificar: false };
+  }
+  if (/\bcartao\b/.test(n)) {
+    return { decisao: null, cartaoSemEspecificar: true };
+  }
+  if (/\b(pagar\s+na\s+loja|acertar\s+na\s+loja|na\s+loja|na\s+retirada)\b/.test(n)) {
+    return { decisao: 'pagar_na_loja', cartaoSemEspecificar: false };
+  }
+  if (/\b(pagar\s+na\s+entrega|na\s+entrega|ao\s+receber|na\s+maquininha)\b/.test(n)) {
+    return { decisao: 'pagar_na_entrega', cartaoSemEspecificar: false };
+  }
+  return { decisao: null, cartaoSemEspecificar: false };
+};
+
+const obterOpcoesPagamentoHibrido = (params: {
+  modalidade: ModalidadeRecebimentoHibrido;
+  loja: Loja;
+  clienteAtual?: Cliente | null;
+}): {
+  opcoes: OpcaoRapidaRubiCatalogo[];
+  cadernetaAtiva: boolean;
+  fiadoAtivo: boolean;
+  aceitaPagamentoNaEntrega: boolean;
+} => {
+  const { modalidade, loja, clienteAtual } = params;
+  // Regra estrita: Caderneta e Fiado são mutuamente exclusivos
+  const cadernetaAtiva = Boolean(loja.caderneta_ativa);
+  const fiadoAtivo =
+    !cadernetaAtiva &&
+    Boolean(
+      (loja as any)?.configuracoes_extras?.pagamentos?.fiado_ativo ||
+        clienteAtual?.permite_fiado
+    );
+  const aceitaPagamentoNaEntrega = loja.aceita_pagamento_na_entrega === true;
+
+  const opcoes: OpcaoRapidaRubiCatalogo[] = [
+    {
+      label: 'Pagar online (Mercado Pago)',
+      mensagem: 'Pagar online (Mercado Pago)'
+    }
+  ];
+
+  if (modalidade === 'retirada') {
+    opcoes.push({
+      label: 'Pagar na loja',
+      mensagem: 'Pagar na loja'
+    });
+  } else if (aceitaPagamentoNaEntrega) {
+    opcoes.push({
+      label: 'Pagar na entrega',
+      mensagem: 'Pagar na entrega'
+    });
+  }
+
+  if (cadernetaAtiva) {
+    opcoes.push({ label: 'Caderneta', mensagem: 'Caderneta' });
+  } else if (fiadoAtivo) {
+    opcoes.push({ label: 'Fiado', mensagem: 'Fiado' });
+  }
+
+  return {
+    opcoes,
+    cadernetaAtiva,
+    fiadoAtivo,
+    aceitaPagamentoNaEntrega
+  };
+};
+
 const executarGravacaoAgendamentoCatalogoReal = async (params: {
   perguntaAtual: string;
   contexto: ContextoLojaCatalogo;
@@ -3099,6 +3282,173 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
     }, 0);
     const valorTotalEstimado = valorServico + valorItensAdicionais;
 
+    // [PEIXINHO 1] Em pedidos híbridos (serviço + produto físico), exige escolha retirada vs. entrega antes de gravar/confirmar
+    const produtosFisicosAdicionais = itensAdicionaisCarrinho.filter(
+      (i) => String(i.produto.tipo_item || 'produto').toLowerCase() !== 'servico'
+    );
+    const valorProdutosFisicos = produtosFisicosAdicionais.reduce((acc, i) => {
+      const precoItem = Number(
+        i.produto.promocao_ativa && i.produto.preco_promocional && Number(i.produto.preco_promocional) > 0
+          ? i.produto.preco_promocional
+          : i.produto.preco_venda_varejo || 0
+      );
+      return acc + precoItem * i.quantidade;
+    }, 0);
+    const ehPedidoHibrido = produtosFisicosAdicionais.length > 0;
+    const modalidadeEscolhida: ModalidadeRecebimentoHibrido | null = ehPedidoHibrido
+      ? (detectarModalidadeRecebimentoHibridoNoTexto(perguntaAtual) ||
+          contexto.modalidadeRecebimentoHibrido ||
+          null)
+      : null;
+
+    const infoFreteGratisHibrido = ehPedidoHibrido
+      ? calcularBaseFreteGratisHibridoCatalogo({
+          servico,
+          valorServico,
+          valorProdutosFisicos,
+          loja,
+          configShippingLoja: contexto.configShippingLoja
+        })
+      : null;
+
+    if (ehPedidoHibrido && !modalidadeEscolhida) {
+      if (contexto.catalogoSessaoId && loja.id) {
+        void agendamentoService.renovarPreReservaCatalogo(loja.id, contexto.catalogoSessaoId);
+      }
+      const resumoProds = produtosFisicosAdicionais
+        .map((i) => `${i.quantidade}x ${i.produto.nome}`)
+        .join(', ');
+      const avisoFreteGratis = infoFreteGratisHibrido?.freteGratisAtivo && infoFreteGratisHibrido.freteGratisMinimo > 0
+        ? infoFreteGratisHibrido.elegivelFreteGratis
+          ? `\n\n🎁 Para entrega, sua base elegível (**R$ ${infoFreteGratisHibrido.subtotalElegivel.toFixed(2).replace('.', ',')}**) já atingiu o **Frete Grátis** (mínimo R$ ${infoFreteGratisHibrido.freteGratisMinimo.toFixed(2).replace('.', ',')}).`
+          : `\n\n🚚 Para entrega, a base elegível para **Frete Grátis** é **R$ ${infoFreteGratisHibrido.subtotalElegivel.toFixed(2).replace('.', ',')}**${infoFreteGratisHibrido.subtotalServicoLojaIgnorado > 0 ? ' (serviço na loja não entra nessa soma)' : ''} — faltam **R$ ${infoFreteGratisHibrido.faltaParaFreteGratis.toFixed(2).replace('.', ',')}** para o mínimo de R$ ${infoFreteGratisHibrido.freteGratisMinimo.toFixed(2).replace('.', ',')}.`
+        : '';
+
+      return {
+        texto:
+          `Antes de confirmar seu pedido, como você prefere receber os **produtos** (${resumoProds})?\n\n` +
+          `• **Retirar na loja junto com o serviço** (${formatarDataBrComDiaSemana(dataYmd)} às ${horaInicio})\n` +
+          `• **Receber por entrega**${avisoFreteGratis}`,
+        produtosSugeridos: [],
+        preReservaAtiva: preReservaResolvida,
+        modalidadeRecebimentoHibrido: null,
+        opcoesRapidas: [
+          {
+            label: 'Retirar na loja junto com o serviço',
+            mensagem: 'Retirar na loja junto com o serviço'
+          },
+          {
+            label: 'Quero entrega',
+            mensagem: 'Quero entrega'
+          }
+        ]
+      };
+    }
+
+    const tipoOperacaoEfetivo = modalidadeEscolhida || tipoOperacao;
+    const levarProdutoNoAtendimento = Boolean(ehPedidoHibrido && modalidadeEscolhida === 'retirada');
+
+    // [PEIXINHO 2] Etapa de pagamento obrigatória após retirada/entrega em pedidos híbridos
+    const detPgtoAtual = ehPedidoHibrido
+      ? detectarDecisaoPagamentoHibridoNoTexto(perguntaAtual)
+      : { decisao: null, cartaoSemEspecificar: false };
+    let decisaoPgto: DecisaoPagamentoHibrido | null = ehPedidoHibrido
+      ? (detPgtoAtual.decisao || contexto.decisaoPagamentoHibrido || null)
+      : null;
+
+    const opcoesPgtoConfig =
+      ehPedidoHibrido && modalidadeEscolhida
+        ? obterOpcoesPagamentoHibrido({
+            modalidade: modalidadeEscolhida,
+            loja,
+            clienteAtual
+          })
+        : null;
+
+    // Bloqueia escolhas não permitidas para a loja/modalidade
+    if (ehPedidoHibrido && modalidadeEscolhida && opcoesPgtoConfig) {
+      const entregaLocalPermitida =
+        modalidadeEscolhida === 'retirada' || opcoesPgtoConfig.aceitaPagamentoNaEntrega;
+      if (
+        decisaoPgto &&
+        ['pagar_na_entrega', 'cartao_credito', 'cartao_debito', 'dinheiro'].includes(decisaoPgto) &&
+        !entregaLocalPermitida
+      ) {
+        decisaoPgto = null;
+      }
+      if (decisaoPgto === 'caderneta' && !opcoesPgtoConfig.cadernetaAtiva) {
+        decisaoPgto = null;
+      }
+      if (decisaoPgto === 'fiado' && !opcoesPgtoConfig.fiadoAtivo) {
+        decisaoPgto = null;
+      }
+    }
+
+    const precisaEspecificarFormaPresencial =
+      ehPedidoHibrido &&
+      modalidadeEscolhida &&
+      opcoesPgtoConfig &&
+      (detPgtoAtual.cartaoSemEspecificar ||
+        decisaoPgto === 'pagar_na_loja' ||
+        decisaoPgto === 'pagar_na_entrega') &&
+      (modalidadeEscolhida === 'retirada' || opcoesPgtoConfig.aceitaPagamentoNaEntrega);
+
+    if (ehPedidoHibrido && modalidadeEscolhida && opcoesPgtoConfig && (!decisaoPgto || precisaEspecificarFormaPresencial)) {
+      if (contexto.catalogoSessaoId && loja.id) {
+        void agendamentoService.renovarPreReservaCatalogo(loja.id, contexto.catalogoSessaoId);
+      }
+
+      if (precisaEspecificarFormaPresencial) {
+        const localTxt =
+          modalidadeEscolhida === 'entrega' ? 'na entrega (maquininha)' : 'na loja';
+        return {
+          texto: `Perfeito! Para pagar **${localTxt}**, qual forma você prefere?\n\nDiferencie entre **Cartão de Débito**, **Cartão de Crédito** ou **Dinheiro**:`,
+          produtosSugeridos: [],
+          preReservaAtiva: preReservaResolvida,
+          modalidadeRecebimentoHibrido: modalidadeEscolhida,
+          decisaoPagamentoHibrido: decisaoPgto,
+          opcoesRapidas: [
+            { label: 'Cartão de Débito', mensagem: 'Cartão de Débito' },
+            { label: 'Cartão de Crédito', mensagem: 'Cartão de Crédito' },
+            { label: 'Dinheiro', mensagem: 'Dinheiro' }
+          ]
+        };
+      }
+
+      const rotuloMod =
+        modalidadeEscolhida === 'retirada'
+          ? 'Retirar na loja junto com o serviço'
+          : 'Receber por entrega';
+      const listaOpcoesTxt = opcoesPgtoConfig.opcoes.map((o) => `• **${o.label}**`).join('\n');
+      const notaSemEntrega =
+        modalidadeEscolhida === 'entrega' && !opcoesPgtoConfig.aceitaPagamentoNaEntrega
+          ? '\n\n*(Para esta modalidade de entrega, o pagamento na entrega não está disponível.)*'
+          : '';
+
+      return {
+        texto:
+          `Ótimo! Modalidade escolhida: **${rotuloMod}**.\n\n` +
+          `Como você prefere realizar o pagamento?\n${listaOpcoesTxt}${notaSemEntrega}`,
+        produtosSugeridos: [],
+        preReservaAtiva: preReservaResolvida,
+        modalidadeRecebimentoHibrido: modalidadeEscolhida,
+        decisaoPagamentoHibrido: null,
+        opcoesRapidas: opcoesPgtoConfig.opcoes
+      };
+    }
+
+    const statusPagamentoRpc =
+      ehPedidoHibrido && decisaoPgto === 'mercado_pago'
+        ? 'aguardando_pagamento'
+        : ehPedidoHibrido && decisaoPgto === 'caderneta'
+          ? 'caderneta'
+          : ehPedidoHibrido && decisaoPgto === 'fiado'
+            ? 'fiado'
+            : 'pendente';
+    const formaPagamentoCatalogoRpc =
+      ehPedidoHibrido && decisaoPgto ? decisaoPgto : 'a_combinar';
+    const ehVendaCadernetaRpc = Boolean(ehPedidoHibrido && decisaoPgto === 'caderneta');
+
     let pedidoId = '';
     let numeroPedido: number | string | null = null;
     let itemPedidoId: string | null = null;
@@ -3117,17 +3467,17 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
         p_forma_entrega_id: null,
         p_valor_frete: 0,
         p_valor_taxa_domicilio: 0,
-        p_levar_produto_no_atendimento: false,
-        p_status_pagamento: 'pendente',
-        p_forma_pagamento_catalogo: 'a_combinar',
-        p_eh_venda_caderneta: false,
+        p_levar_produto_no_atendimento: levarProdutoNoAtendimento,
+        p_status_pagamento: statusPagamentoRpc,
+        p_forma_pagamento_catalogo: formaPagamentoCatalogoRpc,
+        p_eh_venda_caderneta: ehVendaCadernetaRpc,
         p_ciclo_referencia_caderneta: null,
         p_data_vencimento_fiado: null,
         p_endereco_entrega: null,
         p_observacoes: 'Agendamento confirmado via chat Rubi IA no Catálogo Online',
         p_nome_transportadora: null,
         p_servico_correios: null,
-        p_tipo_operacao: tipoOperacao,
+        p_tipo_operacao: tipoOperacaoEfetivo,
         p_cliente_nome_avulso: titularNome,
         p_cliente_telefone_avulso: titularWhatsapp || null,
         p_cliente_documento_avulso: clienteAtual?.numero_documento || null,
@@ -3162,7 +3512,8 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
             cliente_id: titularIdValido,
             origem: 'catalogo',
             status: 'pendente',
-            status_pagamento: 'pendente',
+            status_pagamento: statusPagamentoRpc,
+            forma_pagamento_catalogo: formaPagamentoCatalogoRpc,
             tabela_preco_aplicada: 'varejo',
             subtotal: valorTotalEstimado,
             subtotal_produtos: valorTotalEstimado,
@@ -3171,7 +3522,8 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
             valor_desconto: 0,
             valor_total: valorTotalEstimado,
             saldo_devedor: valorTotalEstimado,
-            tipo_operacao: tipoOperacao,
+            tipo_operacao: tipoOperacaoEfetivo,
+            levar_produto_no_atendimento: levarProdutoNoAtendimento,
             cliente_nome_avulso: titularNome,
             cliente_telefone_avulso: titularWhatsapp || null,
             observacoes: 'Agendamento confirmado via chat Rubi IA no Catálogo Online',
@@ -3327,21 +3679,66 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
       itensAdicionaisCarrinho.length > 0
         ? `\n• **Produtos incluídos:** ${itensAdicionaisCarrinho.map((i) => `${i.quantidade}x ${i.produto.nome}`).join(', ')}`
         : '';
+    const linhaModalidadeHibrida = ehPedidoHibrido && modalidadeEscolhida
+      ? `\n• **Recebimento dos produtos:** ${
+          modalidadeEscolhida === 'retirada'
+            ? 'Retirar na loja junto com o serviço'
+            : infoFreteGratisHibrido?.elegivelFreteGratis
+              ? 'Entrega (elegível a Frete Grátis)'
+              : infoFreteGratisHibrido?.freteGratisAtivo && infoFreteGratisHibrido.freteGratisMinimo > 0
+                ? `Entrega (faltam R$ ${infoFreteGratisHibrido.faltaParaFreteGratis.toFixed(2).replace('.', ',')} na base elegível para Frete Grátis)`
+                : 'Entrega'
+        }`
+      : '';
+
+    const statusPagamentoLabel =
+      ehPedidoHibrido && decisaoPgto === 'mercado_pago'
+        ? 'Aguardando pagamento'
+        : ehPedidoHibrido && decisaoPgto === 'caderneta'
+          ? 'Caderneta'
+          : ehPedidoHibrido && decisaoPgto === 'fiado'
+            ? 'Fiado'
+            : ehPedidoHibrido && decisaoPgto === 'cartao_debito'
+              ? `Cartão de Débito (${modalidadeEscolhida === 'entrega' ? 'na entrega' : 'na loja'})`
+              : ehPedidoHibrido && decisaoPgto === 'cartao_credito'
+                ? `Cartão de Crédito (${modalidadeEscolhida === 'entrega' ? 'na entrega' : 'na loja'})`
+                : ehPedidoHibrido && decisaoPgto === 'dinheiro'
+                  ? `Dinheiro (${modalidadeEscolhida === 'entrega' ? 'na entrega' : 'na loja'})`
+                  : 'Pendente de pagamento';
+
+    const urlPagarPedidoMp =
+      ehPedidoHibrido && decisaoPgto === 'mercado_pago' && pedidoId
+        ? `${typeof window !== 'undefined' ? window.location.origin : ''}/catalog/${loja.slug_catalogo || loja.id}?pagar_pedido=${pedidoId}`
+        : null;
+    const blocoLinkMercadoPago = urlPagarPedidoMp
+      ? `\n\n[Pagar online (Mercado Pago)](${urlPagarPedidoMp})`
+      : '';
+    const textoAudioCurtoHibrido =
+      ehPedidoHibrido && decisaoPgto === 'mercado_pago'
+        ? 'Prontinho! Seu agendamento e seu pedido foram encaminhados. Deixei o botão de pagamento pelo Mercado Pago logo aqui acima.'
+        : undefined;
 
     return {
       texto:
-        `Agendamento confirmado com sucesso! ✅\n\n` +
+        (ehPedidoHibrido && decisaoPgto === 'mercado_pago'
+          ? `Agendamento e pedido encaminhados! ✅\n\n`
+          : `Agendamento confirmado com sucesso! ✅\n\n`) +
         (terceiroResolvido ? `• **Cliente:** ${clienteNome}\n` : '') +
         `• **Serviço:** ${servico.nome}\n` +
         `• **Profissional:** ${profissionalEscolhido.nome_completo}\n` +
         `• **Data:** ${formatarDataBrComDiaSemana(dataYmd)}\n` +
         `• **Horário:** ${horaInicio}` +
         resumoProdutosIncluidos +
+        linhaModalidadeHibrida +
         `\n• **Valor:** R$ ${valorTotalPedido.toFixed(2).replace('.', ',')}` +
-        (numeroPedido ? `\n• **Pedido:** #${numeroPedido} (Pendente de pagamento)` : ''),
+        (numeroPedido ? `\n• **Pedido:** #${numeroPedido} (${statusPagamentoLabel})` : '') +
+        blocoLinkMercadoPago,
       produtosSugeridos: [],
       estadoAgendamentoTerceiro: null,
       preReservaAtiva: null,
+      modalidadeRecebimentoHibrido: ehPedidoHibrido ? modalidadeEscolhida : undefined,
+      decisaoPagamentoHibrido: ehPedidoHibrido ? decisaoPgto : undefined,
+      textoAudioCurto: textoAudioCurtoHibrido,
       pedidoConfirmado: true,
     };
   } catch (err) {
@@ -4854,9 +5251,28 @@ export const responderPerguntaClienteCatalogo = async (
     contexto.preReservaAtiva &&
       new Date(contexto.preReservaAtiva.expiraEmIso).getTime() > Date.now()
   );
+  // [PEIXINHO 1] Detecta resposta aos botões rápidos ("Retirar na loja junto com o serviço" / "Quero entrega")
+  const ultimaPerguntouModalidadeHibrida =
+    /como\s+voc[eê]\s+prefere\s+receber\s+os\s+\*{0,2}produtos\*{0,2}|retirar\s+na\s+loja\s+junto\s+com\s+o\s+servi[cç]o/i.test(
+      ultimaMsgRubiHist
+    );
+  const respondeuModalidadeHibrida =
+    ultimaPerguntouModalidadeHibrida &&
+    Boolean(detectarModalidadeRecebimentoHibridoNoTexto(perguntaCorrigida));
+  // [PEIXINHO 2] Detecta resposta aos botões rápidos de pagamento do pedido híbrido
+  const ultimaPerguntouPagamentoHibrido =
+    /como\s+voc[eê]\s+prefere\s+realizar\s+o\s+pagamento|diferencie\s+entre\s+\*{0,2}cart[aã]o\s+de\s+d[eé]bito\*{0,2}/i.test(
+      ultimaMsgRubiHist
+    );
+  const detPgtoResp = detectarDecisaoPagamentoHibridoNoTexto(perguntaCorrigida);
+  const respondeuPagamentoHibrido =
+    ultimaPerguntouPagamentoHibrido &&
+    Boolean(detPgtoResp.decisao || detPgtoResp.cartaoSemEspecificar);
   if (
     (estavaEmAgendamentoHistorico || temPreReservaAtivaEmMemoria || Boolean(contexto.catalogoSessaoId)) &&
-    ehAutorizacaoConfirmacaoAgendamento(pNorm, ultimaMsgRubiHist)
+    (ehAutorizacaoConfirmacaoAgendamento(pNorm, ultimaMsgRubiHist) ||
+      respondeuModalidadeHibrida ||
+      respondeuPagamentoHibrido)
   ) {
     // Se não havia contexto em memória nem histórico explícito de agenda, verifica se existe pré-reserva no banco
     if (estavaEmAgendamentoHistorico || temPreReservaAtivaEmMemoria) {

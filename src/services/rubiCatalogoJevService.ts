@@ -423,6 +423,30 @@ export const rubiCatalogoJevService = {
       return finalizar('conversa_geral', 0.99, 'local');
     }
 
+    // [PEIXINHO 1] Resposta rápida sobre retirada vs. entrega em pedido híbrido não deve cair em duvida_frete
+    if (
+      /como\s+voc[eê]\s+prefere\s+receber\s+os\s+\*{0,2}produtos\*{0,2}|retirar\s+na\s+loja\s+junto\s+com\s+o\s+servi[cç]o/i.test(
+        ultimasMsgs.slice(-2).map((m) => m.texto || '').join(' ')
+      ) &&
+      /\b(retirar|retirada|junto\s+com\s+o\s+servi[cç]o|quero\s+entrega|por\s+entrega|entrega)\b/i.test(
+        tSemAcento
+      )
+    ) {
+      return finalizar('conversa_geral', 0.99, 'local');
+    }
+
+    // [PEIXINHO 2] Resposta rápida sobre forma de pagamento em pedido híbrido não deve cair em duvida_pagamento
+    if (
+      /como\s+voc[eê]\s+prefere\s+realizar\s+o\s+pagamento|diferencie\s+entre\s+\*{0,2}cart[aã]o\s+de\s+d[eé]bito\*{0,2}/i.test(
+        ultimasMsgs.slice(-2).map((m) => m.texto || '').join(' ')
+      ) &&
+      /\b(mercado\s+pago|pagar\s+online|online|pagar\s+na\s+loja|pagar\s+na\s+entrega|cartao|debito|credito|dinheiro|fiado|caderneta)\b/i.test(
+        tSemAcento
+      )
+    ) {
+      return finalizar('conversa_geral', 0.99, 'local');
+    }
+
     // 5. RASTREIO EVIDENTE
     // ATENÇÃO: Expressões com real intenção de rastreio (NUNCA 'meu pedido' isolado)
     if (ehPedidoExplicitoRastreio(textoLimpo, historico)) {
