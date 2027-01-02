@@ -60,6 +60,8 @@ interface MensagemChat {
   acoesCta?: AcaoCtaRubiCatalogo[];
   // [PEIXINHO 1] Botões rápidos para escolha retirada vs. entrega em pedidos híbridos
   opcoesRapidas?: OpcaoRapidaRubiCatalogo[];
+  // [PEIXINHO 2] Texto resumido exclusivo para síntese de voz (sem listar produtos)
+  textoAudioCurto?: string;
   adicionadoPorVoz?: boolean;
   audioUrl?: string;
   carregandoAudio?: boolean;
@@ -825,9 +827,8 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
   const selecionarMelhorVozFeminina = (voices: SpeechSynthesisVoice[]): SpeechSynthesisVoice | null => {
     if (!voices || voices.length === 0) return null;
 
-    // Filtra vozes em português (Brasil preferencialmente)
-    const vozesPtBr = voices.filter(v => v.lang === 'pt-BR' || v.lang === 'pt_BR');
-    const vozesPt = vozesPtBr.length > 0 ? vozesPtBr : voices.filter(v => v.lang.startsWith('pt'));
+    // [PEIXINHO 2] Filtra estritamente vozes em Português do Brasil (pt-BR), evitando cair em pt-PT
+    const vozesPt = voices.filter(v => /^pt[-_]br$/i.test(String(v.lang || '').trim()));
 
     if (vozesPt.length === 0) return null;
 
@@ -1056,7 +1057,8 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
     setAudioAtivo(true);
     audioAtivoRef.current = true;
     mostrarToastFeedback('Modo voz ativado');
-    void falarMensagemGemini(msg.id, msg.texto, msg.audioUrl);
+    // [PEIXINHO 2] Prioriza texto de áudio curto (sem listar produtos) quando disponível
+    void falarMensagemGemini(msg.id, msg.textoAudioCurto || msg.texto, msg.audioUrl);
   };
 
   const voltarParaModoTexto = () => {
@@ -1269,6 +1271,8 @@ export const ChatRubiCatalogo: React.FC<ChatRubiCatalogoProps> = ({
         acaoCta: respostaRubi.acaoCta,
         acoesCta: respostaRubi.acoesCta,
         opcoesRapidas: respostaRubi.opcoesRapidas,
+        // [PEIXINHO 2] Preserva áudio curto na mensagem para ativação/replay posterior
+        textoAudioCurto: respostaRubi.textoAudioCurto,
         carregandoAudio: false,
         data: new Date()
       };

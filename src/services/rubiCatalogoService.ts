@@ -3324,6 +3324,12 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
           : `\n\n🚚 Para entrega, a base elegível para **Frete Grátis** é **R$ ${infoFreteGratisHibrido.subtotalElegivel.toFixed(2).replace('.', ',')}**${infoFreteGratisHibrido.subtotalServicoLojaIgnorado > 0 ? ' (serviço na loja não entra nessa soma)' : ''} — faltam **R$ ${infoFreteGratisHibrido.faltaParaFreteGratis.toFixed(2).replace('.', ',')}** para o mínimo de R$ ${infoFreteGratisHibrido.freteGratisMinimo.toFixed(2).replace('.', ',')}.`
         : '';
 
+      // [PEIXINHO 2] Áudio curto sem ler nomes dos produtos no resumo híbrido
+      const textoAudioHibridoMod =
+        valorProdutosFisicos > 0
+          ? `O total dos produtos ficou em R$ ${valorProdutosFisicos.toFixed(2).replace('.', ',')}. Antes de confirmar, você prefere retirar na loja junto com o serviço ou receber por entrega?`
+          : 'Antes de confirmar seu pedido, você prefere retirar os produtos na loja junto com o serviço ou receber por entrega?';
+
       return {
         texto:
           `Antes de confirmar seu pedido, como você prefere receber os **produtos** (${resumoProds})?\n\n` +
@@ -3332,6 +3338,7 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
         produtosSugeridos: [],
         preReservaAtiva: preReservaResolvida,
         modalidadeRecebimentoHibrido: null,
+        textoAudioCurto: textoAudioHibridoMod,
         opcoesRapidas: [
           {
             label: 'Retirar na loja junto com o serviço',
@@ -3419,6 +3426,15 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
         modalidadeEscolhida === 'retirada'
           ? 'Retirar na loja junto com o serviço'
           : 'Receber por entrega';
+      // [PEIXINHO 1] Mensagem direta de Frete Grátis sobre a base elegível (produtos + serviço em domicílio)
+      let blocoFreteEntregaHibrido = '';
+      if (modalidadeEscolhida === 'entrega' && infoFreteGratisHibrido) {
+        if (infoFreteGratisHibrido.elegivelFreteGratis) {
+          blocoFreteEntregaHibrido = `Ótimo! Como o seu pedido atingiu **R$ ${infoFreteGratisHibrido.subtotalElegivel.toFixed(2).replace('.', ',')}**, você garantiu **Frete Grátis**!\n\n`;
+        } else if (infoFreteGratisHibrido.freteGratisAtivo && infoFreteGratisHibrido.freteGratisMinimo > 0) {
+          blocoFreteEntregaHibrido = `Para entrega, a base elegível atual é **R$ ${infoFreteGratisHibrido.subtotalElegivel.toFixed(2).replace('.', ',')}**${infoFreteGratisHibrido.subtotalServicoLojaIgnorado > 0 ? ' (serviço na loja não entra no frete grátis)' : ''} — faltam **R$ ${infoFreteGratisHibrido.faltaParaFreteGratis.toFixed(2).replace('.', ',')}** para **Frete Grátis** (mínimo R$ ${infoFreteGratisHibrido.freteGratisMinimo.toFixed(2).replace('.', ',')}).\n\n`;
+        }
+      }
       const listaOpcoesTxt = opcoesPgtoConfig.opcoes.map((o) => `• **${o.label}**`).join('\n');
       const notaSemEntrega =
         modalidadeEscolhida === 'entrega' && !opcoesPgtoConfig.aceitaPagamentoNaEntrega
@@ -3427,7 +3443,7 @@ const executarGravacaoAgendamentoCatalogoReal = async (params: {
 
       return {
         texto:
-          `Ótimo! Modalidade escolhida: **${rotuloMod}**.\n\n` +
+          (blocoFreteEntregaHibrido || `Ótimo! Modalidade escolhida: **${rotuloMod}**.\n\n`) +
           `Como você prefere realizar o pagamento?\n${listaOpcoesTxt}${notaSemEntrega}`,
         produtosSugeridos: [],
         preReservaAtiva: preReservaResolvida,
@@ -4714,9 +4730,29 @@ export const responderPerguntaClienteCatalogo = async (
     };
   }
 
+  // [PEIXINHO 1] Prioridade máxima para o fechamento conversacional (impede "Quero entrega" / pagamento de cair nas FAQs genéricas)
+  const ultimaMsgRubiFaqGuard =
+    [...historicoMensagens].reverse().find((m) => m.autor === 'rubi')?.texto || '';
+  const temItensSacolaFaqGuard = (resumoCarrinho?.itens?.length || 0) > 0;
+  const emEtapaRecebimentoCheckout =
+    temItensSacolaFaqGuard &&
+    /como\s+voc[eê]\s+prefere\s+receber\s+(?:os\s+)?\*{0,2}(?:produtos|itens|seu\s+pedido)\*{0,2}|retirar\s+na\s+loja(?:\s+junto\s+com\s+o\s+servi[cç]o)?/i.test(
+      ultimaMsgRubiFaqGuard
+    ) &&
+    Boolean(detectarModalidadeRecebimentoHibridoNoTexto(perguntaCorrigida));
+  const detPgtoFaqGuard = detectarDecisaoPagamentoHibridoNoTexto(perguntaCorrigida);
+  const emEtapaPagamentoCheckout =
+    temItensSacolaFaqGuard &&
+    /como\s+voc[eê]\s+prefere\s+realizar\s+o\s+pagamento|diferencie\s+entre\s+\*{0,2}cart[aã]o\s+de\s+d[eé]bito\*{0,2}/i.test(
+      ultimaMsgRubiFaqGuard
+    ) &&
+    Boolean(detPgtoFaqGuard.decisao || detPgtoFaqGuard.cartaoSemEspecificar);
+  const emFluxoFechamentoConversacional =
+    emEtapaRecebimentoCheckout || emEtapaPagamentoCheckout;
+
   // B. Pagamentos
   const termosPagamento = ['pagamento', 'pagar', 'pix', 'cartao', 'credito', 'debito', 'dinheiro', 'parcelamento', 'mercado pago'];
-  if (!ehIntencaoAgendamentoServico && termosPagamento.some(t => pNorm.includes(t)) && !pNorm.includes('comprovante')) {
+  if (!ehIntencaoAgendamentoServico && !emFluxoFechamentoConversacional && termosPagamento.some(t => pNorm.includes(t)) && !pNorm.includes('comprovante')) {
     const mpAtivo = Boolean(loja.configuracoes_extras?.pagamentos_digitais?.mercado_pago?.ativo);
     const formas: string[] = [];
     if (mpAtivo) formas.push('Pix com confirmação imediata');
@@ -4735,7 +4771,7 @@ export const responderPerguntaClienteCatalogo = async (
 
   // C. Entrega e Frete
   const termosEntrega = ['entrega', 'frete', 'entregar', 'taxa de entrega', 'retirada', 'retirar', 'buscar', 'onde fica', 'endereco'];
-  if (!ehIntencaoAgendamentoServico && termosEntrega.some(t => pNorm.includes(t))) {
+  if (!ehIntencaoAgendamentoServico && !emFluxoFechamentoConversacional && termosEntrega.some(t => pNorm.includes(t))) {
     if (produtoAlvo && String(produtoAlvo.tipo_item || '').toLowerCase() === 'servico') {
       const { textoDisponibilidade, textoLocal } = await obterResumoDisponibilidadeServico(loja, produtoAlvo);
       return {
@@ -5456,6 +5492,57 @@ export const responderPerguntaClienteCatalogo = async (
 
       const rotuloMod =
         modalidadeEfetiva === 'retirada' ? 'Retirar na loja' : 'Receber por entrega';
+      // [PEIXINHO 1] Verifica imediatamente Frete Grátis da loja (e taxas caso não atinja) ao escolher "Quero entrega"
+      let blocoFreteEntregaSacola = '';
+      if (modalidadeEfetiva === 'entrega') {
+        const subtotalElegivelSac = Number(
+          contexto.resumoCarrinho?.total ||
+            contexto.resumoCarrinho?.itens.reduce((acc, it) => {
+              const pMatch = it.produtoId
+                ? produtos.find((p) => p.id === it.produtoId)
+                : produtos.find((p) => normalizarTexto(p.nome) === normalizarTexto(it.nome));
+              const preco = pMatch
+                ? Number(
+                    pMatch.promocao_ativa && pMatch.preco_promocional && Number(pMatch.preco_promocional) > 0
+                      ? pMatch.preco_promocional
+                      : pMatch.preco_venda_varejo || 0
+                  )
+                : 0;
+              return acc + preco * Math.max(1, Number(it.quantidade || 1));
+            }, 0) ||
+            0
+        );
+        const freteGratisAtivoSac = Boolean(
+          contexto.configShippingLoja?.frete_gratis_ativo || loja.frete_gratis_ativo
+        );
+        const freteGratisMinimoSac = Number(
+          contexto.configShippingLoja?.frete_gratis_valor_minimo ||
+            loja.frete_gratis_valor_minimo ||
+            0
+        );
+        const opcoesEntregaAtivas = (formasEntrega || []).filter(
+          (f) => f.ativo !== false && String(f.tipo || '').toLowerCase() !== 'retirada'
+        );
+        const resumoTaxasEntrega = opcoesEntregaAtivas
+          .slice(0, 4)
+          .map((f) => {
+            const taxa = Number(f.valor_taxa || 0);
+            return `• **${f.nome}**: ${taxa > 0 ? `R$ ${taxa.toFixed(2).replace('.', ',')}` : 'A calcular / conforme região'}`;
+          })
+          .join('\n');
+
+        if (freteGratisAtivoSac && freteGratisMinimoSac > 0 && subtotalElegivelSac >= freteGratisMinimoSac) {
+          blocoFreteEntregaSacola = `Ótimo! Como o seu pedido atingiu **R$ ${subtotalElegivelSac.toFixed(2).replace('.', ',')}**, você garantiu **Frete Grátis**!\n\n`;
+        } else if (freteGratisAtivoSac && freteGratisMinimoSac > 0) {
+          const faltaSac = Math.max(0, freteGratisMinimoSac - subtotalElegivelSac);
+          blocoFreteEntregaSacola =
+            `Faltam **R$ ${faltaSac.toFixed(2).replace('.', ',')}** para atingir **Frete Grátis** (mínimo R$ ${freteGratisMinimoSac.toFixed(2).replace('.', ',')}).` +
+            (resumoTaxasEntrega ? `\nOpções de entrega:\n${resumoTaxasEntrega}` : '') +
+            `\n\n`;
+        } else if (resumoTaxasEntrega) {
+          blocoFreteEntregaSacola = `Opções de entrega disponíveis:\n${resumoTaxasEntrega}\n\n`;
+        }
+      }
       const listaOpcoesTxt = opcoesPgtoCfg.opcoes.map((o) => `• **${o.label}**`).join('\n');
       const notaSemEntrega =
         modalidadeEfetiva === 'entrega' && !opcoesPgtoCfg.aceitaPagamentoNaEntrega
@@ -5464,7 +5551,7 @@ export const responderPerguntaClienteCatalogo = async (
       logSaidaJevDireta('sacola_escolha_pagamento');
       return {
         texto:
-          `Perfeito! Modalidade escolhida: **${rotuloMod}**.\n\n` +
+          (blocoFreteEntregaSacola || `Perfeito! Modalidade escolhida: **${rotuloMod}**.\n\n`) +
           `Como você prefere realizar o pagamento?\n${listaOpcoesTxt}${notaSemEntrega}`,
         modalidadeRecebimentoHibrido: modalidadeEfetiva,
         decisaoPagamentoHibrido: null,
@@ -5708,6 +5795,17 @@ export const responderPerguntaClienteCatalogo = async (
       ? `\n\nSeu agendamento pré-reservado de **${contexto.preReservaAtiva!.servicoNome}** também segue incluído.`
       : '';
 
+    const totalSacolaFmt = `R$ ${totalSacola.toFixed(2).replace('.', ',')}`;
+    // [PEIXINHO 2] Áudio curto sem ler nomes dos produtos no resumo da sacola
+    const textoAudioResumoSacola =
+      totalSacola > 0
+        ? temPreReservaServ
+          ? `O total dos produtos na sua sacola ficou em ${totalSacolaFmt}. Como você prefere receber: retirar na loja junto com o serviço ou receber por entrega?`
+          : `O total do seu pedido ficou em ${totalSacolaFmt}. Como você prefere receber: retirar na loja ou receber por entrega?`
+        : temPreReservaServ
+          ? 'Como você prefere receber os produtos: retirar na loja junto com o serviço ou receber por entrega?'
+          : 'Como você prefere receber o seu pedido: retirar na loja ou receber por entrega?';
+
     const modJaSalva = contexto.modalidadeRecebimentoHibrido || null;
     if (itensSacola.length > 0 && !modJaSalva) {
       logSaidaJevDireta('confirmar_sacola_escolha_recebimento');
@@ -5718,6 +5816,7 @@ export const responderPerguntaClienteCatalogo = async (
             ? `Como você prefere receber os **produtos**?\n• **Retirar na loja junto com o serviço**\n• **Receber por entrega**`
             : `Como você prefere receber o **seu pedido**?\n• **Retirar na loja**\n• **Receber por entrega**`),
         modalidadeRecebimentoHibrido: null,
+        textoAudioCurto: textoAudioResumoSacola,
         opcoesRapidas: [
           {
             label: temPreReservaServ ? 'Retirar na loja junto com o serviço' : 'Retirar na loja',
@@ -5741,6 +5840,11 @@ export const responderPerguntaClienteCatalogo = async (
         itensSacola.length > 0
           ? `Perfeito! Vamos confirmar a sua sacola atual:\n\n${resumoItensSacola}${temMaisItens}${linhaTotal}${blocoPreReservaTxt}\n\nToque no botão abaixo para escolher a entrega/retirada e a forma de pagamento!`
           : `Perfeito! Toque no botão abaixo para revisar a sua sacola, escolher a entrega/retirada e confirmar a forma de pagamento!`,
+      // [PEIXINHO 2] Áudio curto sem ler nomes dos produtos
+      textoAudioCurto:
+        totalSacola > 0
+          ? `O total do seu pedido ficou em ${totalSacolaFmt}. Toque no botão abaixo para revisar a sacola, escolher a entrega e o pagamento.`
+          : 'Toque no botão abaixo para revisar a sua sacola, escolher a entrega ou retirada e confirmar o pagamento.',
       acaoCta: {
         tipo: 'ver_carrinho',
         label: 'Finalizar no carrinho'

@@ -137,6 +137,28 @@ export const prepararTextoParaVozCatalogo = (textoOriginal: string, maxChars = 4
     return 'Seu pedido foi confirmado! Muito obrigada pela preferência.';
   }
 
+  // [PEIXINHO 2] Salvaguarda: resumo da sacola nunca lê lista de produtos item por item
+  const ehResumoSacolaSemLista =
+    /\b(resumo\s+da\s+sua\s+sacola|confirmar\s+a\s+sua\s+sacola\s+atual)\b/.test(normCheck);
+  if (ehResumoSacolaSemLista) {
+    const matchTotal =
+      semTags.match(/(?:subtotal|total)[^R\n]{0,35}R\$\s*(\d+(?:[.,]\d{2})?)/i) ||
+      semTags.match(/R\$\s*(\d+(?:[.,]\d{2})?)/i);
+    const totalFalado = matchTotal ? `R$ ${matchTotal[1]}` : '';
+    const ehHibridoResumo = /\b(junto\s+com\s+o\s+servico|pre[- ]?reservad)\b/.test(normCheck);
+    const fraseBase = totalFalado
+      ? ehHibridoResumo
+        ? `O total dos produtos na sua sacola ficou em ${totalFalado}.`
+        : `O total do seu pedido ficou em ${totalFalado}.`
+      : '';
+    const perguntaFinal = /\b(retirar\s+na\s+loja|receber\s+por\s+entrega)\b/.test(normCheck)
+      ? ehHibridoResumo
+        ? 'Como você prefere receber: retirar na loja junto com o serviço ou receber por entrega?'
+        : 'Como você prefere receber: retirar na loja ou receber por entrega?'
+      : 'Toque no botão abaixo para revisar a sacola, escolher a entrega e o pagamento.';
+    return limparTextoParaAudio(`${fraseBase} ${perguntaFinal}`.trim());
+  }
+
   const linhas = semTags.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
   const regexItemLista = /^(?:\d+[).]|[-•*])\s+/;
   const indicesItens: number[] = [];
@@ -262,10 +284,14 @@ const executarFallbackWebSpeech = (texto: string, config?: GeminiTtsConfig) => {
     utterance.pitch = 1.08;
 
     const vozes = window.speechSynthesis.getVoices();
+    // [PEIXINHO 2] Seleciona estritamente voz pt-BR (evita cair em pt-PT)
+    const vozesPtBr = vozes.filter((v) => /^pt[-_]br$/i.test(String(v.lang || '').trim()));
     const vozPt =
-      vozes.find(v => (v.lang === 'pt-BR' || v.lang === 'pt_BR') && /francisca|maria|leticia|luciana|fernanda|vitória|vitoria/i.test(v.name)) ||
-      vozes.find(v => v.lang === 'pt-BR' || v.lang === 'pt_BR') ||
-      vozes.find(v => v.lang.startsWith('pt'));
+      vozesPtBr.find((v) =>
+        /francisca|maria|leticia|luciana|fernanda|vitória|vitoria|camila|heloisa|yara|brenda/i.test(
+          v.name
+        )
+      ) || vozesPtBr[0];
 
     if (vozPt) {
       utterance.voice = vozPt;
@@ -457,6 +483,8 @@ const requisitarAudioGeminiViaProxy = async (
         generationConfig: {
           responseModalities: ['AUDIO'],
           speechConfig: {
+            // [PEIXINHO 2] Força explicitamente Português do Brasil (pt-BR), evitando deriva para pt-PT
+            languageCode: 'pt-BR',
             voiceConfig: {
               prebuiltVoiceConfig: {
                 voiceName: voiceName || 'Aoede'
@@ -619,7 +647,7 @@ export const sintetizarAudioGeminiTTS = async (
 
   const voiceName = config?.voiceName || 'Aoede';
   const lojaId = config?.loja?.id ? String(config.loja.id) : undefined;
-  const chaveCache = `${lojaId || 'anon'}::${voiceName}::${textoFalado}`;
+  const chaveCache = `${lojaId || 'anon'}::pt-BR::${voiceName}::${textoFalado}`;
 
   const urlCacheada = cacheAudioUrls.get(chaveCache);
   if (urlCacheada) {
