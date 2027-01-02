@@ -5372,8 +5372,326 @@ export const responderPerguntaClienteCatalogo = async (
   };
 
   // [PEIXINHO 1] Confirmação/fechamento da sacola atual nunca deve cair em rastreio de pedido antigo (#144)
+  // e conduz a escolha de retirada vs. entrega dentro do próprio chat (tanto híbrido quanto somente produtos).
   const ehRastreioExplicito = ehPedidoExplicitoRastreio(perguntaCorrigida, historicoMensagens);
   const ehConfirmacaoSacolaAtual = ehMensagemConfirmacaoFechamentoSacola(perguntaCorrigida, contexto);
+  const ultimaPerguntouRecebimentoSacola =
+    /como\s+voc[eê]\s+prefere\s+receber\s+(?:os\s+)?\*{0,2}(?:produtos|itens|seu\s+pedido)\*{0,2}|retirar\s+na\s+loja(?:\s+junto\s+com\s+o\s+servi[cç]o)?/i.test(
+      ultimaMsgRubiHist
+    );
+  const modalidadeRespSacola =
+    ultimaPerguntouRecebimentoSacola
+      ? detectarModalidadeRecebimentoHibridoNoTexto(perguntaCorrigida)
+      : null;
+
+  // [PEIXINHO 2] Detecta resposta aos botões rápidos de pagamento da sacola (somente produtos)
+  const ultimaPerguntouPagamentoSacola =
+    /como\s+voc[eê]\s+prefere\s+realizar\s+o\s+pagamento|diferencie\s+entre\s+\*{0,2}cart[aã]o\s+de\s+d[eé]bito\*{0,2}/i.test(
+      ultimaMsgRubiHist
+    );
+  const detPgtoSacolaAtual = detectarDecisaoPagamentoHibridoNoTexto(perguntaCorrigida);
+  const respondeuPagamentoSacola =
+    ultimaPerguntouPagamentoSacola &&
+    Boolean(detPgtoSacolaAtual.decisao || detPgtoSacolaAtual.cartaoSemEspecificar);
+  const temItensNaSacolaAtual = (contexto.resumoCarrinho?.itens?.length || 0) > 0;
+  const temPreReservaServAtual = Boolean(contexto.preReservaAtiva?.servicoNome);
+
+  if (
+    !ehRastreioExplicito &&
+    temItensNaSacolaAtual &&
+    !temPreReservaServAtual &&
+    (modalidadeRespSacola || (respondeuPagamentoSacola && contexto.modalidadeRecebimentoHibrido))
+  ) {
+    const modalidadeEfetiva = (modalidadeRespSacola ||
+      contexto.modalidadeRecebimentoHibrido) as ModalidadeRecebimentoHibrido;
+    const opcoesPgtoCfg = obterOpcoesPagamentoHibrido({
+      modalidade: modalidadeEfetiva,
+      loja,
+      clienteAtual
+    });
+
+    let decisaoPgto: DecisaoPagamentoHibrido | null = modalidadeRespSacola
+      ? null
+      : detPgtoSacolaAtual.decisao || contexto.decisaoPagamentoHibrido || null;
+
+    if (decisaoPgto) {
+      const entregaLocalPermitida =
+        modalidadeEfetiva === 'retirada' || opcoesPgtoCfg.aceitaPagamentoNaEntrega;
+      if (
+        ['pagar_na_entrega', 'cartao_credito', 'cartao_debito', 'dinheiro'].includes(decisaoPgto) &&
+        !entregaLocalPermitida
+      ) {
+        decisaoPgto = null;
+      }
+      if (decisaoPgto === 'caderneta' && !opcoesPgtoCfg.cadernetaAtiva) decisaoPgto = null;
+      if (decisaoPgto === 'fiado' && !opcoesPgtoCfg.fiadoAtivo) decisaoPgto = null;
+    }
+
+    const precisaEspecificarFormaPresencial =
+      (detPgtoSacolaAtual.cartaoSemEspecificar ||
+        decisaoPgto === 'pagar_na_loja' ||
+        decisaoPgto === 'pagar_na_entrega') &&
+      (modalidadeEfetiva === 'retirada' || opcoesPgtoCfg.aceitaPagamentoNaEntrega);
+
+    if (!decisaoPgto || precisaEspecificarFormaPresencial) {
+      if (precisaEspecificarFormaPresencial) {
+        const localTxt =
+          modalidadeEfetiva === 'entrega' ? 'na entrega (maquininha)' : 'na loja';
+        logSaidaJevDireta('sacola_especificar_forma_presencial');
+        return {
+          texto: `Perfeito! Para pagar **${localTxt}**, qual forma você prefere?\n\nDiferencie entre **Cartão de Débito**, **Cartão de Crédito** ou **Dinheiro**:`,
+          modalidadeRecebimentoHibrido: modalidadeEfetiva,
+          decisaoPagamentoHibrido: decisaoPgto,
+          opcoesRapidas: [
+            { label: 'Cartão de Débito', mensagem: 'Cartão de Débito' },
+            { label: 'Cartão de Crédito', mensagem: 'Cartão de Crédito' },
+            { label: 'Dinheiro', mensagem: 'Dinheiro' }
+          ],
+          acaoCta: {
+            tipo: 'ver_carrinho',
+            label: 'Finalizar no carrinho'
+          }
+        };
+      }
+
+      const rotuloMod =
+        modalidadeEfetiva === 'retirada' ? 'Retirar na loja' : 'Receber por entrega';
+      const listaOpcoesTxt = opcoesPgtoCfg.opcoes.map((o) => `• **${o.label}**`).join('\n');
+      const notaSemEntrega =
+        modalidadeEfetiva === 'entrega' && !opcoesPgtoCfg.aceitaPagamentoNaEntrega
+          ? '\n\n*(Para esta modalidade de entrega, o pagamento na entrega não está disponível.)*'
+          : '';
+      logSaidaJevDireta('sacola_escolha_pagamento');
+      return {
+        texto:
+          `Perfeito! Modalidade escolhida: **${rotuloMod}**.\n\n` +
+          `Como você prefere realizar o pagamento?\n${listaOpcoesTxt}${notaSemEntrega}`,
+        modalidadeRecebimentoHibrido: modalidadeEfetiva,
+        decisaoPagamentoHibrido: null,
+        opcoesRapidas: opcoesPgtoCfg.opcoes,
+        acaoCta: {
+          tipo: 'ver_carrinho',
+          label: 'Finalizar no carrinho'
+        }
+      };
+    }
+
+    // [PEIXINHO 2] Grava pedido da sacola (somente produtos) com a modalidade e pagamento escolhidos
+    const itensSacolaGravar = contexto.resumoCarrinho!.itens
+      .map((it) => {
+        const prodMatch = it.produtoId
+          ? produtos.find((p) => p.id === it.produtoId)
+          : produtos.find((p) => normalizarTexto(p.nome) === normalizarTexto(it.nome));
+        if (!prodMatch) return null;
+        return {
+          produto: prodMatch,
+          variacaoId: it.variacaoId || null,
+          quantidade: Math.max(1, Number(it.quantidade || 1))
+        };
+      })
+      .filter((x): x is { produto: Produto; variacaoId: string | null; quantidade: number } => Boolean(x));
+
+    if (itensSacolaGravar.length === 0) {
+      return {
+        texto: 'Não consegui localizar os itens da sacola para registrar agora. Toque no botão abaixo para finalizar no carrinho!',
+        acaoCta: { tipo: 'ver_carrinho', label: 'Finalizar no carrinho' }
+      };
+    }
+
+    const ehUuid = (v?: string | null): v is string =>
+      Boolean(v && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v));
+    const titularId = ehUuid(clienteAtual?.id) ? clienteAtual!.id : null;
+    const titularNomeSac = (clienteAtual?.nome || nomeClienteEfetivo || 'Cliente').trim() || 'Cliente';
+    const titularTelSac = (clienteAtual?.whatsapp || clienteAtual?.telefone || '').trim() || null;
+    const agoraIsoSac = new Date().toISOString();
+    const statusPagamentoRpc =
+      decisaoPgto === 'mercado_pago'
+        ? 'aguardando_pagamento'
+        : decisaoPgto === 'caderneta'
+          ? 'caderneta'
+          : decisaoPgto === 'fiado'
+            ? 'fiado'
+            : 'pendente';
+    const subtotalSacEstimado = itensSacolaGravar.reduce((acc, i) => {
+      const preco = Number(
+        i.produto.promocao_ativa && i.produto.preco_promocional && Number(i.produto.preco_promocional) > 0
+          ? i.produto.preco_promocional
+          : i.produto.preco_venda_varejo || 0
+      );
+      return acc + preco * i.quantidade;
+    }, 0);
+
+    let pedidoIdSac = '';
+    let numeroPedidoSac: number | string | null = null;
+    let valorTotalSac = subtotalSacEstimado;
+
+    try {
+      const { data: rpcRowsSac, error: errRpcSac } = await supabase.rpc(
+        'rpc_criar_pedido_catalogo_seguro',
+        {
+          p_loja_id: loja.id,
+          p_produto_ids: itensSacolaGravar.map((i) => i.produto.id),
+          p_variacao_ids: itensSacolaGravar.map((i) => i.variacaoId),
+          p_quantidades: itensSacolaGravar.map((i) => i.quantidade),
+          p_cliente_id: titularId,
+          p_tabela_preco_solicitada: 'varejo',
+          p_cupom_id: null,
+          p_forma_entrega_id: null,
+          p_valor_frete: 0,
+          p_valor_taxa_domicilio: 0,
+          p_levar_produto_no_atendimento: false,
+          p_status_pagamento: statusPagamentoRpc,
+          p_forma_pagamento_catalogo: decisaoPgto,
+          p_eh_venda_caderneta: decisaoPgto === 'caderneta',
+          p_ciclo_referencia_caderneta: null,
+          p_data_vencimento_fiado: null,
+          p_endereco_entrega: null,
+          p_observacoes: 'Pedido confirmado via chat Rubi IA no Catálogo Online',
+          p_nome_transportadora: null,
+          p_servico_correios: null,
+          p_tipo_operacao: modalidadeEfetiva,
+          p_cliente_nome_avulso: titularNomeSac,
+          p_cliente_telefone_avulso: titularTelSac,
+          p_cliente_documento_avulso: clienteAtual?.numero_documento || null,
+          p_cliente_email_avulso: clienteAtual?.email || null,
+          p_data_venda: agoraIsoSac
+        }
+      );
+
+      if (!errRpcSac && rpcRowsSac) {
+        const row = Array.isArray(rpcRowsSac) ? rpcRowsSac[0] : rpcRowsSac;
+        if (row?.pedido_id) {
+          pedidoIdSac = String(row.pedido_id);
+          numeroPedidoSac = row.numero_pedido ?? null;
+          valorTotalSac = Number(row.valor_total ?? subtotalSacEstimado);
+        }
+      } else if (errRpcSac && errRpcSac.code !== 'PGRST202' && errRpcSac.code !== '42883') {
+        logger.error('RubiCatalogoService', 'criar_pedido_sacola_chat_rpc', errRpcSac, { loja_id: loja.id });
+        return {
+          texto: 'Não consegui registrar seu pedido agora. Você pode tentar novamente ou tocar em **Finalizar no carrinho** abaixo.',
+          acaoCta: { tipo: 'ver_carrinho', label: 'Finalizar no carrinho' }
+        };
+      }
+
+      if (!pedidoIdSac) {
+        const { data: pedFb, error: errFb } = await supabase
+          .from('pedidos')
+          .insert([
+            {
+              loja_id: loja.id,
+              cliente_id: titularId,
+              origem: 'catalogo_online',
+              status: 'pendente',
+              status_pagamento: statusPagamentoRpc,
+              forma_pagamento_catalogo: decisaoPgto,
+              tabela_preco_aplicada: 'varejo',
+              subtotal: subtotalSacEstimado,
+              subtotal_produtos: subtotalSacEstimado,
+              valor_frete: 0,
+              valor_taxa_domicilio: 0,
+              valor_desconto: 0,
+              valor_total: subtotalSacEstimado,
+              saldo_devedor: subtotalSacEstimado,
+              tipo_operacao: modalidadeEfetiva,
+              cliente_nome_avulso: titularNomeSac,
+              cliente_telefone_avulso: titularTelSac,
+              observacoes: 'Pedido confirmado via chat Rubi IA no Catálogo Online',
+              data_venda: agoraIsoSac,
+              criado_em: agoraIsoSac,
+              atualizado_em: agoraIsoSac
+            }
+          ])
+          .select('id, numero_pedido, valor_total')
+          .single();
+
+        if (errFb || !pedFb?.id) {
+          logger.error('RubiCatalogoService', 'criar_pedido_sacola_chat_fallback', errFb || new Error('Fallback vazio'), { loja_id: loja.id });
+          return {
+            texto: 'Não consegui registrar seu pedido agora. Toque em **Finalizar no carrinho** abaixo para concluir!',
+            acaoCta: { tipo: 'ver_carrinho', label: 'Finalizar no carrinho' }
+          };
+        }
+
+        pedidoIdSac = String(pedFb.id);
+        numeroPedidoSac = pedFb.numero_pedido ?? null;
+        valorTotalSac = Number(pedFb.valor_total ?? subtotalSacEstimado);
+
+        await supabase.from('itens_pedido').insert(
+          itensSacolaGravar.map((it) => {
+            const preco = Number(
+              it.produto.promocao_ativa && it.produto.preco_promocional && Number(it.produto.preco_promocional) > 0
+                ? it.produto.preco_promocional
+                : it.produto.preco_venda_varejo || 0
+            );
+            return {
+              loja_id: loja.id,
+              pedido_id: pedidoIdSac,
+              produto_id: it.produto.id,
+              tipo_item: it.produto.tipo_item || 'produto',
+              variacao_id: it.variacaoId,
+              tabela_preco_utilizada: 'varejo',
+              nome_produto: it.produto.nome,
+              preco_custo_unitario: Number(it.produto.preco_custo || 0),
+              preco_venda_unitario: preco,
+              quantidade: it.quantidade,
+              quantidade_solicitada: it.quantidade,
+              unidade_medida: 'UN',
+              tipo_unidade: (it.produto.tipo_unidade || 'un').trim() || 'un',
+              subtotal: preco * it.quantidade,
+              criado_em: agoraIsoSac
+            };
+          })
+        );
+      }
+
+      const resumoItensTxt = itensSacolaGravar
+        .map((i) => `• ${i.quantidade}x **${i.produto.nome}**`)
+        .join('\n');
+      const statusLbl =
+        decisaoPgto === 'mercado_pago'
+          ? 'Aguardando pagamento'
+          : decisaoPgto === 'caderneta'
+            ? 'Caderneta'
+            : decisaoPgto === 'fiado'
+              ? 'Fiado'
+              : decisaoPgto === 'cartao_debito'
+                ? `Cartão de Débito (${modalidadeEfetiva === 'entrega' ? 'na entrega' : 'na loja'})`
+                : decisaoPgto === 'cartao_credito'
+                  ? `Cartão de Crédito (${modalidadeEfetiva === 'entrega' ? 'na entrega' : 'na loja'})`
+                  : `Dinheiro (${modalidadeEfetiva === 'entrega' ? 'na entrega' : 'na loja'})`;
+      const urlPagarMp =
+        decisaoPgto === 'mercado_pago' && pedidoIdSac
+          ? `${typeof window !== 'undefined' ? window.location.origin : ''}/catalog/${loja.slug_catalogo || loja.id}?pagar_pedido=${pedidoIdSac}`
+          : null;
+      const blocoMp = urlPagarMp ? `\n\n[Pagar online (Mercado Pago)](${urlPagarMp})` : '';
+
+      logSaidaJevDireta('sacola_pedido_criado_chat');
+      return {
+        texto:
+          (decisaoPgto === 'mercado_pago'
+            ? `Pedido registrado! Aguardando pagamento ✅\n\n`
+            : `Pedido confirmado com sucesso! ✅\n\n`) +
+          `${resumoItensTxt}\n\n` +
+          `• **Recebimento:** ${modalidadeEfetiva === 'retirada' ? 'Retirada na loja' : 'Entrega'}\n` +
+          `• **Valor:** R$ ${valorTotalSac.toFixed(2).replace('.', ',')}` +
+          (numeroPedidoSac ? `\n• **Pedido:** #${numeroPedidoSac} (${statusLbl})` : `\n• **Pagamento:** ${statusLbl}`) +
+          blocoMp,
+        modalidadeRecebimentoHibrido: null,
+        decisaoPagamentoHibrido: null,
+        textoAudioCurto:
+          decisaoPgto === 'mercado_pago'
+            ? 'Prontinho! Seu pedido foi encaminhado. Deixei o botão de pagamento pelo Mercado Pago logo aqui acima.'
+            : undefined,
+        pedidoConfirmado: true
+      };
+    } catch (errSac) {
+      logger.error('RubiCatalogoService', 'criar_pedido_sacola_chat_excecao', errSac, { loja_id: loja.id });
+      return {
+        texto: 'Ocorreu um erro ao registrar seu pedido agora. Toque em **Finalizar no carrinho** abaixo para concluir!',
+        acaoCta: { tipo: 'ver_carrinho', label: 'Finalizar no carrinho' }
+      };
+    }
+  }
 
   if (ehConfirmacaoSacolaAtual && !ehRastreioExplicito) {
     const itensSacola = contexto.resumoCarrinho?.itens || [];
@@ -5390,6 +5708,33 @@ export const responderPerguntaClienteCatalogo = async (
       ? `\n\nSeu agendamento pré-reservado de **${contexto.preReservaAtiva!.servicoNome}** também segue incluído.`
       : '';
 
+    const modJaSalva = contexto.modalidadeRecebimentoHibrido || null;
+    if (itensSacola.length > 0 && !modJaSalva) {
+      logSaidaJevDireta('confirmar_sacola_escolha_recebimento');
+      return {
+        texto:
+          `Perfeito! Aqui está o resumo da sua sacola:\n\n${resumoItensSacola}${temMaisItens}${linhaTotal}${blocoPreReservaTxt}\n\n` +
+          (temPreReservaServ
+            ? `Como você prefere receber os **produtos**?\n• **Retirar na loja junto com o serviço**\n• **Receber por entrega**`
+            : `Como você prefere receber o **seu pedido**?\n• **Retirar na loja**\n• **Receber por entrega**`),
+        modalidadeRecebimentoHibrido: null,
+        opcoesRapidas: [
+          {
+            label: temPreReservaServ ? 'Retirar na loja junto com o serviço' : 'Retirar na loja',
+            mensagem: temPreReservaServ ? 'Retirar na loja junto com o serviço' : 'Retirar na loja'
+          },
+          {
+            label: 'Quero entrega',
+            mensagem: 'Quero entrega'
+          }
+        ],
+        acaoCta: {
+          tipo: 'ver_carrinho',
+          label: 'Finalizar no carrinho'
+        }
+      };
+    }
+
     logSaidaJevDireta('confirmar_sacola_atual');
     return {
       texto:
@@ -5398,7 +5743,7 @@ export const responderPerguntaClienteCatalogo = async (
           : `Perfeito! Toque no botão abaixo para revisar a sua sacola, escolher a entrega/retirada e confirmar a forma de pagamento!`,
       acaoCta: {
         tipo: 'ver_carrinho',
-        label: 'Confirmar e finalizar no carrinho'
+        label: 'Finalizar no carrinho'
       }
     };
   }

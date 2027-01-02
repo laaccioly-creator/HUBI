@@ -423,12 +423,12 @@ export const rubiCatalogoJevService = {
       return finalizar('conversa_geral', 0.99, 'local');
     }
 
-    // [PEIXINHO 1] Resposta rápida sobre retirada vs. entrega em pedido híbrido não deve cair em duvida_frete
+    // [PEIXINHO 1] Resposta rápida sobre retirada vs. entrega (pedido híbrido ou somente produtos) não deve cair em duvida_frete
     if (
-      /como\s+voc[eê]\s+prefere\s+receber\s+os\s+\*{0,2}produtos\*{0,2}|retirar\s+na\s+loja\s+junto\s+com\s+o\s+servi[cç]o/i.test(
+      /como\s+voc[eê]\s+prefere\s+receber\s+(?:os\s+)?\*{0,2}(?:produtos|itens|seu\s+pedido)\*{0,2}|retirar\s+na\s+loja(?:\s+junto\s+com\s+o\s+servi[cç]o)?/i.test(
         ultimasMsgs.slice(-2).map((m) => m.texto || '').join(' ')
       ) &&
-      /\b(retirar|retirada|junto\s+com\s+o\s+servi[cç]o|quero\s+entrega|por\s+entrega|entrega)\b/i.test(
+      /\b(retirar|retirada|junto\s+com\s+o\s+servi[cç]o|quero\s+entrega|por\s+entrega|entrega|na\s+loja)\b/i.test(
         tSemAcento
       )
     ) {
